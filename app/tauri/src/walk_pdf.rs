@@ -261,6 +261,20 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
         return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));
     }
+    if action["do"] == "each" {
+        let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
+        let viewer = Viewer::open(file(2), &cancel).map_err(|e| e.to_string())?;
+        // the second has a password already
+        if name.ends_with("receipt.pdf") && action["what"] == "watermark" {
+            return Err("This PDF is locked with a password.".into());
+        }
+        let what = match action["what"].as_str() {
+            Some("locked") => viewer.with_password(action["password"].as_str().ok_or("no password")?, &[7; commonty_shared_pdf::SEAL_RANDOM], &cancel).map(|_| "locked"),
+            Some("watermark") => viewer.watermarked(action["text"].as_str().ok_or("no words")?, &cancel).map(|_| "watermark"),
+            _ => Ok("smaller"),
+        }.map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": name.replace(".pdf", &format!(" ({what}).pdf")), "signed": false }));
+    }
     if action["do"] == "numberable" || action["do"] == "numbered" {
         let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
         let viewer = Viewer::open(file(if name.ends_with("receipt.pdf") { 2 } else { 4 }), &cancel).map_err(|e| e.to_string())?;

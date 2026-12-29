@@ -11,6 +11,7 @@ use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::{Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
+use commonty_app_device::saves::folder;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{commonty, pin, runtime, ssh_key, PIN};
 use commonty_app_keystore::FileStore;
@@ -88,6 +89,8 @@ impl World {
         d.save_locked("notes.txt", b"notes").unwrap();
         d.lock(Why::Asked);
         d.unlock(Some(PIN)).unwrap();
+        // (what is still being typed goes to storage two seconds later)
+        d.with_client_mut(|c| Ok(folder(&d.storage_dir()).give(c, true))).unwrap();
         sync(&d);
         assert!(d.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(".commonty/pages/")))).unwrap(), "the page is stored");
         (d, page, recovery)

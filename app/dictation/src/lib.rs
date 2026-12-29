@@ -157,14 +157,14 @@ impl Files for Own<'_> {
         }
         // typed on what is there, so another device's text is kept beside, never overwritten
         let on = self.saves.read(path)?.map(|t| t.stamp);
-        self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
+        self.saves.save(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String> {
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         match self.saves.read(path)? {
-            Some(t) if t.bytes == was => self.saves.save_now(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
+            Some(t) if t.bytes == was => self.saves.save(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
             _ => Ok(false),
         }
     }

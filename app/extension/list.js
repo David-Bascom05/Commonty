@@ -27,12 +27,38 @@ const copying = (l, row, pressed) => {
   // a login that asks for the PIN: Commonty's window takes it, and this one closes then
   const parts = el("div", { className: "parts", hidden: true }, l.user && part("User name", "user"),
     ...(l.asks ? [el("button", { className: "quiet", textContent: "Password in Commonty", onclick: (e) => pressed(e, { do: "open" }) })]
-      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code")] : []));
+      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code"), !l.code && !l.other && !l.open && el("button", { className: "quiet", textContent: "Add a code from this page", onclick: (e) => pressed(e, { do: "picture", id: l.id }) }), l.more && el("button", { className: "quiet", textContent: "Notes and fields", onclick: (e) => pressed(e, { do: "more", id: l.id }) })] : []));
   if (!parts.children.length) return row;
   const more = el("button", { className: "quiet copies", textContent: "Copy", ariaLabel: `Copy from ${l.name}`, ariaExpanded: "false" });
   more.onclick = () => { parts.hidden = !parts.hidden; more.ariaExpanded = String(!parts.hidden); };
-  return el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+  const login = el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+  login.dataset.id = l.id;
+  return login;
 };
+
+// what is said under a login's parts; one box, the last asked for
+const under = (at, id, ...kids) => {
+  const login = [...at.querySelectorAll(".login")].find((l) => l.dataset.id === id);
+  login?.querySelector(".own")?.remove();
+  login?.append(el("div", { className: "own" }, ...kids));
+};
+
+/** What the QR code on the page sets up, as the picture says it, before it is
+ *  kept; `is` null: none that the app can read */
+export function drawPicture(at, id, is, pressed) {
+  if (!is) return under(at, id, el("p", { className: "said", textContent: "No QR code that can be read here. Type the code's key in Commonty instead" }), el("button", { className: "quiet", textContent: "Open Commonty", onclick: (e) => pressed(e, { do: "open" }) }));
+  under(at, id, el("p", { className: "said", textContent: "Add these one-time codes to this login?" }),
+    el("div", { className: "field" }, el("span", { className: "words" }, el("span", { className: "said", textContent: is.site || "No site named" }), el("span", { className: "sub", textContent: is.account || "No account named" })),
+      el("button", { className: "go", textContent: "Add", onclick: (e) => pressed(e, { do: "keepPicture", id }) })));
+}
+
+/** A login's note and its own fields, under its parts; a hidden one is not
+ *  here, only its name, and the app copies it */
+export function drawMore(at, id, v, pressed) {
+  const field = (f) => el("div", { className: "field" }, el("span", { className: "words" }, el("span", { className: "sub", textContent: f.name || "Field" }), el("span", { className: "said", textContent: f.value ?? "Hidden" })),
+    el("button", { className: "quiet", textContent: "Copy", ariaLabel: `Copy ${f.name || "field"}`, onclick: (e) => pressed(e, { do: "field", id, at: f.at }) }));
+  under(at, id, ...v.fields.map(field), v.notes?.trim() ? el("p", { className: "said", textContent: v.notes }) : null);
+}
 
 /** The app's answer drawn into `at`; `pressed(event, message)` sends what a
  *  person pressed; `copies`: with each login's parts to copy */

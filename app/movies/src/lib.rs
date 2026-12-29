@@ -7,15 +7,15 @@ mod e2e;
 mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
+mod e2e_no_wait;
+#[cfg(all(test, unix))]
 mod e2e_tv;
 #[cfg(all(test, unix))]
 mod named_on_a_device;
 #[cfg(all(test, unix))]
 mod e2e_links;
 #[cfg(all(test, unix))]
-mod no_wait;
-#[cfg(all(test, unix))]
-mod trash;
+mod e2e_trash;
 pub mod movies;
 pub mod movies_cast;
 pub mod movies_cast_film;
@@ -64,6 +64,12 @@ impl Service for Movies {
     fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
         Some(movies_links::linked(device, from))
     }
+
+    // behind the unlock, which waits for no upload
+    fn after_unlock(&self, device: &Device) {
+        movies_here::read_again(device);
+        device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
+    }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
     }
@@ -71,9 +77,6 @@ impl Service for Movies {
         movies_here::kept_files(device, id)
     }
     // what arrived while the library was not being watched
-    fn after_unlock(&self, device: &Device) {
-        movies_here::read_again(device);
-    }
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("movies") {
             // before a link says what is in it

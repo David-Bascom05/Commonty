@@ -252,19 +252,25 @@ fn a_connection_ends_for_the_command_also_while_another_process_holds_it() {
     let path = WHERE.get_or_init(|| tmp.path().join("agent").join("agent.sock")).clone();
     let app = Arc::new(App { session: AtomicU64::new(1), seen: Mutex::new(Seen::default()) });
     let server = Server::start_as(app, Listener::bind(&path).unwrap(), &tmp.path().join("in"), a_program_beside_one_that_holds_its_connection);
-    let mut socket = UnixStream::connect(&path).unwrap();
-    // only a connection never ended meets this
-    socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    socket.write_all(&frame(b'J', br#"{"version":0,"service":"git","interactive":false}"#)).unwrap();
-    let mut answer = Vec::new();
-    let ended = socket.read_to_end(&mut answer);
-    let looked = guard(&LOOKED).clone();
-    assert!(!guard(&HELD).is_empty(), "nobody else held the connection: {} sockets looked at for {path:?}: {looked:?}", looked.len());
-    assert!(String::from_utf8_lossy(&answer).contains("another version of Commonty"), "{answer:?}");
-    ended.expect("the connection was not ended");
+    // also once the command has said all it will
+    for said_all in [false, true] {
+        let mut socket = UnixStream::connect(&path).unwrap();
+        // only a connection never ended meets this
+        socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        socket.write_all(&frame(b'J', br#"{"version":0,"service":"git","interactive":false}"#)).unwrap();
+        if said_all {
+            socket.shutdown(Shutdown::Write).unwrap();
+        }
+        let mut answer = Vec::new();
+        let ended = socket.read_to_end(&mut answer);
+        let looked = guard(&LOOKED).clone();
+        assert!(!guard(&HELD).is_empty(), "nobody else held the connection: {} sockets looked at for {path:?}: {looked:?}", looked.len());
+        assert!(String::from_utf8_lossy(&answer).contains("another version of Commonty"), "{answer:?}");
+        ended.unwrap_or_else(|e| panic!("the connection was not ended, the command's side shut: {said_all}: {e}"));
+        guard(&HELD).clear();
+        guard(&LOOKED).clear();
+    }
     server.stop();
-    guard(&HELD).clear();
-    guard(&LOOKED).clear();
 }
 
 #[test]
@@ -300,7 +306,8 @@ fn whatever_comes_down_the_socket_only_what_may_be_is_served() {
         let _ = socket.shutdown(Shutdown::Write);
         let mut answers = Vec::new();
         if let Err(e) = socket.read_to_end(&mut answers) {
-            assert!(e.kind() == std::io::ErrorKind::ConnectionReset, "seed {seed}, round {round}: the connection was not ended: {e}");
+            let open = server.open.load(Ordering::SeqCst);
+            assert!(e.kind() == std::io::ErrorKind::ConnectionReset, "seed {seed}, round {round}: the connection was not ended, {open} handlers at work: {e}");
         }
         let seen = guard(&app.seen);
         assert!(seen.broken.is_empty(), "seed {seed}, round {round}: {:?}\nsent: {:?}", seen.broken, String::from_utf8_lossy(&bytes));

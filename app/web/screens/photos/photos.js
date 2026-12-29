@@ -20,6 +20,7 @@ import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { linkPopup, linksWith, offered } from "../../shared/links.js";
+import { watched } from "../../shared/take/watched.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -1278,25 +1279,14 @@ export const photoSettings = {
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
-    const folders = el("div", { className: "ph-folders" });
-    const state = el("p", { className: "ph-status" });
-    let polling = 0;
-    const show = (b) => {
-      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
-        : [el("p", { className: "ph-status", text: "No folders yet" })]));
-      state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
-        : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
-      clearTimeout(polling);
-      if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
-    };
-    const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
-    ready().then(() => ask("backupView"));
-    photoSettings.leave = () => clearTimeout(polling);
-    const backup = card("Backup from this computer", folders, state,
-      el("div", { className: "ph-tools" },
-        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
+    const ask = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
+    const folders = watched({ look: "ph", when, fail,
+      button: (text, onclick, { primary, ariaLabel }) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text, onclick, ariaLabel }),
+      stopping: (name) => `Stop backing up ${name}`,
+      ask: (what, more) => invoke("photos", { action: { do: ask[what], ...more } }) });
+    ready().then(folders.start);
+    photoSettings.leave = folders.leave;
+    const backup = card("Backup from this computer", ...folders.parts);
     backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),

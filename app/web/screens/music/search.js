@@ -6,7 +6,8 @@ import { el, icon } from "../../kit/dom.js";
 // one lit, the arrows move it, Esc closes the list. Before a letter is typed:
 // the searches made before, and the genres.
 //
-// `here()`: whether Music is on the screen; `cover(name, art, shape)`;
+// `here()`: whether Music is on the screen, `opened()`: with its library;
+// `cover(name, art, shape)`;
 // `typed(words)`: at each letter; `names(words, found)`: what was found;
 // `choose(name)`, `play(name)` (null: that kind only opens), `genre(g)`,
 // `search(words)`: the words as they are; `ownOnly()`: the person's own music
@@ -14,7 +15,7 @@ import { el, icon } from "../../kit/dom.js";
 
 const KINDS = { song: "Song", album: "Album", artist: "Artist", playlist: "Playlist", station: "Station" };
 
-export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, choose, play, genre, search }) {
+export function suggestions({ here, opened, ask, cover, typed, ownOnly, scope, names, choose, play, genre, search }) {
   let box = null;
   // the rows an arrow goes to: { node, take }; the one lit; the words they are for
   let rows = [];
@@ -23,6 +24,8 @@ export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, ch
   let asked = 0;
   // Enter came before the list for the words did: it is taken when the list is here
   let entered = false;
+  // typed before the library was open: the list comes when it is
+  let early = false;
 
   const field = () => document.querySelector("c-header")?.searchField;
 
@@ -36,7 +39,7 @@ export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, ch
 
   function close() {
     asked++;
-    entered = false;
+    entered = early = false;
     words = null;
     rows = [];
     at = -1;
@@ -113,7 +116,7 @@ export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, ch
     const mine = ++asked;
     const now = field().value;
     const answer = (r) => {
-      if (mine !== asked || !here()) return;
+      if (mine !== asked || !opened()) return;
       words = now;
       if (r.names && ownOnly()) r = { ...r, names: r.names.filter((n) => !n.source) };
       draw(r);
@@ -130,14 +133,21 @@ export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, ch
     else if (now) done(() => search(now));
   }
 
-  const mine = (e) => here() && e.target === field();
+  const mine = (e) => opened() && e.target === field();
   document.addEventListener("focusin", (e) => { if (mine(e)) read(); });
   document.addEventListener("focusout", (e) => { if (mine(e) && !box?.contains(e.relatedTarget)) close(); });
-  document.addEventListener("input", (e) => { if (mine(e)) { read(); typed(e.target.value); } });
+  document.addEventListener("input", (e) => {
+    if (!here() || e.target !== field()) return;
+    if (opened()) read();
+    else early = true;
+    typed(e.target.value);
+  });
   document.addEventListener("pointerdown", (e) => { if (box && !box.contains(e.target) && !mine(e)) close(); }, true);
   addEventListener("resize", place);
   // before the header's own keys: Enter there searches, Esc puts the field away
   document.addEventListener("keydown", (e) => {
+    // before the library is open the header's own Enter searches
+    if (e.key === "Enter" && !e.isComposing) early = false;
     if (!mine(e) || e.isComposing) return;
     if (e.key === "Enter") {
       if (words === e.target.value) pick();
@@ -151,5 +161,5 @@ export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, ch
     e.preventDefault();
     e.stopPropagation();
   }, true);
-  return { close };
+  return { close, ready() { if (early && document.activeElement === field()) read(); early = false; } };
 }

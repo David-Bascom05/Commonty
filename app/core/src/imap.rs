@@ -556,7 +556,7 @@ mod tests {
         let f = Folder { wire: b"x".to_vec(), labels: None };
         let a = s.about(&f, &[7, 8]).unwrap();
         assert_eq!((a.len(), a[0].uid, a[0].size, a[0].received, a[0].marks.unread, a[0].head.as_slice()), (2, 7, 40, Some(837_596_665), true, &b"Subject: (a)\r\n\r\n"[..]));
-        assert_eq!(a[0].marks.labels.as_ref().unwrap(), &["Inbox", "Sent", "Küche", "Work/A", "Starred"]);
+        assert_eq!(a[0].marks.labels.as_ref().unwrap(), &["Inbox", "Sent", "Küche", "Work/A", mbox::STAR]);
         assert_eq!((a[1].marks.unread, a[1].received, a[1].marks.labels.as_ref().unwrap()), (false, Some(1_577_836_800), &vec!["Drafts".to_string()]));
         let mut got = vec![];
         s.read(&[8, 7], |uid, raw| got.push((uid, raw))).unwrap();

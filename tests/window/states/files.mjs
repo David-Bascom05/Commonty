@@ -88,17 +88,17 @@ await look({
         return out.join(); })`);
       if (offers !== "false,true") return [`Copy link with no site, and with one: ${offers}`];
       // scrolled to its end, the list leaves its last row clear of Monty
-      const under = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__many = 60; document.documentElement.classList.add("monty-out");
-        const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await wait(); m.go("files", {}); await wait();
-          const body = document.querySelector(".fs-body"), page = document.scrollingElement; for (let i = 0; i < 5; i += 1) { body.scrollTop = body.scrollHeight; page.scrollTop = page.scrollHeight; await wait(); }
+      const under = await p.run(`import("./app.js").then(async (m) => { window.__many = 60; document.documentElement.classList.add("monty-out");
+        const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await window.__settled(); m.go("files", {}); await window.__settled();
+          const body = document.querySelector(".fs-body"), page = document.scrollingElement; for (let i = 0; i < 5; i += 1) { body.scrollTop = body.scrollHeight; page.scrollTop = page.scrollHeight; await window.__settled(); }
           const last = [...document.querySelectorAll(".fs-body [role=option]")].at(-1); if (!last || innerHeight - last.getBoundingClientRect().bottom < 80) out.push(grid ? "grid" : "list"); }
         (await import("./screens/files/files.js")).files.look({ grid: false }); window.__many = 0; return out.join(); })`);
       if (under) return [`the last file lies under Monty: ${under}`];
-      const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
+      const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return window.__settled(); }).then(() => {
         const row = document.querySelector(".fs-row"), words = row.querySelector(".nm").getBoundingClientRect(), button = row.querySelector(".fs-small").getBoundingClientRect();
         return words.right > button.left; })`);
       // however long the reason, what is done about it can be reached
-      const off = await p.run(`import("./app.js").then((m) => { m.go("files", { folder: "Work" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
+      const off = await p.run(`import("./app.js").then((m) => { m.go("files", { folder: "Work" }); return window.__settled(); }).then(() => {
         const ask = document.querySelector(".fs-ask"); return !ask || ask.lastElementChild.getBoundingClientRect().right > innerWidth; })`);
       const over2 = await p.run(`(() => { const words = document.querySelector(".fs-sending b")?.getBoundingClientRect(), first = document.querySelector(".fs-sending .fs-small")?.getBoundingClientRect();
         return !words || !first || (words.right > first.left && words.bottom > first.top); })()`);
@@ -109,7 +109,7 @@ await look({
       return [...(over ? ["Put back lies over the name in Trash"] : []), ...(off ? ["a failed upload's buttons are off the page"] : []), ...(over2 ? ["the names taken lie under their buttons"] : []), ...(points ? [] : ["Monty has no search to point at"])];
     }
     if (mode !== "refused") return [];
-    const wrong = [], wait = "new Promise((r) => setTimeout(r, 300))", read = "document.querySelector('#view').innerText";
+    const wrong = [], wait = "window.__settled()", read = "document.querySelector('#view').innerText";
     const go = (screen, params) => p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); return ${wait}; })`);
     await go("file", { name: "Work/notes.txt" });
     await p.run(`document.querySelector('.fv-bar [aria-label=Back]')?.click(); ${wait}`);

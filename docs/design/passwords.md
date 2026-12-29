@@ -625,11 +625,13 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   says nothing, 31, the most there is to choose. A change begins them again.
   Older versions ignore these files.
 - It is read again first: with a later day in any version, or with a link that
-  still opens, it stays. The file goes by the attachments' rule: once no version
-  of its Send is there after every device was heard. A device that was off then
-  may have chosen a later day: its Send is there again after its next sync, and
-  the file is brought back out of the storage's history, which keeps what was
-  deleted for at least 30 days.
+  still opens, it stays. A save made here counts before storage has it, and one
+  that cannot be read just now refuses the deletion.
+  The file goes by the attachments' rule: once no version of its Send is there
+  after every device was heard, and no save waits here. A device that was off
+  then may have chosen a later day: its Send is there again after its next sync,
+  and the file is brought back out of the storage's history, as an entry's files
+  are; the history keeps what was deleted for at least 30 days.
 - Also built: a link to one entry that opens once (links.md, Passwords).
 
 ### Passkeys
@@ -674,8 +676,9 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   and every other device's catalog was read, and if then no version of any
   entry names it, conflict copies and Trash included. An entry that cannot be
   read counts as naming it. Otherwise it stays until the next sync, and nobody
-  is told. A device that was away the whole time and put the entry back without
-  having told any box cannot be known of.
+  is told. An entry that is there has the files it names: one that is only in the
+  storage's history, which keeps what was deleted for at least 30 days, is
+  brought back after a sync while Passwords is open.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
@@ -779,9 +782,11 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   trash, conflicts at the top until resolved.
 - Edit any item type, TOTP codes shown live, password history.
 - Share a folder (the Files dialog), see who has it, stop sharing.
-- Generator: passwords (length, sets, ambiguity), passphrases (the EFF long
-  word list, shipped with the app), usernames; its defaults in
-  `settings.json`.
+- Generator: passwords (length, sets, ambiguity), passphrases (EFF's long
+  word list, shipped with the app: 7776 words, five unless asked, which is
+  about 65 bits; the app picks them from the system's random source, never the
+  page or the browser; with a capital and a digit where a site wants them),
+  usernames; its defaults in `settings.json`.
 - Sends: make, list, copy, delete.
 - Emergency access: grants made, requests to refuse, vaults given to me.
 - Import and export (Bitwarden JSON, plain or password-protected).
@@ -1132,7 +1137,9 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
   nobody to ask), `a_send_goes_on_the_day_chosen_for_it` and
   `a_sends_file_goes_with_it_and_no_other_and_stays_with_a_later_day`; a day
   chosen under a clock far behind, `a_send_made_under_a_slow_clock_has_its_days`;
-  a later day chosen offline, `a_later_day_chosen_offline_finds_the_file`. Not
+  a later day chosen offline, `a_later_day_chosen_offline_finds_the_file`; a save
+  that waits here or cannot be read, `opening_passwords_looks_through_trash` and
+  `a_sends_file_stays_while_its_send_waits`. Not
   covered: a later day that comes in after the history let the file go.
 - Website icons used to reach the local network or track. Only public
   addresses, size and type checks, cached on the device, and nothing

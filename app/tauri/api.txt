@@ -73,14 +73,14 @@ crate::backups: impl OfSitting for Held
 crate::backups: pub trait BackupsExt
 crate::backups: pub trait BackupsExt :: fn backup_me(&self) -> Result<String, String>
 crate::backups: pub trait BackupsExt :: fn backup_running(&self, on: bool)
-crate::backups: pub trait BackupsExt :: fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups<R: Runtime>(&self, app: &tauri::AppHandle<R>, action: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_browse<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_estimate(&self) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_tick(&self, app: &tauri::AppHandle)
-crate::backups: pub trait BackupsExt :: fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_restore<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_search<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_start<R: Runtime>(&self, app: &tauri::AppHandle<R>, confirmed: bool, scheduled: bool) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_tick<R: Runtime>(&self, app: &tauri::AppHandle<R>)
+crate::backups: pub trait BackupsExt :: fn backups_versions<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_view(&self) -> Value
 crate::backups: pub trait BackupsExt :: fn folder_plan(&self) -> Result<Plan, String>
 crate::backups: pub trait BackupsExt :: fn save_to_files(&self, store: &ClientStore, e: &Entry, path: &str, done: &mut Restored)
@@ -200,12 +200,14 @@ crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
 crate::keymap: pub fn read(chars: &[char]) -> Option<Vec<Vec<Sym>>>
 crate::leaving: #[cfg(desktop)] pub fn asks(app: &tauri::AppHandle, what: &str) -> bool
-crate::leaving: #[cfg(not(target_os = "ios"))] pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: impl Leaving
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn holds(&self) -> bool
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn yes(&self)
 crate::leaving: impl Leaving :: pub fn said(&self, holds: bool)
 crate::leaving: impl Leaving :: pub fn sent(&self, holds: bool)
+crate::leaving: pub const HAND_OVER: Duration
+crate::leaving: pub fn hand_over(app: &tauri::AppHandle, most: Duration)
+crate::leaving: pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
 crate::livecheck: impl T
@@ -267,7 +269,7 @@ crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), Strin
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
 crate::pdf: pub const PICTURES: [&str; 3]
-crate::pdf: pub const WRITES: [&str; 16]
+crate::pdf: pub const WRITES: [&str; 17]
 crate::pdf: pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
@@ -280,6 +282,16 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
+crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
+crate::print: impl OfSitting for Waits
+crate::print: impl Waits
+crate::print: impl Waits :: pub const fn none() -> Waits
+crate::print: pub fn close(app: &tauri::AppHandle)
+crate::print: pub fn is_one(label: &str) -> bool
+crate::print: pub fn scheme(app: &tauri::AppHandle, window: &str, path: &str) -> Response<Vec<u8>>
+crate::print: pub fn start(app: &tauri::AppHandle, html: String, s: Option<&Sitting>) -> Result<(), String>
+crate::print: pub struct Page
 crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
@@ -331,7 +343,9 @@ crate::tv: pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<
 crate::tvtest: pub fn on() -> bool
 crate::tvtest: pub fn run(app: tauri::AppHandle)
 crate::tvtest: pub fn start()
+crate::walk: #[cfg(desktop)] pub static PRINTS: std::sync::Mutex<crate::print::Waits>
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
+crate::walk: #[cfg(target_os = "linux")] pub fn prints_to() -> Option<std::path::PathBuf>
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]
 crate::walk: pub fn git(action: Value, space: Option<&str>) -> Result<Value, String>
@@ -371,6 +385,7 @@ crate::walk_links: pub fn links(action: &Value) -> Result<Value, String>
 crate::walk_monty: impl Answers for Made
 crate::walk_monty: impl Generate for Made
 crate::walk_monty: pub fn monty(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn direct(path: &str) -> Option<&'static std::path::Path>
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>
