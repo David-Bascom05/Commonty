@@ -8460,6 +8460,18 @@ rec {
             packageId = "commonty-accounts";
           }
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8470,6 +8482,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-loopback";
@@ -8493,6 +8509,10 @@ rec {
             usesDefaultFeatures = false;
             features = [ "rustls" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
         ];
         devDependencies = [
           {
@@ -8503,6 +8523,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "tempfile";

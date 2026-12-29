@@ -386,7 +386,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "runs", "details", "blanks", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
-            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
+            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
+            "sharedMove", "sharedPlaces", "sharedRefresh", "sharedNew", "sharedPeople", "sharedInvite", "sharedUninvite",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
             "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear", "copy", "checks", "leaks",
         ]),
@@ -438,7 +439,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),

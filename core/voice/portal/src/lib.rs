@@ -6,6 +6,8 @@
 //! apart from the one shortcut the desktop reports. A connection is ended by
 //! its `Closer`, so a thread waiting on it ends when the sitting does.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
@@ -13,6 +15,7 @@ use zbus::MatchRule;
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
+const SESSION: &str = "org.freedesktop.portal.Session";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
@@ -226,6 +229,8 @@ pub struct Keyboard {
     conn: Connection,
     portal: String,
     session: String,
+    /// the desktop ended the session (the person may, by its sharing sign)
+    ended: Arc<AtomicBool>,
 }
 
 /// Opens the keyboard session. The desktop asks the person; with the token it gave last time (`restore`) it
@@ -241,6 +246,14 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
     let session_token = token("rdsession")?;
     let results = ask(&conn, &portal, REMOTE, "CreateSession", &first, &(HashMap::from([("handle_token", Value::from(first.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]),))?;
     let session = session_of(&results)?;
+    let ended = Arc::new(AtomicBool::new(false));
+    let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal.as_str()).map_err(failed)?.interface(SESSION).map_err(failed)?.member("Closed").map_err(failed)?.path(session.as_str()).map_err(failed)?.build();
+    let closes = MessageIterator::for_match_rule(rule, &conn, Some(1)).map_err(failed)?;
+    let (from_portal, over) = (portal.clone(), ended.clone());
+    // it ends with the session or with the connection, which the closer ends
+    std::thread::spawn(move || if closes.flatten().any(|m| from(&m, &from_portal)) {
+        over.store(true, Ordering::Relaxed);
+    });
     let sel = token("rdsel")?;
     // 1: keyboard
     let mut options = HashMap::from([("handle_token", Value::from(sel.as_str())), ("types", Value::from(1u32)), ("persist_mode", Value::from(2u32))]);
@@ -257,30 +270,117 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
         }
     }
     let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
-    Ok((Keyboard { conn, portal, session }, closer, next))
+    Ok((Keyboard { conn, portal, session, ended }, closer, next))
+}
+
+/// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.
+pub fn keysym(c: char) -> i32 {
+    if (c as u32) < 0x100 { c as i32 } else { 0x0100_0000 + c as i32 }
 }
 
 impl Keyboard {
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
+        if self.ended.load(Ordering::Relaxed) {
+            return Err(Error::Failed("it closed Dictation's keyboard".into()));
+        }
         for state in [1u32, 0u32] {
             self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
         }
         Ok(())
     }
+}
 
-    /// Types characters (each by its keysym; the Return key is 0xff0d).
-    pub fn text(&self, text: &str) -> Result<(), Error> {
-        for c in text.chars() {
-            if c == '\n' {
-                self.key(0xff0d)?;
-            } else {
-                // Unicode characters have keysyms of 0x01000000 + the code point
-                let sym = if (c as u32) < 0x100 { c as i32 } else { 0x0100_0000 + c as i32 };
-                self.key(sym)?;
+/// The name the running app takes while a shortcut the desktop itself holds may start and stop a dictation, and the one call it
+/// answers there (`presses`, `press`).
+pub const DICTATION: &str = "org.commonty.app.Dictation";
+pub const DICTATION_PATH: &str = "/org/commonty/app/Dictation";
+
+fn session_bus(address: Option<&str>) -> Result<Connection, Error> {
+    match address {
+        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed),
+        None => Connection::session().map_err(|_| Error::NoPortal),
+    }
+}
+
+/// The presses of a shortcut that the desktop holds, answered while this is waited on.
+pub struct Presses {
+    conn: Connection,
+    calls: MessageIterator,
+}
+
+/// Takes the name for as long as the closer is kept.
+pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error> {
+    let conn = session_bus(address)?;
+    let calls = MessageIterator::from(conn.clone());
+    conn.request_name_with_flags(DICTATION, zbus::fdo::RequestNameFlags::DoNotQueue.into()).map_err(failed)?;
+    Ok((Presses { conn: conn.clone(), calls }, Closer(Some(conn))))
+}
+
+impl Presses {
+    /// Waits for the next press. False once the closer is dropped. A caller learns only that it was heard.
+    pub fn wait(&mut self) -> bool {
+        while let Some(Ok(msg)) = self.calls.next() {
+            let h = msg.header();
+            if h.message_type() != zbus::message::Type::MethodCall {
+                continue;
             }
+            if h.member().is_some_and(|m| m.as_str() == "Press") && h.path().is_some_and(|p| p.as_str() == DICTATION_PATH) {
+                let _ = self.conn.reply(&h, &());
+                return true;
+            }
+            let _ = self.conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
         }
-        Ok(())
+        false
+    }
+}
+
+/// Tells the running app that the shortcut was pressed. False: no app listens (it is closed, locked, or Dictation is off).
+pub fn press(address: Option<&str>) -> Result<bool, Error> {
+    let conn = session_bus(address)?;
+    match conn.call_method(Some(DICTATION), DICTATION_PATH, Some(DICTATION), "Press", &()) {
+        Ok(_) => Ok(true),
+        Err(zbus::Error::MethodError(name, ..)) if name.as_str().ends_with(".ServiceUnknown") || name.as_str().ends_with(".NameHasNoOwner") => Ok(false),
+        Err(e) => Err(failed(e)),
+    }
+}
+
+/// The desktop's own notice as a sign on the screen: one, whose words change. It never takes the keyboard.
+pub struct Sign {
+    conn: Connection,
+    icon: String,
+    shown: u32,
+}
+
+const NOTICES: &str = "org.freedesktop.Notifications";
+const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
+
+impl Sign {
+    pub fn new(address: Option<&str>, icon: &str) -> Result<Sign, Error> {
+        Ok(Sign { conn: session_bus(address)?, icon: icon.to_string(), shown: 0 })
+    }
+
+    /// Shows these words in the place of the last ones. `stays`: until they change or are taken down; else the desktop takes them
+    /// down after a few seconds. Never kept in the desktop's list.
+    pub fn show(&mut self, title: &str, body: &str, stays: bool) {
+        // urgent is what a desktop leaves standing, and shows over a film too
+        let hints = HashMap::from([("transient", Value::from(true)), ("urgency", Value::from(if stays { 2u8 } else { 1u8 })), ("desktop-entry", Value::from(self.icon.as_str()))]);
+        let expire: i32 = if stays { 0 } else { 6000 };
+        let said = self.conn.call_method(Some(NOTICES), NOTICES_PATH, Some(NOTICES), "Notify", &("Commonty", self.shown, self.icon.as_str(), title, body, Vec::<&str>::new(), hints, expire));
+        self.shown = said.ok().and_then(|m| m.body().deserialize().ok()).unwrap_or(0);
+    }
+
+    pub fn hide(&mut self) {
+        let id = std::mem::take(&mut self.shown);
+        if id != 0 {
+            let _ = self.conn.call_method(Some(NOTICES), NOTICES_PATH, Some(NOTICES), "CloseNotification", &(id,));
+        }
+    }
+}
+
+impl Drop for Sign {
+    fn drop(&mut self) {
+        self.hide();
     }
 }

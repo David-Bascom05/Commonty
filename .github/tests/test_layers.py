@@ -82,6 +82,7 @@ THREADS = {
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
+    "core/voice/portal/src/lib.rs": (1, "no: it waits for the desktop to say that the keyboard session is over, sees no text, and ends with the connection, which the closer ends"),
     "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
     "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),
@@ -112,7 +113,7 @@ THREADS = {
 KEEPS = {
     # none of a person's things is in them
     "app/files/src/mount.rs": (["HERE", "TURN"], "TURN no: a turn; HERE no: the folder's mount, and the numbers of the files read, for the system to forget them at the lock"),
-    "app/dictation/src/lib.rs": (["DECODER"], "no: the app's own function that decodes a recording's sound, handed over by the window"),
+    "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
@@ -120,6 +121,8 @@ KEEPS = {
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["ALL", "W"], "no: the world map built into the app, and the towns it names"),
+    "app/passwords/src/folders.rs": (["GONE", "READING"], "no: a turn, and how often this device's copy was removed"),
+    "core/passwords/src/recent.rs": (["CHANGING"], "no: a turn, and nothing in it"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),

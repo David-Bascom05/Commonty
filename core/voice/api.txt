@@ -321,6 +321,7 @@ crate::pauses: impl Pauses :: pub fn ended(&self) -> &[Piece]
 crate::pauses: impl Pauses :: pub fn has_all(&self, piece: Piece) -> bool
 crate::pauses: impl Pauses :: pub fn hear(&mut self, all: &[f32])
 crate::pauses: impl Pauses :: pub fn paused(&self) -> bool
+crate::pauses: impl Pauses :: pub fn quiet(&self) -> Option<usize>
 crate::pauses: impl Pauses :: pub fn rested(&self) -> Option<Piece>
 crate::pauses: impl Pauses :: pub fn short(&mut self)
 crate::pauses: impl Pauses :: pub fn speaking(&self, len: usize) -> Option<Piece>
@@ -463,6 +464,7 @@ crate::typing: pub fn on_one_line(text: &str) -> String
 crate::typing: pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool
 crate::typing: pub fn plan(text: &str, mode: Mode) -> Vec<Action>
 crate::typing: pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy>
+crate::typing: pub fn while_still<K, E>(keys: impl IntoIterator<Item = K>, still: &dyn Fn() -> bool, stopped: E, mut press: impl FnMut(K) -> Result<(), E>) -> Result<(), E>
 crate::typing: pub struct Layer
 crate::typing: pub struct Layer :: pub ascii_keys: bool
 crate::typing: pub struct Layer :: pub clipboard: bool
