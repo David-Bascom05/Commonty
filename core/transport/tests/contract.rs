@@ -120,7 +120,7 @@ async fn a_key_in_no_record_is_refused_both_ways() {
 async fn a_protocol_the_peer_does_not_speak_is_refused() {
     let hub = Hub::new();
     let (a, b, _, _) = pair(&hub);
-    assert!(matches!(a.dial(&b.addr(), b"commonty/other/1").await, Err(Error::Refused(_))));
+    assert!(matches!(a.dial(&b.addr(), b"commonty/other/1").await, Err(Error::NoProtocol)));
 }
 
 #[tokio::test]
