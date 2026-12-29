@@ -8,6 +8,8 @@
 pub mod browser;
 pub mod client;
 pub mod commands;
+#[cfg(target_os = "linux")]
+pub mod desktop;
 pub mod frame;
 pub mod gate;
 pub mod install;

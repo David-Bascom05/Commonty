@@ -53,6 +53,15 @@ pub(crate) fn release() -> Option<&'static str> {
     RELEASE.get().map(String::as_str)
 }
 
+// this very program, to be started again: an AppImage by its own path, since
+// where it is mounted goes with the app. The variables may be another
+// AppImage's, from which this one was opened: they count only where this
+// program lies in what they name
+fn this_program(running: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
+    let mounted = var("APPDIR").and_then(|d| d.canonicalize().ok()).filter(|d| d.parent().is_some() && running.starts_with(d));
+    mounted.and_then(|_| var("APPIMAGE")).filter(|i| i.is_absolute()).unwrap_or_else(|| running.to_path_buf())
+}
+
 /// This program again, in the person's own systemd session, which ends it when
 /// they log out of the computer
 pub struct Session;
@@ -67,13 +76,13 @@ impl Starts for Session {
         use std::io::Write;
         use std::os::unix::process::CommandExt;
         static NTH: AtomicU64 = AtomicU64::new(0);
-        // an AppImage's own path: where it is mounted goes with the app
-        let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok).map_err(|e| e.to_string())?;
+        let exe = this_program(&std::env::current_exe().map_err(|e| e.to_string())?, |v| std::env::var_os(v).map(PathBuf::from));
         let unit = format!("commonty-network-{}-{}", std::process::id(), NTH.fetch_add(1, SeqCst));
         let mut c = Command::new("systemd-run");
         c.args(["--user", "--scope", "--quiet", "--collect", "--unit", &unit]).arg(exe).arg("network-service").arg(folder).arg(socket);
         c.arg(if key.is_some() { "given" } else { "sealed" }).arg(release().unwrap_or_default());
         c.stdin(if key.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        c.env_clear().envs(commonty_agent::desktop::desktop_env(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))).0);
         let mut child = limits::hands_nothing_on(&mut c).spawn().map_err(|e| format!("systemd-run: {e}"))?;
         let gave = match (child.stdin.take(), key) {
             (Some(mut i), Some(k)) => i.write_all(k).map_err(|e| e.to_string()),
@@ -641,5 +650,31 @@ impl Drive {
         }
         v["locked"] = json!(self.shown());
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_starts_itself_again_and_no_appimage_it_was_opened_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let (mount, link) = (dir.join("mount"), dir.join("link"));
+        std::fs::create_dir(&mount).unwrap();
+        std::os::unix::fs::symlink(&mount, &link).unwrap();
+        let image = PathBuf::from("/home/d/Commonty.AppImage");
+        let of = |appdir: Option<&Path>, running: &Path| {
+            this_program(running, |v| if v == "APPDIR" { appdir.map(Path::to_path_buf) } else { Some(image.clone()) })
+        };
+        let inside = mount.join("usr/bin/commonty-app");
+        assert_eq!(of(Some(&mount), &inside), image);
+        assert_eq!(of(Some(&link), &inside), image);
+        let own = PathBuf::from("/usr/bin/commonty-app");
+        for appdir in [Some(mount.as_path()), Some(Path::new("/")), None] {
+            assert_eq!(of(appdir, &own), own, "{appdir:?}");
+        }
+        assert_eq!(of(Some(&dir.join("mou")), &inside), inside);
     }
 }
