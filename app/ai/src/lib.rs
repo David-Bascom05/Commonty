@@ -44,6 +44,7 @@ mod keys;
 mod local;
 pub mod memory;
 pub mod projects;
+mod share;
 pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
 
@@ -826,6 +827,7 @@ impl AiDevice for Device {
             }
             Some("send") => self.ai_send(action),
             Some("keep") => files::keep(self, action),
+            Some(what @ ("shareSee" | "share")) => share::handle(self, what, action),
             Some("stop") => {
                 let id = action["id"].as_str().ok_or("which answer")?;
                 stop_answers(|w| held(&w.record).id == id);

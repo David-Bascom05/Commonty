@@ -138,6 +138,9 @@ pub struct Meta {
     /// what the person has remembered is left out of it
     #[serde(default)]
     pub no_memory: bool,
+    /// its copies in shared spaces, one of each (share.rs)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<crate::share::Copy>,
     pub at: u64,
 }
 
