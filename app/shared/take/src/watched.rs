@@ -105,13 +105,13 @@ impl Watched {
         })
     }
 
-    // the files wanted and not taken yet; one touched with the same bytes is
-    // known anew, not taken again
-    fn new_files(&mut self, now: i64, app: &dyn Take) -> Vec<New> {
+    // the files wanted whose size or time is not one taken; none is read for
+    // this: a folder of films is hundreds of gigabytes
+    fn new_files(&self, now: i64, app: &dyn Take, closed: &mut Vec<String>) -> Vec<(PathBuf, u64, i64)> {
         let mut out = Vec::new();
         for folder in &self.folders {
             // an unplugged phone or camera: nothing to do there now
-            let Ok(files) = files(folder) else { continue };
+            let Ok(files) = files(folder, closed) else { continue };
             for path in files.into_iter().filter(|p| app.wants(p)) {
                 let Ok(meta) = std::fs::metadata(&path) else { continue };
                 let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
@@ -122,13 +122,7 @@ impl Watched {
                 if before.is_some_and(|b| (b.0, b.1) == (meta.len(), modified)) {
                     continue;
                 }
-                let Ok(sha256) = sha256(&path) else { continue };
-                if before.is_some_and(|b| b.2 == sha256) {
-                    self.sent.insert(path, (meta.len(), modified, sha256));
-                    continue;
-                }
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(New { path, name, size: meta.len(), modified, sha256 });
+                out.push((path, meta.len(), modified));
             }
         }
         out
@@ -141,16 +135,29 @@ impl Watched {
         }
         let mut how = Progress { on: true, ..Progress::default() };
         app.progress(&how);
-        let todo = self.new_files(now, app);
+        let todo = self.new_files(now, app, &mut how.failed);
         how.total = todo.len();
         app.progress(&how);
         let mut taken = 0;
-        for new in todo {
+        for (path, size, modified) in todo {
             if !app.going() {
                 break;
             }
-            let (path, known) = (new.path.clone(), (new.size, new.modified, new.sha256.clone()));
-            match app.take(new) {
+            let read = sha256(&path).ok();
+            // one touched with the same bytes is known anew, not taken again;
+            // one that does not read now comes in a later pass
+            let same = read.as_ref().is_some_and(|sha256| self.sent.get(&path).is_some_and(|b| b.2 == *sha256));
+            let Some(sha256) = read.filter(|_| !same) else {
+                if let (true, Some(b)) = (same, self.sent.get_mut(&path)) {
+                    (b.0, b.1) = (size, modified);
+                }
+                how.total -= 1;
+                app.progress(&how);
+                continue;
+            };
+            let known = (size, modified, sha256.clone());
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match app.take(New { path: path.clone(), name, size, modified, sha256 }) {
                 Ok(()) => {
                     self.sent.insert(path, known);
                     taken += 1;
@@ -171,12 +178,13 @@ impl Watched {
 }
 
 // every file under a folder, in a steady order, hidden ones left out and links
-// not followed; an error when a part of it does not read
-fn files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+// not followed; an error when the folder itself does not read. One in it that
+// does not is said in `closed`, and the rest are found all the same
+fn files(folder: &Path, closed: &mut Vec<String>) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut todo = vec![folder.to_path_buf()];
     while let Some(p) = todo.pop() {
-        let meta = std::fs::symlink_metadata(&p)?;
+        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
         if meta.is_file() {
             out.push(p);
             continue;
@@ -184,7 +192,15 @@ fn files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
         if !meta.is_dir() {
             continue;
         }
-        for e in std::fs::read_dir(&p)? {
+        let inside = match std::fs::read_dir(&p) {
+            Err(e) if p == folder => return Err(e),
+            Err(e) => {
+                closed.push(format!("{}: {e}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+                continue;
+            }
+            Ok(inside) => inside,
+        };
+        for e in inside {
             let p = e?.path();
             if !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
                 todo.push(p);
@@ -317,5 +333,50 @@ mod tests {
         let v = w.view(&Progress::default());
         assert_eq!((&v["folders"], &v["last"], &v["lastSent"]), (&json!([{ "at": 0, "name": "DCIM" }]), &json!(1_700_000_100), &json!(1)));
         assert!(!v.to_string().contains("/home/a"), "a path goes to the page");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_it_that_does_not_open_is_said_and_the_rest_come() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let closed = tmp.path().join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::write(tmp.path().join("a.flac"), "one").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0)).unwrap();
+        let open_all_the_same = std::fs::read_dir(&closed).is_ok(); // root
+        let (app, mut w) = (songs(), Watched::default());
+        w.add(vec![tmp.path().to_path_buf()]);
+        w.pass(i64::MAX, &app);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(app.took.borrow().len(), 1);
+        assert_eq!(app.said.borrow().last().unwrap().failed.iter().any(|f| f.starts_with("closed: ")), !open_all_the_same);
+    }
+
+    // the first file is in before the second is read: with films, reading all
+    // of a folder first takes hours
+    #[test]
+    fn a_file_is_read_only_when_its_turn_comes() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, what) in [("a.flac", "one"), ("b.flac", "two")] { std::fs::write(tmp.path().join(name), what).unwrap(); }
+        struct First<'a>(&'a Path, RefCell<Vec<(String, String)>>);
+        impl Take for First<'_> {
+            fn wants(&self, _: &Path) -> bool { true }
+            fn going(&self) -> bool { true }
+            fn take(&self, n: New) -> Result<(), String> {
+                if n.name == "a.flac" { std::fs::write(self.0.join("b.flac"), "two, whole now").unwrap(); }
+                self.1.borrow_mut().push((n.name, n.sha256));
+                Ok(())
+            }
+            fn keep(&self, _: &Watched) {}
+            fn progress(&self, _: &Progress) {}
+        }
+        let app = First(tmp.path(), RefCell::default());
+        let mut w = Watched::default();
+        w.add(vec![tmp.path().to_path_buf()]);
+        w.pass(i64::MAX, &app);
+        let took = app.1.into_inner();
+        assert_eq!(took.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["a.flac", "b.flac"]);
+        assert_eq!(took[1].1, hex::encode(Sha256::digest("two, whole now")));
     }
 }

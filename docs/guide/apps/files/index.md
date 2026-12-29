@@ -18,6 +18,7 @@ Files shows what you keep in Commonty: folders first, then files. You add, open,
 ## What to do
 
 - [Add files and folders](upload.md)
+- [Add new files from a folder by themselves](watched-folders.md)
 - [Find and open a file](find-and-open.md)
 - [Save files on this computer](download.md)
 - [Delete files and put them back](arrange.md)

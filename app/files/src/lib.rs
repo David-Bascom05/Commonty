@@ -41,6 +41,7 @@ impl Service for Files {
 
     // what the search reads follows the files: behind the window, never here
     fn after_unlock(&self, device: &Device) {
+        look(device);
         search::look(device);
     }
 
@@ -58,6 +59,24 @@ impl Service for Files {
 /// Files, told what the device does (commonty_app_device::hooks)
 pub fn register() {
     hooks::register(APP, &Files);
+}
+
+/// This computer's folders whose new files come into Files are looked through
+/// (from_folders.rs), but for Files' own folder here
+pub fn look(device: &Device) {
+    device.folders_look(&own());
+}
+
+/// Such folders, picked by the person
+pub fn watch(device: &Device, folders: Vec<std::path::PathBuf>) -> Result<Value, String> {
+    device.folders_add(folders, &own())
+}
+
+fn own() -> Vec<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    return mount::at().into_iter().collect();
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
 }
 
 /// The app started: the folder is there when its switch is on

@@ -643,7 +643,7 @@ export const files = {
         toggle.addEventListener("change", (e) => showApps(e.detail));
         pane.replaceChildren(head("Files settings", () => { look.set = false; }),
           el("label", { className: "fs-set" }, el("span", { className: "grow", text: "Show apps' folders" }), toggle),
-          status.filesFolder ? el("c-button", { label: "Show in the file manager", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
+          !status.canScan ? el("c-button", { label: "On this computer", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
         return;
       }
       if (!look.details) { pane.replaceChildren(); return; }
