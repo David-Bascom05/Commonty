@@ -442,7 +442,14 @@ async function document_(p) {
       { const own = () => u("u").querySelector(":scope > .pj-reacts button"); no("a reaction to an update is not shown", own()?.title === "Bo" && own().ariaPressed === "false"); own().click(); await wait();
         no("a reaction to an update is not given", sent({ do: "react", update: "u", id: "u", emoji: "🎉", on: true }) && own().ariaPressed === "true"); await wait();
         const chip = () => u("u").querySelector('.pj-comment[data-id="a"] > .pj-reacts button'); chip().click(); await wait(); no("a reaction to an answer is not taken back", sent({ do: "react", update: "u", id: "a", emoji: "👍", on: false }) && !chip()); await wait();
-        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick")); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
+        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick"));
+        // the page drawn anew under it, as another device's change does: Esc closes it, and nothing else
+        const was = u("v"), anew = async () => { (await import("./screens/projects/projects.js")).screens.projects.changed(["projects"]); await wait(); }, find = () => u("v").querySelector(":scope > .who .pj-react");
+        key("ArrowDown", document.activeElement); await anew(); no("the page is not drawn anew", !was.isConnected && $(".icopick") && document.activeElement.matches(".ico"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); no("Esc does not close the emoji alone", !$(".icopick") && $(".pj-doc"));
+        // drawn anew while the emoji are on their way: they open at the button that is there now
+        const gone = was.querySelector(":scope > .who .pj-react"); await (await import("./shared/emoji/picker.js")).pickEmoji({ anchor: gone, find, used: () => [], choose: () => {} }); await wait(); no("no emoji open once the page was drawn anew", $(".icopick"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
       u("u").querySelector(".who > .pj-edit button").click(); await wait(); no("a change does not begin with what it says", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "On the way");
       put('.pj-update[data-id="u"] .pj-update-new', "Half way"); u("u").querySelector("[data-prop=Health]").click(); await wait(); key("2", $(".c-picker input")); await wait();
       no("half a change is lost with its health", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "Half way");

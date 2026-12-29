@@ -2330,8 +2330,8 @@ let gave = EMOJI;
 async function chooseReaction(v, c, of) {
   const { pickEmoji } = await import("../../shared/emoji/picker.js");
   // (drawn anew since, or gone)
-  const anchor = root?.querySelector(`:is(.pj-comment, .pj-update)[data-id="${c.id}"] > .who .pj-react`);
-  if (anchor) pickEmoji({ anchor, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e, of); } });
+  const find = () => root?.querySelector(`:is(.pj-comment, .pj-update)[data-id="${c.id}"] > .who .pj-react`);
+  if (find()) await pickEmoji({ anchor: find(), find, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e, of); } });
 }
 const reactions = (v, c, of) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
   // (an emoji and a count, pressed or not: no control of the kit is one)
@@ -2549,7 +2549,7 @@ function oneUpdate(v, u) {
   const drop = (from, x, a) => { from.splice(from.indexOf(x), 1); draw(); behindPage(ask({ ...a, id: x.id })); };
   const who = (x, ...acts) => el("div", { className: "who" }, x.health ? healthBadge(x.health) : null, face(x.name), el("strong", { text: x.name }), el("time", { text: when(x.at) }), x.edited ? el("span", { className: "edited", text: "edited" }) : null,
     el("span", { className: "gap" }), ...acts);
-  const of = { update: u.id }, says = !["read"].includes(m.rung), smile = (x) => (says && x.id !== "new" ? small("pj-react", "smile", "Add a reaction", () => chooseReaction(v, x, of)) : null);
+  const of = { update: u.id }, says = !["read"].includes(m.rung), smile = (x) => (says && x.id !== "new" ? small("pj-react", "smile", "Add a reaction", () => chooseReaction(v, x, of).catch(fail)) : null);
   const answer = (c) => el("li", { className: "pj-comment", dataset: { id: c.id } },
     who(c, smile(c), ...(c.mine && c.id !== "new" ? [small("pj-edit", "pen", "Edit", (e) => editComment({ update: u.id }, m, c, e.target.closest(".pj-comment"))), small("pj-drop-it", "trash", "Delete comment", () => drop(u.answers, c, { do: "deleteComment", update: u.id }))] : [])),
     written(c.text, { open: openSite, people: m.people }), reactions(v, c, of));
