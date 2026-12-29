@@ -18,8 +18,8 @@ const REQUEST: c_int = 30;
 const NOTIFY: c_int = 31;
 /// How long an app has to answer
 const ANSWER: Duration = Duration::from_millis(700);
-/// How long an app has to ask for the text once Ctrl+V was pressed
-const ASKS: Duration = Duration::from_millis(1500);
+/// How long an app has to ask for the text once Ctrl+V was pressed. One that is slower gets what the person had copied, and `UNTAKEN` says so
+const ASKS: Duration = Duration::from_secs(3);
 /// No more questions for so long: it has what it wanted
 const QUIET: Duration = Duration::from_millis(150);
 /// What is larger comes and goes in parts, which this does not do
@@ -85,7 +85,8 @@ impl Drop for Clip {
     }
 }
 
-/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: nothing was written.
+/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: the text was not written; after `UNTAKEN`
+/// a slow app may still paste what was there.
 pub fn paste(display: Option<&str>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
     let clip = Clip::open(display).ok_or("The clipboard could not be reached, so nothing was written")?;
     let was = clip.all()?;
@@ -391,6 +392,24 @@ mod tests {
         .unwrap();
         assert_eq!(reads.unwrap().join().unwrap(), "It is late, 会".as_bytes());
         assert_eq!(there(&s.1), was);
+    }
+
+    #[test]
+    fn an_app_that_takes_two_seconds_to_paste_gets_the_text_and_not_what_was_copied() {
+        let s = server();
+        copied(&s.1, &[("UTF8_STRING", b"mine")]);
+        let (mut reads, at) = (None, s.1.clone());
+        paste(Some(&s.1), "It is late", &mut || {
+            let at = at.clone();
+            reads = Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                app(&at).join().unwrap()
+            }));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(reads.unwrap().join().unwrap(), b"It is late");
+        assert_eq!(there(&s.1)[0].1, b"mine");
     }
 
     #[test]
