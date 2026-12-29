@@ -54,6 +54,8 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-acts.mine { justify-content: flex-end; }
 .tr-listening { color: var(--ink-3); font-size: var(--tr-text); }
 .tr-between > .tr-allow { align-self: center; margin-bottom: 8px; }
+.tr-speaking { visibility: hidden; color: var(--ink-3); font-size: var(--t); text-align: center; }
+.tr-speaking.on { visibility: visible; }
 .tr-original { display: block; font-size: .7em; color: var(--ink-3); margin-top: 2px; } /* smaller than its line, whatever size is chosen */
 .tr-screen.size-0 { --tr-text: 17px; }
 .tr-screen.size-1 { --tr-text: 22px; }

@@ -311,7 +311,8 @@ pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String> {
 /// The login that a password pasted on `page` is kept for, where that is
 /// another site: its name and its site, for a warning. None where a login of
 /// this site has it too. One that asks for the PIN is never compared, as in
-/// `known`, nor is a password so short that many have it
+/// `known`: where this site has such a login it may be that one's, whatever was
+/// pasted, and there is no warning. Nor is a password so short that many have it
 pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, password: &str) -> Option<Value> {
     if password.chars().count() < 8 {
         return None;
@@ -320,10 +321,13 @@ pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, passwo
     let plain = |s: &Site| Site { https: true, host: s.host.clone(), port: 443 };
     let here = plain(page);
     let mut other = None;
-    for r in items.filter(|r| r["type"] == 1 && r["deletedDate"].is_null() && !asks(r) && r["login"]["password"] == password) {
+    for r in items.filter(|r| r["type"] == 1 && r["deletedDate"].is_null() && (asks(r) || r["login"]["password"] == password)) {
         let sites: Vec<Site> = r["login"]["uris"].as_array().into_iter().flatten().filter_map(|u| Site::saved(u["uri"].as_str()?)).collect();
         if sites.iter().any(|s| plain(s).fits(&here).is_some()) {
             return None;
+        }
+        if asks(r) {
+            continue;
         }
         other = other.or(sites.first().map(|s| json!({ "name": name(r), "site": s.host })));
     }
@@ -334,7 +338,8 @@ pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, passwo
 /// it: `same` (there already, or not to be changed from outside: nothing is
 /// asked), `new`, or `changed` with the logins it may be the new password of.
 /// A page that asks only for a new password sends no user name. A login that
-/// asks for the PIN is never compared by its password: only that it is there
+/// asks for the PIN is never compared by its password: only that it is there, so
+/// with a user name `same` does not say that this password is the one saved
 pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value {
     let user = user.trim();
     let mut of = Vec::new();
@@ -498,6 +503,14 @@ mod tests {
         }
         for p in ["made-up-pin", "made-up-gone", "short", "made-up-none", "made-up-sho", "made-up-shop ", ""] {
             assert_eq!(at("https://evil.example", p), None, "{p:?}");
+        }
+        // a site with a login that asks for the PIN: no warning, whether it has that password or not
+        for pin in ["made-up-shop", "made-up-else"] {
+            let mut r = made("q", "quy", pin, json!({ "reprompt": 1 }));
+            r["login"]["uris"] = json!([{ "uri": "https://bank.example" }]);
+            let with = [r, items[0].clone()];
+            let at = |o: &str| elsewhere(with.iter(), &Site::origin(o).unwrap(), "made-up-shop").is_some();
+            assert_eq!((at("https://bank.example"), at("https://evil.example")), (false, true), "{pin}");
         }
         // used on both: this is one of its sites
         let both = [items[0].clone(), { let mut r = items[0].clone(); r["login"]["uris"] = json!([{ "uri": "https://evil.example" }]); r }];

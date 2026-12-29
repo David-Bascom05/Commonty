@@ -551,7 +551,8 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          cargo build -p commonty-agent --bin commonty-cli -p commonty-app-passwords --example passwords_stand_in
+          # in the profile of the two builds above, which have made both already
+          cargo build --profile test -p commonty-agent --bin commonty-cli -p commonty-app-passwords --example passwords_stand_in
           FIREFOX="$PROGRAMFILES/Mozilla Firefox/firefox.exe" node tests/extension/firefox.mjs
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts playwright@1.63.0
           node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium

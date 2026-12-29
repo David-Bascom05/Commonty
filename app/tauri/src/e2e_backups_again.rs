@@ -10,7 +10,7 @@ use commonty_app_core::commands::{Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
-use commonty_app_device::testing::{commonty, pin, place_id, runtime, ssh_key};
+use commonty_app_device::testing::{commonty, pin, place_id, runtime, ssh_key, until_whole};
 use commonty_app_keystore::FileStore;
 use commonty_storage::boxes::DirStore;
 use commonty_storage::catalog::BoxRec;
@@ -104,7 +104,9 @@ fn a_schedule_goes_on_after_a_forgotten_pin() {
     assert!(first.is_string(), "{v}");
     // on, and not run yet: due from now on
     ask(json!({ "do": "settings", "device": old, "change": { "schedule": { "on": true, "freq": "daily", "day": 0, "hour": 0, "tzMinutes": 0 } } }));
-    d.sync_now().unwrap().unwrap();
+    // at the box before the lock: a sync that gave way to the page's reading
+    // goes on at the app's next look, which this test has not
+    until_whole(&d);
     d.lock(Why::Asked);
 
     let done = d.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: Some(Zeroizing::new(NEW_PIN.into())) }).unwrap();

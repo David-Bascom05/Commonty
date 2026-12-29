@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Phone {
     memory: u64,
+    patience: Option<Duration>,
     short: AtomicBool,
     metered: AtomicBool,
     refuse: AtomicBool,
@@ -59,6 +60,9 @@ struct Phone {
 struct Shared(Arc<Phone>);
 
 impl Host for Shared {
+    fn patience(&self) -> Duration {
+        self.0.patience.unwrap_or(Duration::from_secs(300))
+    }
     fn memory(&self) -> Option<u64> {
         Some(self.0.memory)
     }
@@ -731,7 +735,8 @@ fn stop_answers_at_once_and_drops_what_was_not_yet_translated() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(lines(&t), kept, "nothing more comes");
     t.start().unwrap();
-    hear_lines(&t, 1);
+    hear_lines(&t, kept.len() + 1);
+    assert_eq!(lines(&t)[..kept.len()], kept[..], "nor later, into what stands");
 }
 
 // the engine's own list and its own load: with no native libraries here it
@@ -755,8 +760,10 @@ fn a_start_while_a_stop_is_still_closing_the_microphone_is_a_whole_talk() {
     t.start().unwrap();
     stopping.join().unwrap();
     assert!(t.running() && p.mic.load(Ordering::SeqCst), "the old stop closed the new talk's microphone");
-    assert_eq!(lines(&t).len(), 0, "the old talk's words stand in the new one");
-    hear_lines(&t, 1);
+    // what was said stays above, and no late word of it comes any more
+    let old = lines(&t);
+    hear_lines(&t, old.len() + 1);
+    assert_eq!(lines(&t)[..old.len()], old[..], "the old talk's late words came into the new one");
     t.stop();
     assert!(!p.mic.load(Ordering::SeqCst));
 }
@@ -1177,7 +1184,69 @@ fn every_language_of_typed_text_has_the_phrases_and_is_known_to_the_phones_voice
         assert!(known.contains(&format!("\"{}\"", t.code)), "{}", t.code);
         let line = phrases.lines().find_map(|l| l.trim().strip_prefix(&format!("{}: ", t.code))).expect(t.code);
         let all: Vec<String> = serde_json::from_str(line.trim_end_matches(',')).unwrap();
-        assert_eq!(all.len(), 19, "{}", t.code);
+        assert_eq!(all.len(), 25, "{}", t.code);
         assert!(all.iter().all(|p| !p.trim().is_empty() && p.chars().count() <= 60), "{}", t.code);
     }
+}
+
+#[test]
+fn a_talk_goes_on_under_what_was_said_until_it_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "two lines", || lines(&t).len() >= 2);
+    ask(&t, json!({ "do": "stop" }));
+    let before = lines(&t);
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "two more", || lines(&t).len() >= before.len() + 2);
+    ask(&t, json!({ "do": "stop" }));
+    let after = lines(&t);
+    assert_eq!(after[..before.len()], before[..]);
+    let numbers: Vec<u64> = after.iter().map(|l| l["line"].as_u64().unwrap()).collect();
+    assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{numbers:?}");
+    // the other's language is now the person's: nothing of that talk under it
+    ask(&t, json!({ "do": "set", "yours": "zh" }));
+    ask(&t, json!({ "do": "start" }));
+    assert!(lines(&t).len() < before.len());
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "clear" }));
+    assert!(lines(&t).is_empty());
+}
+
+#[test]
+fn a_talk_nobody_speaks_in_ends_and_says_so_but_not_during_a_call() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { patience: Some(Duration::from_millis(400)), ..phone() });
+    ask(&t, json!({ "do": "start" }));
+    let talk = p.talk.load(Ordering::SeqCst);
+    t.held(talk, true);
+    std::thread::sleep(Duration::from_millis(900));
+    assert_eq!(state(&t)["running"], true);
+    t.held(talk, false);
+    soon("ended", || state(&t)["running"] == false);
+    soon("said", || state(&t)["error"] == "Nobody spoke for 5 minutes. Press Start to go on.");
+    assert!(!p.mic.load(Ordering::SeqCst));
+    assert_eq!(ask(&t, json!({ "do": "start" }))["error"], json!(null));
+    ask(&t, json!({ "do": "stop" }));
+}
+
+#[test]
+fn while_the_phone_speaks_aloud_it_says_that_it_does_not_listen() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    t.playing(Out::Earbuds, true);
+    assert_eq!(state(&t)["speaking"], false, "in the ears it hears on");
+    t.playing(Out::Speaker, true);
+    assert_eq!(state(&t)["speaking"], true);
+    t.playing(Out::Speaker, false);
+    assert_eq!(state(&t)["speaking"], false);
+    // a stop in the middle of a sentence leaves nothing behind for the next talk
+    t.playing(Out::Speaker, true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(ask(&t, json!({ "do": "start" }))["speaking"], false);
+    ask(&t, json!({ "do": "stop" }));
 }

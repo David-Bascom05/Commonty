@@ -18,6 +18,9 @@ for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
   size=${run#*:}
   sed 's#<script type="module" src="app.js">#<script src="'"${run%:*}"'.js"></script>&#' index.html > served/index.html
   grep -q "${run%:*}.js" served/index.html
+  # the parts no first screen needs (kit/late.js) come late in one of the runs, as they do on a slow machine
+  [ "${run%:*}" != files-test ] || sed -i 's#^  import("./kit/late.js");#  setTimeout(() => import("./kit/late.js"), 1000);#' served/app.js
+  [ "${run%:*}" != files-test ] || grep -q 'setTimeout(() => import("./kit/late.js")' served/app.js
   rm -f results.json
   python3 "$serve" served 8773 "$PWD/results.json" &
   server=$!
