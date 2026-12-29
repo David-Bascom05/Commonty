@@ -120,6 +120,8 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    # Passwords turned off, or this device removed: its copy of the shared folders
+    "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
         CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
@@ -262,7 +264,7 @@ MAY = {
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
     "core/passwords/src/api.rs": {
-        ASKED: "api screen",
+        ASKED: "api screen shared_screen",
         OWN: "upload",
         "thirty days in Trash by a time another computer confirmed": "empty_trash",
     },
@@ -271,7 +273,7 @@ MAY = {
         "a draft thirty days old, or cut short; one that cannot be read stays": "read_all",
     },
     "core/passwords/src/icons.rs": {OWN: "clear"},
-    "core/passwords/src/recent.rs": {ASKED: "drop_all"},
+    "core/passwords/src/recent.rs": {ASKED: "drop_all remove"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
         # a person made one entry of the two versions; what it was made from stays in storage's history
