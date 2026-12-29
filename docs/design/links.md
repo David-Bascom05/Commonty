@@ -18,6 +18,7 @@ what is shown and how its page draws it.
 | Photos: an album shared in an organisation | to do |
 | Passwords: Sends (passwords.md) | to do |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
+| Pages: a page, alone or with the pages inside (`app/pages/src/pages_shown.rs`) | built |
 | Movies: a film | to do |
 
 ## How it works
@@ -213,6 +214,21 @@ What waits whole is never dropped for its age.
 | Threat | Test |
 | --- | --- |
 | A link to a list gives the music, or tells of songs beside it | `a_playlist_opens_as_words_and_holds_nothing_of_the_music` |
+
+## Pages
+
+- A page is given as its lines, each with its kind, text and looks and nothing
+  else: no id, no comment, no history, no name of who wrote it. The page draws
+  them as text; a link in them leads only to a web address. Beside them goes
+  the page as Markdown, to save, and the files put into it.
+- Pages inside it are in the link only when the person chose that, and so are
+  their titles.
+- The link follows the page. A page that is deleted is shown to nobody.
+
+| Threat | Test |
+| --- | --- |
+| A link shows a page inside that was not chosen, or a comment | the two tests named in pages.md, T13 |
+| A page's words are run by a stranger's browser | `tests/links/page.mjs`, `written` |
 
 ## An app's part
 

@@ -574,6 +574,7 @@ crate::links: pub enum From
 crate::links: pub enum From :: Made(Makes)
 crate::links: pub enum From :: Read(Reads, Makes)
 crate::links: pub enum From :: Stored(String)
+crate::links: pub fn stored(d: &Device, files: &[(String, String)]) -> Result<Vec<Want>, String>
 crate::links: pub struct Want
 crate::links: pub struct Want :: pub about: Value
 crate::links: pub struct Want :: pub from: From

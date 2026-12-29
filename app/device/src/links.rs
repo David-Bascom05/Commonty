@@ -121,6 +121,18 @@ pub enum From {
     Read(Reads, Makes),
 }
 
+/// Files in storage as a link gives them: each by its path there, and the name
+/// it is given by. One that is not there is left out.
+pub fn stored(d: &Device, files: &[(String, String)]) -> Result<Vec<Want>, String> {
+    let c = d.read_copy()?;
+    let sizes: BTreeMap<String, u64> = c.list().into_iter().map(|l| (l.path, l.size)).collect();
+    let want = |(path, name): &(String, String)| {
+        let v = c.resolve(path).ok()?;
+        Some(Want { name: name.clone(), version: crate::files::version_said(v.id), size: *sizes.get(path)?, about: Value::Null, from: From::Stored(path.clone()) })
+    };
+    Ok(files.iter().filter_map(want).collect())
+}
+
 /// The storage as it is now, listed once for all links.
 struct Seen {
     c: Arc<Client>,

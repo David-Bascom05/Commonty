@@ -58,13 +58,14 @@ function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
   // photos are shown by their pictures, in the order they were taken
   list.photos = got.kind === "photos";
-  for (const i of list.items) for (const small of ["tile", "screen", "songs"]) if (!sound(i.parts[small])) delete i.parts[small];
+  for (const i of list.items) for (const small of ["tile", "screen", "songs", "lines"]) if (!sound(i.parts[small])) delete i.parts[small];
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
   document.title = list.title || "Commonty";
   folder = "";
   if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
+  else if (got.kind === "pages" && list.items[0]?.parts.lines) written(list.items[0]);
   else if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
   if (list.coming) more(opened);
 }
@@ -143,6 +144,43 @@ async function songs(item) {
       el("span", { className: "n", text: String(n + 1) }),
       el("div", {}, el("b", { text: word(s.title) }), el("span", { text: [word(s.artist), word(s.album)].filter(Boolean).join(" · ") })),
       el("span", { className: "n", text: Number.isFinite(s.ms) ? clock(s.ms) : "" }))))));
+}
+
+// a page: its lines, with the pictures put into it, and its other files to save
+async function written(item) {
+  const left = new AbortController(), urls = [];
+  draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
+  close = () => left.abort();
+  let blocks, lines;
+  try {
+    [{ lines }, blocks] = await Promise.all([import("./lines.js"), opened.whole(item.parts.lines, left.signal).then((b) => new Blob(b).text()).then(JSON.parse)]);
+  } catch (e) { if (!left.signal.aborted) failed(e); return; }
+  if (left.signal.aborted) return;
+  const near = new IntersectionObserver((seen) => { for (const s of seen) if (s.isIntersecting) { near.unobserve(s.target); s.target.fetch(); } }, { rootMargin: "800px" });
+  const file = (name) => {
+    const it = list.items.find((i) => i.name === `files/${name}`);
+    if (!it) return el("p", { className: "lk-file", text: list.coming ? `${name} is still being sent` : name });
+    const row = el("button", { type: "button", className: "lk-file", onclick: () => saveThis(it) }, icon(iconOf(name), 20), el("b", { text: name }), el("span", { text: size(it.parts.whole.size) })); // a file's row, not a button's look
+    const type = TYPES[endOf(name)];
+    if (kindOf(name) !== "picture" || !type || it.parts.whole.size > MOST_SHOWN) return row;
+    const img = el("img", { alt: name });
+    // (what cannot be shown is there to save)
+    const box = el("div", { className: "lk-picture" }, el("span", { className: "c-spin" }));
+    img.onload = () => box.replaceChildren(img);
+    img.onerror = () => box.replaceWith(row);
+    box.fetch = () => blob(it.parts.whole, type, left.signal).then((u) => { urls.push(u); img.src = u; }).catch(() => { if (!left.signal.aborted) box.replaceWith(row); });
+    near.observe(box);
+    return box;
+  };
+  const others = list.items.length > 1;
+  close = null; // the reading above is done, and what follows is this page's own
+  draw(el("div", { className: "lk lk-page" },
+    el("div", { className: "lk-top" }, el("div", {}, el("h1", { text: list.title })),
+      list.adds ? el("c-button", { label: "Add files", icon: "upload", variant: "secondary", onclick: () => picker().click() }) : null,
+      el("c-button", { label: "Download", icon: "download", variant: "secondary", onclick: () => (others ? save(`${list.title}.zip`, list.items.reduce((n, i) => n + i.parts.whole.size, 0), (s, t) => saveAll(opened, list.title, list.items, s, t)) : saveThis(item)) })),
+    list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
+    el("article", { className: "lk-lines" }, lines(Array.isArray(blocks) ? blocks : [], file))));
+  close = () => { left.abort(); near.disconnect(); urls.forEach((u) => URL.revokeObjectURL(u)); };
 }
 
 // photos as a grid of squares: each picture is fetched as it comes near, a few at a time
