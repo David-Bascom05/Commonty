@@ -58,6 +58,7 @@ crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_
 crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
 crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>
+crate::mail: pub trait MailExt :: fn mail_page(&self, id: &str, when: &str) -> Result<String, String>
 crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>
 crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>

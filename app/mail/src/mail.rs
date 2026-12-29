@@ -421,6 +421,7 @@ pub trait MailExt {
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
+    fn mail_page(&self, id: &str, when: &str) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
 }
@@ -1058,7 +1059,7 @@ impl MailExt for Device {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?
             }
-            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
+            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } | Mail::Print { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::People => {
@@ -1162,6 +1163,25 @@ impl MailExt for Device {
         let account = self.account_key()?;
         let index = lists::here(self, &last_list(self, &account))?.0;
         f(&raw_of(self, &entry_in(self, &index.all(), id)?)?)
+    }
+
+    /// A message as a page for paper, under who it is from and to and `when`
+    /// it came
+    fn mail_page(&self, id: &str, when: &str) -> Result<String, String> {
+        let account = self.account_key()?;
+        let e = entry_in(self, &lists::here(self, &last_list(self, &account))?.0.all(), id)?;
+        let (raw, v) = (raw_of(self, &e)?, seen(self, &e));
+        let (shown, people) = (message::show(&raw), message::people(&raw));
+        // as over an open message: an address that dresses up as another is said alone
+        let mut from = if v.from_address.is_empty() || v.from == v.from_address { v.from.clone() } else if v.spoofed { v.from_address.clone() } else { format!("{} <{}>", v.from, v.from_address) };
+        if v.label == "unverified" || v.label == "unchecked" {
+            from += " (sender not verified)";
+        }
+        let to = if people.to.is_empty() { v.to.clone() } else { people.to.join(", ") };
+        let files = shown.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+        let all = [("From", from), ("To", to), ("Cc", people.cc.join(", ")), ("Bcc", people.bcc.join(", ")), ("Date", when.chars().take(80).collect()), ("Attached", files)];
+        let said: Vec<_> = all.into_iter().filter(|(_, s)| !s.is_empty()).collect();
+        Ok(message::print_page(if v.subject.is_empty() { "(no subject)" } else { &v.subject }, &said, &shown))
     }
 
     /// The name an attachment is offered to be saved under

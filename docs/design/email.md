@@ -168,6 +168,16 @@ appears. Replies to outside addresses are not built yet; the message says so.
   it goes back by taking the label off. What is in the Trash is in no other
   folder, count, conversation or search. A version that does not know it shows
   the message where it was, with `trash` as a label on it.
+- **Printing** (`app/tauri/src/print.rs`). The message's frame keeps its limits
+  and cannot print. The app makes a page of its own (`message::print_page`): who
+  it is from and to, the date, the names of attached files, then the message as
+  it was cleaned. It opens in a window that runs no script, is named by no
+  capability, so no command answers it, gets its page once, and goes nowhere
+  else. The app prints it through the web view's own print call, and it goes at a
+  lock, the system's dialog with it. On Linux that window is never shown. On
+  Windows the dialog is drawn inside the window and on macOS it hangs from it, so
+  there it shows and the person closes it. Android's web view has no such call:
+  Print is not offered on a phone.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
   viewer ([previews.md](previews.md)) can be looked at in its message: only

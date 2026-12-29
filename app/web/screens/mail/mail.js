@@ -1077,7 +1077,7 @@ function drawMessage() {
       el("span", { className: "names" },
         el("span", { className: "line" }, el("b", { text: e.sent ? `To ${e.to}` : name }), ...badges),
         el("span", { className: "route", text: route })),
-      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent ? [] : [about(e)])),
+      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent && !PRINTS ? [] : [about(e)])),
   ];
   // a display name dressed as another address: the real one, first
   if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${within(e.snoozed)}` }));
@@ -1117,6 +1117,7 @@ function drawMessage() {
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
+      ...paper(e),
       ...(e.sent ? [] : [{ label: "The sender", icon: "person", onpick: () => aboutMenu(r.querySelector(".phone-acts"), e) }]),
       ...(trashed(e) ? [] : [{ label: "Delete", icon: "trash", onpick: () => throwAway(e) }]),
     ], { label: "More", align: "end" }));
@@ -1131,15 +1132,21 @@ function drawMessage() {
   }
 }
 
-// what is done about who sent it. On a phone it stands in the one menu there
+// The message on paper: the app makes the page, and the system's own dialog asks
+// which printer. A phone's window has no printing
+const PRINTS = !/Android/.test(navigator.userAgent);
+const paper = (e) => (PRINTS ? [{ label: "Print", icon: "print", onpick: () => print(e) }] : []);
+const print = (e) => mailDo({ do: "print", id: e.id, when: new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) }).catch(fail);
+
+// print it, and what is done about who sent it. On a phone it stands in the one menu there
 function about(e) {
-  const more = el("c-iconbutton", { className: "about", icon: "more", label: "More about the sender", onclick: () => aboutMenu(more, e) });
+  const more = el("c-iconbutton", { className: "about", icon: "more", label: e.sent ? "More" : "More about the sender", onclick: () => aboutMenu(more, e, paper(e)) });
   return more;
 }
-async function aboutMenu(anchor, e) {
+async function aboutMenu(anchor, e, first = []) {
   try {
-    const block = await blocking(e);
-    if (still(screen, e)) own.opens(anchor, [{ label: "Filter mail like this", icon: "filter", onpick: () => own.always(e) }, ...block], { label: "The sender", align: "end" });
+    const sender = e.sent ? [] : [{ label: "Filter mail like this", icon: "filter", onpick: () => own.always(e) }, ...await blocking(e)];
+    if (still(screen, e)) own.opens(anchor, [...first, ...sender], { label: first.length ? "More" : "The sender", align: "end" });
   } catch (err) { fail(err); }
 }
 
@@ -1408,7 +1415,7 @@ function step(by) {
 
 const KEYS = [
   ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["S", "Star"], ["E", "Archive"], ["B", "Snooze"], ["V", "Move"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
-  ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
+  ["C", "New email"], ["Ctrl + Enter", "Send"], ...(PRINTS ? [["Ctrl + P", "Print"]] : []), ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
 // the messages' rows are on the screen: not under Drafts, where the inbox is
@@ -1418,7 +1425,14 @@ const listShows = () => view.folder !== "drafts" && Boolean(screen.items.querySe
 // no key acts on a message that is not on the screen
 function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
-  if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (!screen?.root.isConnected || ev.defaultPrevented) return;
+  // the open message, never the window around it
+  if (PRINTS && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "p" && screen.message && !over && !document.querySelector(".c-veil, .c-menu")) {
+    ev.preventDefault();
+    if (!ev.repeat) print(screen.message.entry);
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
   // a file covers the mail: nothing behind it is acted on
   if (over) {
