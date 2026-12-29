@@ -5,6 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { copyText } from "../../kit/failure.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, size, status, toast, when } from "../../app.js";
 import { appSettings, block, section, toggle } from "../appsettings.js";
@@ -121,6 +122,8 @@ async function signature() {
 }
 
 const full = (name) => `${name}@${status.mailDomain}`;
+// for the form of a shop
+const copies = async (address) => toast(await copyText(address) ? "Address copied" : "Not copied", "");
 const turn = async (name, on) => {
   try { await ask({ do: "switchAlias", name, on }); toast(on ? "Address on" : "Address off"); return on; }
   catch (e) { fail(e); return !on; }
@@ -139,7 +142,8 @@ function makeForm(made) {
     if (!/^[a-z0-9][a-z0-9-]{0,30}$/u.test(prefix)) { problem.text = "Letters, numbers and hyphens."; problem.hidden = false; return; }
     try {
       await ask({ do: "makeAlias", name: `${prefix}.${suffix}` });
-      toast(`${full(`${prefix}.${suffix}`)} made`);
+      const address = full(`${prefix}.${suffix}`);
+      toast(`${address} made`, "", [["Copy", () => copies(address)]]);
       make.replaceWith(makeForm(made));
       made();
     } catch (err) { problem.failure = err; problem.hidden = false; }
@@ -153,7 +157,8 @@ function addresses() {
   const own = () => el("c-row", { icon: "at", title: full(status.username), badge: "Main" });
   const draw = async () => {
     problem.hidden = true;
-    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: toggle(full(a.name), a.on, (on) => turn(a.name, on)) }))); }
+    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: el("span", { className: "two-acts" },
+      el("c-iconbutton", { icon: "copy", label: `Copy ${full(a.name)}`, size: "small", onclick: () => copies(full(a.name)) }), toggle(full(a.name), a.on, (on) => turn(a.name, on))) }))); }
     catch (e) { rows.replaceChildren(own()); problem.failure = e; problem.hidden = false; }
   };
   rows.replaceChildren(own(), el("div", { className: "empty", text: "Loading…" }));
