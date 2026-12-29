@@ -1370,8 +1370,10 @@ function sidebar(page, spaces) {
 
 // a page saved as a file (export.js)
 function exportPopup(page) {
+  const table = tree.find((n) => n.id === page)?.kind === "database";
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file),
+  exportPage(page, { ask, ready: flush, fail, toast, inside: table ? 0 : under(page), table,
+    pictureOf: async (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0])?.ed.pictureOf(file),
     async sourceOf(p) {
       if (p.photo) { await photosReady(); return screenUrl(p.photo); }
       if (p.small) return pictureOf(ask, p.file);
@@ -1598,7 +1600,7 @@ function menuItems(page, spaces, aside) {
   if (node?.reads) return pageMenu([
     { note: space ? `Shared with ${space}, only to read` : `Shared by ${node.by}, only to read`, icon: "team" }, "-",
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
+    { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   const locked = tops.get(page)?.locked(), writes = words && !locked;
   return pageMenu([
     ...(tops.get(page)?.menu() ?? []),
@@ -1611,7 +1613,7 @@ function menuItems(page, spaces, aside) {
     writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    { label: "Export", icon: "file", run: () => exportPopup(page) },
     // its files, and those of the pages inside it: the words are here anyway
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },

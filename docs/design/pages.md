@@ -1269,6 +1269,9 @@ thread, as in Notion, or only its writer and the page's writers?
 - Built now: one entry in the page's menu, and a window that asks for PDF,
   HTML or Markdown and whether the pages inside go along, in the same file;
   a database is a list of its rows there.
+  - A database opened by itself goes out as CSV, or as its table in a PDF or HTML
+    file: every row and column, in the first view's order, with the words its
+    cells show. Brought in again, numbers and checkboxes are those once more.
   - The system's own dialog asks where to save, each time, in the folder of
     the last one or the person's documents; closed, the choice is still
     there. Then the file is made and written whole or not at all, with a
@@ -1517,7 +1520,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 179 are the same, 48 differ, 70 are missing. A pull request that closes
+297 lines: 180 are the same, 48 differ, 69 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1723,7 +1726,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | PDF, HTML, Markdown, with the pages inside | same |  |
-| CSV of a database | missing |  |
+| CSV of a database | same |  |
 | Paper size and scale of a PDF | missing |  |
 | Comments in the HTML | missing |  |
 | All pages at once | missing |  |

@@ -220,7 +220,7 @@ impl Pages {
             Some("export_signs") => self.export_signs(action),
             // what the file is called: asked before it is made
             Some("export_place") => {
-                let title = self.read(action["page"].as_str().ok_or("no page")?)?["title"].as_str().unwrap_or_default().to_string();
+                let title = self.find(action["page"].as_str().ok_or("no page")?).ok_or("no such page")?.1.title;
                 Ok(json!({ "name": export_name(&title, action["format"].as_str())? }))
             }
             Some("import") => self.import(action),
@@ -555,6 +555,9 @@ impl Pages {
     // the page's title and lines as a file has them
     fn exports(&mut self, a: &Value) -> Result<(String, Vec<Value>), String> {
         let page = a["page"].as_str().ok_or("no page")?;
+        // a database is its table, all of it
+        let (_, node) = self.find(page).ok_or("no such page")?;
+        if node.kind == "database" { return Ok((node.title, self.rows_as_table(page)?.split_off(1))); }
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
@@ -604,6 +607,12 @@ impl Pages {
     }
 
     fn export(&mut self, a: &Value) -> Result<Value, String> {
+        if a["format"] == "csv" {
+            let page = a["page"].as_str().ok_or("no page")?;
+            let (_, node) = self.find(page).ok_or("no such page")?;
+            if node.kind != "database" { return Err("only a table is exported as csv".into()); }
+            return Ok(json!({ "name": export_name(&node.title, Some("csv"))?, "text": import::written(&self.rows_as_table(page)?[1]) }));
+        }
         let (title, mut blocks) = self.exports(a)?;
         let name = export_name(&title, a["format"].as_str())?;
         let pictures = crate::pages_pictures::given(&a["pictures"])?;
@@ -648,7 +657,10 @@ impl Pages {
     // a database as a table of words, below its title
     fn rows_as_table(&mut self, page: &str) -> Result<Vec<Value>, String> {
         let t = self.handle(&json!({ "do": "db_read", "page": page }))?;
-        let columns = t["columns"].as_array().cloned().unwrap_or_default();
+        // (as the person ordered them in the first view)
+        let mut columns = t["columns"].as_array().cloned().unwrap_or_default();
+        let order: Vec<&Value> = t["views"][0]["order"].as_array().into_iter().flatten().collect();
+        columns.sort_by_key(|c| if c["id"] == "name" { 0 } else { order.iter().position(|o| **o == c["id"]).map_or(usize::MAX, |i| i + 1) });
         let row = |of: &dyn Fn(&Value) -> String| json!({ "cells": columns.iter().map(|c| json!({ "text": of(c) })).collect::<Vec<_>>() });
         let mut rows = vec![row(&|c| c["name"].as_str().unwrap_or_default().to_string())];
         rows.extend(t["rows"].as_array().into_iter().flatten().map(|r| row(&|c| {
@@ -1167,7 +1179,7 @@ fn own_emoji(blocks: &mut [Value]) -> Vec<(String, String)> {
 }
 
 fn export_name(title: &str, format: Option<&str>) -> Result<String, String> {
-    let ending = match format { Some("pdf") => "pdf", Some("html") => "html", Some("markdown") | None => "md", Some(_) => return Err("export as pdf, markdown or html".into()) };
+    let ending = match format { Some("pdf") => "pdf", Some("html") => "html", Some("csv") => "csv", Some("markdown") | None => "md", Some(_) => return Err("export as pdf, markdown, html or csv".into()) };
     Ok(format!("{}.{ending}", file_stem(title)))
 }
 

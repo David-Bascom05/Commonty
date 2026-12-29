@@ -216,7 +216,7 @@ impl Pages {
             for (i, c) in r.iter().enumerate().take(head.len()).filter(|(_, c)| !c.trim().is_empty()) {
                 let v = match kinds[i] {
                     "number" => Cell::Num(c.trim().parse().map_err(|_| "not a number")?),
-                    "checkbox" => Cell::Bool(c.trim() == "Yes"),
+                    "checkbox" => Cell::Bool(c.trim().eq_ignore_ascii_case("yes")),
                     _ => Cell::Text(c.clone()),
                 };
                 d.set_cell(&row, &ids[i], &v).map_err(err)?;
@@ -236,8 +236,23 @@ fn kind_of<'a>(cells: impl Iterator<Item = &'a String>) -> &'static str {
         !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit()) && (whole == "0" || !whole.starts_with('0'))
     };
     if all.iter().all(plain) { return "number"; }
-    if all.iter().all(|c| *c == "Yes" || *c == "No") { return "checkbox"; }
+    if all.iter().all(|c| c.eq_ignore_ascii_case("yes") || c.eq_ignore_ascii_case("no")) { return "checkbox"; }
     "text"
+}
+
+/// A table as a CSV text, its first row the columns' names. (The mark at its start says to a
+/// spreadsheet that it is UTF-8)
+pub(super) fn written(table: &Value) -> String {
+    let mut out = String::from("\u{feff}");
+    for r in table["table"]["rows"].as_array().into_iter().flatten() {
+        let cells: Vec<String> = r["cells"].as_array().into_iter().flatten().map(|c| {
+            let t = c["text"].as_str().unwrap_or_default();
+            if t.contains([',', ';', '\t', '"', '\n', '\r']) || t.trim() != t { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_string() }
+        }).collect();
+        out.push_str(&cells.join(","));
+        out.push_str("\r\n");
+    }
+    out
 }
 
 /// The rows of a CSV text: commas, semicolons or tabs, by its first line
@@ -281,6 +296,32 @@ pub(super) mod tests {
         let name = |id: &Value| t.iter().find(|n| n["id"] == *id).map_or(String::new(), |n| n["title"].as_str().unwrap().to_string());
         t.iter().map(|n| (n["title"].as_str().unwrap().to_string(), name(&n["parent"]))).collect()
     }
+    #[test]
+    fn a_database_goes_out_as_csv_and_comes_in_again() {
+        let mut p = Pages::new([7; 32]);
+        let db = act(&mut p, json!({ "do": "add_page", "section": "private", "kind": "database", "title": "Costs" }))["id"].clone();
+        act(&mut p, json!({ "do": "edit", "page": db, "edits": [{ "do": "set_title", "title": "Costs" }] }));
+        act(&mut p, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "n", "def": { "name": "How much", "type": "number" } }, { "do": "add_column", "column": "k", "def": { "name": "Paid", "type": "checkbox" } },
+            { "do": "add_column", "column": "s", "def": { "name": "Room", "type": "select", "options": ["Bath, small"] } },
+            { "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "Tiles \"white\", 20\ntwo boxes" }, { "do": "set_cell", "row": "r1", "prop": "n", "value": 12.5 }, { "do": "set_cell", "row": "r1", "prop": "k", "value": true }, { "do": "set_cell", "row": "r1", "prop": "s", "value": "Bath, small" },
+            { "do": "add_row", "row": "r2" }, { "do": "set_cell", "row": "r2", "prop": "name", "value": " Grün" }, { "do": "set_view", "view": "first", "set": { "order": ["name", "n", "k", "s"] } }] }));
+        assert_eq!(act(&mut p, json!({ "do": "export_place", "page": db, "format": "csv" }))["name"], "Costs.csv");
+        let out = act(&mut p, json!({ "do": "export", "page": db, "format": "csv" }))["text"].as_str().unwrap().to_string();
+        assert_eq!(csv(&out), [["Name", "How much", "Paid", "Room"], ["Tiles \"white\", 20\ntwo boxes", "12.5", "yes", "Bath, small"], [" Grün", "", "", ""]], "{out}");
+        let again = act(&mut p, json!({ "do": "import_plan", "paths": ["Costs.csv"] }))["steps"][0].clone();
+        let r = act(&mut p, json!({ "do": "import_page", "page": again["page"], "parent": again["parent"], "title": again["title"], "kind": again["kind"], "text": out }));
+        let t = act(&mut p, json!({ "do": "db_read", "page": r["id"] }));
+        assert_eq!(t["columns"].as_array().unwrap().iter().map(|c| c["type"].as_str().unwrap()).collect::<Vec<_>>(), ["text", "number", "checkbox", "text"], "{t}");
+        for f in ["html", "markdown"] {
+            let t = act(&mut p, json!({ "do": "export", "page": db, "format": f }))["text"].as_str().unwrap().to_string();
+            assert!(["Costs", "How much", "Bath, small"].iter().all(|w| t.contains(w)), "{t}");
+        }
+        assert!(act(&mut p, json!({ "do": "export", "page": db, "format": "pdf" }))["base64"].as_str().unwrap().len() > 100);
+        // a page is no table
+        let page = act(&mut p, json!({ "do": "add_page", "section": "private" }))["id"].clone();
+        assert!(p.handle(&json!({ "do": "export", "page": page, "format": "csv" })).is_err());
+    }
+
     fn page(p: &mut Pages, title: &str) -> Value {
         let id = act(p, json!({ "do": "open" }))["tree"].as_array().unwrap().iter().find(|n| n["title"] == title).unwrap_or_else(|| panic!("no {title}"))["id"].clone();
         let mut r = act(p, json!({ "do": "read", "page": id }));
