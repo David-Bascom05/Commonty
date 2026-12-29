@@ -10,6 +10,7 @@ crate: pub mod photos_backup
 crate: pub mod photos_draft
 crate: pub mod photos_fit
 crate: pub mod photos_glance
+crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_mend
 crate: pub mod photos_named
@@ -152,6 +153,7 @@ crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn B
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
 crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
+crate::photos_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending

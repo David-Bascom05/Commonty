@@ -6,8 +6,9 @@ import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, inOrg } from "../../space.js";
 import { el } from "../../kit/dom.js";
+import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
 import { fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
@@ -28,7 +29,7 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
+const own = appData((action) => (action.do === "publicSave" ? invoke("git_save", { action }) : invoke("git", { action })), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
@@ -42,7 +43,7 @@ window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? 
 // (app/tauri/src/opened.rs)
 const scheme = (name) => { try { return window.__TAURI__.core.convertFileSrc("", name); } catch { return `${name}://localhost/`; } };
 const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
-async function address(repo, at, path, kind = "gv") {
+async function address(repo, at, path, kind = "rv") {
   return `${scheme("photo")}${await invoke("file_token")}/${kind}/git/${hex([repo, at, path].join("\0"))}`;
 }
 
@@ -64,7 +65,7 @@ function opened(place, { id, repo, at, name, size, plain, link }) {
     open = { which, v };
     v.show({
       name, size, id, plain, link,
-      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "gs"), beside: (path) => address(repo, at, path),
+      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "rs"), beside: (path) => address(repo, at, path),
       save: async () => {
         try { const r = await invoke("git_save", { action: { do: "bytes", repo, ref: at, path: name } }); if (r.saved) toast(`Saved ${r.name}`); } catch (e) { fail(e); }
       },
@@ -92,6 +93,9 @@ const host = {
   fail,
   opened,
   changed,
+  // a private repository of the person's own, kept on this device
+  keep: (p, repo) => (repo.public || inOrg() || p.owner !== me() ? []
+    : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
 };
 
 // an issue made from outside Git's own pages (Monty): where it is

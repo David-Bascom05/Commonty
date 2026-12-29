@@ -66,7 +66,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
     // Movies are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
@@ -248,7 +248,7 @@ export const search = {
         const things = invoke("list_things", { space: space.id ?? "" });
         const rows = (some) => some.slice(0, 50).map((t) => {
           const cut = t.name.lastIndexOf("/");
-          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
             await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
           });
           if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }

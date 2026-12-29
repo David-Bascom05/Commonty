@@ -48,6 +48,10 @@ impl Service for Ear {
         heard("stop");
         Ok(())
     }
+    fn kept_files(&self, _: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        heard("kept_files");
+        Ok((id == "a").then(|| vec!["b".into()]))
+    }
     fn client_synced(&self, _: &Device, _: &Client) {
         heard("client_synced");
     }
@@ -218,6 +222,9 @@ fn every_call_reaches_a_registered_service() {
     let record = Record { name: "tv".into(), added: 1, tv: tv.clone(), given: Default::default(), lock: None };
     assert_eq!(hooks::tv_left(&device, "ear", &record), Err("ear: not this time".into()));
     assert!(hooks::tv_folders("later").is_err() && hooks::tv_part(&device, "later", &serde_json::Value::Null, &mut giving).is_err());
+    assert_eq!(hooks::kept_files(&device, "ear", "a"), Ok(Some(vec!["b".to_string()])));
+    assert_eq!(hooks::kept_files(&device, "ear", "gone"), Ok(None));
+    assert!(hooks::kept_files(&device, "nobody", "a").is_err());
     hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);

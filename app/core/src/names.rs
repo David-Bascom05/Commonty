@@ -9,6 +9,8 @@
 //! - a person's file whose name would be an app's is kept under a reserved
 //!   one, a `~` before it (`mail/a.txt` at `~mail/a.txt`), and shown without.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 /// Every name the apps keep in the account's storage: the one list of them.
 /// An app that keeps files adds its lines here. In a line, `{n}` is a number,
 /// `{hex32}` that many hex digits, `{made}` 16 to 128 of
@@ -171,6 +173,30 @@ pub fn numbered(name: &str, n: usize) -> String {
     }
 }
 
+/// One folder's or file's name out of words a person typed or a file came
+/// with: no slash, nothing unprintable; None where nothing is left
+pub fn one_name(words: &str) -> Option<String> {
+    let name: String = words.chars().filter(|c| !c.is_control()).map(|c| if c == '/' || c == '\\' { '-' } else { c }).collect();
+    let name = name.trim();
+    (!name.trim_matches('.').is_empty()).then(|| name.to_string())
+}
+
+/// `names` in their order, those of one name told apart by a number, the
+/// first keeping the plain one; whatever the case, as a computer's folders
+/// may not know one from the other
+pub fn told_apart(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let (mut taken, mut next) = (BTreeSet::new(), BTreeMap::new());
+    names.into_iter().map(|plain| {
+        let mut name = plain.clone();
+        let n = next.entry(plain.to_lowercase()).or_insert(2);
+        while !taken.insert(name.to_lowercase()) {
+            name = numbered(&plain, *n);
+            *n += 1;
+        }
+        name
+    }).collect()
+}
+
 /// The name a person's file at `stored` is shown under
 pub fn shown(stored: &str) -> String {
     match stored.strip_prefix(MARK) {
@@ -194,7 +220,16 @@ pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Ite
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+
+    #[test]
+    fn names_that_are_the_same_are_told_apart() {
+        let of = |n: &[&str]| told_apart(n.iter().map(|n| n.to_string()));
+        assert_eq!(of(&["a/x.mp3", "a/X.mp3", "b/x.mp3", "a/x.mp3"]), ["a/x.mp3", "a/X (2).mp3", "b/x.mp3", "a/x (3).mp3"]);
+        // one is called as another's number would be
+        assert_eq!(of(&["x (2).mp3", "x.mp3", "x.mp3"]), ["x (2).mp3", "x.mp3", "x (3).mp3"]);
+        assert_eq!(one_name(" Face/Off\n").as_deref(), Some("Face-Off"));
+        assert_eq!([one_name(".."), one_name(" "), one_name("")], [None, None, None]);
+    }
 
     fn all(stored: &[&str]) -> Vec<Option<String>> {
         persons(stored.iter().map(|n| (*n, *n))).collect()

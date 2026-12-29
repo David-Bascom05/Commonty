@@ -42,9 +42,12 @@ crate::apps: pub const FOLDER: &str
 crate::apps: pub const FRIENDS: &str
 crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
+crate::apps: pub const TRANSLATE_FILES: &str
+crate::apps: pub const TRANSLATE_MEMORY: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
 crate::apps: pub fn declared(app: &str, name: &str) -> Result<(), String>
+crate::apps: pub fn fits(app: &str, memory: Option<u64>) -> bool
 crate::apps: pub fn hidden_from_files(name: &str) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
@@ -363,10 +366,12 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub users_forked: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub version: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub label: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub time: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub unsent: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct TvView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct TvView :: pub added: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct TvView :: pub albums: Vec<String>
@@ -636,9 +641,11 @@ crate::names: pub const KEEPS: &[(&str, &[&str])]
 crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
 crate::names: pub fn keeper(name: &str) -> Option<&'static str>
 crate::names: pub fn numbered(name: &str, n: usize) -> String
+crate::names: pub fn one_name(words: &str) -> Option<String>
 crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
 crate::names: pub fn place(shown: &str) -> String
 crate::names: pub fn shown(stored: &str) -> String
+crate::names: pub fn told_apart(names: impl IntoIterator<Item = String>) -> Vec<String>
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Everything
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Service(String)
@@ -749,7 +756,9 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub files_apps: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub keep_mobile: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub new_computer: Option<NewComputer>
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub notes: std::collections::BTreeMap<String, bool>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_fingerprint: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_icons: bool
@@ -763,6 +772,7 @@ crate::settings: impl Settings
 crate::settings: impl Settings :: pub fn parse(bytes: &[u8]) -> Settings
 crate::settings: impl Settings :: pub fn preview_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn read(bytes: &[u8]) -> Option<Settings>
+crate::settings: impl Settings :: pub fn says(&self, app: &str, kind: &str) -> bool
 crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]

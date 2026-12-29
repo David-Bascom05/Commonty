@@ -5,6 +5,7 @@ crate: pub mod movies
 crate: pub mod movies_cast
 crate: pub mod movies_cast_film
 crate: pub mod movies_convert
+crate: pub mod movies_here
 crate: pub mod movies_on_tv
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
@@ -141,6 +142,12 @@ crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts_behind(&
 crate::movies_convert: pub trait MoviesConvertExt :: fn my_box_places(&self) -> Option<Vec<u64>>
 crate::movies_convert: pub type Shared = Arc<(Mutex<Pieces>, Condvar)>
 crate::movies_convert: pub use commonty_movies_convert::still::
+crate::movies_here: pub fn keep_one(device: &Device, video: &str) -> Result<(), String>
+crate::movies_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
+crate::movies_here: pub fn read_again(device: &Device)
+crate::movies_here: pub fn take_over(device: &Device) -> Result<(), String>
+crate::movies_here: pub fn watched(device: &Device, video: &str) -> Result<(), String>
+crate::movies_named: pub fn named(lib: &Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &Video)>
 crate::movies_on_tv: #[derive(Default)] pub struct TvMovies
 crate::movies_on_tv: impl TvApp for TvMovies
 crate::movies_on_tv: impl TvMovies

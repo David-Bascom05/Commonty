@@ -962,6 +962,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -1128,11 +1139,11 @@ in
     mv log $out
   '';
   # the browser extension in a real Chromium, a small set of its tests in four
-  # browsers side by side, and its finder on every form of ours: under two
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
   # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
   # that no Rust is built and only a change to the extension runs it. The whole
   # set is run by hand (docs/design/extension.md, Tests)
-  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
     mkdir -p repo/tests repo/app/agent/src
     cp -r ${../app/extension} repo/app/extension
     cp -r ${./extension} repo/tests/extension
@@ -1145,6 +1156,7 @@ in
       timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
     done
     timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
     ended=0
     for one in "''${parts[@]}"; do wait "$one" || ended=1; done
     cat part?
