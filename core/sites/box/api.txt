@@ -112,9 +112,8 @@ crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub arrives
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boots_ms: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cpus: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub disks: PathBuf
-crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub firmware: PathBuf
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub guest: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub hypervisor: PathBuf
-crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub image: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub memory_mib: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub spare_mib: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub within: PathBuf

@@ -55,8 +55,7 @@ impl World {
         fs::set_permissions(at("hypervisor"), fs::Permissions::from_mode(0o755)).unwrap();
         let config = Config {
             hypervisor: at("hypervisor"),
-            firmware: at("firmware"),
-            image: at("image"),
+            guest: at("guest"),
             within: at("vms"),
             disks: at("disks"),
             cpus: 1,

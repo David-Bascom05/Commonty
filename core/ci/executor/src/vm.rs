@@ -414,7 +414,7 @@ impl Installed {
         let outbound = input.network == Network::Outbound;
         let beneath = backing_chain(&chosen.path)?;
         let mut machine = ch::Machine {
-            firmware: &installed.firmware,
+            boot: ch::Boot::Firmware(&installed.firmware),
             cpus: input.requirements.cpu_millis.div_ceil(1000),
             nested: self.nested(input, chosen),
             // the same 256 MiB of the admitted memory left to the VMM as QEMU's
