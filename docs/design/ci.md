@@ -1576,10 +1576,13 @@ the complete run catches it, and the fix is a contract test.
 
 ### The walk in sections
 
-The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
-Home, the offline banner, locking) and one section a service. Each starts from
-Home, so it holds alone; `NEEDS` names the one that relies on another
-(`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
+The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up to
+Home, and after the sections, with what they left open, every app with no
+network, a lock, an unlock and what is drawn then), `home` (what no section
+changes: the help, the offline banner, Friends, "Forgot PIN?") and one section a
+service. Each starts from Home, so it holds alone; `NEEDS` names the one that
+relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
+walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share. One of them, counted as such, also runs the
