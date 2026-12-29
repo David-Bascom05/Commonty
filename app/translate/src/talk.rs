@@ -1,5 +1,5 @@
 //! The conversation as the screen shows it, kept in memory only: built from
-//! the engine's events, gone on a lock or a new start
+//! the engine's events, gone on Close or a lock
 use commonty_translate::{Event, Lang};
 use serde::Serialize;
 use zeroize::Zeroize;
@@ -40,6 +40,8 @@ pub struct Talk {
     pub lost: bool,
     pub error: Option<String>,
     mine: Option<Lang>,
+    /// the engine counts each sitting's lines from 0: here they go on
+    base: u64,
 }
 
 impl Talk {
@@ -65,13 +67,13 @@ impl Talk {
         match event {
             Event::Heard { line, lang, solid, open } => {
                 let side = if Some(lang) == self.mine { Side::Yours } else { Side::Theirs };
-                let l = self.line(line);
+                let l = self.line(self.base + line);
                 l.side = Some(side);
                 l.heard = solid;
                 l.hearing = open;
             }
             Event::Translated { line, solid, open, .. } => {
-                let l = self.line(line);
+                let l = self.line(self.base + line);
                 l.said = solid;
                 l.draft = open;
             }
@@ -104,6 +106,15 @@ impl Talk {
             }
         }
         out
+    }
+
+    /// Speech is heard again, of a person whose language is `mine`: under what
+    /// was said before, unless that was another's
+    pub fn go_on(&mut self, mine: Lang) {
+        let Some(last) = self.lines.iter().map(|l| l.line).max().filter(|_| self.mine == Some(mine)) else {
+            return self.clear(Some(mine));
+        };
+        *self = Talk { id: self.id + 1, rev: self.rev, lines: std::mem::take(&mut self.lines), mine: Some(mine), base: last + 1, ..Talk::default() };
     }
 
     /// Everything gone, the words wiped; the next talk, of a person whose
