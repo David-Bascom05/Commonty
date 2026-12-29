@@ -343,7 +343,7 @@ mod tests {
         let closed = tmp.path().join("closed");
         std::fs::create_dir(&closed).unwrap();
         std::fs::write(tmp.path().join("a.flac"), "one").unwrap();
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o0)).unwrap();
         let open_all_the_same = std::fs::read_dir(&closed).is_ok(); // root
         let (app, mut w) = (songs(), Watched::default());
         w.add(vec![tmp.path().to_path_buf()]);

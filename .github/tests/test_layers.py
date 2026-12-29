@@ -273,6 +273,7 @@ WRITES = {
     "app/music/src/music_sound.rs": (1, 0, "yes: the crossfade and the equalizer, of this device's own speakers; set again if lost"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
     "app/ai/src/lib.rs": (0, 2, "no: a chat deleted for good, and a message too large for a save, put into storage at once"),
+    "app/ai/src/files.rs": (0, 1, "no: an answer kept as a file, put into storage at once; refused and told when it does not get there, and the chat has it"),
     "app/ai/src/share.rs": (0, 4, "no: a copy of a chat put into a space when the person presses, refused and told when it does not get there; the chat stays"),
     "app/music/src/music_times.rs": (1, 0, "no: how long a press took to sound, a log of this device's"),
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
