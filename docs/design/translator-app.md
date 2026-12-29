@@ -49,11 +49,17 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
-- **Phrases.** 19 short phrases, English and Mandarin, built in: there before
-  the download and while it runs, and beside Type text after it. One tapped is
-  large and turned to the person opposite; Say it says it with the phone's own
-  offline voice, slowly; without one it says so, with Voice settings. They were written for this list and no native speaker
-  has read them yet (`app/web/screens/translate/phrases.js`).
+- **Phrases.** 19 short phrases in the 16 languages of typed text, built in:
+  there before the download and while it runs, and beside Type text after it.
+  The other person's language is picked above them, and Swap turns the two
+  round for their answer. One tapped is large and turned to the person opposite;
+  Say it says it with the phone's own offline voice, slowly; without one it says
+  so, with Voice settings. **Not read by a native speaker yet, in any of the
+  16**: they were written for this list
+  (`app/web/screens/translate/phrases.js`). Portuguese is as in Brazil, and its
+  thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
+  All were translated back into English by the app's own model (2026-12-29): no line
+  meant something else, apart from slips of the model itself; three were reworded.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
   It waits for no sync: while one has the storage, the text is kept sealed on
