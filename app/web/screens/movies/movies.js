@@ -243,6 +243,9 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// names and pictures for what has none yet, behind the page
+const lookUp = () => ask({ do: "lookup" }).catch(() => {});
+
 // storage's copy behind the one drawn. An entry that does not come is left
 // out, said, and asked for again by itself, less often each time
 function refreshed(page, again, tries) {
@@ -261,7 +264,7 @@ function refreshed(page, again, tries) {
     } else if (tries) {
       say(page, "");
     }
-    if (!tries) ask({ do: "lookup" }).catch(() => {});
+    if (!tries) lookUp();
   }, (e) => {
     // the app locked meanwhile: the lock screen is on its way (app.js)
     if (String(e) === "locked") return;
@@ -500,7 +503,7 @@ function putTogether(videos) {
       const r = await ask({ do: "together", videos: picked, name: name.value.trim() });
       p.close();
       closeRibbon();
-      ask({ do: "lookup" }).catch(() => {});
+      lookUp();
       await behind();
       openTitle(r.id);
     } catch (e) { fail(e); save.disabled = false; }
