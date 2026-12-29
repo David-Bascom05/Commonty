@@ -25,8 +25,8 @@ pub fn turn(s: &Sitting) -> Result<Arc<AtomicU64>, String> {
 enum Req {
     /// who would answer
     Who,
-    /// `say`: the command, as it was said or as the page names it
-    Change { text: String, say: String },
+    /// `say`: the command, as it was said or as the page names it; `by`: the id of the one the page has named, who alone may be asked
+    Change { text: String, say: String, by: String },
     Stop,
 }
 
@@ -38,7 +38,7 @@ pub fn command(turn: &AtomicU64, by: &dyn Answers, action: &Value) -> Result<Val
         return Ok(json!({ "who": by.who().view() }));
     }
     let mine = turn.fetch_add(1, Ordering::SeqCst) + 1;
-    let Req::Change { text, say } = req else { return Ok(json!({})) };
+    let Req::Change { text, say, by: named } = req else { return Ok(json!({})) };
     let text = select::text(text).map_err(|e| e.to_string())?;
     let Some(command) = rewrite::command(&say) else {
         return Ok(json!({ "why": format!("\"{}\" is not a command", say.trim().chars().take(80).collect::<String>()) }));
@@ -46,6 +46,11 @@ pub fn command(turn: &AtomicU64, by: &dyn Answers, action: &Value) -> Result<Val
     let Some((told, given)) = rewrite::asked(&text, command) else {
         return Ok(json!({ "why": "Translating selected text is not here yet" }));
     };
+    // chosen anew meanwhile, perhaps on another device: a text is sent to nobody whom the person has not read here
+    let who = by.who();
+    if who.id() != named {
+        return Ok(json!({ "who": who.view() }));
+    }
     let start = told.len();
     let ask = GenerateRequest { prompt: told + "\n" + &given, start: start + 1, grammar: String::new(), open: "", max_tokens: rewrite::most(&text), seed: 0 };
     let answer = by.generate(&ask, &mut |_| turn.load(Ordering::SeqCst) == mine);
@@ -81,8 +86,10 @@ mod tests {
     }
     impl Answers for Says {}
 
+    const BOX: &str = "own";
+
     fn ask(by: &Says, text: &str, say: &str) -> Value {
-        command(&AtomicU64::new(0), by, &json!({ "do": "change", "text": text, "say": say })).unwrap()
+        command(&AtomicU64::new(0), by, &json!({ "do": "change", "text": text, "say": say, "by": BOX })).unwrap()
     }
 
     #[test]
@@ -99,7 +106,7 @@ mod tests {
         let by = Says(Ok("x"), RefCell::default());
         assert_eq!(ask(&by, "it are late", "Send it to Anna.")["why"], "\"Send it to Anna.\" is not a command");
         assert!(ask(&by, "it are late", "translate this")["why"].is_string());
-        assert!(command(&AtomicU64::new(0), &by, &json!({ "do": "change", "text": "●●●●", "say": "shorter" })).is_err());
+        assert!(command(&AtomicU64::new(0), &by, &json!({ "do": "change", "text": "●●●●", "say": "shorter", "by": BOX })).is_err());
         assert!(by.1.borrow().is_empty());
     }
 
@@ -121,6 +128,34 @@ mod tests {
         }
         impl Answers for Late<'_> {}
         let turn = AtomicU64::new(0);
-        assert_eq!(command(&turn, &Late(&turn), &json!({ "do": "change", "text": "it are late", "say": "grammar" })).unwrap(), json!({}));
+        assert_eq!(command(&turn, &Late(&turn), &json!({ "do": "change", "text": "it are late", "say": "grammar", "by": BOX })).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn the_text_goes_to_nobody_but_the_one_the_page_has_named() {
+        use commonty_app_ai::by::By;
+        struct Now(By, RefCell<u32>);
+        impl Generate for Now {
+            fn generate(&self, _: &GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+                *self.1.borrow_mut() += 1;
+                Ok(Generation { text: "It is late.".into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })
+            }
+        }
+        impl Answers for Now {
+            fn who(&self) -> By {
+                self.0.clone()
+            }
+        }
+        let company = |model: &str| By::Provider(serde_json::from_value(json!({ "provider": "k1", "model": model })).unwrap(), "Work key".into());
+        let ask = |by: &Now, named: &str| command(&AtomicU64::new(0), by, &json!({ "do": "change", "text": "it are late", "say": "grammar", "by": named })).unwrap();
+        // read as this device, chosen elsewhere since: the company, another model of it, nobody named yet
+        for (now, named) in [(company("a"), By::Device(Some("m".into())).id()), (company("a"), company("b").id()), (company("a"), String::new()), (By::Unread, BOX.into())] {
+            let by = Now(now, RefCell::default());
+            assert_eq!(ask(&by, &named), json!({ "who": by.0.view() }));
+            assert_eq!(*by.1.borrow(), 0, "{named}");
+        }
+        let by = Now(company("a"), RefCell::default());
+        assert_eq!(ask(&by, &by.0.id()), json!({ "text": "It is late." }));
+        assert!(command(&AtomicU64::new(0), &by, &json!({ "do": "change", "text": "it are late", "say": "grammar" })).is_err(), "a page that names nobody");
     }
 }

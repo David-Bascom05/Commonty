@@ -578,7 +578,10 @@ Synced through storage, in the member's own space (What is kept, and where).
 
 "Make this shorter", "fix the grammar", "turn this into a list" or "an email", said of
 text that is selected in any app. The model that answers as Monty does it, wherever the
-person has put that; the page names it.
+person has put that. The page names it, a company with what it gets, and nothing is sent
+before it does. The name's id goes with each question: when somebody else answers by then
+(chosen on another device, say), the text is sent to nobody, the page names the new one, and
+asks it only by one more press.
 
 Built:
 
@@ -604,6 +607,8 @@ Built:
   - Windows (`core/voice/typewin/src/selected.rs`): UI Automation, as a screen reader asks.
 - Never read: a password field (GTK gives its dots, which are refused; Qt and Windows give
   nothing), an app the person said never for, a terminal, more than 8,000 characters.
+  Where the app is not known (Wayland), the text is shown first and sent only after a press
+  (`select::allowed`).
 
 Not built: the command shortcut, writing over the text in the other app and its Undo, macOS.
 

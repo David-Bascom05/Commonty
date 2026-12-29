@@ -43,10 +43,25 @@ pub fn text(read: String) -> Result<String, Unread> {
     }
 }
 
-/// Whether the text selected in `app` may be read and written over. Not in an app the person said never for. Not in a terminal: what is
+/// What may be done with the text selected in an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum May {
+    /// neither read nor written over
+    No,
+    /// The app is not known, as on Wayland: it may be one the person said never for, and the words may stand in another window than the
+    /// one in front. The text is shown first, and is sent to whoever answers only after a press
+    Show,
+    Send,
+}
+
+/// Whether the text selected in `app` may be read, sent and written over. Not in an app the person said never for. Not in a terminal: what is
 /// selected there is what a program printed, and what is typed goes to the prompt.
-pub fn allowed(account: &Account, app: Option<&str>) -> bool {
-    matches!(account.mode_for(app), Some(Mode::Clean | Mode::Raw))
+pub fn allowed(account: &Account, app: Option<&str>) -> May {
+    match (account.mode_for(app), app) {
+        (Some(Mode::Clean | Mode::Raw), Some(_)) => May::Send,
+        (Some(Mode::Clean | Mode::Raw), None) => May::Show,
+        _ => May::No,
+    }
 }
 
 #[cfg(test)]
@@ -56,9 +71,10 @@ mod tests {
     #[test]
     fn a_password_manager_and_a_terminal_are_not_read() {
         let a = Account::default();
-        assert!(allowed(&a, Some("Firefox")) && allowed(&a, None));
+        assert_eq!(allowed(&a, Some("Firefox")), May::Send);
+        assert_eq!(allowed(&a, None), May::Show, "it may be any of these");
         for app in ["KeePassXC", "1Password", "kitty", "org.gnome.Terminal"] {
-            assert!(!allowed(&a, Some(app)), "{app}");
+            assert_eq!(allowed(&a, Some(app)), May::No, "{app}");
         }
     }
 

@@ -156,13 +156,22 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     }
 }
 
-/// The real command (rewrite.rs), and a made-up model of this device that knows one sentence
+/// The real command (rewrite.rs), and a made-up model that knows one sentence: this device's, or a company's once `walk_company` says so
 pub fn rewrite(action: &Value) -> Result<Value, String> {
     use commonty_monty::backend::{Generate, GenerateError, GenerateRequest, Generation};
+    static COMPANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if action["do"] == "walk_company" {
+        COMPANY.store(action["on"] == true, std::sync::atomic::Ordering::SeqCst);
+        return Ok(json!({}));
+    }
     struct Made;
     impl crate::monty::Answers for Made {
         fn who(&self) -> commonty_app_ai::by::By {
-            commonty_app_ai::by::By::Device(None)
+            use commonty_app_ai::by::By;
+            match COMPANY.load(std::sync::atomic::Ordering::SeqCst) {
+                true => By::Provider(serde_json::from_value(json!({ "provider": "k1", "model": "m" })).unwrap_or_default(), "Work key".into()),
+                false => By::Device(None),
+            }
         }
     }
     impl Generate for Made {

@@ -11,8 +11,8 @@ const ask = (action) => invoke("rewrite", { action });
 const COMMANDS = [["shorter", "Shorter"], ["grammar", "Fix the grammar"], ["list", "As a list"], ["email", "As an email"]];
 
 export function rewritePage() {
-  // `was`: the words asked about; `going`: the microphone; `turn`: whose answer is waited for
-  let was = null, going = null, turn = 0, back = null;
+  // `was`: the words asked about; `going`: the microphone; `turn`: whose answer is waited for; `by`: who is named here, and alone is asked
+  let was = null, going = null, turn = 0, back = null, by = null;
   const text = el("textarea", { className: "dic-edit dic-try", ariaLabel: "Text", placeholder: "Write or paste a text here and select a part of it", spellcheck: true }); // a page to write on, its spelling checked: c-field's is not
   const small = (label, onclick, variant = "secondary") => el("c-button", { label, size: "small", variant, onclick });
   const buttons = COMMANDS.map(([say, label]) => small(label, () => change(say)));
@@ -37,7 +37,15 @@ export function rewritePage() {
 
   const tell = (words) => { said.textContent = words; };
   const show = (words) => { answer.textContent = words; card.hidden = !words; };
-  const paint = () => { const none = !selected(text).text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); };
+  const who = el("span", { className: "dic-meta" }), again = el("span");
+  // Says who is asked, before anything is sent; the name, or "": the choice cannot be read
+  const named = (w) => {
+    const name = w.name || (w.id === "own" ? "your box" : "");
+    by = name ? w.id : null;
+    who.textContent = !name ? "Choose who answers as Monty in the settings of AI" : `Answered by ${name}${w.away ? ", which gets the selected text" : ""}`;
+    return name && name[0].toUpperCase() + name.slice(1);
+  };
+  const paint = () => { const none = !by || !selected(text).text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); };
   const waits = (on) => { stop.hidden = !on; paint(); };
 
   async function change(say) {
@@ -45,11 +53,19 @@ export function rewritePage() {
     was = selected(text);
     show("");
     undo.hidden = true;
+    again.replaceChildren();
     tell("Writing…");
     waits(true);
     try {
-      const r = await ask({ do: "change", text: was.text, say });
+      const r = await ask({ do: "change", text: was.text, say, by });
       if (mine !== turn) return;
+      // somebody else answers since this page named one: nothing was sent
+      if (r.who) {
+        const name = named(r.who);
+        tell(name ? `${name} answers now, so nothing was sent` : "");
+        if (name) again.replaceChildren(small(`Ask ${name}`, () => change(say)));
+        return waits(false);
+      }
       tell(r.why ?? "");
       show(r.text ?? "");
     } catch (e) { if (mine === turn) { tell(""); fail(e); } }
@@ -73,8 +89,7 @@ export function rewritePage() {
   document.addEventListener("selectionchange", function look() { if (text.isConnected) paint(); else document.removeEventListener("selectionchange", look); });
   paint();
   canTalk().then((yes) => { mic.hidden = !yes; });
-  const who = el("span", { className: "dic-meta" });
-  ask({ do: "who" }).then(({ who: w }) => { who.textContent = w.name ? `Answered by ${w.name}` : ""; }).catch(fail);
+  ask({ do: "who" }).then(({ who: w }) => { named(w); paint(); }).catch(fail);
   return el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Selected text" }), text,
-    el("div", { className: "dic-tools" }, ...buttons, mic, stop, undo, el("span", { className: "grow" }), who), said, card);
+    el("div", { className: "dic-tools" }, ...buttons, mic, stop, again, undo, el("span", { className: "grow" }), who), said, card);
 }
