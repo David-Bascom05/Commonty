@@ -1,7 +1,8 @@
 //! What came for the person, told outside the app (docs/design/projects.md,
 //! Notifications; docs/design/notifications.md): what the inbox's own choices
 //! send as a pop-up, and what is due today
-use crate::{now, Open, APP};
+use crate::together::{self, Known};
+use crate::{now, with, Open, APP};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::Sitting;
 use commonty_projects::date::Date;
@@ -45,6 +46,33 @@ pub fn news(sitting: &Sitting) {
     if !said.is_empty() {
         device.say(said.into_iter().map(note).collect());
     }
+}
+
+/// Says which teams were shared with the person since the last time, each
+/// once: a press opens the team. A guest's on a project of it are not told
+pub fn shared(sitting: &Sitting, who: &str) -> Result<(), String> {
+    let device = sitting.device();
+    let new = Known::read(device).untold();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let said = with(device, who, |w| {
+        let one = |(team, me): &(String, String)| {
+            let e = w.teams.iter().find(|e| &e.team.id == team)?;
+            // who put it there wrote the first of it
+            let by = &e.team.changes().iter().min_by_key(|c| c.stamp)?.author;
+            let place = json!({ "place": { "kind": "list", "team": team, "scope": "" } });
+            let name = e.team.access().people().into_iter().find(|p| &p.account == by).map_or_else(|| "Someone".into(), |p| p.name);
+            let title = format!("{name} shared {} with you", e.team.settings().name);
+            // one's own, from another of one's devices, is no news
+            Some((team.clone(), (by != me).then(|| Note { app: APP, kind: "shared", id: team.clone(), title, text: String::new(), place })))
+        };
+        new.iter().filter_map(one).collect::<Vec<_>>()
+    })?;
+    let (teams, notes): (Vec<String>, Vec<Option<Note>>) = said.into_iter().unzip();
+    together::told(device, &teams)?;
+    device.say(notes.into_iter().flatten().collect());
+    Ok(())
 }
 
 fn first_time(device: &Device, day: Date, due: Vec<(String, Say)>) -> Vec<Say> {

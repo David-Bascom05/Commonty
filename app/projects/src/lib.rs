@@ -470,6 +470,9 @@ fn carry_now(s: &Sitting) {
             }
         }
     }
+    if let Err(e) = who(s.device()).and_then(|w| tell::shared(s, &w)) {
+        eprintln!("projects: a team shared with this person is not told of yet: {e}");
+    }
 }
 
 /// GitHub's or GitLab's issues read with the token the person pasted:

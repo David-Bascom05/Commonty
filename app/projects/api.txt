@@ -56,6 +56,7 @@ crate::log: pub struct SavedLog
 crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
 crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>
 crate::tell: pub fn news(sitting: &Sitting)
+crate::tell: pub fn shared(sitting: &Sitting, who: &str) -> Result<(), String>
 crate::together: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Known(BTreeMap<String, Shared>)
 crate::together: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Theirs
 crate::together: impl Access for Seats
@@ -64,6 +65,7 @@ crate::together: impl Known :: pub fn judged(&self, name: &Name, changes: Vec<Ch
 crate::together: impl Known :: pub fn read(device: &Device) -> Known
 crate::together: impl Known :: pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)>
 crate::together: impl Known :: pub fn theirs(&self) -> impl Iterator<Item = (Name, &Theirs)>
+crate::together: impl Known :: pub fn untold(&self) -> Vec<(String, String)>
 crate::together: impl Seat
 crate::together: impl Seats
 crate::together: impl Seats :: pub fn put(&self, known: &Known, team: &str)
@@ -75,6 +77,7 @@ crate::together: pub fn made(device: &Device, team: &str, seats: &Seats) -> Resu
 crate::together: pub fn ours(ns: &Namespace) -> bool
 crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String>
 crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
+crate::together: pub fn told(device: &Device, teams: &[String]) -> Result<(), String>
 crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
 crate::together: pub mod given
 crate::together: pub mod pictures

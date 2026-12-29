@@ -734,6 +734,13 @@ nothing about it is stored where others read.
   person's is said on the day it is due, by the clock of the device, once a
   day: the device keeps, sealed and for itself, which it said. One switch
   turns the pop-ups off on one device; a kind's choice is for all of them.
+- A team shared with a person, or one of a family or organisation they come
+  into, is said once: "ann shared House with you", and a press opens the team.
+  Each of their devices says it when it first finds the team (`tell::shared`).
+  What a new device finds the first time it looks is no news, nor is a team of
+  one's own from another device. It has a switch of its own on each device and
+  no entry in the inbox: an older app could not read the inbox with a new kind
+  in it. A guest on one project is not told yet.
 - Phones, designed and not built. A phone parked on a box is woken by changes
   as feed.md says. A busy team changes all day, and a phone does not need waking for each
   change, so a phone follows Projects spaces quietly: a change makes no
