@@ -5019,9 +5019,10 @@ const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
-/// shell every walk has (signing up to Home, and after its sections a lock and
-/// an unlock), "home" (the help, no connection, Friends, what a lock screen
-/// offers) and one section a service. A step is
+/// shell every walk has (signing up to Home; after its sections every app with
+/// no network, a lock, an unlock and what is drawn then), "home" (what no
+/// section changes: the help, the offline banner, Friends, "Forgot PIN?") and
+/// one section a service. A step is
 /// in the section of the last of these at or before it; the organisation
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
@@ -5048,12 +5049,11 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
-    ("OfflineLast", "home"),
-    // locked and opened again on every machine, with what its sections left open
-    ("Locked", "shell"),
+    // on every machine, with what its own sections left open: every app with
+    // no network, a lock and an unlock, and what is drawn after it
+    ("OfflineLast", "shell"),
     ("ForgotPin", "home"),
     ("UnlockSlowNetwork", "shell"),
-    ("DrawsFromDeviceSlow", "home"),
     ("TranslateHome", "translate"),
 ];
 

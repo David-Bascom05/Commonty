@@ -300,7 +300,7 @@ def plan(files, names, deps, walked=None):
 # with its player's own window); org's is from 2026-12-26,
 # dictation's and translate's from another machine
 SHARDS = 5
-SECONDS = {"home": 83, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
+SECONDS = {"home": 52, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
            "computers": 66, "org": 10, "passwords": 211, "pages": 140, "projects": 184, "music": 162,
            "ai": 38, "dictation": 50, "translate": 30}
 # the tests beside the walk, on the first machine: the window that comes back

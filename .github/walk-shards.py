@@ -2,7 +2,7 @@
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS) over up to SHARDS
 # machines walking side by side (docs/design/ci.md, The walk side by side).
 # Every section asked for is walked on exactly one of them; "shell" (signing
-# up to Home, a lock and an unlock) is walked on each, as WALK_SECTIONS always walks it.
+# up to Home; offline, a lock and an unlock at the end) is walked on each, as WALK_SECTIONS always walks it.
 #   walk-shards.py "<sections, comma separated; empty: the whole walk>"
 # prints the walk job's matrix: [{"shard": 1, "sections": "...", "agent": true}]
 # Tests: .github/tests/test_walk_shards.py
