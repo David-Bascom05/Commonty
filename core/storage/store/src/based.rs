@@ -10,6 +10,13 @@ pub(super) enum Base {
     /// the same, for a change to join later: one saved before is the answer
     /// only while nothing was made from it
     Beside(Option<VersionId>),
+    /// a change made in the folder (seen.rs): always a version of its own, also
+    /// of bytes that are there already, and it has the name from the others
+    /// there, also where this device's clock is behind
+    Seen(Option<VersionId>),
+    /// the same, a save from before the program stopped: it may be that
+    /// version already, and is where the bytes are the same
+    Again(Option<VersionId>, VersionId),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
@@ -58,21 +65,25 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Seen(Some(b)) | Base::Again(Some(b), _) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Beside(None) | Base::Saved(None, _) | Base::Late(_) => None,
+            Base::On(None) | Base::Beside(None) | Base::Seen(None) | Base::Again(None, _) | Base::Saved(None, _) | Base::Late(_) => None,
         }
     }
 
-    // when a version was made: a save that waited, when it was typed, not when
-    // storage took it, or it would stand before what another device changed
-    // since. No earlier than what it was made from or takes
-    // the place of (`over`), and never ahead of now
-    pub(super) fn time_for(&self, path: &str, base: Base, over: &[VersionId]) -> u64 {
+    // when a new version of `path` is made: now, but
+    // - a save that waited, when it was typed, not when storage took it, or it
+    //   would stand before what another device changed since. No earlier than
+    //   what it was made from or takes the place of (`over`), and never ahead
+    //   of now
+    // - a change made in the folder, just after every other file of its name
+    //   here, so the last one made has the name whatever this device's clock says
+    pub(super) fn time_for(&self, path: &str, parent: Option<VersionId>, base: Base, over: &[VersionId]) -> u64 {
         match base {
             Base::Late(made) => made,
+            Base::Seen(_) | Base::Again(..) => self.heads_of(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max),
             Base::Saved(on, s) => {
                 let of = self.cat.index.versions.of_path(path.as_bytes());
                 let before = of.iter().filter(|v| Some(v.id) == on || Some(v.id) == s.after || over.contains(&v.id)).map(|v| v.time).max();
@@ -89,7 +100,12 @@ impl Client {
     // again rather than lost. For a `Saved`, only a version that can be its
     // own: another's with the same bytes is no answer to it
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
-        if matches!(base, Base::Head) {
+        // saved, or renamed or deleted since: that version all the same
+        if let Base::Again(_, made) = base {
+            return self.version(made).filter(|v| !v.deleted && v.content == content).map(|v| v.id);
+        }
+        // (in the folder two files of the same bytes are two)
+        if matches!(base, Base::Head | Base::Seen(_)) {
             return None;
         }
         let all = self.cat.index.versions.of_path(path.as_bytes());
@@ -161,7 +177,7 @@ impl Client {
         }
         // what the save is made on goes by being its parent
         let over: Vec<VersionId> = over.iter().copied().filter(|v| Some(*v) != parent).collect();
-        let time = self.time_for(path, on, &over);
+        let time = self.time_for(path, parent, on, &over);
         self.commit_over(path, refs, data.len() as u64, parent, time, &over)
     }
 
