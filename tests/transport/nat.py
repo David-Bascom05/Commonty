@@ -5,7 +5,7 @@
 # checked as on every route. Then box1, its router mapping its ports, is
 # checked from box2's home and becomes a relay: its address discovery tells
 # box2 its NAT's address, pieces go through it when punching is blocked, a
-# stranger is not served, a guest is by its pass, and a member's device is
+# stranger is not served, a guest is while it is on a server, and a member's device is
 # closed when the users log drops the member. With punching blocked, the
 # live change feed is timed across both NATs through the box relay.
 relay_url = "https://20.0.0.1:8443"
@@ -114,18 +114,31 @@ with subtest("through the relay box when punching is blocked"):
     assert "path relayed https://20.0.0.10" in out, out
     assert frames() == before, "a frame went through Cloudflare beside the relay box"
 
-with subtest("a stranger is not served; a guest is, by its pass"):
+with subtest("a stranger is not served; a guest is, while it is on a server"):
     out = cloud.succeed("commonty-nat stranger /tmp/spec 2>&1")
     assert "stranger refused" in out, out
-    out = cloud.succeed("commonty-nat guest /tmp/spec 2>&1")
+    out = cloud.succeed("commonty-nat guest /tmp/spec once 2>&1")
+    assert "online true" not in out, out
+    box1.succeed("commonty-nat guests > /tmp/rb/guests")
+    out = cloud.succeed("commonty-nat guest /tmp/spec once 2>&1")
     print(out)
     assert "online true" in out.split("bare")[0], out
     assert "bare guest online false" in out, out
+    # taken off its last server: its open connection ends, and it is not let in again
+    cloud.succeed("systemd-run --unit nat-guest -- commonty-nat guest /tmp/spec")
+    cloud.wait_until_succeeds("journalctl -u nat-guest | grep -q 'online true'", timeout=60)
+    key = cloud.succeed("journalctl -u nat-guest -o cat | grep online").split()[1]
+    box1.succeed(": > /tmp/rb/guests")
+    box1.wait_until_succeeds(f"journalctl -u nat-relaybox | grep -q 'relay: kicked {key}'", timeout=60)
+    cloud.succeed("systemctl stop nat-guest")
+    out = cloud.succeed("commonty-nat guest /tmp/spec once 2>&1")
+    assert "online true" not in out, out
 
 with subtest("a member's device is served until the users log drops its member"):
     cloud.succeed("systemd-run --unit nat-member -- commonty-nat member /tmp/spec")
     cloud.wait_until_succeeds("journalctl -u nat-member | grep -q 'online true'", timeout=60)
     box1.succeed(": > /tmp/members")
-    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay: kicked'", timeout=60)
+    key = cloud.succeed("journalctl -u nat-member -o cat | grep online").split()[1]
+    box1.wait_until_succeeds(f"journalctl -u nat-relaybox | grep -q 'relay: kicked {key}'", timeout=60)
     out = cloud.succeed("commonty-nat member /tmp/spec once 2>&1")
     assert "online false" in out, out

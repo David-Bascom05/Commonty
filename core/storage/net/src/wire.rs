@@ -77,6 +77,9 @@ pub enum Op {
     // the key stamps are made under this month. Never through the Cloudflare
     // relay: whose inbox was written to is not Cloudflare's to see
     People = 30,
+    // a guest's device asks which game servers it reaches (my_servers.rs):
+    // the one request a box takes from a key no owner it serves lists
+    Servers = 31,
 }
 
 impl Op {
@@ -112,6 +115,7 @@ impl Op {
             28 => Op::Home,
             29 => Op::Place,
             30 => Op::People,
+            31 => Op::Servers,
             _ => return None,
         })
     }

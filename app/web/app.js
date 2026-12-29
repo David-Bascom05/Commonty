@@ -338,6 +338,7 @@ export async function refresh() {
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
+  if (link) setTimeout(followLink); // after the page this unlock or sign-in goes to
   return status;
 }
 
@@ -700,16 +701,37 @@ setInterval(async () => {
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
 
-// the app opened by a signed-in device's code (a camera app read it): a new
-// device goes straight on with it
-async function openedByCode() {
-  let code = null;
-  try { code = await invoke("opened_code"); } catch { return; }
-  if (!code || !status) return;
-  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "signin"); return; }
-  try { await signin.addThis(code, null, false); }
-  catch (e) { go("typeCode"); fail(e); }
+// the app opened by a link: a signed-in device's code, a guest's invite or a
+// friend link. Each is filled in where a person would type or paste it, and
+// nothing is done until they press. One that comes while locked, or before
+// the phone has a screen lock, waits; one that comes while this device is
+// joining is dropped: the join goes on
+const joinSteps = ["pickName", "guestName", "recoveryShow", "recoveryCheck"];
+let link = null;
+async function openedByLink() {
+  try { link = (await invoke("opened_link")) ?? link; } catch { return; }
+  await followLink();
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+async function followLink() {
+  if (!link || !status || status.needsLock || (status.setUp && !status.unlocked)) return;
+  const { kind, text } = link;
+  link = null;
+  if (!status.setUp && ((await readStatus()).joining || joinSteps.includes(current?.name))) {
+    toast("This device is already joining. Finish or cancel that, then open the link again.", "signin");
+    return;
+  }
+  if (kind === "add") {
+    if (status.setUp) toast("This device is already signed in. Use that code on a new device.", "signin");
+    else go("typeCode", { code: text });
+  } else if (kind === "guest") {
+    if (!status.setUp) go("join", { invite: text });
+    else if (status.guest) go("games", { link: text });
+    else toast("This link is for someone new to Commonty: send it on to them");
+  } else if (!status.setUp) toast("Sign in first, then open the friend link again", "signin");
+  else if (status.guest) toast("Friend links are for members");
+  else go("friends", { link: text });
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByLink(); });
+window.addEventListener("commonty-link", openedByLink);
 
-refresh().then(agentChanged).then(openedByCode).catch(fail);
+refresh().then(agentChanged).then(openedByLink).catch(fail);

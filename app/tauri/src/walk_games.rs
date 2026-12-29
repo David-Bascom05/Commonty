@@ -196,6 +196,7 @@ pub fn set(value: &Value) {
     if value["gamesFailed"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.failed = true; }
     }
+    if let Some(on) = value["gamesHeard"].as_bool() { GUS.store(if on { 2 } else { 0 }, Ordering::SeqCst); }
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
@@ -599,6 +600,9 @@ fn games_of_walk() -> &'static Games {
     G.get_or_init(Games::default)
 }
 
+/// Gus on Midgard: on, on his way off, or off
+static GUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// The guests command as the walk's member sees it: one guest, Sam's friend
 /// Gus, on Midgard, and a made-up link for each invite
 pub fn guests(action: &Value) -> Result<Value, String> {
@@ -614,7 +618,17 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": ["sam"], "mods": [],
                 "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
         }
-        Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
+        // taken off, he stays on the page until the box has heard (`gamesHeard`)
+        Some(what @ ("list" | "revoke" | "told")) => {
+            if what == "revoke" { GUS.store(1, Ordering::SeqCst); }
+            let mut all = gus();
+            match GUS.load(Ordering::SeqCst) {
+                0 => {}
+                1 => all[0]["leaving"] = json!(true),
+                _ => all = json!([]),
+            }
+            Ok(json!({ "guests": if action.to_string().contains("midgard") { all } else { json!([]) } }))
+        }
         // what a guest's own app asks: the servers they reach, and one's page
         Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
         _ => Err("not a guest step".into()),

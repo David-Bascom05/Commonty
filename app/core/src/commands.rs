@@ -35,7 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "control",
     "git",
     "scan_code",
-    "opened_code",
+    "opened_link",
     "org",
     "agent",
     "photos",
@@ -74,7 +74,7 @@ pub const WHILE_LOCKED: &[&str] = &[
     // signing in and recovering, with a code scanned or opened by a link
     "sign_in",
     "scan_code",
-    "opened_code",
+    "opened_link",
     // no content: only whether the window still holds something typed, and
     // the person's yes to closing. Refused, the flag would stay at what was
     // said before the lock (lib.rs asks it at the close), and a question open
@@ -93,6 +93,31 @@ pub fn scanned_code(text: &str) -> Option<String> {
     let t = t.strip_prefix(ADD_LINK).or_else(|| t.strip_prefix("commonty://add#")).unwrap_or(t);
     (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .then(|| t.to_ascii_uppercase())
+}
+
+/// What a link the app was opened with is for: a device's code (`add`), a
+/// guest's invite or a friend link
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Opened {
+    pub kind: &'static str,
+    /// the code of `add`, or the whole link as a person would paste it
+    pub text: String,
+}
+
+/// A link the system handed the app: `https://commonty.org/<kind>#<code>` or
+/// the web page's `commonty://<kind>#<code>`. Anything else is nothing, a
+/// repository's `commonty://<owner>/<name>` among it, whatever its owner is
+/// called. It only fills a field in: nothing is done until a person presses
+pub fn opened(text: &str) -> Option<Opened> {
+    let (of, code) = text.trim().split_once('#')?;
+    let kind = of.strip_prefix("https://commonty.org/").or_else(|| of.strip_prefix("commonty://"))?;
+    // a browser may write the page's own slash
+    let kind = ["add", "guest", "friend"].into_iter().find(|k| kind.strip_suffix('/').unwrap_or(kind) == *k)?;
+    if kind == "add" {
+        return scanned_code(code).map(|text| Opened { kind, text });
+    }
+    let code_like = (16..=256).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    code_like.then(|| Opened { kind, text: format!("https://commonty.org/{kind}#{code}") })
 }
 
 /// The permission that lets the window call a command
@@ -829,7 +854,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_link", "leave"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 
@@ -842,12 +867,32 @@ mod tests {
     }
 
     #[test]
+    fn a_link_the_app_is_opened_with_is_one_of_three() {
+        let guest = "https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0";
+        let is = |t: &str| opened(t).map(|o| (o.kind, o.text));
+        for same in [guest, "commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0", "commonty://guest/#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0"] {
+            assert_eq!(is(same), Some(("guest", guest.to_string())), "{same}");
+        }
+        let friend = format!("https://commonty.org/friend#{}", "x7Kd".repeat(22));
+        assert_eq!(is(&friend), Some(("friend", friend.clone())));
+        assert_eq!(is("commonty://add#k7d2p-4X9M2-C8QRT"), Some(("add", "K7D2P-4X9M2-C8QRT".to_string())));
+        for bad in [
+            "commonty://guest/garden", "commonty://add/garden", "commonty://ann/garden", "commonty://page/ab#0W3GE1R70W3GE1R70", "commonty://guest/x#0W3GE1R70W3GE1R70",
+            "https://example.org/guest#0W3GE1R70W3GE1R70", "https://commonty.org.example/guest#0W3GE1R70W3GE1R70", "https://commonty.org/guest", "https://commonty.org/guest#",
+            "commonty://guest#short", "commonty://guest#<script>alert(1)</script>", "--audit", "",
+        ] {
+            assert_eq!(is(bad), None, "{bad}");
+        }
+        assert_eq!(is(&format!("commonty://guest#{}", "A".repeat(257))), None);
+    }
+
+    #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
         // each once; their number is no promise, every new app adds one
         assert!(COMMANDS.iter().enumerate().all(|(i, c)| !COMMANDS[..i].contains(c)));
         assert!(COMMANDS.contains(&"monty"));
-        assert!(COMMANDS.contains(&"opened_code"));
+        assert!(COMMANDS.contains(&"opened_link"));
         assert!(COMMANDS.contains(&"ai"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));

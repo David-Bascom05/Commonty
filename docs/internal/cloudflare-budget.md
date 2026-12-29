@@ -173,6 +173,7 @@ controller: box reconnects                         960     the agent's socket ba
 controller: box job-take                        28,800     REPORT_SECONDS, on a hint when slow       scheduling.rs
 controller: box network placements                 160     ASK_EVERY                                 budget test
 users: guests ledger read by members' devices      400     READ_EVERY                                budget test
+users: guests ledger read by boxes                 160     GUESTS_EVERY; BOX_READS an hour a box     accounts tests/service.rs
 users: stamps for asking to be friends              33     STAMP; a check a minute while an ask waits accounts tests/service.rs
 controller: box owner refresh                      960     owner_checked                             budget test
 app: CI scan with a sync (controller, names log) 1,680     with a sync only; QUIET_EVERY quiet       app sync tests
@@ -203,6 +204,9 @@ each sender, quiet             2      30   RELAY_QUIET_FROM
 each box's mailbox            30   1,000   RELAY_BOX, counted in the object's memory,
                                            the day written every 10 frames
 each box's mailbox, quiet      5     100   RELAY_QUIET_BOX
+guests' devices at one box     6     100   RELAY_GUESTS_BOX, beside the 1,000: only their
+                                           "my servers" ask (games.md)
+a guest's device               4      20   RELAY_GUEST, in the Worker's memory
 one sender at one box          8     250   RELAY_SHARE: a quarter of the box's minute and day
 members' devices at one box          600   all but RELAY_RESERVED (40%), which is kept for
                                            the fleet's boxes, this service and the fleet
