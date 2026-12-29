@@ -317,6 +317,7 @@ crate::pauses: impl Pauses :: pub fn ended(&self) -> &[Piece]
 crate::pauses: impl Pauses :: pub fn has_all(&self, piece: Piece) -> bool
 crate::pauses: impl Pauses :: pub fn hear(&mut self, all: &[f32])
 crate::pauses: impl Pauses :: pub fn paused(&self) -> bool
+crate::pauses: impl Pauses :: pub fn quiet(&self) -> Option<usize>
 crate::pauses: impl Pauses :: pub fn rested(&self) -> Option<Piece>
 crate::pauses: impl Pauses :: pub fn short(&mut self)
 crate::pauses: impl Pauses :: pub fn speaking(&self, len: usize) -> Option<Piece>

@@ -260,6 +260,11 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
     Ok((Keyboard { conn, portal, session }, closer, next))
 }
 
+/// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.
+pub fn keysym(c: char) -> i32 {
+    if (c as u32) < 0x100 { c as i32 } else { 0x0100_0000 + c as i32 }
+}
+
 impl Keyboard {
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
@@ -276,11 +281,95 @@ impl Keyboard {
             if c == '\n' {
                 self.key(0xff0d)?;
             } else {
-                // Unicode characters have keysyms of 0x01000000 + the code point
-                let sym = if (c as u32) < 0x100 { c as i32 } else { 0x0100_0000 + c as i32 };
-                self.key(sym)?;
+                self.key(keysym(c))?;
             }
         }
         Ok(())
+    }
+}
+
+/// The name the running app takes while a shortcut the desktop itself holds may start and stop a dictation, and the one call it
+/// answers there (`presses`, `press`).
+const DICTATION: &str = "org.commonty.app.Dictation";
+const DICTATION_PATH: &str = "/org/commonty/app/Dictation";
+
+fn session_bus(address: Option<&str>) -> Result<Connection, Error> {
+    match address {
+        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed),
+        None => Connection::session().map_err(|_| Error::NoPortal),
+    }
+}
+
+/// Answers the presses of a shortcut that the desktop holds: `pressed` for each, on a thread that ends when the closer is dropped.
+/// A caller learns only that it was heard.
+pub fn presses(address: Option<&str>, pressed: impl Fn() + Send + 'static) -> Result<Closer, Error> {
+    let conn = session_bus(address)?;
+    let calls = MessageIterator::from(conn.clone());
+    conn.request_name_with_flags(DICTATION, zbus::fdo::RequestNameFlags::DoNotQueue.into()).map_err(failed)?;
+    let closer = Closer(Some(conn.clone()));
+    std::thread::Builder::new().name("dictation-presses".into()).spawn(move || {
+        for msg in calls {
+            let Ok(msg) = msg else { return };
+            let h = msg.header();
+            if h.message_type() != zbus::message::Type::MethodCall {
+                continue;
+            }
+            if h.member().is_some_and(|m| m.as_str() == "Press") && h.path().is_some_and(|p| p.as_str() == DICTATION_PATH) {
+                let _ = conn.reply(&h, &());
+                pressed();
+            } else {
+                let _ = conn.reply_error(&h, "org.freedesktop.DBus.Error.UnknownMethod", &"only Press");
+            }
+        }
+    }).map_err(failed)?;
+    Ok(closer)
+}
+
+/// Tells the running app that the shortcut was pressed. False: no app listens (it is closed, locked, or Dictation is off).
+pub fn press(address: Option<&str>) -> Result<bool, Error> {
+    let conn = session_bus(address)?;
+    match conn.call_method(Some(DICTATION), DICTATION_PATH, Some(DICTATION), "Press", &()) {
+        Ok(_) => Ok(true),
+        Err(zbus::Error::MethodError(name, ..)) if name.as_str().ends_with(".ServiceUnknown") || name.as_str().ends_with(".NameHasNoOwner") => Ok(false),
+        Err(e) => Err(failed(e)),
+    }
+}
+
+/// The desktop's own notice as a sign on the screen: one, whose words change. It never takes the keyboard.
+pub struct Sign {
+    conn: Connection,
+    icon: String,
+    shown: u32,
+}
+
+const NOTICES: &str = "org.freedesktop.Notifications";
+const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
+
+impl Sign {
+    pub fn new(address: Option<&str>, icon: &str) -> Result<Sign, Error> {
+        Ok(Sign { conn: session_bus(address)?, icon: icon.to_string(), shown: 0 })
+    }
+
+    /// Shows these words in the place of the last ones. `stays`: until they change or are taken down; else the desktop takes them
+    /// down after a few seconds. Never kept in the desktop's list.
+    pub fn show(&mut self, title: &str, body: &str, stays: bool) {
+        // urgent is what a desktop leaves standing, and shows over a film too
+        let hints = HashMap::from([("transient", Value::from(true)), ("urgency", Value::from(if stays { 2u8 } else { 1u8 })), ("desktop-entry", Value::from(self.icon.as_str()))]);
+        let expire: i32 = if stays { 0 } else { 6000 };
+        let said = self.conn.call_method(Some(NOTICES), NOTICES_PATH, Some(NOTICES), "Notify", &("Commonty", self.shown, self.icon.as_str(), title, body, Vec::<&str>::new(), hints, expire));
+        self.shown = said.ok().and_then(|m| m.body().deserialize().ok()).unwrap_or(0);
+    }
+
+    pub fn hide(&mut self) {
+        let id = std::mem::take(&mut self.shown);
+        if id != 0 {
+            let _ = self.conn.call_method(Some(NOTICES), NOTICES_PATH, Some(NOTICES), "CloseNotification", &(id,));
+        }
+    }
+}
+
+impl Drop for Sign {
+    fn drop(&mut self) {
+        self.hide();
     }
 }

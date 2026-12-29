@@ -8,18 +8,27 @@ crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
 crate: impl Drop for Closer
+crate: impl Drop for Sign
 crate: impl Keyboard
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
 crate: impl Keyboard :: pub fn text(&self, text: &str) -> Result<(), Error>
 crate: impl Shortcut
 crate: impl Shortcut :: pub fn connection(&self) -> &Connection
 crate: impl Shortcut :: pub fn wait(&mut self) -> Option<Edge>
+crate: impl Sign
+crate: impl Sign :: pub fn hide(&mut self)
+crate: impl Sign :: pub fn new(address: Option<&str>, icon: &str) -> Result<Sign, Error>
+crate: impl Sign :: pub fn show(&mut self, title: &str, body: &str, stays: bool)
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
 crate: pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
+crate: pub fn keysym(c: char) -> i32
+crate: pub fn press(address: Option<&str>) -> Result<bool, Error>
+crate: pub fn presses(address: Option<&str>, pressed: impl Fn() + Send + 'static) -> Result<Closer, Error>
 crate: pub fn register(address: Option<&str>, app_id: &str)
 crate: pub struct Closer(Option<Connection>)
 crate: pub struct Keyboard
 crate: pub struct Shortcut
 crate: pub struct Shortcut :: pub trigger: Option<String>
+crate: pub struct Sign

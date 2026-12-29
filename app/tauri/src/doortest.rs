@@ -411,7 +411,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
     ];

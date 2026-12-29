@@ -13,9 +13,12 @@ use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, keyboard, register, Edge, Error as PortalError, Keyboard};
+use commonty_voice_portal::{bind, keyboard, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use crate::gnome::{self, Gsettings};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::Duration;
 
-/// Whether this desktop says which keys are held down. No portal's keyboard session does so far (its `ConnectToEIS` may: not tried), and
+/// Whether this desktop says which keys are held down. No portal's keyboard session does (GNOME 46 not by `ConnectToEIS` either), and
 /// a letter typed while the shortcut's Ctrl is still down is a shortcut, in a terminal even a Return. So nothing is typed, the
 /// desktop is not asked to allow it, and what is said is in the history.
 const SAYS_KEYS_HELD: bool = false;
@@ -120,6 +123,174 @@ fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
     false
 }
 
+/// The desktop's keyboard, until the closer is dropped. The person is asked once: the token it gives back is kept for the next time.
+fn may_type(sitting: &Sitting, id: &str, asking: &str) -> Result<(Keyboard, Closer), String> {
+    let device = sitting.device();
+    let own = Own::new(device);
+    let restore = own.get(&token_path(id)).ok().flatten().and_then(|b| String::from_utf8(b).ok());
+    hotkey_state(device, asking);
+    let (kb, closer, next) = keyboard(None, restore.as_deref()).map_err(|e| typing_refused(&e))?;
+    if let Some(t) = next.filter(|t| Some(t) != restore.as_ref()) {
+        let _ = own.put(&token_path(id), t.as_bytes());
+    }
+    Ok((kb, closer))
+}
+
+/// A dictation begun by a key that GNOME does not report the release of ends by itself after this long without a word.
+pub const SILENCE: Duration = Duration::from_secs(3);
+
+/// As GNOME 46's question is worded
+const ASKING: &str = "GNOME is asking whether Commonty may type for you. Turn on \u{201c}Allow Remote Interaction\u{201d}, then choose Share.";
+
+const HELD_KEY: &str = "In GNOME's settings the shortcut has Ctrl, Alt, Shift or Super in it, and GNOME does not say when they are let go. So what you say is kept in your history, not typed. Set the shortcut up again here to have it typed.";
+
+/// The portal's keyboard after a press of one key alone, on a GNOME that drops what its keyboard map has no key for. It is open only
+/// during a dictation: all that time GNOME shows its orange sign that the screen is shared.
+struct Alone(Result<(Keyboard, Closer), String>);
+
+const NOT_OPEN: &str = "The desktop's keyboard is not open, so nothing was typed: what you said is in your history.";
+
+impl Platform for Alone {
+    fn active_app(&mut self) -> Option<String> {
+        None
+    }
+
+    fn as_heard(&self) -> bool {
+        true
+    }
+
+    // GNOME runs the shortcut's command only while none is held (`gnome`)
+    fn keys_held(&mut self) -> bool {
+        false
+    }
+
+    fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
+        let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
+        let (kb, _) = self.0.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
+        // changed in GNOME's own settings meanwhile
+        if !gnome::key(&Gsettings).is_some_and(|k| gnome::alone(&k)) {
+            return Err(TypeError::Refused(HELD_KEY.into()));
+        }
+        let group = gnome::group(&Gsettings).map_err(|why| refused(&why))?;
+        let mut keys = vec![];
+        for a in typing::plan(text, Mode::Code) {
+            match a {
+                Action::Text(t) => keys.extend(gnome::keysyms(&t, group, layout).map_err(|m| refused(&match m {
+                    gnome::Missing::Map => "Your keyboard's layout could not be read, so nothing was typed.".to_string(),
+                    gnome::Missing::Key(c) => format!("Your keyboard's layout has no key for \u{201c}{c}\u{201d}, so nothing was typed."),
+                }))?),
+                Action::Return => keys.push(0xff0d),
+            }
+        }
+        for k in keys {
+            if let Err(e) = kb.key(k) {
+                return Err(refused(&format!("Your desktop stopped the typing: {e}.")));
+            }
+        }
+        Ok(())
+    }
+
+    fn paste_text(&mut self, _text: &str) -> Result<(), String> {
+        Err("that text cannot be typed here".into())
+    }
+}
+
+/// The shortcut of the person's own (`gnome`): a press starts, the next or a silence ends, and a sign of the desktop's says so.
+fn own_key(sitting: &Sitting, id: &str) {
+    let device = sitting.device();
+    let asked = || sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
+    while working(sitting) {
+        let turn = asked();
+        let key = gnome::key(&Gsettings);
+        let _ = sitting.memory(|l: &mut Live| l.own_key = Some(key.clone()));
+        let changed = || !working(sitting) || asked() != turn;
+        let wait = || while !changed() {
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let Some(key) = key else {
+            hotkey_state(device, "");
+            wait();
+            continue;
+        };
+        gnome::refresh(&Gsettings);
+        let (tx, rx) = channel();
+        let answering = presses(None, move || {
+            let _ = tx.send(());
+        });
+        let Ok(_answering) = answering else {
+            hotkey_state(device, "Another Commonty on this computer answers the shortcut.");
+            wait();
+            continue;
+        };
+        // asked now, not in the middle of the first dictation
+        let keyboard = if gnome::alone(&key) { may_type(sitting, id, ASKING) } else { Err(HELD_KEY.to_string()) };
+        hotkey_state(device, match &keyboard {
+            Ok(_) => "on",
+            Err(why) => why.as_str(),
+        });
+        // a no is not asked again
+        let may = keyboard.is_ok();
+        let mut sign = Sign::new(None, APP_ID).ok();
+        let mut show = |title: &str, body: &str, stays: bool| if let Some(s) = &mut sign {
+            if title.is_empty() { s.hide() } else { s.show(title, body, stays) }
+        };
+        let mut platform = Alone(keyboard.and(Err(NOT_OPEN.into())));
+        let mut dictator = Dictator::default();
+        let mut listening = false;
+        // pressed while the desktop asked its question
+        while rx.try_recv().is_ok() {}
+        while !changed() {
+            let rec = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten();
+            let run = dictator.run().filter(|r| rec.as_ref().is_some_and(|x| x.goes_on(*r)));
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(()) => {}
+                // enough was said, or as much as is kept
+                Err(RecvTimeoutError::Timeout) if run.is_some_and(|r| rec.as_ref().is_some_and(|x| x.quiet(r).is_some_and(|q| q >= SILENCE))) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    // ended in the window
+                    if listening && run.is_none() {
+                        listening = false;
+                        if may {
+                            platform.0 = Err(NOT_OPEN.into());
+                        }
+                        show("", "", false);
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
+            let before = told();
+            if run.is_some() {
+                show("Writing", "", true);
+            }
+            let mut host = Hosted { sitting, id, platform: &mut platform };
+            dictator.edge(&mut host, DEdge::Down);
+            dictator.edge(&mut host, DEdge::Up);
+            listening = dictator.run().is_some();
+            match told().filter(|t| Some(t) != before.as_ref()) {
+                Some((_, why)) => show("Dictation", &why, false),
+                None if listening => {
+                    // the person may have changed it in GNOME meanwhile
+                    let key = gnome::key(&Gsettings).unwrap_or_else(|| key.clone()).replace(['<', '_'], " ").replace('>', "+");
+                    show("Listening", &format!("Press {} to stop, or stop talking.", key.trim()), true)
+                }
+                None => show("", "", false),
+            }
+            if may && listening != platform.0.is_ok() {
+                platform.0 = if listening { may_type(sitting, id, "on") } else { Err(NOT_OPEN.into()) };
+            }
+            // pressed while it wrote: nothing listened then
+            if !listening {
+                while rx.try_recv().is_ok() {}
+            }
+        }
+        if let (Some(run), Ok(Some(rec))) = (dictator.run(), sitting.memory(|l: &mut Live| l.recorder.clone()).ok_or(())) {
+            rec.cancel_run(run);
+        }
+    }
+}
+
 fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
@@ -138,6 +309,8 @@ fn run(sitting: &Sitting) {
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
         let (mut shortcut, closer) = match bind(None, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
             Ok(b) => b,
+            // GNOME before 48: a shortcut of the person's own instead
+            Err(PortalError::NoPortal) if gnome::here(&Gsettings) => return own_key(sitting, &id),
             Err(e) => {
                 hotkey_state(device, &shortcut_refused(&e, &chord));
                 if until_changed(sitting, &id, &chord) {
@@ -151,23 +324,10 @@ fn run(sitting: &Sitting) {
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
         }
-        let own = Own::new(device);
-        let restore = own.get(&token_path(&id)).ok().flatten().and_then(|b| String::from_utf8(b).ok());
-        let asked = SAYS_KEYS_HELD.then(|| {
-            hotkey_state(device, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.");
-            keyboard(None, restore.as_deref())
-        });
-        let keyboard = match asked {
-            None => Err(NOT_TYPED.to_string()),
-            Some(Ok((kb, kcloser, next))) => {
-                let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(kcloser)));
-                if let Some(t) = next.filter(|t| Some(t) != restore.as_ref()) {
-                    let _ = own.put(&token_path(&id), t.as_bytes());
-                }
-                Ok(kb)
-            }
-            Some(Err(e)) => Err(typing_refused(&e)),
-        };
+        let keyboard = if SAYS_KEYS_HELD { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
+            let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer)));
+            kb
+        }) } else { Err(NOT_TYPED.to_string()) };
         // the shortcut works either way; if the keyboard was refused, say so now and again with each dictation
         hotkey_state(device, match &keyboard {
             Ok(_) => "on",

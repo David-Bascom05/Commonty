@@ -2179,6 +2179,10 @@ fn desktop() -> Vec<Step> {
         s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
         s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
         s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
+        // on a GNOME before 48 a button adds one of the person's own shortcuts
+        s("DictationOwnKey", "import('./app.js').then((m) => m.invoke('dictation', { action: { do: 'gnome' } }))", "=[...document.querySelectorAll('.aset c-button button')].some((b) => b.textContent.trim() === 'Set up the shortcut') && [...document.querySelectorAll('.aset c-field input')].every((i) => i.value !== 'Ctrl+Alt+Space' || !i.checkVisibility())"),
+        s("DictationOwnKeySet", "__w.click('.aset c-button button', 'Set up the shortcut')", "=document.querySelector('.aset').textContent.includes('Shortcut: F9')"),
+        s("DictationOwnKeyGone", "__w.click('.aset c-row c-button button', 'Remove')", "=[...document.querySelectorAll('.aset c-button button')].some((b) => b.textContent.trim() === 'Set up the shortcut')"),
         s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
         // Settings opens on its last tab: the first, for the steps after
         s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),

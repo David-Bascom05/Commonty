@@ -171,6 +171,11 @@ objc2-foundation = { version = "0.3", features = [
 ] }
 objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSWorkspace"] }
 
+# Dictation in a real GNOME session (tests/dictation/gnome.sh): with none it ends at once
+[[test]]
+name = "gnome_session"
+harness = false
+
 [dev-dependencies]
 # tests are built given no pinned address (signin.rs)
 commonty-app-device = { path = "../device", features = ["testing"] }

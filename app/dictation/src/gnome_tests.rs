@@ -1,0 +1,137 @@
+use super::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+/// A stand-in for the desktop's settings: what is written, by schema (with its path) and key, as gsettings writes it.
+#[derive(Default)]
+struct Fake(RefCell<BTreeMap<(String, String), String>>);
+
+impl Fake {
+    fn with(list: &str, others: &[(&str, &str, &str)]) -> Fake {
+        let f = Fake::default();
+        f.put(KEYS_OF, "custom-keybindings", list);
+        for (path, name, binding) in others {
+            f.put(&at(path), "name", &quoted(name));
+            f.put(&at(path), "binding", &quoted(binding));
+        }
+        f
+    }
+    fn put(&self, schema: &str, key: &str, v: &str) {
+        self.0.borrow_mut().insert((schema.into(), key.into()), v.into());
+    }
+    fn of(&self, schema: &str, key: &str) -> String {
+        self.0.borrow().get(&(schema.into(), key.into())).cloned().unwrap_or("''".into())
+    }
+}
+
+impl Settings for Fake {
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        match args {
+            ["get", s, k] => Ok(self.of(s, k)),
+            ["set", s, k, v] => {
+                self.put(s, k, v);
+                Ok(String::new())
+            }
+            ["reset-recursively", s] => {
+                self.0.borrow_mut().retain(|(of, _), _| of != s);
+                Ok(String::new())
+            }
+            _ => Err("not a call".into()),
+        }
+    }
+}
+
+const THEIRS: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom0/";
+
+#[test]
+fn the_shortcut_is_added_beside_the_persons_own_and_taken_out_again_alone() {
+    let list = format!("['{THEIRS}']");
+    let s = Fake::with(&list, &[(THEIRS, "Terminal's", "<Super>t")]);
+    let before = s.0.borrow().clone();
+    assert_eq!(key(&s), None);
+    set_up_for(&s, "F9", "/opt/Commonty's app").unwrap();
+    assert_eq!(key(&s).as_deref(), Some("F9"));
+    assert_eq!(s.of(KEYS_OF, "custom-keybindings"), format!("['{THEIRS}', '{OURS}']"));
+    assert_eq!(text(&s, OURS, "command").unwrap(), "'/opt/Commonty'\\''s app' --dictate");
+    // another key: changed, not added twice
+    set_up_for(&s, "Pause", "/opt/c").unwrap();
+    assert_eq!((key(&s).as_deref(), list_len(&s)), (Some("Pause"), 2));
+    remove(&s).unwrap();
+    assert_eq!(*s.0.borrow(), before);
+}
+
+fn list_len(s: &Fake) -> usize {
+    list(s).unwrap().len()
+}
+
+#[test]
+fn a_list_that_is_not_understood_or_a_key_that_is_taken_changes_nothing() {
+    for said in ["['/a/', ", "[1, 2]", "nonsense"] {
+        let s = Fake::with(said, &[]);
+        assert!(set_up_for(&s, "F9", "/c").is_err() && remove(&s).is_err(), "{said}");
+        assert_eq!(s.0.borrow().len(), 1);
+    }
+    let s = Fake::with(&format!("['{THEIRS}']"), &[(THEIRS, "Screenshot", "F9")]);
+    let before = s.0.borrow().clone();
+    assert!(set_up_for(&s, "F9", "/c").unwrap_err().contains("Screenshot"));
+    // a key with Ctrl, or anything else that is not offered
+    assert!(set_up_for(&s, "<Control>F8", "/c").is_err());
+    assert_eq!(*s.0.borrow(), before);
+    set_up_for(&s, "F8", "/c").unwrap();
+}
+
+#[test]
+fn an_empty_list_is_one_and_a_key_the_person_gave_ctrl_is_not_typed_after() {
+    let s = Fake::with("@as []", &[]);
+    set_up_for(&s, "F9", "/c").unwrap();
+    remove(&s).unwrap();
+    assert_eq!(s.of(KEYS_OF, "custom-keybindings"), "@as []");
+    assert!(alone("F9") && !alone("<Control>F9") && !alone("<Shift>Pause"));
+}
+
+#[test]
+fn the_map_is_asked_for_the_input_source_in_use() {
+    const SOURCES: &str = "org.gnome.desktop.input-sources";
+    let s = Fake::default();
+    s.put(SOURCES, "sources", "@a(ss) []");
+    assert_eq!(group(&s), Ok(Some(0)));
+    s.put(SOURCES, "sources", "[('xkb', 'us'), ('xkb', 'ru'), ('ibus', 'libpinyin')]");
+    s.put(SOURCES, "mru-sources", "[('xkb', 'gone'), ('xkb', 'ru'), ('xkb', 'us')]");
+    assert_eq!(group(&s), Ok(Some(1)));
+    s.put(SOURCES, "mru-sources", "[('ibus', 'libpinyin')]");
+    assert!(group(&s).is_err());
+    s.put(SOURCES, "per-window", "true");
+    assert_eq!(group(&s), Ok(None));
+}
+
+// English in the first group, Russian in the second
+fn map(chars: &[char]) -> Option<Vec<Vec<Sym>>> {
+    Some(chars.iter().map(|c| {
+        let sym = |group, level| Sym { keysym: *c as i32, group, keycode: 10 + (*c as u32 % 50), level };
+        match c {
+            ' ' | '.' => vec![sym(0, 0), sym(1, 0)],
+            // a fourth shift, which GNOME cannot press
+            '\u{20ac}' => vec![sym(0, 3)],
+            c if c.is_ascii() => vec![sym(0, 0)],
+            '\u{430}'..='\u{44f}' => vec![Sym { keysym: 0x6c1, ..sym(1, 0) }],
+            _ => vec![],
+        }
+    }).collect())
+}
+
+#[test]
+fn a_text_is_typed_whole_or_not_at_all() {
+    let ok = |t: &str, g| keysyms(t, g, map);
+    assert_eq!(ok("a b.", Some(0)).unwrap(), "a b.".chars().map(|c| c as i32).collect::<Vec<_>>());
+    // a book's signs as this keyboard has them
+    assert_eq!(ok("\u{201c}it\u{2019}s\u{201d}\u{2026}", Some(0)).unwrap(), "\"it's\"...".chars().map(|c| c as i32).collect::<Vec<_>>());
+    assert_eq!(ok("caf\u{e9}", Some(0)), Err(Missing::Key('\u{e9}')));
+    assert_eq!(ok("5\u{20ac}", Some(0)), Err(Missing::Key('\u{20ac}')));
+    // Russian by the keysym the map has, and only while it is the one in use
+    assert_eq!(ok("\u{430}", Some(1)), Ok(vec![0x6c1]));
+    assert_eq!(ok("\u{430}", Some(0)), Err(Missing::Key('\u{430}')));
+    // which is in use is not known: only what each has
+    assert!(ok(". .", None).is_ok());
+    assert_eq!(ok("a", None), Err(Missing::Key('a')));
+    assert_eq!(keysyms("a", Some(0), |_| None), Err(Missing::Map));
+}
