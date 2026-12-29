@@ -300,7 +300,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
 const LOOKED: usize = 100;
 
 // a message of the list, as the person may open it: not one deleted
-fn entry_in(d: &Device, list: &[&Entry], id: &str) -> Result<Entry, String> {
+pub(crate) fn entry_in(d: &Device, list: &[&Entry], id: &str) -> Result<Entry, String> {
     let e = *list.iter().find(|e| e.id == id).ok_or("no such message")?;
     if d.with_client(|c| Ok(lists::gone(c, e)))? {
         return Err("no such message".into());
@@ -923,6 +923,7 @@ impl MailExt for Device {
                     attachments: shown.attachments,
                     token: self.files_token()?,
                     blocked: shown.blocked,
+                    pictures: if e.spam == Some(true) { 0 } else { shown.remote.len() },
                     note: shown.note,
                     people,
                     answer,
@@ -1055,6 +1056,7 @@ impl MailExt for Device {
                 let (name, bytes) = self.attachment(id, *index)?;
                 json!(commonty_app_core::commands::view(&name, &bytes))
             }
+            Mail::Pictures { id } => crate::pictures::of(self, id)?,
             Mail::AttachPasted { files, pasted } => {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?

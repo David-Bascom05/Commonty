@@ -293,6 +293,30 @@ impl World {
     }
 }
 
+// pictures on other servers: named as it opens, asked for only by the press
+// (nobody is there, so none come), and never in Spam
+#[test]
+fn pictures_from_other_servers_are_never_fetched_in_spam() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    let raw = b"From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: Sale\r\nContent-Type: text/html\r\n\r\n<p>Sale</p><img src=\"https://127.0.0.1/a.png\"><img src=\"https://nobody.invalid/b.png\">\r\n";
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let r = agent.post(&format!("{}/test/email", w.mail)).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(&raw[..]).unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(ann.test_box_fetch(&ann_box), 1);
+    let id = list(&ann, MailFilter::default())["entries"][0]["id"].as_str().unwrap().to_string();
+    let open = || ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
+    let ask = || ann.mail(&Mail::Pictures { id: id.clone() });
+    assert_eq!((&open()["pictures"], &open()["blocked"]), (&json!(2), &json!(2)));
+    let got = ask().unwrap();
+    assert_eq!((&got["came"], &got["blocked"]), (&json!(0), &json!(2)));
+    ann.mail(&Mail::MarkAll { ids: vec![id.clone()], read: None, spam: Some(true), archived: None, trashed: None }).unwrap();
+    assert_eq!(open()["pictures"], 0);
+    assert_eq!(ask(), Err("Pictures are not loaded in Spam".into()));
+}
+
 #[test]
 fn outside_mail_member_mail_spam_search_and_aliases() {
     let tmp = tempfile::tempdir().unwrap();

@@ -756,6 +756,10 @@ pub enum Mail {
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },
+    /// the pictures of an open message that are on other servers, fetched now:
+    /// the person asked, and was told that the sender can see it. Answers the
+    /// frame's document with them, and how many did not come
+    Pictures { id: String },
     Aliases,
     MakeAlias { name: String },
     SwitchAlias { name: String, on: bool },
@@ -1087,6 +1091,8 @@ pub struct MailMessage {
     pub token: String,
     /// remote images and other content, left out
     pub blocked: usize,
+    /// how many of those a press can have shown (`Mail::Pictures`); none in Spam
+    pub pictures: usize,
     pub note: Option<String>,
     /// the tooltip on the greyed-out Reply of outside mail
     pub no_reply: Option<String>,

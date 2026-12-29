@@ -26,7 +26,7 @@ Under the folders, press **Download** below **All mail**. On a phone, open the m
 
 ## Links and pictures
 
-A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many.
+A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many. To see them, press **Show pictures** above the message. The sender can then see that you opened it. The button is for this one message, and there is none in Spam.
 
 ## If something goes wrong
 
