@@ -355,7 +355,7 @@ pub fn load(
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
     let mut recs = Vec::new();
-    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     for (_, b) in batches(area) {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
@@ -374,7 +374,7 @@ pub fn load(
 
 // whether a batch is the owner's own, for this repository
 pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
-    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     open(b, rid, owner, &own).is_ok_and(|o| o.author == *owner)
 }
 
