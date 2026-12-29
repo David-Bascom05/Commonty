@@ -16,7 +16,7 @@ mod here {
     use commonty_ai::engine::Ran;
     use commonty_ai::provenance::ModelRef;
     use commonty_ai::route::{Candidate, Route};
-    use commonty_ai::runtime::backend::{Done, Event, Flow, Job};
+    use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Limits, Message};
     use commonty_ai::runtime::fetch::{Fetch, Https, Stoppable};
     use commonty_ai::runtime::store::{self, Store};
     use commonty_ai_device::models::{self, Hardware, Model};
@@ -55,6 +55,8 @@ mod here {
         wanted: Mutex<Option<&'static str>>,
         /// which use was the last
         used: AtomicU64,
+        /// the draft being read, and its end asked for
+        reading: Mutex<Option<Arc<AtomicBool>>>,
         /// the newest sitting that used the engine or began a download
         sitting: Mutex<Begun>,
     }
@@ -68,6 +70,7 @@ mod here {
             getting: Mutex::new(None),
             wanted: Mutex::new(None),
             used: AtomicU64::new(0),
+            reading: Mutex::new(None),
             sitting: Mutex::default(),
         })
     }
@@ -156,7 +159,8 @@ mod here {
             "offered": true,
             "looked": hw.is_some(),
             "gpu": hw.and_then(|h| h.gpu.as_ref()).map(|g| g.0.clone()),
-            "suits": hw.and_then(models::suits).map(|m| m.id),
+            // (by the memory alone, so the first page knows it at once)
+            "suits": models::suits(&hw.cloned().unwrap_or_else(|| Hardware { gpu: None, ram: models::ram() })).map(|m| m.id),
             "models": models::all().iter().map(view).collect::<Vec<_>>(),
             "getting": held(&l.getting).is_some().then(|| *held(&l.wanted)),
         })
@@ -316,6 +320,8 @@ mod here {
 
     pub fn run(d: &Device, id: &str, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String> {
         let m = models::by_id(id).ok_or("that model is not on this device")?;
+        // an answer goes first, and on from what is read
+        stop_reading();
         // in use from here: the idle clock starts again when it is done
         local().used.fetch_add(1, Ordering::SeqCst);
         let turn = load(d, &m)?;
@@ -330,6 +336,53 @@ mod here {
         Ok((done?, Ran { model: Some(ModelRef { id: m.id.into(), quant: m.file.quant.clone(), sha256: m.file.sha256.clone() }), ..Default::default() }))
     }
 
+    /// The conversation of a message still being typed, read into the model before it is sent: its answer goes on
+    /// from there. One at a time, and an answer goes first. `told`: how much of it is read; None, it is over
+    pub fn read(d: &Device, messages: Vec<Message>, limits: Limits, told: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String> {
+        let m = ready(d).ok_or("no model is on this device")?;
+        let mine = Arc::new(AtomicBool::new(false));
+        if let Some(before) = held(&local().reading).replace(mine.clone()) {
+            before.store(true, Ordering::SeqCst);
+        }
+        let began = d.behind(APP, move |s| {
+            let d = s.device();
+            let on = || s.now() && !mine.load(Ordering::SeqCst);
+            local().used.fetch_add(1, Ordering::SeqCst);
+            let read = if on() { load(d, &m) } else { Err("over".into()) }.and_then(|turn| {
+                turn.run(&Job::Read { messages, limits }, &mut |e| {
+                    if !on() {
+                        return Flow::Stop;
+                    }
+                    if let Event::Reading { read, all } = e {
+                        told(Some((read, all)));
+                    }
+                    Flow::Go
+                })
+            });
+            // a text too long for the model is said when it is sent
+            if let Err(e) = read.as_ref().map(drop).map_err(|e| e.as_str()).or_else(|e| if on() { Err(e) } else { Ok(()) }) {
+                eprintln!("AI: a draft was not read ahead: {e}");
+            }
+            // another may have taken its place, and speaks for itself
+            if held(&local().reading).take_if(|r| Arc::ptr_eq(r, &mine)).is_some() {
+                told(None);
+            }
+            idle(d);
+        });
+        if !began {
+            stop_reading();
+            return Err("Commonty is locked".into());
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    /// What is read by then stays with the model
+    pub fn stop_reading() {
+        if let Some(r) = held(&local().reading).as_ref() {
+            r.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// At a lock of the sitting `ended`: the engine ends with the words in it, and a download pauses
     pub fn end(d: &Device, ended: u64) {
         // held to the end: what a newer sitting begins waits, and is not the one ended
@@ -338,6 +391,7 @@ mod here {
             return;
         }
         stop_getting();
+        stop_reading();
         local().worker.end();
     }
 
@@ -360,7 +414,7 @@ mod here {
 mod nowhere {
     use commonty_ai::engine::Ran;
     use commonty_ai::route::Candidate;
-    use commonty_ai::runtime::backend::{Done, Event, Flow, Job};
+    use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Limits, Message};
     use commonty_app_device::device::Device;
     use serde_json::{json, Value};
 
@@ -390,6 +444,10 @@ mod nowhere {
     pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String> {
         Err(NONE.into())
     }
+    pub fn read(_: &Device, _: Vec<Message>, _: Limits, _: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String> {
+        Err(NONE.into())
+    }
+    pub fn stop_reading() {}
     pub fn end(_: &Device, _: u64) {}
     pub fn go_on(_: &Device) {}
 }

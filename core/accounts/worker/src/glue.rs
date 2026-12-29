@@ -222,7 +222,6 @@ impl Users {
                 None => return Ok(()),
             }
         };
-        let mut failed = false;
         for r in due {
             let mut init = RequestInit::new();
             init.with_method(Method::Post);
@@ -235,7 +234,6 @@ impl Users {
                 Ok(a) => a.status_code(),
                 Err(_) => 0,
             };
-            failed |= status != 200 && status != 409;
             let w = self
                 .service
                 .borrow_mut()
@@ -252,12 +250,7 @@ impl Users {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         });
-        let when = match (next, failed) {
-            (_, true) => Some(now + 60),
-            (Some(t), _) => Some(t.max(now + 1)),
-            (None, _) => None,
-        };
-        if let Some(t) = when {
+        if let Some(t) = next.map(|t| t.max(now + 1)) {
             // an offset in milliseconds from now
             self.state.storage().set_alarm((t.saturating_sub(now) * 1000) as i64).await?;
         }

@@ -356,3 +356,10 @@ button.mu-hubcover { cursor: pointer; }
 .mu-fade { padding: 12px 16px; }
 .mu-fade small { color: var(--ink-3); }
 .mu-bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 32px; padding: 16px; }
+/* its settings: other music apps (settings.js) */
+.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:hover { text-decoration: underline; }
+.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
+.sub-box { display: grid; gap: var(--s4); }

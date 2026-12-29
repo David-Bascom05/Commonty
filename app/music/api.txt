@@ -87,6 +87,7 @@ crate::music: pub trait MusicExt :: fn music_folders_add(&self, folders: Vec<Pat
 crate::music: pub trait MusicExt :: fn music_folders_look(&self)
 crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
+crate::music: pub trait MusicExt :: fn music_library(&self, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
 crate::music_cast: impl Cast
 crate::music_cast: impl Cast :: pub fn lock(slot: &mut Option<Cast>)
