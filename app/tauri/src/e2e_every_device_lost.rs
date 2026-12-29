@@ -458,7 +458,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     for (n, name) in ["First song", "Second song", "Third song"].iter().enumerate() {
         std::fs::write(songs.join(format!("{name}.wav")), wav(0.1 + n as f64 / 10.0)).unwrap();
     }
-    d.music_import_picked(vec![songs]).unwrap();
+    d.music_import_picked(vec![songs], &Value::Null).unwrap();
     until("the songs are not in", || d.music_import_state()["running"] == false);
     assert_eq!(d.music_import_state()["added"], 3, "{}", d.music_import_state());
     let lib = music(d, json!({ "do": "open" }));
