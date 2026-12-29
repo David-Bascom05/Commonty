@@ -706,7 +706,9 @@ Not built: the command shortcut on GNOME 48 and newer, KDE Plasma before 6.6 and
 ## Speaking into a message
 
 AI's composer and Monty's have a microphone button (`app/web/screens/dictation/talk.js`),
-there only where Dictation is on and its speech model is on this computer.
+there where Dictation is on and its speech model is on this computer. Where only
+one of the two is missing, AI's button is "Set up speaking" and goes to it: the
+speech models with their sizes, or Settings, Apps.
 
 - The words come into the field where the cursor is, while they are said, and are
   corrected there. What the person writes meanwhile stays.

@@ -6901,6 +6901,14 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-ai";
             packageId = "commonty-ai";
           }
@@ -6920,6 +6928,10 @@ rec {
           {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-shared-pdf";
+            packageId = "commonty-shared-pdf";
           }
           {
             name = "commonty-storage";

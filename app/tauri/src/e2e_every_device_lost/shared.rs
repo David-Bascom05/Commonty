@@ -201,6 +201,7 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
 fn seen() -> &'static [Value; 4] {
     static SEEN: OnceLock<Result<[Value; 4], String>> = OnceLock::new();
     once(&SEEN, || {
+        let _one = here();
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path();
         // two pieces and one to spare, each on a disk of its own
