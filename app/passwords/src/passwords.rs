@@ -1519,7 +1519,7 @@ mod tests {
             s.put(&f.name, v.to_string().as_bytes()).unwrap();
         }
         super::synced(&d.dir);
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("the Send gone", &|| sends() == ["coming", "undated"]);
         // one made now is noted without another opening
         let late = "00000004-0000-4000-8000-000000000000";
