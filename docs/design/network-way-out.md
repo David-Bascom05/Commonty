@@ -214,6 +214,77 @@ it on again.
 | the page reaches the app or the person's files, opens another program, saves something, or is kept | `commonty-app --signin-test` (`app/tauri/src/signintest.rs`): a page that tries each, a site with a false certificate, and a second window after it |
 | it opens while locked | the locked app's door test |
 
+### On a phone (design, 2026-12-29: not built, not decided)
+
+**What holds it: the networks' own service**, `NetworkVpn` (`Vpn.kt`), in a
+process of its own, which is there already while Commonty is locked or closed.
+Internet through home needs that service, so "Keep the private network on while
+locked" stays on beside it. No second service: a phone has one VPN.
+
+**The one VPN when the own networks are on already.** The same VPN carries both.
+Turning it on makes a new interface with the networks' addresses and a route for
+everything, IPv4 and IPv6. Android passes over from the old one without a gap,
+and keeps the old one if the new one fails; the page then says it is not on.
+Turning it off is the same the other way round. The service tells the packets
+apart: to the networks' addresses as today, all else to the box.
+
+- **An organisation's networks** work inside Commonty only, as already decided.
+- **Another app's VPN** ends when this is turned on; Android asks first. If the
+  person starts another VPN later, or ends ours in Android's settings, that is
+  their word: this is off, and one notice says so.
+- **Names.** Android asks one VPN's name server for every name. Ours answers
+  `.internal` and passes every other name to the box; while this is off, to the
+  name servers of the network the phone is on.
+- **Apps cannot go round it**: we never allow Android's bypass. Our service's own
+  connections go directly, and only those of that process. The app itself goes
+  through home, as on a computer.
+
+**When the box is off**, the interface stays and nothing goes out. What the
+person sees:
+
+1. Apps say they have no connection. Calls and texts by the phone's own network
+   go on. Messages and mail wait.
+2. After 10 seconds one notice: "Internet is stopped. attic does not answer.
+   Open Commonty to use this connection instead." On the lock screen it names no
+   box. It goes by itself when the internet does again.
+3. In Commonty, unlocked, the banner with "Use this connection instead". The
+   lasting notice of the service says "Internet through attic" while it goes.
+
+**A hotel's Wi-Fi.** Android opens its sign-in page itself, outside every VPN, so
+we build none and open no hole. To be tried, also with the setting below.
+
+**When our service is killed or updated**, its interface goes with it and the
+phone's internet goes out by the Wi-Fi until Android has started it again. Only
+Android's "Always-on VPN" with "Block connections without VPN" prevents that, and
+only the person can set it. The page says whether it is set, and opens it.
+Without it the service starts itself after an update and after the phone's
+restart, and makes the interface before anything else.
+
+With that setting Android may block whatever our VPN does not carry. Then "Use
+this connection instead" cannot give the internet back alone: the button says so
+and opens Android's setting.
+
+**What goes beside it**: phones and tablets that use this one's hotspot, a work
+profile and other users of the phone, which have a VPN each, and a few checks of
+Android's own. The page says the first two.
+
+**To try first, on an emulator, before any other code**, as Android's pages do
+not say: that the service's connections go directly beside its own VPN, relays
+and names included; what the blocking setting does to them, to the sign-in page
+and to the internet while this is off; the change of interface without a gap; a
+kill, an update and a restart, everything that leaves recorded as in
+`way-out-device.py`. If the first does not hold, Commonty as a whole is left out
+of the VPN: then what the app loads from elsewhere, as podcasts and covers, is
+seen by the Wi-Fi.
+
+**To decide (David)**
+
+1. **Android's blocking setting**: suggested, and asked for when this is first
+   turned on, or required? Suggested here: asked for, and "Not now" allowed, with
+   the page saying what is missing.
+2. **After the phone's restart**: on a computer it is then off. Suggested here: a
+   phone goes on with it, or it would go out by the Wi-Fi without a word.
+
 ## So that it does not crowd out the box
 
 - Storage, repair and what the person opens from the box go first. While they
