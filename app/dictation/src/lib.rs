@@ -305,7 +305,18 @@ fn can_hear(device: &Device) -> Result<(), String> {
     if models::hears(&store, &[]).is_some() {
         return Ok(());
     }
-    Err("Dictation needs its speech model first: download it on the Record page".into())
+    Err(NO_MODEL.into())
+}
+
+const NO_MODEL: &str = "Dictation needs its speech model first: download it on the Record page";
+
+/// The model came: that it was missing is said no more
+fn model_came(sitting: &Sitting) {
+    let _ = sitting.memory(|l: &mut Live| {
+        if l.notice.as_ref().is_some_and(|(_, said)| said == NO_MODEL) {
+            l.notice = None;
+        }
+    });
 }
 
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
@@ -429,11 +440,11 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
             }
             models::choose(&store, role).map_err(|e| e.to_string())
         });
-        if let Err(e) = result {
+        match result {
+            Ok(_) if can_hear(sitting.device()).is_ok() => model_came(sitting),
             // a pause is not a failure
-            if !paused.load(Ordering::Relaxed) {
-                notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there."));
-            }
+            Err(e) if !paused.load(Ordering::Relaxed) => notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there.")),
+            _ => {}
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
     });
