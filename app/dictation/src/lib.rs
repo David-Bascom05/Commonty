@@ -308,7 +308,7 @@ fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     return match (&l.own_key, l.known) {
         (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
-        (None, Some(k)) => json!({ "file": known::path(), "set": k.set, "works": k.works }),
+        (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
         (None, None) => Value::Null,
     };
     #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]

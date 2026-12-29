@@ -86,7 +86,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
         "gnome" | "setShortcut" | "dropShortcut" => {
             if action["file"] == true || s.own["file"].is_string() {
                 let set = asked("do") == "setShortcut";
-                s.own = json!({ "file": "/home/you/.local/share/applications/org.commonty.app.desktop", "set": set, "works": set });
+                s.own = json!({ "file": "~/.local/share/applications/org.commonty.app.desktop", "set": set, "works": set });
                 return Ok(json!({ "ok": true }));
             }
             s.own = json!({ "key": action["key"], "keys": ["F9", "F8", "Scroll_Lock"] });

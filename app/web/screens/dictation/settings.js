@@ -38,7 +38,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) });
   const KEY_NAMES = { Scroll_Lock: "Scroll Lock" };
   const name = (k) => KEY_NAMES[k] ?? k;
-  const ownRow = el("div", { hidden: true });
+  const ownRow = el("div", { className: "dic-own", hidden: true });
   let drawn;
   const drawOwn = (own) => {
     const now = JSON.stringify(own ?? null);

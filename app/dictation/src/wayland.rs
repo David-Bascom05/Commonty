@@ -370,7 +370,7 @@ fn run(sitting: &Sitting) {
         // the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
         let turn = sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
-        let ours = || known::path().is_some_and(|p| known::ours(&p));
+        let ours = || known::path().is_some_and(|p| known::ours(&p) == Ok(true));
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
         let (mut shortcut, closer) = match ask_again(&ours, &mut || bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord))) {
             Ok(b) => b,

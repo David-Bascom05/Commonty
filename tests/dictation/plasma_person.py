@@ -125,7 +125,7 @@ def button():
     d.until("why there is no shortcut", lambda s: "does not know Commonty" in s["status"]["hotkey"])
     time.sleep(1)
     own = d.now["status"]["own"]
-    check(own == {"file": at, "set": False, "works": False} and not os.path.exists(at), "not known to KDE: nothing is written by itself, and Settings has its button")
+    check(own == {"file": "~/.local/share/applications/org.commonty.app.desktop", "set": False, "works": False} and not os.path.exists(at), "not known to KDE: nothing is written by itself, and Settings has its button")
     os.makedirs(os.path.dirname(at))
     open(at, "w").write("theirs")
     d.tell({"do": "setShortcut"})

@@ -31,6 +31,14 @@ pub fn path() -> Option<PathBuf> {
     Some(set("XDG_DATA_HOME").or_else(|| Some(set("HOME")?.join(".local/share")))?.join("applications").join(format!("{}.desktop", super::wayland::APP_ID)))
 }
 
+/// As the person reads it: `~` for their home.
+pub fn shown(path: &Path) -> String {
+    match std::env::var_os("HOME").and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// `program` as an `Exec` line has it.
 fn exec(program: &str) -> Result<String, String> {
     if program.chars().any(char::is_control) {
@@ -52,13 +60,18 @@ fn exec(program: &str) -> Result<String, String> {
     Ok(format!("Exec=\"{quoted}\"\n"))
 }
 
-/// Whether the file there is one this app wrote, and nobody changed.
-pub fn ours(path: &Path) -> bool {
-    // a link is somebody's, wherever it leads
-    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
-        return false;
-    }
-    std::fs::read_to_string(path).is_ok_and(|t| t.split_inclusive('\n').map(|l| if l.starts_with("Exec=") { "Exec=\n" } else { l }).collect::<String>() == FILE)
+/// Whether the file there is one this app wrote, and nobody changed. Err: there is one, and it cannot be told.
+pub fn ours(path: &Path) -> Result<bool, String> {
+    let failed = |e: std::io::Error| format!("{} could not be read, so nothing was changed: {e}", path.display());
+    match std::fs::symlink_metadata(path) {
+        // a link is somebody's, wherever it leads
+        Ok(m) if !m.is_file() => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        other => other.map_err(failed)?,
+    };
+    let text = std::fs::read(path).map_err(failed)?;
+    let Ok(text) = String::from_utf8(text) else { return Ok(false) };
+    Ok(text.split_inclusive('\n').map(|l| if l.starts_with("Exec=") { "Exec=\n" } else { l }).collect::<String>() == FILE)
 }
 
 /// Writes it for `program`, in the place of an older one of ours.
@@ -83,7 +96,7 @@ pub fn set_up(path: &Path, program: &str) -> Result<(), String> {
 
 /// Takes it away, if it is ours.
 pub fn remove(path: &Path) -> Result<(), String> {
-    if !ours(path) {
+    if !ours(path)? {
         return Ok(());
     }
     std::fs::remove_file(path).map_err(|e| format!("{} could not be taken away: {e}", path.display()))
@@ -97,16 +110,16 @@ mod tests {
     fn it_is_written_changed_and_taken_away() {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path().join("share/applications/org.commonty.app.desktop");
-        assert!(!ours(&at));
+        assert!(!ours(&at).unwrap());
         remove(&at).unwrap();
         assert!(!at.parent().unwrap().exists(), "nothing is made before it is asked for");
         set_up(&at, "/home/me/My Apps/Commonty_1.AppImage").unwrap();
         let text = std::fs::read_to_string(&at).unwrap();
         assert!(text.contains("\nExec=\"/home/me/My Apps/Commonty_1.AppImage\"\n") && text.contains("\nNoDisplay=true\n"), "{text}");
-        assert!(ours(&at));
+        assert!(ours(&at).unwrap());
         // the AppImage stands somewhere else now
         set_up(&at, "/home/me/Commonty_2.AppImage").unwrap();
-        assert!(ours(&at) && std::fs::read_to_string(&at).unwrap().contains("Commonty_2.AppImage"));
+        assert!(ours(&at).unwrap() && std::fs::read_to_string(&at).unwrap().contains("Commonty_2.AppImage"));
         remove(&at).unwrap();
         assert!(!at.exists());
     }
@@ -120,7 +133,7 @@ mod tests {
         let changed = std::fs::read_to_string(&mine).unwrap().replace("NoDisplay=true", "NoDisplay=false");
         for theirs in ["", "[Desktop Entry]\nType=Application\nName=Commonty\nExec=/a\n", changed.as_str()] {
             std::fs::write(&at, theirs).unwrap();
-            assert!(!ours(&at));
+            assert!(!ours(&at).unwrap());
             assert!(set_up(&at, "/b").unwrap_err().contains("did not make"));
             remove(&at).unwrap();
             assert_eq!(std::fs::read_to_string(&at).unwrap(), theirs);
@@ -130,7 +143,7 @@ mod tests {
         std::os::unix::fs::symlink(&mine, &at).unwrap();
         assert!(set_up(&at, "/b").is_err());
         remove(&at).unwrap();
-        assert!(at.is_symlink() && ours(&mine));
+        assert!(at.is_symlink() && ours(&mine).unwrap());
     }
 
     #[test]
