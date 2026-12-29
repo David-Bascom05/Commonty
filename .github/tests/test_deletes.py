@@ -272,6 +272,9 @@ MAY = {
         "its days in Trash, on a library read just now": "purge",
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
     },
+    "core/movies/store/src/outlived.rs": {
+        "a record another device had deleted, seen in a view of storage at most a day old: out of its Trash and changed since by the app alone, or its film's file known to be deleted too; a file only not listed, or a record not read, keeps it": "settle",
+    },
     "core/music/store/src/lib.rs": {
         OWN: "drop_cache",
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",

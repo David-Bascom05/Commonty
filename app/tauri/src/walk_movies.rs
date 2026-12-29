@@ -63,6 +63,8 @@ static RTT_MS: AtomicU64 = AtomicU64::new(0);
 // the ones asked for in all, and how many of the next ones fail
 static LIVE: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 static ASKED: AtomicU64 = AtomicU64::new(0);
+// a film changed here was deleted on another device, not said yet
+static GONE: AtomicBool = AtomicBool::new(false);
 static CONVERT_FAILS: AtomicU64 = AtomicU64::new(0);
 static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
@@ -82,6 +84,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["moviesEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["moviesUnread"].as_u64() { UNREAD.store(n, Ordering::SeqCst); }
+    if let Some(on) = v["moviesGone"].as_bool() { GONE.store(on, Ordering::SeqCst); }
     if let Some(on) = v["moviesArrived"].as_bool() { ARRIVED.store(on, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
@@ -231,6 +234,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             if OPEN_FAILS.load(Ordering::SeqCst) { return Err("locked".into()); }
             let mut l = if EMPTY.load(Ordering::SeqCst) { empty() } else { library() };
             l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
+            l["gone"] = if GONE.load(Ordering::SeqCst) { json!(["Charade"]) } else { json!([]) };
             Ok(l)
         }
         "named" => Ok(json!([{ "id": "v1", "title": library()["films"][0], "name": "Movies/Arrival (2016)/arrival.mkv", "size": 4_200_000_000u64, "time": 1_764_000_000 },
@@ -350,6 +354,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             TRASHED.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| action["id"] != t.as_str());
             Ok(json!({ "ok": true }))
         }
+        "goneSaid" => { GONE.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "trashed" => Ok(json!({ "titles": TRASHED.lock().unwrap_or_else(|e| e.into_inner()).iter()
             .filter_map(|t| FILMS.iter().find(|f| id(f.0) == *t)).map(|(n, name, year)| json!({ "id": id(*n), "kind": "film", "name": name, "year": year, "trashed": 1_764_000_000 })).collect::<Vec<_>>() })),
         "walkFrame" => frame_psnr(action),

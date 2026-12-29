@@ -276,6 +276,66 @@ pub fn here(c: &Client, path: &str) -> bool {
     bases.iter().filter_map(|id| history.versions.get(id)).all(|v| v.deleted || c.version_here(v) || (c.is_forgotten(v.id) && !c.version_listed(v)))
 }
 
+/// A record that stands though another device deleted it, neither having
+/// known of the other: a change made apart from a deletion is not undone by it
+/// (`Client::put_beside`), and whose record it is says whether that is right
+pub struct Outlived {
+    pub name: String,
+    /// this device wrote what stands
+    pub own: bool,
+    pub now: Vec<u8>,
+    /// what the change and the deletion were both made from, if there was any
+    pub before: Option<Vec<u8>>,
+    /// what was deleted
+    pub was: Option<Vec<u8>>,
+}
+
+/// Those under `prefix`, but for one with copies still to join. What is not on
+/// this device is read from the boxes; where that fails, the rest are left out
+/// for now, so a silent box is waited for once
+pub fn outlived(c: &Client, prefix: &str) -> Vec<Outlived> {
+    // none where history has let it go
+    let read = |id: Option<VersionId>, history: &History| -> Result<Option<Vec<u8>>, Error> {
+        let Some(v) = id.and_then(|id| history.versions.get(&id)).filter(|v| !v.deleted) else { return Ok(None) };
+        match c.read_version(v) {
+            Err(_) if c.is_forgotten(v.id) => Ok(None),
+            read => read.map(Some),
+        }
+    };
+    let mut out = Vec::new();
+    for name in c.outlived_under(prefix) {
+        let heads = c.heads_of(&name);
+        let [head] = &heads[..] else { continue };
+        let history = History::new(c.versions_of(&name));
+        let unknown = history.unknown(head.id);
+        let Some(d) = unknown.last().and_then(|d| history.versions.get(d)) else { continue };
+        let before = history.latest_shared(&history.ancestry(head.id), &history.ancestry(d.id)).pop_last();
+        let all = || Ok::<_, Error>((c.read_version(head)?, read(before, &history)?, read(d.parent, &history)?));
+        let (now, before, was) = match all() {
+            Ok(all) => all,
+            Err(e) => {
+                eprintln!("{name}, deleted elsewhere and changed, is looked at again: {e}");
+                break;
+            }
+        };
+        out.push(Outlived { own: head.id.device == c.cat.device, name, now, before, was });
+    }
+    out
+}
+
+/// The record at `path` stands: the deletions it did not know of are its past
+/// from here on, on every device, and `outlived` has it no more
+pub fn stands(c: &mut Client, path: &str) -> Result<(), Error> {
+    let heads = c.heads_of(path);
+    let [head] = &heads[..] else { return Ok(()) };
+    let unknown = History::new(c.versions_of(path)).unknown(head.id);
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let now = c.read_version(head)?;
+    c.put_over(path, &now, Some(head.id), &unknown).map(drop)
+}
+
 /// A version as text, as `Blobs::list` gives it, and back
 pub fn stamp(id: VersionId) -> String {
     format!("{}.{}", id.device, id.seq)
@@ -297,12 +357,15 @@ struct History {
     versions: BTreeMap<VersionId, Version>,
     // the copies a merge took the place of
     over: BTreeMap<VersionId, Vec<VersionId>>,
+    // the deletes that say so: no deletion of the record
+    merges: BTreeSet<VersionId>,
 }
 
 impl History {
     fn new(versions: Vec<Version>) -> History {
         let versions: BTreeMap<VersionId, Version> = versions.into_iter().map(|v| (v.id, v)).collect();
         let mut over: BTreeMap<VersionId, Vec<VersionId>> = BTreeMap::new();
+        let mut merges = BTreeSet::new();
         // ids run by device and then by its counter, so a merge and the
         // deletes it made at once are next to each other
         let mut merge: Option<(&Version, u64)> = None;
@@ -310,12 +373,26 @@ impl History {
             match (merge, v.parent) {
                 (Some((m, last)), Some(p)) if v.deleted && p != m.id && v.id.device == m.id.device && v.id.seq == last + 1 && v.time == m.time => {
                     over.entry(m.id).or_default().push(p);
+                    merges.insert(v.id);
                     merge = Some((m, v.id.seq));
                 }
                 _ => merge = (!v.deleted).then_some((v, v.id.seq)),
             }
         }
-        History { versions, over }
+        History { versions, over, merges }
+    }
+
+    // The deletions of the record that `head` was made without knowing of. Not
+    // one by a device that had another version of it standing, before or
+    // after: that let a copy go, or knows of `head`
+    fn unknown(&self, head: VersionId) -> Vec<VersionId> {
+        let mine = self.ancestry(head);
+        let replaced: BTreeSet<VersionId> = self.versions.values().filter_map(|v| v.parent).collect();
+        let deleted = self.versions.values().filter(|v| v.deleted && !self.merges.contains(&v.id) && !mine.contains(&v.id) && !replaced.contains(&v.id));
+        deleted.map(|v| v.id).filter(|d| {
+            let theirs = self.ancestry(*d);
+            !mine.iter().any(|v| v.device == d.device && !theirs.contains(v))
+        }).collect()
     }
 
     fn parents(&self, id: VersionId) -> impl Iterator<Item = VersionId> + '_ {

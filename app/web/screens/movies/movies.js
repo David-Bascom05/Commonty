@@ -248,6 +248,12 @@ function say(page, note, retry = null) {
 function refreshed(page, again, tries) {
   const space = libSpace;
   ask({ do: "refresh" }).then((n) => {
+    // changed here while another device deleted them, files and all: said once
+    if (n.gone?.length) {
+      const more = n.gone.length - 3;
+      toast(`${n.gone.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""} ${n.gone.length > 1 ? "were" : "was"} deleted on another device.`);
+      ask({ space, do: "goneSaid" }).catch(() => {});
+    }
     if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
     if (n.unread) {
       say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);

@@ -204,14 +204,17 @@ impl Blobs for Store<'_> {
         self.changes(name)?;
         self.saves().update_here(name, join, change)
     }
-    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         self.changes(name)?;
-        self.saves().change_on(name, join, seen, before, mine)
+        self.saves().change_on(name, join, seen, before, mine, person)
     }
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         self.changes(name)?;
         self.saves().put_stamped(name, bytes)
     }
+    fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String> { self.saves().outlived(prefix) }
+    fn stands(&self, name: &str) -> Result<bool, String> { self.saves().stands(name) }
+    fn deleted(&self, prefix: &str) -> Result<Vec<String>, String> { self.0.with_client(|c| Ok(c.deleted_under(prefix).into_iter().collect())) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         let mut all = self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))?;
@@ -623,10 +626,11 @@ impl MoviesExt for Device {
                 self.with_movies(&space, true, |b, _| {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                     let name = m.put_art(b, &format!("still {id}"), &jpeg)?;
-                    m.change_title(b, &id, |t| t.still = Some(name.clone()))
+                    m.set_still(b, &id, &name)
                 })?;
                 Ok(json!({ "ok": true }))
             }
+            "goneSaid" => { o.lib.write().unwrap_or_else(|e| e.into_inner()).gone_said()?; Ok(json!({ "ok": true })) }
             "importState" => Ok(self.movies_import_state()),
             // a page said how the import ended
             "importSaid" => { mem(self, |m| m.importing.unsaid = false); Ok(json!({})) }
@@ -878,7 +882,7 @@ impl MoviesExt for Device {
                         let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                         if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
                             let name = m.put_art(b, &format!("still {title}"), &jpeg)?;
-                            m.change_title(b, &title, |t| t.still = Some(name.clone()))?;
+                            m.set_still(b, &title, &name)?;
                         }
                     }
                 }
@@ -1203,10 +1207,17 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 // stands, with nothing asked of storage and the library never held while
 // storage is asked: what another device added is there, the change is kept
 pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+    // what a person changed of a film deleted elsewhere stays or goes first
+    let settled = commonty_movies_store::outlived::settle(b, &|v| o.lib.read().unwrap_or_else(|e| e.into_inner()).file_of(v)).unwrap_or_else(|e| {
+        eprintln!("movies: what outlived a deletion is looked at again: {e}");
+        Default::default()
+    });
+    if !settled.gone.is_empty() { o.lib.write().unwrap_or_else(|e| e.into_inner()).say_gone(settled.gone)?; }
     let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
-        let got = Movies::fetch(from, b, mine)?;
+        let mut got = Movies::fetch(from, b, mine)?;
+        got.without(&settled.hidden);
         over = o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)?;
         if over.is_none() { break; }
     }
@@ -1327,6 +1338,8 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "converts": converts,
         // entries the last refresh could not read (tried again by the page)
         "unread": m.unread(),
+        // changed here, and deleted on another device: said once
+        "gone": m.gone(),
         "space": space,
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
         "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted, "language": m.prefs().sound },
@@ -1468,8 +1481,8 @@ mod kept_when_busy {
             &|d| Store(d).put(&new, b"new"),
             &|d| Store(d).delete(&gone),
             &|d| Store(d).update(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop),
-            &|d| Store(d).change(&one, mine, None, b"one", b"two").map(drop),
-            &|d| { let _sync = hold_client(d); Store(d).change(&one, mine, None, b"one", b"two").map(drop) },
+            &|d| Store(d).change(&one, mine, None, b"one", b"two", true).map(drop),
+            &|d| { let _sync = hold_client(d); Store(d).change(&one, mine, None, b"one", b"two", true).map(drop) },
             &|d| { let _sync = hold_client(d); Store(d).update_here(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop) },
             &|d| { let _sync = hold_client(d); Store(d).put_stamped(&new, b"new").map(drop) },
         ];

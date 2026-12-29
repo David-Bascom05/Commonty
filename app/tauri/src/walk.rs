@@ -2536,6 +2536,8 @@ fn desktop() -> Vec<Step> {
         // an entry that did not come: said, the rest shown, and asked for
         // again by itself until it comes
         s("MoviesUnread", "__w.world({ moviesUnread: 1 }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=document.querySelector('.mv-status')?.textContent.startsWith('One entry could not be read yet. The rest of the library is up to date.') && document.querySelectorAll('.mv-card').length > 8"),
+        // changed here while another device deleted it, its file too: said, once
+        s("MoviesGoneElsewhere", "__w.world({ moviesGone: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=[...document.querySelectorAll('.c-toast')].filter((t) => t.textContent.includes('Charade was deleted on another device.')).length === 1"),
         s("MoviesUnreadCame", "__w.world({ moviesUnread: 0 })", "=!document.querySelector('.mv-status') && document.querySelectorAll('.mv-card').length > 8"),
         // Add to Movies (David 2026-12-14): a popup over the library, the
         // library drawn behind it, the header above the veil and working;
