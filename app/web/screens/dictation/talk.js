@@ -24,6 +24,8 @@ export async function hears() {
   } catch { return "no"; }
 }
 
+export const canTalk = async () => (await hears()) === "yes";
+
 // Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
 // of them; `failed`: what to say. After `cancel` none of them is called. `gone`: ended, as `here` said so
 export async function talk({ heard, done, failed, gone = () => {}, here = () => true }) {
