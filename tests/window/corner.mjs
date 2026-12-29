@@ -460,6 +460,16 @@ async function main(web, chromium, pictures) {
     hold(seen.met < 2, `it rises by itself, he does not push it (${seen.met} px over its edge at most)`);
     hold(seen.wide === 0, `and nothing of it makes the page scroll sideways (${seen.wide} px)`);
     await p.until(`${sparks} === 6`, "sparkles").then(() => held++, (e) => hold(false, e.message));
+    // (every moment of their flight, whatever the machine drew of it)
+    const flown = await p.run(`(() => { const all = [...document.querySelectorAll("#monty .m-sparks, #monty .m-sparks i")], runs = all.flatMap((e) => e.getAnimations()), was = runs.map((a) => a.currentTime);
+      let most = -999;
+      for (let t = 0; t <= 1300; t += 20) {
+        for (const a of runs) a.currentTime = t;
+        for (const e of all) most = Math.max(most, e.getBoundingClientRect().right - innerWidth);
+      }
+      runs.forEach((a, i) => { a.currentTime = was[i]; });
+      return Math.round(most * 10) / 10; })()`);
+    hold(flown <= 0 && flown > -60, `and none of them flies out of the window (${flown} px past its side at most)`);
     await p.rest();
     await new Promise((r) => setTimeout(r, 1200));
     hold(await p.run(`${sparks} === 0 && document.querySelector("#monty").className === ""`), "and nothing of the scene is left after it");
