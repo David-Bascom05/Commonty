@@ -97,6 +97,8 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "ai/salts/{made}",
             "ai/chats/{made}/meta",
             "ai/chats/{made}/{made}",
+            "ai/projects/{made}/about",
+            "ai/projects/{made}/{made}",
             "ai/writing/{hex16}",
             "ai/programs/{hex16}",
             "ai/chatgpt/{hex16}",

@@ -120,6 +120,7 @@ impl Record {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub title: String,
+    /// the project it is in (project.rs), or none
     #[serde(default)]
     pub folder: String,
     /// a chat pinned to a route, a model or a provider key
@@ -218,10 +219,14 @@ impl Chat {
         self.children(r.parent.as_deref())
     }
 
+    /// What a model is sent of a branch: not the answers that failed before their first word
+    pub fn branch(&self, leaf: &str) -> Vec<&Record> {
+        self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).collect()
+    }
+
     /// The messages a model is sent for a branch. `budget`: files::messages
     pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message> {
-        let branch: Vec<&Record> = self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).collect();
-        files::messages(&branch, budget)
+        files::messages(&self.branch(leaf), budget)
     }
 
     /// A short title from the first question

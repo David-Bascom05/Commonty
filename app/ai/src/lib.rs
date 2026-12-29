@@ -22,6 +22,7 @@ use commonty_ai::files::{File, HERE, MOST_FILES};
 use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
 use commonty_ai::openai::{self, AppKey};
+use commonty_ai::project::{self, Project};
 use commonty_ai::provider::{self, Http, Key, Request};
 use commonty_ai::chatgpt as api;
 use commonty_ai::route::{Candidate, Limit, Route, Settings};
@@ -41,6 +42,7 @@ pub mod boxes;
 pub mod files;
 mod keys;
 mod local;
+pub mod projects;
 pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
 
@@ -426,10 +428,17 @@ fn names(d: &Device, prefix: &str) -> Result<std::collections::BTreeSet<String>,
     Ok(all)
 }
 
-/// Chats deleted, on any device. The mark is only the chat's id and stays: another device's
+/// Chats, projects and their files deleted, on any device. The mark is only the id and stays: another device's
 /// answer or draft may come at any later time
 fn gone(d: &Device) -> Result<HashSet<String>, String> {
     Ok(names(d, chat::GONE)?.into_iter().filter_map(|n| n.strip_prefix(chat::GONE).map(String::from)).collect())
+}
+
+/// Deleted, on every device: the mark now, its files behind the window (`clear`)
+fn purge_mark(d: &Device, id: &str) -> Result<(), String> {
+    d.ai_write(&format!("{}{id}", chat::GONE), b"{}")?;
+    d.behind(APP, |s| clear(s.device()));
+    Ok(())
 }
 
 /// Refuses a deleted chat: what is written into one would be taken away again
@@ -463,6 +472,8 @@ fn clear_chats(d: &Device) -> Result<(), String> {
         let id = n.strip_prefix(DRAFTS).or_else(|| n.strip_prefix(chat::FOLDER)?.split('/').next()).unwrap_or_default().to_string();
         if gone.contains(&id) {
             left.entry(id).or_default().push(n);
+        } else if let Some(id) = n.strip_prefix(project::FOLDER).and_then(|p| p.split('/').find(|id| gone.contains(*id))) {
+            left.entry(id.into()).or_default().push(n);
         }
     }
     // a draft let go is in no list, and its older versions are still there
@@ -559,7 +570,7 @@ fn go_on(d: &Device) {
         let Ok(ch) = d.ai_chat(&chat_id) else { continue };
         let Some(r) = ch.records.get(&id).filter(|r| r.unfinished).cloned() else { continue };
         let meta = d.ai_meta(&chat_id);
-        if let Err(e) = write(d, &chat_id, &ch, &meta, r, Instant::now()) {
+        if let Err(e) = projects::of(d, &meta).and_then(|p| write(d, &chat_id, &ch, &meta, &p, r, Instant::now())) {
             eprintln!("AI: an answer did not go on: {e}");
         }
     }
@@ -791,7 +802,7 @@ impl AiDevice for Device {
                 }
                 Ok(json!({ "models": provider::parse_models(&text) }))
             }
-            Some("chats") => Ok(json!({ "chats": self.ai_chats()? })),
+            Some("chats") => Ok(json!({ "chats": self.ai_chats()?, "projects": projects::list(self)? })),
             // this device's model: its download, and loaded before it is asked
             Some("get") => local::get(self, action["model"].as_str().unwrap_or("")),
             Some("pause") => local::pause(),
@@ -815,6 +826,7 @@ impl AiDevice for Device {
                 stop_answers(|w| held(&w.record).id == id);
                 Ok(json!({ "ok": true }))
             }
+            Some(what) if what.starts_with("project") => projects::handle(self, what, action),
             Some("rename") | Some("pin") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 still_there(self, id)?;
@@ -825,6 +837,13 @@ impl AiDevice for Device {
                 if action.get("pin").is_some() {
                     m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;
                 }
+                // into a project, or ("") out of it
+                if let Some(p) = action["project"].as_str() {
+                    if !p.is_empty() {
+                        projects::there(self, p)?;
+                    }
+                    m.folder = p.into();
+                }
                 m.at = now();
                 self.ai_write(&chat::meta_path(id).ok_or("not a chat")?, &serde_json::to_vec(&m).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "meta": m }))
@@ -834,9 +853,8 @@ impl AiDevice for Device {
             Some("delete") => {
                 let id = action["chat"].as_str().filter(|i| chat::id_ok(i)).ok_or("which chat")?;
                 stop_answers(|w| w.chat == id);
-                self.ai_write(&format!("{}{id}", chat::GONE), b"{}")?;
+                purge_mark(self, id)?;
                 let_go(self, &draft_name(id).ok_or("which chat")?)?;
-                self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
             Some("addApp") => {
@@ -867,9 +885,7 @@ impl AiDevice for Device {
             }
             // its words, for the page to give with a message; nothing is kept
             Some("readFile") => {
-                use base64::Engine;
-                let data = action["data"].as_str().filter(|d| d.len() <= files::MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
-                files::view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+                files::read(action)
             }
             Some("endpoint") => endpoint::set(self, action["on"].as_bool().unwrap_or(false)),
             // hearing and speaking on the device come with Dictation's runtime
@@ -890,9 +906,11 @@ impl AiDevice for Device {
         let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
+        let mut meta = self.ai_meta(&chat_id);
+        begun_in(&mut meta, action);
         let settings = self.ai_settings();
         let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
-        local::read(self, ch.messages(&id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+        local::read(self, projects::of(self, &meta)?.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -940,6 +958,11 @@ impl AiDevice for Device {
         if let Some(t) = action["things"].as_bool() {
             meta.things = t;
         }
+        if begun_in(&mut meta, action) {
+            projects::there(self, &meta.folder)?;
+        }
+        // before the question is kept: one that cannot be read refuses it
+        let project = projects::of(self, &meta)?;
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
@@ -981,7 +1004,7 @@ impl AiDevice for Device {
         }
         let answer_id = chat::new_id();
         let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: true };
-        write(self, &chat_id, &ch, &meta, r, pressed)?;
+        write(self, &chat_id, &ch, &meta, &project, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
 }
@@ -989,6 +1012,16 @@ impl AiDevice for Device {
 /// The same for a message read before it is sent and for its answer: the room left for one decides what is read
 fn limits() -> Limits {
     Limits { max_output: 16_000, ..Default::default() }
+}
+
+/// A chat not begun yet is in the project it is written in. True: it was put into one
+fn begun_in(meta: &mut Meta, action: &Value) -> bool {
+    let new = meta.at == 0;
+    if let Some(p) = str_of(action, "project").filter(|p| new && chat::id_ok(p)) {
+        meta.folder = p;
+        return true;
+    }
+    false
 }
 
 /// The tokens a chat's files may take: a provider reads all of them
@@ -1029,7 +1062,7 @@ fn asked(ch: &Chat, question: &str) -> String {
 
 /// The answer `r` written, or gone on with, behind the window: its words told
 /// as they come, and saved whole at the end
-fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: Instant) -> Result<(), String> {
+fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r: Record, pressed: Instant) -> Result<(), String> {
     let pin = meta.pin.clone();
     let level = if meta.thorough { Level::Thorough } else { Level::Quick };
     // never both: what a mail or a file says could make the model put another one's words into a search
@@ -1049,7 +1082,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
         }
     }
     let begun = (!so_far.is_empty()).then(|| r.message());
-    let ch = ch.clone();
+    let (ch, project) = (ch.clone(), project.clone());
     let name = chat::record_path(chat_id, &r.id).ok_or("not a chat")?;
     let on = copies(d, &name)?.1;
     let sitting = Begun::now(d)?;
@@ -1090,7 +1123,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
         let settings = if own_things { d.ai_settings() } else { settings };
         let allowed = |app: &str| things::may_go(&settings, &pin, search, app);
         let (ch, mut from, left) = ch.only(&question, &allowed);
-        let mut messages: Vec<Message> = ch.messages(&question, room(&pin));
+        let mut messages: Vec<Message> = project.messages(&ch, &question, room(&pin));
         messages.extend(begun);
         // before anything is asked: an answer cut short holds them too
         for p in passages.iter().filter(|p| allowed(&p.service)) {
