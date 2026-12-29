@@ -726,6 +726,8 @@ in
     assert noDoor.systemd.services.commonty-control-tunnel.serviceConfig.User == "commonty-control-tunnel";
     assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7490, 7495 } accept" noDoor.networking.nftables.tables.commonty-control-tunnel.content;
     assert noDoor.users.users.commonty-control-tunnel.uid != door.users.users.commonty-sites-tunnel.uid;
+    # no box runs a site's server yet
+    assert !box.commonty.sites.servers.enable && !(box.systemd.services ? "commonty-site-server@") && !(box.systemd.sockets ? commonty-site-server);
     # no visitor is sent to a box the fleet's file does not list
     assert owners.commonty.storage.copies.member_sites.boxes == [ service.usersOwner ];
     pkgs.runCommand "sites-config" { } ''
@@ -1437,6 +1439,8 @@ in
   sites-whole = vm "sites" "whole" { };
   # the system a site's server runs in, with the disk the box writes for it
   sites-guest = vm "sites" "guest" { };
+  # a box that starts such servers, each in its VM, with real KVM
+  sites-server = vm "sites" "server" { };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };

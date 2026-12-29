@@ -33,6 +33,7 @@ let
   );
 in
 {
+  imports = [ ./servers.nix ];
   options.commonty.sites = {
     enable = lib.mkEnableOption "serving members' sites";
     package = lib.mkOption {

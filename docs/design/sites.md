@@ -80,8 +80,8 @@ Rules that follow:
 
 ## A site with a server
 
-Off, and not whole: a server is found, built, packed and signed, and no box
-starts one yet. Setting up such a site is still refused with what would make it
+Off, and not whole: a server is found, built, packed and signed, and a box can
+start one, but its sites program does not ask for it yet. Setting up such a site is still refused with what would make it
 static.
 
 - **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
@@ -142,7 +142,7 @@ say so. The others need nothing.
   VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
   carries 100 MB in and 1 GB out.
 
-- **Started** (`core/sites/box/src/vm.rs`; no box has the unit yet) by a program of its own for each server, `commonty-site-server`.
+- **Started** (`core/sites/box/src/vm.rs`) by a program of its own for each server, `commonty-site-server`.
   The sites program, which strangers talk to, starts no VM: it asks on a local
   socket and hands over the archive. The starter needs no root, and the VM lasts
   as long as that connection, so nothing runs on when either program is gone.
@@ -150,6 +150,13 @@ say so. The others need nothing.
   at all yet: it answers, and reaches nothing. The archive's space on the box is
   free again once the VM has it open. A server has 60 seconds to answer; one
   that does not is stopped, and why is said to the sites program.
+
+- **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
+  program for each connection to a socket that only the sites program may open,
+  16 at once at most. All run as one user that is nobody's otherwise, without a
+  capability, a network or a device but `/dev/kvm`. A server has one processor
+  and 512 MB; the program that holds its VM is stopped past 256 MB more. Archives
+  a stopped box left behind are cleared at its next start.
 
 - **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for
   all servers, read-only and booted anew each time, with Node 24 as the workflow

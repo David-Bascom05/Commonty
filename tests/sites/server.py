@@ -1,0 +1,142 @@
+# Sites' servers on a box (tests/sites/server.nix).
+import json
+
+SERVER = """
+const http = require('http'), fs = require('fs'), os = require('os');
+const tries = (f) => { try { return String(f()); } catch (e) { return e.code; } };
+http.createServer((q, r) => {
+  if (q.url === '/end') process.exit(0);
+  const t = require('net').connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
+  const say = (net) => { t.destroy(); r.end(JSON.stringify({ url: q.url, word: process.env.WORD, net,
+    nets: Object.keys(os.networkInterfaces()), memory: os.totalmem(), cpus: os.cpus().length,
+    kept: tries(() => { const was = fs.existsSync('kept'); fs.writeFileSync('kept', 'x'); return was; }) })); };
+  t.on('connect', () => say('open')); t.on('timeout', () => say('silent')); t.on('error', (e) => say(e.code));
+}).listen(process.env.PORT);
+"""
+
+# the sites program's part: asks for a server, holds the connection, and asks
+# the server what it is told to, a line each
+PLAYS = """
+import io, json, os, socket, sys, tarfile, time
+one, word = sys.argv[1:3]
+packed = io.BytesIO()
+with tarfile.open(fileobj=packed, mode='w:gz') as t:
+    text = open('/etc/site-server.js', 'rb').read()
+    i = tarfile.TarInfo('server.js'); i.size = len(text)
+    t.addfile(i, io.BytesIO(text))
+archive = packed.getvalue()
+command = word if word.startswith('exit') else f'WORD={word} node server.js'
+head = json.dumps(dict(deployment=one * 64, start=dict(folder='', command=command), size=len(archive))).encode()
+asked = socket.socket(socket.AF_UNIX); asked.settimeout(100)
+began = time.monotonic()
+asked.connect('/run/commonty-site-server.sock')
+try:
+    asked.sendall(head.ljust(8192, b'\\0') + archive)
+    line = asked.makefile().readline().strip()
+except OSError as e:
+    line = f'closed {e}'
+print(json.dumps([line, round(time.monotonic() - began, 2)]), flush=True)
+if line != 'up': sys.exit(3)
+asked.settimeout(0.2)
+while True:
+    try:
+        if not asked.recv(100): print('ended', flush=True); break
+    except TimeoutError: pass
+    try: path = open(f'/tmp/{one}.ask').read()
+    except FileNotFoundError: continue
+    os.unlink(f'/tmp/{one}.ask')
+    if path == 'close': break
+    s = socket.socket(socket.AF_UNIX); s.settimeout(20)
+    s.connect(f'/run/commonty-site-servers/{one * 64}/vsock.sock')
+    s.sendall(b'CONNECT 8080\\n')
+    f = s.makefile('rb'); f.readline()
+    s.sendall(f'GET {path} HTTP/1.0\\r\\nhost: a\\r\\n\\r\\n'.encode())
+    b = f.read()
+    if b: print(b.split(b'\\r\\n\\r\\n', 1)[1].decode(), flush=True)
+"""
+WITHIN, KEPT = "/run/commonty-site-servers", "/var/lib/commonty-site-servers"
+
+
+def begin(one, word):
+    box.succeed(f"runuser -u commonty-sites -- sh -c 'python3 /tmp/plays.py {one} \"{word}\" > /tmp/{one}.out 2>&1 &'")
+
+
+def said(one, lines):
+    box.wait_until_succeeds(f"test $(wc -l < /tmp/{one}.out) -ge {lines}", timeout=110)
+    return box.succeed(f"sed -n {lines}p /tmp/{one}.out").strip()
+
+
+def tell(one, path):
+    box.succeed(f"runuser -u commonty-sites -- sh -c 'printf %s {path} > /tmp/{one}.new && mv /tmp/{one}.new /tmp/{one}.ask'")
+
+
+def nothing_left(one):
+    box.wait_until_succeeds(f"! ls -d {WITHIN}/{one}* {KEPT}/{one}* 2>/dev/null", timeout=20)
+
+
+box.start()
+box.wait_for_unit("sockets.target")
+box.succeed("test -c /dev/kvm")
+box.succeed("cat > /etc/site-server.js <<'EOF'\n" + SERVER + "EOF")
+box.succeed("cat > /tmp/plays.py <<'EOF'\n" + PLAYS + "EOF")
+ports = box.succeed("ss -Htuln | sort")
+
+with subtest("a server starts, answers, and reaches nothing"):
+    begin("a", "first")
+    up, took = json.loads(said("a", 1))
+    if up != "up":
+        print(box.succeed("journalctl --no-pager -u 'commonty-site-server@*'"))
+    t.assertEqual(up, "up")
+    print(f"the first server answered after {took} s")
+    tell("a", "/a?b=c")
+    is_ = json.loads(said("a", 2))
+    t.assertEqual((is_["url"], is_["word"], is_["kept"]), ("/a?b=c", "first", "false"))
+    t.assertNotIn(is_["net"], ("open", "silent"))
+    t.assertEqual((is_["nets"], is_["cpus"]), (["lo"], 1))
+    t.assertLess(is_["memory"], 512 << 20)
+
+with subtest("the box opened no port, and the archive's space is free"):
+    t.assertEqual(box.succeed("ss -Htuln | sort"), ports)
+    box.succeed(f"test -z \"$(ls {KEPT})\"")
+
+with subtest("nobody else asks for one or gets to one"):
+    box.succeed("useradd --system other 2>/dev/null || true")
+    for path in ("/run/commonty-site-server.sock", f"{WITHIN}/{'a' * 64}/vsock.sock"):
+        no = box.fail(f"runuser -u other -- python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{path}')\" 2>&1")
+        t.assertIn("PermissionError", no)
+
+with subtest("the program and its VM are nobody's in particular"):
+    main = box.succeed("systemctl show -P MainPID $(systemctl list-units --plain --no-legend 'commonty-site-server@*' | cut -d' ' -f1)").strip()
+    for pid in box.succeed(f"echo {main}; pgrep -P {main}").split():
+        status = box.succeed(f"cat /proc/{pid}/status")
+        t.assertIn("CapEff:\t0000000000000000", status)
+        t.assertIn("NoNewPrivs:\t1", status)
+        t.assertEqual(box.succeed(f"stat -c %U /proc/{pid}").strip(), "commonty-site-servers")
+        # a network of its own, with nothing in it but itself
+        t.assertNotEqual(box.succeed(f"readlink /proc/{pid}/ns/net"), box.succeed("readlink /proc/1/ns/net"))
+
+with subtest("a second runs beside it, a third is not taken"):
+    begin("b", "second")
+    up, took = json.loads(said("b", 1))
+    t.assertEqual(up, "up")
+    print(f"the second server answered after {took} s")
+    begin("c", "third")
+    t.assertNotEqual(json.loads(said("c", 1))[0], "up")
+    tell("b", "/")
+    tell("a", "/")
+    t.assertEqual(json.loads(said("b", 2))["word"], "second")
+    again = json.loads(said("a", 3))
+    t.assertEqual((again["word"], again["kept"]), ("first", "true"))
+
+with subtest("it is gone with whoever asked, and with itself"):
+    tell("b", "close")
+    nothing_left("b")
+    tell("a", "/end")
+    t.assertEqual(said("a", 4), "ended")
+    nothing_left("a")
+    box.wait_until_fails("pgrep cloud-hyperviso", timeout=20)
+
+with subtest("one that never listens is said so and leaves nothing"):
+    begin("d", "exit 1")
+    t.assertTrue(json.loads(said("d", 1))[0].startswith("no "))
+    nothing_left("d")
