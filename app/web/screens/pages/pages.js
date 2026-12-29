@@ -1249,7 +1249,8 @@ const viewRows = (page) => under.get(page).map((v) => ({ name: nameOf(v), path: 
 const kidsOf = (n) => [...(under.has(n.id) ? viewRows(n.id) : []), ...inOrder(childrenOf(n.id, n.section), n.section).map(entry)];
 const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads),
   ...(n.kind === "database" ? { dir: true } : {}), ...(n.kind !== "database" || under.has(n.id) ? { kids: kidsOf(n) } : {}) });
-const viewsUnder = async (page) => { under.set(page, (await ask({ do: "db_read", page, inside: true })).views); return kidsOf(tree.find((n) => n.id === page)); };
+// (the list asks for every entry that is open, a plain page too)
+const viewsUnder = async (page) => { if (tree.find((n) => n.id === page)?.kind === "database") under.set(page, (await ask({ do: "db_read", page, inside: true })).views); return kidsOf(tree.find((n) => n.id === page)); };
 function viewsNow(page, views) {
   const n = under.has(page) && tree.find((x) => x.id === page);
   if (!n) return;
@@ -2647,7 +2648,7 @@ export const pages = {
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
-      for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) open.add(n.parent);
+      for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) if (tree.find((x) => x.id === n.parent)?.kind !== "database") open.add(n.parent); // (a row does not stand in the list)
       putList(wrap, sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
