@@ -2,10 +2,7 @@
 
 .mail { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
 .cmdbar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); overflow-x: auto; }
-.cmd { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; font: 600 14px var(--sans); color: var(--ink); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
-.cmd:hover:not(:disabled) { background: var(--panel); }
-.cmd:disabled { color: var(--ink-off); cursor: not-allowed; }
-.cmd.square { width: 36px; padding: 0; justify-content: center; }
+.cmdbar .cmd { flex: none; }
 .cmdbar .rule { width: 1px; height: 24px; background: var(--line); margin: 0 6px; flex-shrink: 0; }
 .cmdbar .grow { flex: 1; }
 .cmdbar .new { margin: 0 8px 0 4px; }
