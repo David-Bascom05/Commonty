@@ -66,14 +66,14 @@ impl Transport for Http {
                 .header("content-type", "application/json")
                 .send(body),
         };
-        let mut r = r.map_err(|e| format!("the users service did not answer: {e}"))?;
+        let mut r = r.map_err(|e| crate::away::asking("the users service did not answer", &e))?;
         let status = r.status().as_u16();
         let body = r
             .body_mut()
             .with_config()
             .limit(64 << 20)
             .read_to_vec()
-            .map_err(|e| format!("the users service's answer: {e}"))?;
+            .map_err(|e| crate::away::asking("the users service's answer", &e))?;
         Ok(Answer { status, body })
     }
 }

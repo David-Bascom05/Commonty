@@ -1,9 +1,12 @@
 //! The app's S3 address: keys made, used, replaced and stopped, the state kept
 //! and read again.
 
-use commonty_accounts_limited::rules::DEFAULT_LIFE;
+use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No};
+use commonty_accounts_limited::level::Level;
+use commonty_accounts_limited::rules::{Grant, Maker, Now, Part, Reach, Refused, DEFAULT_LIFE};
+use commonty_accounts_limited::services::{Actions, Place, Repository};
 use commonty_accounts_limited::store::Store as Keys;
-use commonty_buckets::local::{bucket_name_ok, Keep, Local, Made, May};
+use commonty_buckets::local::{bucket_name_ok, part, Keep, Local, Made, May};
 use commonty_buckets::sigv4::{hash, signing_key, Raw};
 use commonty_buckets::store::{Memory, Store};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,6 +113,100 @@ fn keys_are_made_used_replaced_and_stopped_and_kept() {
     local.remove_bucket("docs", NOW).unwrap();
     assert_eq!(status(&local, &all, "GET", "/docs/in/a", b""), 403);
     assert!(local.keys().is_empty() && local.buckets().is_empty());
+}
+
+// what a repository's checker says to the same key
+fn at_git(keys: &Keys, id: &str, action: Repository) -> Result<bool, No> {
+    keys.keep_fresh(NOW);
+    let live = keys.live.read().unwrap();
+    let checker = Checker { place: Place::Device, list: &live.list, seen: &live.seen, space: None };
+    let ask = Ask { key: id, action, thing: REPO, part: "main", adds: 0, frees: 0 };
+    check(&checker, &ask, &Now { time: NOW, addr: None, maker: Maker::Own, stored: 0 }).map(|a| matches!(a, Answer::Go(_)))
+}
+
+const REPO: [u8; 32] = [9; 32];
+
+fn repository(actions: &[Repository]) -> Part {
+    Part {
+        reach: vec![Reach { service: "repo".into(), thing: REPO, parts: vec!["*".into()], level: None }],
+        actions: actions.iter().map(|a| a.def().id.to_string()).collect(),
+        level: Level::All,
+        max_bytes: 1 << 20,
+    }
+}
+
+#[test]
+fn a_key_for_a_repository_opens_no_bucket_and_a_mixed_one_is_held_to_each_part() {
+    let keys = Arc::new(Keys::open(Box::new(Held::default())).unwrap());
+    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default()), keys.clone()).unwrap();
+    // a bucket whose id is the repository's own: the service still parts them
+    for (name, thing) in [("docs", [1; 32]), ("other", [2; 32]), ("twin", REPO)] {
+        local.add_bucket(name, thing).unwrap();
+    }
+    let make = |parts| keys.make(Grant::of("k", parts, DEFAULT_LIFE, NOW), NOW).unwrap();
+    let force = [Repository::Fetch, Repository::ForcePush];
+
+    let git = make(vec![repository(&force)]);
+    for bucket in ["docs", "other", "twin"] {
+        assert_eq!(status(&local, &git, "GET", &format!("/{bucket}/a"), b""), 403, "{bucket}");
+        assert_eq!(status(&local, &git, "PUT", &format!("/{bucket}/a"), b"x"), 403, "{bucket}");
+    }
+    assert_eq!(at_git(&keys, &git.id, Repository::ForcePush), Ok(true));
+
+    let s3 = make(vec![part(&[[1; 32]], "", May::Everything, false, 1 << 20)]);
+    assert_eq!(status(&local, &s3, "PUT", "/docs/a", b"x"), 200);
+    assert_eq!(at_git(&keys, &s3.id, Repository::Fetch), Err(No::Refused(Refused::Action)));
+
+    // deletes ask in the bucket; the repository's risky step goes on unasked
+    let both = make(vec![part(&[[1; 32]], "in/", May::Everything, true, 1 << 20), repository(&force)]);
+    assert_eq!(status(&local, &both, "PUT", "/docs/in/a", b"x"), 200);
+    assert_eq!(status(&local, &both, "PUT", "/docs/out", b"x"), 403);
+    assert_eq!(status(&local, &both, "GET", "/other/a", b""), 403);
+    assert_eq!(status(&local, &both, "GET", "/twin/in/a", b""), 403);
+    assert_eq!(status(&local, &both, "DELETE", "/docs/in/a", b""), 503, "waits for a yes");
+    assert_eq!(local.waiting(NOW).len(), 1);
+    assert_eq!(at_git(&keys, &both.id, Repository::ForcePush), Ok(true));
+    assert_eq!(at_git(&keys, &both.id, Repository::Push), Err(No::Refused(Refused::Action)));
+
+    keys.stop(&both.id, NOW).unwrap();
+    local.drop_questions();
+    assert!(local.waiting(NOW).is_empty());
+    assert_eq!(status(&local, &both, "GET", "/docs/in/a", b""), 403);
+    assert_eq!(at_git(&keys, &both.id, Repository::Fetch), Err(No::Unknown));
+}
+
+#[test]
+fn a_bucket_that_goes_is_taken_out_of_its_keys_and_its_name_brings_nothing_back() {
+    let (buckets, kept) = (Held::default(), Held::default());
+    let store = Arc::new(Memory::default());
+    let keys = Arc::new(Keys::open(Box::new(kept.clone())).unwrap());
+    let local = Local::open(store.clone(), Box::new(buckets.clone()), keys.clone()).unwrap();
+    local.add_bucket("docs", [1; 32]).unwrap();
+    local.add_bucket("other", [2; 32]).unwrap();
+    let make = |parts| keys.make(Grant::of("k", parts, DEFAULT_LIFE, NOW), NOW).unwrap();
+    let only = make(vec![part(&[[1; 32]], "", May::Everything, false, 1 << 20)]);
+    let two = make(vec![part(&[[1; 32], [2; 32]], "", May::Everything, false, 1 << 20)]);
+    let both = make(vec![part(&[[1; 32]], "", May::Everything, true, 1 << 20), repository(&[Repository::Fetch, Repository::ForcePush])]);
+    assert_eq!(status(&local, &both, "PUT", "/docs/a", b"x"), 200);
+    assert_eq!(status(&local, &both, "DELETE", "/docs/a", b""), 503);
+
+    local.remove_bucket("docs", NOW).unwrap();
+    assert!(local.waiting(NOW).is_empty(), "nothing is asked about a bucket that is gone");
+    // another bucket under the name, now and after a restart
+    local.add_bucket("docs", [3; 32]).unwrap();
+    let all = make(vec![part(&[[3; 32]], "", May::Everything, false, 1 << 20)]);
+    assert_eq!(status(&local, &all, "PUT", "/docs/a", b"new"), 200);
+    let again = Arc::new(Keys::open(Box::new(kept.clone())).unwrap());
+    let reopened = Local::open(store, Box::new(buckets), again.clone()).unwrap();
+    for (local, keys) in [(&local, &keys), (&reopened, &again)] {
+        for old in [&only, &two, &both] {
+            assert_eq!(status(local, old, "GET", "/docs/a", b""), 403);
+            assert_eq!(status(local, old, "PUT", "/docs/b", b"x"), 403);
+        }
+        assert_eq!(status(local, &two, "GET", "/other/none", b""), 404, "it keeps its other bucket");
+        assert_eq!(at_git(keys, &both.id, Repository::ForcePush), Ok(true), "and its repository");
+        assert!(!keys.keys().iter().any(|(id, ..)| *id == only.id), "left with nothing, it is gone");
+    }
 }
 
 #[test]

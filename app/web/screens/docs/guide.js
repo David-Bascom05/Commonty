@@ -19,9 +19,24 @@ export function unpack(bundle) {
   const pages = new Map();
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const { meta, body } = frontMatter(parts[i + 1]);
-    pages.set(parts[i], { id: parts[i], title: meta.title ?? parts[i], description: meta.description ?? "", body });
+    pages.set(parts[i], { id: parts[i], title: meta.title ?? parts[i], description: meta.description ?? "", needs: meta.needs ?? "", body });
   }
   return pages;
+}
+
+// the guides and their order without those of what does not work here yet
+// (`needs` in a page's front matter), nor any paragraph or list entry with a
+// link to one: a page keeps such words to paragraphs and entries of their own
+export function without(needs, order, pages) {
+  const gone = (id) => pages.get(id)?.needs === needs;
+  const leads = (id, text) => [...text.matchAll(/\]\(([^)\s]+)\)/g)].some((m) => gone(resolve(id, m[1])?.id));
+  const body = (p) => p.body.split("\n\n").flatMap((part) => {
+    if (!leads(p.id, part)) return [part];
+    const entries = part.split("\n");
+    return entries.every((l) => /^\s*(- |\d+\. )|^$/.test(l)) ? [entries.filter((l) => !leads(p.id, l)).join("\n")] : [];
+  }).join("\n\n");
+  const less = (groups) => groups.map((g) => ({ ...g, ...(g.pages && { pages: g.pages.filter((id) => !gone(id)) }), ...(g.groups && { groups: less(g.groups) }) }));
+  return { order: less(order), pages: new Map([...pages].filter(([id]) => !gone(id)).map(([id, p]) => [id, { ...p, body: body(p) }])) };
 }
 
 // order.json's groups flat, each with its pages and the titles above it

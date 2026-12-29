@@ -1460,7 +1460,7 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
 // and the storage Worker serve, so a guest's registered root is not in it
 #[test]
 fn a_guest_is_not_in_the_roots_table() {
-    use commonty_accounts_worker::removed::roots_by_storage;
+    use commonty_accounts_worker::removed::{guest_roots, roots_by_storage};
     let mut w = World::new();
     owner_in(&mut w);
     ann_in(&mut w);
@@ -1470,6 +1470,11 @@ fn a_guest_is_not_in_the_roots_table() {
     let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
     assert!(table(&w).contains_key(&public(60)), "a member is");
     assert!(!table(&w).contains_key(&public(70)), "a guest is not");
+    // but in the guests' own, until they are removed; no member ever is
+    let guests = |w: &World| guest_roots(&check_log(fleet(), &admins(), &w.records()).unwrap()).into_iter().collect::<Vec<_>>();
+    assert_eq!(guests(&w), vec![(public(70), public(70))]);
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(5))), 50)).unwrap();
+    assert!(guests(&w).is_empty());
 }
 
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
@@ -2874,7 +2879,7 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     };
     let issue = |w: &mut World, p: &al::Pending, device: u8, time: u64| {
         let account = public(OWNER);
-        let sig = signing(device).sign(&al::issue_bytes(&account, &public(device), time, p.month, &p.blinded));
+        let sig = signing(device).sign(&al::issue_bytes(&al::ALLOWANCE, &account, &public(device), time, p.month, &p.blinded));
         let body = json!({ "account": hex::encode(account), "by": hex::encode(public(device)), "time": time, "month": p.month,
             "blinded": p.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig.to_bytes()) });
         go(w, "/v1/allowance/issue", &body)
@@ -2919,7 +2924,7 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     assert_eq!(w.s.allowance_boxes_due("/v1/allowance/check", w.now).as_deref(), Some("http://storage.invalid/storage/boxes"));
     assert!(w.s.allowance_boxes_due("/v1/allowance/issue", w.now).is_none());
     let check = |w: &mut World, entries: Vec<String>, signer: &SigningKey, time: u64| {
-        let sig = signer.sign(&al::check_bytes(&bk, time, &entries));
+        let sig = signer.sign(&al::check_bytes(&al::ALLOWANCE, &bk, time, &entries));
         let body = json!({ "box": { "name": "home1", "key": hex::encode(bk), "at": 7, "sig": hex::encode(entry_sig.to_bytes()) },
             "time": time, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
         go(w, "/v1/allowance/check", &body)
@@ -2968,7 +2973,7 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     let dk = dup.verifying_key().to_bytes();
     w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home1", &dup)]), now);
     let entries = pad(&[]);
-    let sig = dup.sign(&al::check_bytes(&dk, now, &entries));
+    let sig = dup.sign(&al::check_bytes(&al::ALLOWANCE, &dk, now, &entries));
     let body = json!({ "box": { "name": "home1", "key": hex::encode(dk), "at": 7,
         "sig": hex::encode(storage.sign(al::box_message("home1", &dk, 7).as_bytes()).to_bytes()) },
         "time": now, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
@@ -3000,6 +3005,99 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     let v = check(&mut w, pad(&tokens[4..5]), &boxk, later).unwrap();
     assert_eq!(v["verdicts"][0], false, "a token of an ended month");
     assert_eq!(w.store.0.keys().filter(|k| k.starts_with(al::SPENT)).count(), 0);
+}
+
+// Stamps (allowance.rs, STAMP): the same tokens under a key of their own, in
+// a few batches a month; the box one was good for is told so again when it
+// lost the answer, another box never
+#[test]
+fn stamps_are_apart_from_allowance_and_good_for_one_box() {
+    use commonty_accounts_worker::allowance::{self as al, Kind, Token, ALLOWANCE, STAMP};
+    let mut w = World::new();
+    owner_in(&mut w);
+    let seed = [44u8; 32];
+    let storage = SigningKey::from_bytes(&[93; 32]);
+    w.s.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    w.now = 1_797_724_800;
+    let (now, month) = (w.now, al::month_of(w.now));
+    let go = |w: &mut World, path: &str, body: &Value| -> Result<Value, (u16, String)> {
+        for _ in 0..4 {
+            let r = w.call("POST", path, None, body.to_string().as_bytes());
+            if r.need.is_empty() && r.list.is_none() {
+                return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+            if let Some(p) = r.list {
+                let keys = w.store.0.keys().filter(|k| k.starts_with(&p)).cloned().collect();
+                w.s.supply_list(&p, keys);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let issue = |w: &mut World, k: &'static Kind, signed_as: &'static Kind| -> Result<Vec<Token>, (u16, String)> {
+        let p = al::blind(month, k.units as usize, &mut OsRng).unwrap();
+        let sig = signing(50).sign(&al::issue_bytes(signed_as, &public(OWNER), &public(50), now, month, &p.blinded));
+        let a = go(w, &format!("/v1/{}/issue", k.path), &json!({ "account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "time": now, "month": month,
+            "blinded": p.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig.to_bytes()) }))?;
+        let ev: Vec<[u8; 32]> = a["evaluated"].as_array().unwrap().iter().map(|e| hex::decode(e.as_str().unwrap()).unwrap().try_into().unwrap()).collect();
+        Ok(al::finish(&p, &al::month_key(k, &seed, month).unwrap(), &ev, &hex::decode(a["proof"].as_str().unwrap()).unwrap()).unwrap())
+    };
+    // what was signed to ask for one is not good for the other
+    refused(issue(&mut w, &STAMP, &ALLOWANCE).map(|_| Value::Null), "ignature");
+    let mut stamps = vec![];
+    for _ in 0..STAMP.batches {
+        stamps.extend(issue(&mut w, &STAMP, &STAMP).unwrap());
+    }
+    assert_eq!(stamps.len(), 30);
+    refused(issue(&mut w, &STAMP, &STAMP).map(|_| Value::Null), "given already");
+    let mut back = w.restarted();
+    back.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    w.s = back;
+    refused(issue(&mut w, &STAMP, &STAMP).map(|_| Value::Null), "given already");
+    // the account's allowance is its own
+    let allowance = issue(&mut w, &ALLOWANCE, &ALLOWANCE).unwrap();
+
+    let boxes = [SigningKey::from_bytes(&[94; 32]), SigningKey::from_bytes(&[95; 32])];
+    let entry = |i: usize| {
+        let key = boxes[i].verifying_key().to_bytes();
+        let name = format!("home{i}");
+        json!({ "name": name, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(al::box_message(&name, &key, 7).as_bytes()).to_bytes()) })
+    };
+    w.s.set_allowance_storage(Some("http://storage.invalid".into()));
+    assert!(w.s.allowance_boxes_due("/v1/stamp/check", now).is_some());
+    w.s.set_allowance_boxes(&json!({ "boxes": [entry(0), entry(1)] }).to_string(), now);
+    let check = |w: &mut World, i: usize, k: &'static Kind, real: &[Token]| -> Vec<bool> {
+        let mut entries: Vec<String> = real.iter().map(|t| t.to_string()).collect();
+        while entries.len() < al::BATCH {
+            entries.push(Token::dummy(month, &mut OsRng).to_string());
+        }
+        let key = boxes[i].verifying_key().to_bytes();
+        let sig = boxes[i].sign(&al::check_bytes(k, &key, now, &entries));
+        let v = go(w, &format!("/v1/{}/check", k.path), &json!({ "box": entry(i), "time": now, "entries": entries, "signature": hex::encode(sig.to_bytes()) })).unwrap();
+        v["verdicts"].as_array().unwrap().iter().take(real.len()).map(|b| b.as_bool().unwrap()).collect()
+    };
+    assert_eq!(check(&mut w, 0, &STAMP, &[stamps[0], allowance[0], stamps[1], stamps[1]]), [true, false, true, false]);
+    assert_eq!(check(&mut w, 0, &STAMP, &stamps[..1]), [true], "its answer was lost: told again");
+    assert_eq!(check(&mut w, 1, &STAMP, &stamps[..3]), [false, false, true], "spent at another box");
+    // the same from what is stored
+    let mut back = w.restarted();
+    back.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    back.set_allowance_boxes(&json!({ "boxes": [entry(0), entry(1)] }).to_string(), now);
+    w.s = back;
+    assert_eq!(check(&mut w, 0, &STAMP, &stamps[..3]), [true, true, false]);
+    // a copy's token stays spent, for the box it was good for too
+    assert_eq!(check(&mut w, 0, &ALLOWANCE, &[allowance[0], stamps[3]]), [true, false]);
+    assert_eq!(check(&mut w, 0, &ALLOWANCE, &allowance[..1]), [false]);
+    // what is kept names no token, and no account beside a spent one
+    for (k, v) in w.store.0.iter().filter(|(k, _)| k.starts_with("~p")) {
+        for t in &stamps {
+            assert!(!k.contains(&hex::encode(t.input)) && !v.contains(&hex::encode(t.input)));
+        }
+        assert!(!k.starts_with("~ps:") || !(k.contains(&hex::encode(public(OWNER))) || v.contains(&hex::encode(public(OWNER)))));
+    }
 }
 
 // Closing an account (closing.rs; docs/design/accounts.md, Closing an
@@ -3678,6 +3776,30 @@ fn ledger_of(v: Value) -> Value {
     serde_json::from_str(v["body"].as_str().unwrap()).unwrap()
 }
 
+// the servers' records in an answer, and whether the whole ledger is with them
+fn servers_of(v: &Value) -> (BTreeMap<String, Value>, bool) {
+    assert_eq!(v["k"], "guests-list");
+    let mut out = BTreeMap::new();
+    let mut whole = false;
+    for r in v["records"].as_array().unwrap() {
+        let body: Value = serde_json::from_str(r["body"].as_str().unwrap()).unwrap();
+        match r["k"].as_str().unwrap() {
+            "guests" => whole = true,
+            "guests-at" => drop(out.insert(body["thing"].as_str().unwrap().to_string(), body)),
+            k => panic!("{k}"),
+        }
+    }
+    (out, whole)
+}
+
+// gus takes the link: he is answered with that server's guests, never the
+// whole ledger; the ledger as a member's device then reads it
+fn accepted(w: &mut World, at: u64) -> Value {
+    let (servers, whole) = servers_of(&guest_step(w, 5, 71, at, accept()).unwrap());
+    assert!(!whole && servers.len() == 1);
+    ledger_of(guest_read(w, OWNER, 50).unwrap())
+}
+
 const LINK: [u8; 32] = [88; 32];
 
 fn link_token() -> String {
@@ -3729,7 +3851,7 @@ fn a_guest_step_is_taken_only_from_a_device_that_speaks_for_its_account_now() {
     let l = ledger_of(guest_step(&mut w, OWNER, 50, now + 300, invite).unwrap());
     assert_eq!((l["guests"].clone(), l["grants"].clone()), (json!([]), json!([])));
     assert_eq!(w.store.0.keys().filter(|k| k.starts_with("~guests/")).count(), 1);
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["guests"][0]["key"], hex::encode(public(5)));
     assert_eq!(l["grants"][0]["thing"], game);
     assert_eq!(l["grants"][0]["by"], hex::encode(public(OWNER)));
@@ -3763,7 +3885,7 @@ fn a_member_who_is_removed_takes_the_guests_they_invited() {
     let game = commonty_accounts_guests::game_thing(&public(1), "craft");
     let now = w.now;
     guest_step(&mut w, 1, 51, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"].as_array().unwrap().len(), 1);
     w.one(signed(&names_act(OWNER, 4, Action::Remove(public(1))), 50)).unwrap();
     let after = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
@@ -3785,11 +3907,133 @@ fn an_organisations_game_is_shared_by_those_it_lets_manage_everything() {
     assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "write is not managing");
     w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, g("manage"))).unwrap();
     guest_step(&mut w, 1, 51, now, invite).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"][0]["thing"], game);
     // taken back in the organisation: the guest's grant goes with it
     w.post("/v1/access", change(&w, &rec, 3, OWNER, 50, g("write"))).unwrap();
     assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));
+}
+
+fn with_servers(mut body: Value) -> Value {
+    body["servers"] = json!(true);
+    body
+}
+
+// Each server's guests are a record of their own: a guest hears of the ones
+// their step was about and of no other server, guest or name; a member's
+// device that asks for them gets every one, with the whole ledger for boxes
+// of an earlier release. A record moves only when its own guests do, and
+// stays, empty, after the last one left
+#[test]
+fn a_guest_is_answered_with_their_own_servers_and_nothing_else() {
+    use commonty_accounts_guests::{game_thing, link_key, prove};
+    use commonty_accounts_worker::guestbook::{read_bytes, short_key};
+    let (mut w, _) = guests_world();
+    let now = w.now;
+    // a second guest, zed (6), on another server
+    w.one(signed(&names_act(1, 3, Action::InviteGuest(public(6))), 51)).unwrap();
+    w.one(signed(&names_act(6, 1, Action::Claim(name("zed"))), 6)).unwrap();
+    w.one(register(6, 1, 72, 73)).unwrap();
+    let (craft, mine) = (game_thing(&public(OWNER), "craft"), game_thing(&public(1), "mine"));
+    let link = |n: u8| (hex::encode(link_key(&[n; 32]).verifying_key().to_bytes()), n);
+    let take = |w: &mut World, who: u8, by: u8, l: &(String, u8), name: &str| {
+        let proof = hex::encode(prove(&[l.1; 32], &public(who)));
+        guest_step(w, who, by, now, json!({ "do": "accept", "token": l.0, "name": name, "proof": proof })).unwrap()
+    };
+    guest_step(&mut w, 1, 51, now, json!({ "do": "invite", "thing": mine, "token": link(61).0 })).unwrap();
+    let zed = take(&mut w, 6, 73, &link(61), "Zed");
+    assert!(zed.to_string().contains("Zed"));
+    guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": craft, "token": link(62).0 })).unwrap();
+    let gus = take(&mut w, 5, 71, &link(62), "Gus");
+    let (servers, whole) = servers_of(&gus);
+    assert!(!whole && servers.keys().eq([&craft]) && !gus.to_string().contains("Zed"), "{gus}");
+    let said = &servers[&craft]["grants"][0];
+    assert_eq!((&said["guest"], &said["name"], &said["by"]), (&json!(short_key(&public(5))), &json!("Gus"), &json!(short_key(&public(OWNER)))));
+    // leaving a server he is not on tells him nothing of it
+    let none = guest_step(&mut w, 5, 71, now, json!({ "do": "leave", "thing": mine })).unwrap();
+    assert_eq!(servers_of(&none), (BTreeMap::new(), false));
+    // a member's device: as before unless it asks, then every server's
+    let ask = {
+        let sig = hex::encode(signing(50).sign(&read_bytes(&fleet(), &public(OWNER), &public(50), now)).to_bytes());
+        with_servers(json!({ "account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "time": now, "signature": sig }))
+    };
+    let l = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
+    let (all, whole) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert!(whole && all.len() == 2 && all.contains_key(&craft) && all.contains_key(&mine));
+    assert_eq!(all[&craft], servers[&craft], "the same record for everyone");
+    assert!(all[&mine]["version"].as_u64() < all[&craft]["version"].as_u64() && all[&craft]["version"].as_u64() <= l["version"].as_u64());
+    // the last guest leaves: the record stands, empty and newer, also after
+    // a restart, and the other server's is unmoved
+    let left = servers_of(&guest_step(&mut w, 5, 71, now, json!({ "do": "leave", "thing": null })).unwrap()).0;
+    assert!(left.keys().eq([&craft]) && left[&craft]["grants"] == json!([]) && left[&craft]["version"].as_u64() > all[&craft]["version"].as_u64());
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide {
+        names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    let (again, _) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert_eq!((&again[&craft], &again[&mine]), (&left[&craft], &all[&mine]));
+    // a ledger kept before servers had records: they are signed at the next
+    // read, past every version said before
+    let mut kept: Value = serde_json::from_str(&w.store.0["~guests"]).unwrap();
+    let was = kept["version"].as_u64();
+    kept.as_object_mut().unwrap().remove("servers").unwrap();
+    w.store.0.insert("~guests".into(), kept.to_string());
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide {
+        names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    let (moved, _) = servers_of(&asked(&mut w, "/v1/guests/read", &ask).unwrap());
+    assert!(moved.keys().eq([&mine]) && moved[&mine]["version"].as_u64() > was && moved[&mine]["grants"] == all[&mine]["grants"]);
+}
+
+// a box of the storage Worker's current list reads all of it, by its own
+// signature, a few times an hour; nobody else does by that road
+#[test]
+fn a_box_of_the_fleet_reads_the_ledger() {
+    use commonty_accounts_worker::allowance::box_message;
+    use commonty_accounts_worker::guestbook::{box_bytes, BOX_READS};
+    let (mut w, _) = guests_world();
+    w.now = 7200;
+    let now = w.now;
+    let game = commonty_accounts_guests::game_thing(&public(OWNER), "craft");
+    guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
+    accepted(&mut w, now);
+    let (storage, home, other) = (SigningKey::from_bytes(&[93; 32]), SigningKey::from_bytes(&[94; 32]), SigningKey::from_bytes(&[96; 32]));
+    let entry = |n: &str, k: &SigningKey| {
+        let key = k.verifying_key().to_bytes();
+        json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(box_message(n, &key, 7).as_bytes()).to_bytes()) })
+    };
+    let ask = |by: Value, k: &SigningKey, time: u64| {
+        let key: [u8; 32] = hex::decode(by["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+        json!({ "box": by, "time": time, "signature": hex::encode(k.sign(&box_bytes(&fleet(), &key, time)).to_bytes()) })
+    };
+    let good = ask(entry("home1", &home), &home, now);
+    let path = "/v1/guests/box";
+    // no storage Worker's key, then no list at hand: no answer
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 503);
+    w.s.set_allowance(None, Some(storage.verifying_key().to_bytes()));
+    w.s.set_allowance_storage(Some("http://storage.invalid".into()));
+    assert!(w.s.allowance_boxes_due(path, now).is_some());
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 503);
+    let list = |e: Vec<Value>| json!({ "boxes": e }).to_string();
+    w.s.set_allowance_boxes(&list(vec![entry("home2", &other)]), now);
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 409, "a box taken off the list");
+    w.s.set_allowance_boxes(&list(vec![entry("home1", &home), entry("home2", &other)]), now);
+    // another box's entry, a stale time, an entry the storage Worker did not sign
+    assert_eq!(asked(&mut w, path, &ask(entry("home1", &home), &other, now)).unwrap_err().0, 403);
+    assert_eq!(asked(&mut w, path, &ask(entry("home1", &home), &home, now - 1000)).unwrap_err().0, 400);
+    let mut forged = entry("home1", &home);
+    forged["at"] = json!(8);
+    assert_eq!(asked(&mut w, path, &ask(forged, &home, now)).unwrap_err().0, 403);
+    for _ in 0..BOX_READS {
+        let (servers, whole) = servers_of(&asked(&mut w, path, &good).unwrap());
+        assert!(whole && servers.len() == 1);
+    }
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 429);
+    assert!(asked(&mut w, path, &ask(entry("home2", &other), &other, now)).is_ok(), "each box its own count");
+    w.now += 3600;
+    let later = w.now;
+    assert!(asked(&mut w, path, &ask(entry("home1", &home), &home, later)).is_ok());
 }
 
 #[test]
@@ -3857,8 +4101,8 @@ fn a_token_is_read_only_in_its_one_form() {
         assert!(Token::parse(&bad).is_none(), "{bad}");
     }
     let mut p = al::blind(202612, 2, &mut OsRng).unwrap();
-    let (ev, proof) = al::evaluate(&[5; 32], 202612, &p.blinded, &mut OsRng).unwrap();
-    let key = al::month_key(&[5; 32], 202612).unwrap();
+    let (ev, proof) = al::evaluate(&al::ALLOWANCE, &[5; 32], 202612, &p.blinded, &mut OsRng).unwrap();
+    let key = al::month_key(&al::ALLOWANCE, &[5; 32], 202612).unwrap();
     assert_eq!(al::finish(&p, &key, &ev, &proof).unwrap().len(), 2);
     assert!(al::finish(&p, &key, &ev[..1], &proof).unwrap_err().contains("number"));
     p.states.pop();
@@ -3869,21 +4113,21 @@ fn a_token_is_read_only_in_its_one_form() {
 #[test]
 fn the_allowances_signed_bytes_name_every_field() {
     use commonty_accounts_worker::allowance as al;
-    let base = al::issue_bytes(&[1; 32], &[2; 32], 3, 202601, &[[4; 32]]);
+    let base = al::issue_bytes(&al::ALLOWANCE, &[1; 32], &[2; 32], 3, 202601, &[[4; 32]]);
     for other in [
-        al::issue_bytes(&[9; 32], &[2; 32], 3, 202601, &[[4; 32]]),
-        al::issue_bytes(&[1; 32], &[9; 32], 3, 202601, &[[4; 32]]),
-        al::issue_bytes(&[1; 32], &[2; 32], 9, 202601, &[[4; 32]]),
-        al::issue_bytes(&[1; 32], &[2; 32], 3, 202602, &[[4; 32]]),
-        al::issue_bytes(&[1; 32], &[2; 32], 3, 202601, &[[9; 32]]),
+        al::issue_bytes(&al::ALLOWANCE, &[9; 32], &[2; 32], 3, 202601, &[[4; 32]]),
+        al::issue_bytes(&al::ALLOWANCE, &[1; 32], &[9; 32], 3, 202601, &[[4; 32]]),
+        al::issue_bytes(&al::ALLOWANCE, &[1; 32], &[2; 32], 9, 202601, &[[4; 32]]),
+        al::issue_bytes(&al::ALLOWANCE, &[1; 32], &[2; 32], 3, 202602, &[[4; 32]]),
+        al::issue_bytes(&al::ALLOWANCE, &[1; 32], &[2; 32], 3, 202601, &[[9; 32]]),
     ] {
         assert_ne!(base, other);
     }
     assert!(base.starts_with(al::ISSUE_CONTEXT));
-    let e = |s: &[&str]| al::check_bytes(&[1; 32], 3, &s.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    let e = |s: &[&str]| al::check_bytes(&al::ALLOWANCE, &[1; 32], 3, &s.iter().map(|x| x.to_string()).collect::<Vec<_>>());
     assert_ne!(e(&["ab", "c"]), e(&["a", "bc"]));
-    assert_ne!(e(&["a"]), al::check_bytes(&[9; 32], 3, &["a".into()]));
-    assert_ne!(e(&["a"]), al::check_bytes(&[1; 32], 9, &["a".into()]));
+    assert_ne!(e(&["a"]), al::check_bytes(&al::ALLOWANCE, &[9; 32], 3, &["a".into()]));
+    assert_ne!(e(&["a"]), al::check_bytes(&al::ALLOWANCE, &[1; 32], 9, &["a".into()]));
     assert!(e(&[]).starts_with(al::CHECK_CONTEXT));
     assert_eq!(al::box_message("home1", &[0xab; 32], 7), format!("commonty storage box v1\nhome1\n{}\n7", "ab".repeat(32)));
 }
@@ -3930,7 +4174,7 @@ fn a_box_is_answered_up_to_each_limit_and_no_further() {
         json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(al::box_message(n, &key, 7).as_bytes()).to_bytes()) })
     };
     let check = |w: &mut World, name: &str, k: &SigningKey, time: u64, entries: &[String]| {
-        let sig = k.sign(&al::check_bytes(&k.verifying_key().to_bytes(), time, entries));
+        let sig = k.sign(&al::check_bytes(&al::ALLOWANCE, &k.verifying_key().to_bytes(), time, entries));
         let body = json!({ "box": entry(name, k), "time": time, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
         for _ in 0..4 {
             let r = w.call("POST", "/v1/allowance/check", None, body.to_string().as_bytes());
@@ -3995,7 +4239,7 @@ fn a_box_is_answered_up_to_each_limit_and_no_further() {
     assert_eq!(check(&mut w, &long, &a, at, &pad()).0, 200);
     assert!(w.store.0.contains_key(&old) && !w.store.0.contains_key(&older));
     // a key is published only for the months whose tokens count
-    let key = |w: &mut World, q: &str| w.s.allowance_key(Some(q), al::month_start(202603) + al::GRACE).status;
+    let key = |w: &mut World, q: &str| w.s.tokens_route("GET", "allowance/key", Some(q), b"", al::month_start(202603) + al::GRACE, &mut OsRng).unwrap().status;
     assert_eq!((key(&mut w, "month=202603"), key(&mut w, "month=202602"), key(&mut w, "month=202001")), (200, 404, 404));
 }
 
@@ -4101,7 +4345,7 @@ fn a_closed_organisation_manages_no_guest() {
     let now = w.now;
     w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
     guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
-    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    let l = accepted(&mut w, now);
     assert_eq!(l["grants"].as_array().unwrap().len(), 1);
     w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "close"}))).unwrap();
     assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));

@@ -274,3 +274,72 @@ fn mentioning_someone_outside_asks_first() {
     let pv = ask(&mut p.ann, json!({ "do": "previews" }));
     assert_eq!(pv["previews"].as_array().unwrap().len(), 1, "no preview for someone outside the team");
 }
+
+#[test]
+fn what_is_told_outside_the_app_is_told_once() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    ask(&mut p.bob, json!({ "do": "inbox" }));
+    // what waited in the inbox at the first look is not told
+    assert_eq!(p.bob.to_say(NOW), vec![]);
+    ask(&mut p.ann, json!({ "do": "comment", "id": a, "text": "@bob have a look" }));
+    p.sync();
+    let said = p.bob.to_say(NOW);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!((said[0].kind, said[0].title.as_str(), said[0].text.as_str()), (NoteKind::Mentioned, "ann mentioned you in ENG-1", "@bob have a look"));
+    assert_eq!(said[0].place, json!({ "kind": "issue", "id": a, "from": { "kind": "inbox" } }));
+    assert_eq!(p.bob.to_say(NOW), vec![], "told twice");
+    assert_eq!(p.ann.to_say(NOW), vec![], "what ann did is told to ann");
+    // a kind that stays in the inbox, and one that is off
+    let b = p.issue("Oil the hinge");
+    ask(&mut p.bob, json!({ "do": "setReach", "kind": "assigned", "reach": "inbox" }));
+    ask(&mut p.ann, json!({ "do": "set", "ids": [b], "field": "assignee", "value": "bob" }));
+    p.sync();
+    assert_eq!(p.bob.to_say(NOW), vec![]);
+    assert!(whats(&mut p.bob).contains(&"assigned".to_string()));
+
+    // due today, on the day given, and only what is due that day
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "due", "value": "2025-12-21" }));
+    ask(&mut p.ann, json!({ "do": "set", "ids": [b], "field": "due", "value": "2025-12-22" }));
+    p.sync();
+    let day = |d: &str| commonty_projects::date::Date::parse(d).unwrap();
+    assert!(p.bob.due_on(day("2025-12-20"), NOW).is_empty());
+    let due = p.bob.due_on(day("2025-12-21"), NOW);
+    assert_eq!(due.iter().map(|d| (d.0.clone(), d.1.title.as_str())).collect::<Vec<_>>(), vec![(a, "ENG-1 is due today")]);
+    ask(&mut p.bob, json!({ "do": "setReach", "kind": "due", "reach": "inbox" }));
+    assert!(p.bob.due_on(day("2025-12-21"), NOW).is_empty());
+}
+
+// a team just shared says what the person was given in it; a new device of
+// theirs, which finds the same team, says nothing
+#[test]
+fn a_team_just_shared_says_what_they_were_given() {
+    let acc = access();
+    let mut ann = ws(acc.clone(), "ann");
+    let team = ask(&mut ann, json!({ "do": "newTeam", "name": "Eng", "prefix": "ENG" }))["id"].as_str().unwrap().to_string();
+    let mut make = |title: &str, more: Value| {
+        let id = ask(&mut ann, json!({ "do": "create", "team": team, "title": title }))["id"].clone();
+        for (field, value) in more.as_object().unwrap() {
+            ask(&mut ann, json!({ "do": "set", "ids": [id], "field": field, "value": value }));
+        }
+        id
+    };
+    make("Fix the gate", json!({ "assignee": "bob" }));
+    make("Long done", json!({ "assignee": "bob", "status": "done" }));
+    make("Nobody's", json!({}));
+    let c = make("Oil the hinge", json!({}));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "@bob which oil?" }));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "Any" }));
+    let found = |given: bool| {
+        let mut bob = ws(acc.clone(), "bob");
+        bob.join(&team, "", ann.teams[0].team.changes().to_vec(), NOW);
+        bob.given(given.then(|| team.clone()));
+        let mut said = whats(&mut bob);
+        said.sort();
+        said
+    };
+    assert_eq!(found(true), ["assigned", "mentioned"]);
+    assert_eq!(found(false), [""; 0]);
+}

@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
-use commonty_pdf::{Cancel, Document, Limits};
-use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use commonty_pdf::{Cancel, Document, Limits, Name};
+use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Answer, Arrangement, Bounds, Change, Figure, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -54,6 +54,38 @@ fn a_highlight_is_where_it_was_drawn_however_the_page_is_turned() {
             assert!(near(boxes(&on(&turned, 1)[0].1), &there));
         }
     }
+}
+
+#[test]
+fn a_line_under_or_through_words_is_where_it_was_drawn_and_turns_with_its_page() {
+    let want = vec![[40.0, 80.0, 120.5, 100.0], [40.0, 110.25, 90.0, 130.0]];
+    for through in [false, true] {
+        for turn in 0..4 {
+            let mut a = Arrangement::of(4);
+            a.rotate(1, turn);
+            let d = open(table(&objects(4)));
+            let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+            let m = Mark { color: [200, 30, 30], shape: Shape::Line { boxes: want.clone(), through }, text: "why".into() };
+            let new = put(&d, &[], &[(1, m.clone())]).unwrap();
+            let got = on(&new, 1);
+            let Shape::Line { boxes, through: is } = &got[0].1.shape else { panic!("{got:?}") };
+            assert!(near(boxes, &want) && *is == through && got[0].1.text == "why", "turn {turn}: {got:?}");
+            // its look, as any program draws it: red in the line, and nothing above it
+            let page = &new.pages(&Cancel::new()).unwrap()[1];
+            let b = new.render_page(page, 4.0, &Cancel::new()).unwrap();
+            let line = 80.0 + 20.0 * if through { 0.6 } else { 0.95 };
+            let at = |y: f64| b.pixel(100 * 4, (y * 4.0) as usize);
+            assert_eq!((at(line)[0], at(line)[1] < 60, at(line - 3.0)[0] == 200), (200, true, false), "turn {turn}");
+            // the page turned under it: the line lies as the words do, so it is left to the picture
+            let mut a = Arrangement::of(4);
+            a.rotate(1, 1);
+            let turned = save(&new, &a, &Cancel::new()).unwrap();
+            assert!(on(&turned, 1).iter().all(|(_, m)| matches!(m.shape, Shape::Kept(_))));
+        }
+    }
+    // without its places, or in one off the page, there is no line
+    let off = |boxes| put(&open(table(&objects(4))), &[], &[(1, Mark { color: YELLOW, shape: Shape::Line { boxes, through: false }, text: String::new() })]).err();
+    assert_eq!((off(vec![]), off(vec![[9000.0, 0.0, 9001.0, 9.0]]), off(vec![[f64::NAN, 0.0, 1.0, 9.0]])), (Some(Refused::OffPage), Some(Refused::OffPage), Some(Refused::TooMuch)));
 }
 
 #[test]
@@ -252,12 +284,52 @@ fn answers_are_read_with_what_they_answer_and_go_with_it() {
     let page = &d.pages(&Cancel::new()).unwrap()[0];
     let got = marks(&d, page);
     assert_eq!(got.iter().map(|f| f.mark.text.as_str()).collect::<Vec<_>>(), ["Rent went up", "Ring", "Stray"]);
-    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![pair("Bo", "By how much"), pair("Anna", "By fifty")]));
+    let said = |at, by: &str, text: &str| Answer { at, by: by.into(), text: text.into() };
+    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![said(1, "Bo", "By how much"), said(2, "Anna", "By fifty")]));
     let new = mark(&d, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
     assert_eq!(on(&new, 0).len(), 2);
     for gone in ["Rent went up", "By how much", "By fifty"] {
         assert!(!bytes_say(&new, gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_mark_is_answered_and_an_answer_taken_off_leaves_the_talk() {
+    let note = |more: &str| format!("<< /Subtype /Text /Rect [0 0 9 9] {more} >>");
+    // the second mark is not an object of its own: it becomes one
+    let d = with(&format!("[9 0 R 10 0 R 11 0 R {}]", note("/Contents (Second)")), &[
+        "null",
+        &note("/T (Anna) /Contents (Rent went up)"),
+        &note("/T (Bo) /IRT 9 0 R /Contents (By how much)"),
+        &note("/T (Anna) /IRT 10 0 R /Contents (By fifty)"),
+    ]);
+    let does = |d: &Document, c: &[(usize, Change)]| mark(d, c, &Cancel::new());
+    let talk = |d: &Document, i: usize| -> Vec<String> { marks(d, &d.pages(&Cancel::new()).unwrap()[0])[i].answers.iter().map(|a| a.text.clone()).collect() };
+    let new = does(&d, &[(0, Change::Answer(0, "Since May\nfor all".into())), (0, Change::Answer(0, "Grüße".into())), (0, Change::Answer(3, "Yes".into()))]).unwrap();
+    assert_eq!(on(&new, 0).len(), 2);
+    assert_eq!(talk(&new, 0), ["By how much", "By fifty", "Since May\nfor all", "Grüße"]);
+    assert_eq!(talk(&new, 1), ["Yes"]);
+    // no sign of it is on the page: as other programs write theirs
+    let page = &new.pages(&Cancel::new()).unwrap()[0];
+    let list = new.dict_get(&page.dict, "Annots").unwrap();
+    let last = new.resolve(list.as_array().unwrap().last().unwrap());
+    let last = last.as_dict().unwrap();
+    assert_eq!((last[&Name::new("F")].as_i64(), last[&Name::new("RT")].as_name().and_then(Name::as_str)), (Some(30), Some("R")));
+    // one answer off: its words are gone from the file, and what answered it stays
+    let new = does(&new, &[(0, Change::Off(1))]).unwrap();
+    assert_eq!(talk(&new, 0), ["By fifty", "Since May\nfor all", "Grüße"]);
+    assert_eq!(on(&new, 0).len(), 2);
+    assert!(!bytes_say(&new, "By how much"));
+    // a mark and an answer to it off at once, and the mark changed and answered at once
+    assert_eq!(on(&does(&new, &[(0, Change::Off(0)), (0, Change::Off(1))]).unwrap(), 0).len(), 1);
+    let mut other = on(&new, 0)[0].1.clone();
+    other.text = "Rent goes up".into();
+    let both = does(&new, &[(0, Change::To(0, other)), (0, Change::Answer(0, "Ok".into()))]).unwrap();
+    assert_eq!((on(&both, 0)[0].1.text.as_str(), talk(&both, 0).len()), ("Rent goes up", 4));
+    // nothing said, an answer to what goes or to an answer, or changed as if a mark
+    for c in [vec![Change::Answer(0, " ".into())], vec![Change::Answer(0, "x".repeat(20_001))], vec![Change::Off(0), Change::Answer(0, "x".into())],
+        vec![Change::Answer(1, "x".into())], vec![Change::Answer(99, "x".into())], vec![Change::To(1, on(&new, 0)[0].1.clone())]] {
+        assert!(does(&new, &c.into_iter().map(|c| (0, c)).collect::<Vec<_>>()).is_err());
     }
 }
 
@@ -299,6 +371,61 @@ fn a_drawing_is_where_it_was_drawn_however_the_page_is_turned() {
     // another program's: the width where older ones say it, a line of no use left out
     let d = with("[<< /Subtype /Ink /Rect [0 0 9 9] /C [0 0 1] /Border [0 0 3] /InkList [[1 390 2 391 7] (x) [] [/A 4]] >> << /Subtype /Ink /Rect [0 0 9 9] /InkList [[]] >>]", &[]);
     assert_eq!(on(&d, 0), [(0, Mark { color: [0, 0, 255], ..blue(vec![vec![[1.0, 10.0], [2.0, 9.0]]], 3.0) })]);
+}
+
+const FIGURES: [Figure; 4] = [Figure::Line, Figure::Arrow, Figure::Rect, Figure::Ellipse];
+
+fn figure(figure: Figure, from: [f64; 2], to: [f64; 2], width: f64) -> Mark {
+    Mark { color: [200, 30, 30], shape: Shape::Figure { figure, from, to, width }, text: String::new() }
+}
+
+#[test]
+fn a_figure_is_where_it_was_drawn_however_the_page_is_turned() {
+    for turn in 0..4 {
+        let mut a = Arrangement::of(2);
+        a.rotate(0, turn);
+        let d = open(table(&objects(2)));
+        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+        for f in FIGURES {
+            let one = Mark { text: "Too high".into(), ..figure(f, [10.25, 20.0], [130.1, 60.7], 1.5) };
+            let new = put(&d, &[], &[(0, one.clone())]).unwrap();
+            assert_eq!(on(&new, 0), [(0, one.clone())], "turn {turn}");
+            // made larger, and its words kept
+            let other = Mark { shape: figure(f, [10.0, 20.0], [90.0, 90.0], 4.0).shape, ..one };
+            let new = change(&new, &[(0, Change::To(0, other.clone()))]).unwrap();
+            assert_eq!(on(&new, 0), [(0, other)], "turn {turn}");
+            assert!(mark(&new, &[(0, Change::Off(0))], &Cancel::new()).is_ok_and(|n| on(&n, 0).is_empty()));
+        }
+    }
+    let d = open(table(&objects(1)));
+    // drawn to the left and up: a line keeps its direction, a figure its corners
+    let back = put(&d, &[], &[(0, figure(Figure::Arrow, [90.0, 80.0], [10.0, 20.0], 2.0)), (0, figure(Figure::Rect, [90.0, 80.0], [10.0, 20.0], 2.0))]).unwrap();
+    assert_eq!(on(&back, 0).into_iter().map(|m| m.1).collect::<Vec<_>>(), [figure(Figure::Arrow, [90.0, 80.0], [10.0, 20.0], 2.0), figure(Figure::Rect, [10.0, 20.0], [90.0, 80.0], 2.0)]);
+    for (from, to, width, why) in [
+        ([10.0, 10.0], [10.0, 10.0], 2.0, Refused::OffPage),
+        ([-9.0, 10.0], [-5.0, 10.0], 2.0, Refused::OffPage),
+        ([f64::NAN, 0.0], [9.0, 9.0], 2.0, Refused::TooMuch),
+        ([0.0, 0.0], [9.0, 9.0], 0.0, Refused::TooMuch),
+        ([0.0, 0.0], [9.0, 9.0], f64::INFINITY, Refused::TooMuch),
+    ] {
+        for f in FIGURES {
+            assert_eq!(put(&d, &[], &[(0, figure(f, from, to, width))]).err(), Some(why.clone()));
+        }
+    }
+}
+
+#[test]
+fn another_programs_figure_is_taken_only_where_it_is_no_more_than_one() {
+    let red = |f, from, to, width| Mark { color: [255, 0, 0], ..figure(f, from, to, width) };
+    let d = with("[<< /Subtype /Line /Rect [0 0 99 99] /C [1 0 0] /L [10 390 50 350] /LE [/OpenArrow /None] /IT /LineArrow >> << /Subtype /Circle /Rect [10 300 60 340] /C [1 0 0] /BS << /W 4 /S /S >> >>]", &[]);
+    assert_eq!(on(&d, 0), [(0, red(Figure::Arrow, [50.0, 50.0], [10.0, 10.0], 1.0)), (1, red(Figure::Ellipse, [12.0, 62.0], [58.0, 98.0], 4.0))]);
+    for more in ["/IC [1 1 0]", "/BE << /S /C /I 1 >>", "/RD [3 3 3 3]", "/BS << /W 2 /S /D /D [3] >>", "/Border [0 0 1 [3]]", "/BS << /W 0 >>", "/BS << /W 60 >>", "/F 2"] {
+        assert!(on(&with(&format!("[<< /Subtype /Square /Rect [10 10 50 50] /C [1 0 0] {more} >>]"), &[]), 0).is_empty(), "{more}");
+    }
+    for more in ["/LE [/ClosedArrow /None]", "/LE [/OpenArrow /OpenArrow]", "/LL 12", "/Cap true", "/IT /LineDimension", "/L [1 2 3]"] {
+        assert!(on(&with(&format!("[<< /Subtype /Line /Rect [10 10 50 50] /C [1 0 0] {} {more} >>]", if more.starts_with("/L ") { "" } else { "/L [10 10 50 50]" }), &[]), 0).is_empty(), "{more}");
+    }
+    assert!(on(&with("[<< /Subtype /Square /Rect [10 10 50 50] >> << /Subtype /Square /Rect [10 10 50 50] /C [] >>]", &[]), 0).is_empty());
 }
 
 #[test]
@@ -391,7 +518,7 @@ fn a_stamp_is_where_and_what_was_put_there() {
             assert!((is - want).abs() < 1.5, "turn {turn}: {is} for {want}");
         }
         // the page turned after: the picture has it as it lies, and nothing is drawn over it
-        assert!(on(&turned(&one, 1), 0).is_empty());
+        assert!(on(&turned(&one, 1), 0).iter().all(|(_, m)| matches!(m.shape, Shape::Kept(_))));
         let none = mark(&one, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
         assert!(on(&none, 0).is_empty() && !bytes_say(&none, "PAID") && !bytes_say(&none, "50414944"));
     }
@@ -418,40 +545,192 @@ fn a_text_on_a_page_turned_after_is_left_as_it_lies() {
     let mut a = Arrangement::of(2);
     a.rotate(0, 1);
     assert_eq!(on(&one, 0).len(), 1);
-    assert!(on(&save(&one, &a, &Cancel::new()).unwrap(), 0).is_empty());
+    let got = on(&save(&one, &a, &Cancel::new()).unwrap(), 0);
+    assert!(matches!(&got[..], [(0, Mark { shape: Shape::Kept(k), text, .. })] if k.kind == "FreeText" && k.worded && text == "here"), "{got:?}");
+}
+
+// where poppler draws red on the first page, in points from its top left: [left, top, right, bottom], and how much of it. None: it is not here
+fn red_in_poppler(d: &Document, name: &str) -> Option<(Bounds, usize)> {
+    if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        assert!(std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "pdftoppm is not installed");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pdf, ppm) = (dir.join("a.pdf"), dir.join("a"));
+    std::fs::write(&pdf, d.data()).unwrap();
+    assert!(std::process::Command::new("pdftoppm").args(["-r", "144", "-f", "1", "-l", "1", "-singlefile"]).arg(&pdf).arg(&ppm).status().unwrap().success());
+    let raw = std::fs::read(dir.join("a.ppm")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let page = &d.pages(&Cancel::new()).unwrap()[0];
+    let wide = (page.size().0 * 2.0).ceil() as usize;
+    let high = (page.size().1 * 2.0).ceil() as usize;
+    let data = &raw[raw.len() - wide * high * 3..];
+    let red: Vec<(f64, f64)> = data.chunks(3).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % wide) as f64 / 2.0, (i / wide) as f64 / 2.0)).collect();
+    Some((red.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (x, y)| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)]), red.len()))
+}
+
+fn turned(turn: i32) -> Document {
+    let mut a = Arrangement::of(2);
+    a.rotate(0, turn);
+    let d = open(stream(&objects(2)));
+    if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d }
+}
+
+fn about(is: Bounds, want: Bounds, what: &str) {
+    assert!(is.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1.5), "{what}: {is:?} for {want:?}");
 }
 
 // upright and in its place there too, however the page is turned
 #[test]
 fn a_stamp_is_drawn_alike_by_poppler() {
-    if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
-        assert!(std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "pdftoppm is not installed");
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("stamp-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     for turn in 0..4 {
-        let mut a = Arrangement::of(2);
-        a.rotate(0, turn);
-        let d = open(stream(&objects(2)));
-        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
         let m = Mark { color: [200, 30, 30], shape: Shape::Stamp { at: [60.0, 40.0], size: 24.0 }, text: "PAID\n26 Dec 2026".into() };
-        let one = put(&d, &[], &[(0, m)]).unwrap();
         let laid = stamped("PAID\n26 Dec 2026", 24.0).unwrap();
-        let (pdf, ppm) = (dir.join("a.pdf"), dir.join("a"));
-        std::fs::write(&pdf, one.data()).unwrap();
-        assert!(std::process::Command::new("pdftoppm").args(["-r", "144", "-f", "1", "-l", "1", "-singlefile"]).arg(&pdf).arg(&ppm).status().unwrap().success());
-        let raw = std::fs::read(dir.join("a.ppm")).unwrap();
-        let page = &one.pages(&Cancel::new()).unwrap()[0];
-        let wide = (page.size().0 * 2.0).ceil() as usize;
-        let high = (page.size().1 * 2.0).ceil() as usize;
-        let data = &raw[raw.len() - wide * high * 3..];
-        let red: Vec<(f64, f64)> = data.chunks(3).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % wide) as f64 / 2.0, (i / wide) as f64 / 2.0)).collect();
-        let ends = |of: fn(&(f64, f64)) -> f64| (red.iter().map(of).fold(f64::MAX, f64::min), red.iter().map(of).fold(f64::MIN, f64::max));
-        let ((x0, x1), (y0, y1)) = (ends(|p| p.0), ends(|p| p.1));
-        for (is, want) in [(x0, 60.0), (x1, 60.0 + laid.wide), (y0, 40.0), (y1, 40.0 + laid.tall)] {
-            assert!((is - want).abs() < 1.5, "turn {turn}: {is} for {want}");
+        let Some((red, _)) = red_in_poppler(&put(&turned(turn), &[], &[(0, m)]).unwrap(), "stamp") else { return };
+        about(red, [60.0, 40.0, 60.0 + laid.wide, 40.0 + laid.tall], &format!("turn {turn}"));
+    }
+}
+
+#[test]
+fn figures_are_drawn_alike_by_poppler() {
+    for turn in 0..4 {
+        let d = turned(turn);
+        for (f, long) in [(Figure::Rect, 2.0 * (100.0 + 60.0)), (Figure::Ellipse, 255.3), (Figure::Line, 116.6), (Figure::Arrow, 116.6 + 20.0)] {
+            let Some((red, dots)) = red_in_poppler(&put(&d, &[], &[(0, figure(f, [40.0, 50.0], [140.0, 110.0], 2.0))]).unwrap(), "figure") else { return };
+            about(red, [39.0, 49.0, 141.0, 111.0], &format!("{f:?}, turn {turn}"));
+            // as much ink as a line this long, 2 points wide, four dots to a point
+            let want = long * 2.0 * 4.0;
+            assert!((dots as f64 - want).abs() < want * 0.15, "{f:?}, turn {turn}: {dots} dots for {want}");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+const LOOK: &str = "<< /Type /XObject /Subtype /Form /BBox [0 0 100 50] /Length 32 >>\nstream\n1 0 0 rg 10 10 30 20 re f       \nendstream";
+
+// one of another program's marks on the first page, with a look of its own: object 8, its look 9
+fn foreign(body: &str) -> Document {
+    with("[9 0 R]", &["null", &format!("<< /Type /Annot /AP << /N 10 0 R >> {body} >>"), LOOK])
+}
+
+fn kept(d: &Document) -> commonty_pdf_edit::Kept {
+    match on(d, 0).into_iter().next().map(|(_, m)| m.shape) {
+        Some(Shape::Kept(k)) => k,
+        other => panic!("not kept: {other:?}"),
+    }
+}
+
+fn annotation(d: &Document, i: usize) -> commonty_pdf::Dict {
+    let page = &d.pages(&Cancel::new()).unwrap()[0];
+    let list = d.dict_get(&page.dict, "Annots").unwrap().as_array().unwrap().to_vec();
+    d.resolve(&list[i]).as_dict().unwrap().clone()
+}
+
+fn places(d: &Document, of: &commonty_pdf::Dict, k: &str) -> Vec<f64> {
+    d.dict_get(of, k).unwrap().as_array().unwrap().iter().map(|x| d.resolve(x).as_f64().unwrap()).collect()
+}
+
+fn to(mut k: commonty_pdf_edit::Kept, by: [f64; 2]) -> Shape {
+    for p in [&mut k.from, &mut k.to] {
+        *p = [p[0] + by[0], p[1] + by[1]];
+    }
+    Shape::Kept(k)
+}
+
+#[test]
+fn a_mark_with_a_look_of_its_own_is_moved_with_all_it_says() {
+    for (body, places_at) in [
+        ("/Subtype /Polygon /Rect [10 300 110 350] /Vertices [10 300 110 300 60 350] /IC [1 1 0] /BE << /S /C /I 1 >> /CA 0.5", "Vertices"),
+        ("/Subtype /Line /Rect [10 300 110 350] /L [12.3456 302 108 348] /LE [/ClosedArrow /Diamond] /LL 12 /Cap true", "L"),
+        ("/Subtype /Square /Rect [10 300 110 350] /C [1 0 0] /BS << /W 2 /S /D /D [3 2] >>", "Rect"),
+        ("/Subtype /Squiggly /Rect [10 300 110 350] /QuadPoints [10 350 110 350 10 300 110 300]", "QuadPoints"),
+        ("/Subtype /FreeText /Rect [10 300 110 350] /CL [10 300 30 320 40 330] /Contents (Framed) /RC (<p>Framed</p>)", "CL"),
+        ("/Subtype /Stamp /Rect [10 300 110 350] /Name /Approved /Contents (By Anna)", "Rect"),
+        ("/Subtype /Caret /Rect [10 300 110 350]", "Rect"),
+    ] {
+        let d = foreign(body);
+        let (k, was) = (kept(&d), annotation(&d, 0));
+        assert_eq!((k.from, k.to), ([10.0, 50.0], [110.0, 100.0]), "{body}");
+        let one = on(&d, 0)[0].1.clone();
+        let new = change(&d, &[(0, Change::To(0, Mark { shape: to(k.clone(), [30.0, 20.0]), ..one.clone() }))]).unwrap();
+        let is = annotation(&new, 0);
+        assert_eq!(kept(&new).from, [40.0, 70.0], "{body}");
+        let (a, b) = (places(&d, &was, places_at), places(&new, &is, places_at));
+        assert!(a.iter().zip(&b).enumerate().all(|(i, (a, b))| (b - a - if i % 2 == 0 { 30.0 } else { -20.0 }).abs() < 1e-3), "{body}: {a:?} {b:?}");
+        // all else is as it was
+        for (k, v) in &was {
+            if !["Rect", "L", "Vertices", "QuadPoints", "CL"].iter().any(|p| *k == **p) {
+                assert_eq!(is.get(k), Some(v), "{body}: {k:?}");
+            }
+        }
+        // larger: a stamp alone
+        let wide = Mark { shape: Shape::Kept(commonty_pdf_edit::Kept { to: [210.0, 150.0], ..k.clone() }), ..one.clone() };
+        assert_eq!(change(&d, &[(0, Change::To(0, wide))]).is_ok(), k.grows, "{body}");
+        // what stands on the page is not said otherwise beside it
+        let other = Mark { text: "Other".into(), ..one.clone() };
+        // what was said is not left in the file, which is written anew
+        let said = mark(&d, &[(0, Change::To(0, other))], &Cancel::new());
+        assert_eq!(said.is_ok(), !k.worded, "{body}");
+        if let Ok(said) = said {
+            assert_eq!((on(&said, 0)[0].1.text.as_str(), places(&said, &annotation(&said, 0), "Rect")), ("Other", places(&d, &was, "Rect")));
+        }
+        // gone, with its look
+        let gone = mark(&d, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&gone, 0).is_empty() && !bytes_say(&gone, "10 10 30 20 re"), "{body}");
+        // never made here, nor out of another
+        assert!(put(&d, &[], &[(0, one)]).is_err());
+        assert!(change(&d, &[(0, Change::To(0, over(&[[1.0, 1.0, 9.0, 9.0]])))]).is_err());
+    }
+}
+
+#[test]
+fn what_cannot_go_without_loss_stays_and_says_why() {
+    use commonty_pdf_edit::Stays;
+    let why = |d: &Document, i: usize| marks(d, &d.pages(&Cancel::new()).unwrap()[0])[i].stays;
+    for (body, stays) in [
+        ("/Subtype /Polygon /F 128 /Rect [10 300 110 350]", Stays::Locked),
+        ("/Subtype /Highlight /F 68 /C [1 1 0] /Rect [10 300 110 350]", Stays::Locked),
+        ("/Subtype /FileAttachment /Rect [10 300 110 350]", Stays::File),
+        ("/Subtype /Redact /F 128 /Rect [10 300 110 350]", Stays::Redaction),
+    ] {
+        let d = foreign(body);
+        assert_eq!(why(&d, 0), Some(stays), "{body}");
+        let one = on(&d, 0)[0].1.clone();
+        assert_eq!(put(&d, &[(0, 0)], &[]).err(), Some(Refused::OtherFile), "{body}");
+        assert_eq!(change(&d, &[(0, Change::To(0, one))]).err(), Some(Refused::OtherFile), "{body}");
+        // answered, it is as it was
+        let new = change(&d, &[(0, Change::Answer(0, "Why?".into()))]).unwrap();
+        assert_eq!(annotation(&new, 0), annotation(&d, 0));
+        assert_eq!(marks(&new, &new.pages(&Cancel::new()).unwrap()[0])[0].answers.len(), 1);
+    }
+    // a word struck out, and the sign for the one to put there. The line alone can go, and then so can the sign
+    let d = with("[9 0 R 10 0 R]", &["null", "<< /Subtype /Caret /Rect [10 300 30 320] /AP << /N 11 0 R >> >>",
+        "<< /Subtype /StrikeOut /C [1 0 0] /Rect [30 300 90 320] /QuadPoints [30 320 90 320 30 300 90 300] /IRT 9 0 R /RT /Group >>", LOOK]);
+    assert_eq!((why(&d, 0), why(&d, 1)), (Some(Stays::Grouped), None));
+    assert_eq!(why(&put(&d, &[(0, 1)], &[]).unwrap(), 0), None);
+    // without a look, or hidden, there is nothing to take
+    assert!(on(&with("[<< /Subtype /Polygon /Rect [10 300 110 350] >>]", &[]), 0).is_empty());
+    assert!(on(&foreign("/Subtype /Polygon /F 2 /Rect [10 300 110 350]"), 0).is_empty());
+}
+
+#[test]
+fn a_mark_that_keeps_its_look_is_drawn_where_it_went() {
+    for turn in 0..4 {
+        let d = foreign("/Subtype /Stamp /Name /Approved /Rect [20 300 120 350]");
+        let mut a = Arrangement::of(1);
+        a.rotate(0, turn);
+        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+        let Some((was, much)) = red_in_poppler(&d, "kept") else { return };
+        let one = on(&d, 0)[0].1.clone();
+        let new = change(&d, &[(0, Change::To(0, Mark { shape: to(kept(&d), [25.0, 15.0]), ..one }))]).unwrap();
+        let (is, now) = red_in_poppler(&new, "kept").unwrap();
+        about(is, [was[0] + 25.0, was[1] + 15.0, was[2] + 25.0, was[3] + 15.0], &format!("turn {turn}"));
+        assert!(now.abs_diff(much) < much / 20, "turn {turn}");
+        // the picture the window drags is clear but for the box, and leaves the page's as it is
+        let page = &d.pages(&Cancel::new()).unwrap()[0];
+        let png = commonty_pdf_edit::pictured(&d, page, 0, &Cancel::new()).unwrap();
+        assert!(png.starts_with(b"\x89PNG") && png[25] == 6, "it has no clear dots");
+        let red = |gone: &[usize]| d.render_page(&commonty_pdf_edit::unmarked(&d, page, gone), 1.0, &Cancel::new()).unwrap().data.chunks(4).filter(|p| p[0] > 200 && p[1] < 50).count();
+        assert!(red(&[]) > 500 && red(&[0]) == 0, "turn {turn}: {} {}", red(&[]), red(&[0]));
+    }
 }
