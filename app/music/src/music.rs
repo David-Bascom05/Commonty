@@ -2347,7 +2347,7 @@ pub(crate) mod tests {
         for (n, name) in ["a", "b", "c"].iter().enumerate() {
             std::fs::write(songs.join(format!("{name}.wav")), wav(8000, 20, 0.05 + n as f64 / 50.0)).unwrap();
         }
-        d.music_import_picked(vec![songs.to_path_buf()]).unwrap();
+        d.music_import_picked(vec![songs.to_path_buf()], &Value::Null).unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while d.music_import_state()["running"] == true {
             assert!(std::time::Instant::now() < end, "the songs are not in");
