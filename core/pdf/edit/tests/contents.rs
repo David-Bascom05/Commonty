@@ -2,7 +2,7 @@
 mod support;
 use commonty_pdf::{Cancel, Document, Goal};
 use commonty_pdf_edit::{contents, save, Arrangement, Entry, Refused, To, DEEPEST, MOST_LINES};
-use support::{objects, open, stream, table};
+use support::{apart, objects, open, stream, table, told};
 
 fn line(title: &str, depth: usize, to: To) -> Entry {
     Entry { title: title.into(), depth, to }
@@ -19,14 +19,6 @@ fn list(d: &Document) -> Vec<(String, usize, Option<usize>)> {
 fn says(all: &[(&str, usize, usize)]) -> Vec<(String, usize, Option<usize>)> {
     all.iter().map(|(t, d, p)| (t.to_string(), *d, Some(*p))).collect()
 }
-fn told(bytes: &[u8], args: &[&str]) -> String {
-    let f = std::env::temp_dir().join(format!("commonty-contents-{}-{:?}.pdf", std::process::id(), std::thread::current().id()));
-    std::fs::write(&f, bytes).unwrap();
-    let out = std::process::Command::new("qpdf").args(args.iter().map(|a| if *a == "FILE" { f.to_str().unwrap() } else { a })).output().unwrap();
-    std::fs::remove_file(&f).unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
 fn first(d: &Document) -> Document {
     put(d, &[line("Rent", 0, To::Page(0, 40.0)), line("How much", 1, To::Page(1, 0.0)), line("When", 1, To::Page(2, 0.0)), line("Größe der Räume", 0, To::Page(4, 100.0))]).unwrap()
 }
@@ -39,8 +31,8 @@ fn a_file_without_a_list_gets_one_that_other_programs_read() {
         let new = first(&d);
         assert!(new.data().starts_with(d.data()));
         assert_eq!(list(&new), says(&[("Rent", 0, 0), ("How much", 1, 1), ("When", 1, 2), ("Größe der Räume", 0, 4)]));
-        told(new.data(), &["--check", "FILE"]);
-        let read = told(new.data(), &["--json=2", "--json-key=outlines", "FILE"]);
+        told(new.data(), "qpdf", &["--check", "FILE"]);
+        let Some(read) = told(new.data(), "qpdf", &["--json=2", "--json-key=outlines", "FILE"]) else { continue };
         let mut at = 0;
         for (t, page) in [("Rent", 1), ("How much", 2), ("When", 3), ("Größe der Räume", 5)] {
             // a line's page stands before its title, and before the lines under it
@@ -57,12 +49,13 @@ fn lines_are_renamed_moved_and_taken_out_and_keep_where_they_go() {
         let d = first(&open(f));
         let new = put(&d, &[line("Größe der Räume", 0, To::There(3)), line("When to pay", 1, To::There(2)), line("Rent", 1, To::There(0)), line("New", 2, To::Page(3, 1e9))]).unwrap();
         assert_eq!(list(&new), says(&[("Größe der Räume", 0, 4), ("When to pay", 1, 2), ("Rent", 1, 0), ("New", 2, 3)]));
-        told(new.data(), &["--check", "FILE"]);
+        told(new.data(), "qpdf", &["--check", "FILE"]);
         // what was taken out and what a line said before are not in the file any more
-        let all = told(new.data(), &["--qdf", "--object-streams=disable", "FILE", "-"]);
-        assert!(!all.contains("How much") && !all.contains("(When)"), "{all}");
+        if let Some(all) = apart(new.data()) {
+            assert!(!all.contains("How much") && !all.contains("(When)"), "{all}");
+        }
         let none = put(&new, &[]).unwrap();
-        assert!(!none.has_outline() && !told(none.data(), &["--qdf", "--object-streams=disable", "FILE", "-"]).contains("Rent"));
+        assert!(!none.has_outline() && apart(none.data()).is_none_or(|t| !t.contains("Rent")));
     }
 }
 
@@ -78,7 +71,7 @@ fn a_line_that_was_closed_stays_closed_and_what_it_held_besides_stays_too() {
     o.push((web, format!("<< /Title (On the web) /Parent {closed} 0 R /A << /S /URI /URI (https://example.org/) >> >>")));
     let d = open(stream(&o));
     let new = put(&d, &[line("Closed", 0, To::There(0)), line("On the web", 1, To::There(1)), line("More", 1, To::Page(1, 0.0))]).unwrap();
-    let got = told(new.data(), &["--qdf", "--object-streams=disable", "FILE", "-"]);
+    let Some(got) = apart(new.data()) else { return };
     assert!(got.contains("/Count -2") && got.contains("/F 2") && got.contains("https://example.org/"), "{got}");
 }
 

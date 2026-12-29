@@ -81,13 +81,17 @@ THREADS = {
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
+    "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
+    "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
+    "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
     "core/git/keys/src/server.rs": (1, "yes, a moment: an answer to a key being made when the lock drops the server"),
-    "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
+    "app/shared/cast/src/lib.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
+    "core/movies/convert/src/audio.rs": (1, "yes, a moment: the sound of a file being transcribed, until its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
     "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
@@ -107,6 +111,7 @@ THREADS = {
 KEEPS = {
     # none of a person's things is in them
     "app/files/src/mount.rs": (["HERE", "TURN"], "TURN no: a turn; HERE no: the folder's mount, and the numbers of the files read, for the system to forget them at the lock"),
+    "app/dictation/src/lib.rs": (["DECODER"], "no: the app's own function that decodes a recording's sound, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
@@ -134,6 +139,8 @@ KEEPS = {
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
+    "core/voice/typewin/src/imp.rs": (["HOOKED"], "no: the chord's key code, a flag and a sender: Windows calls the hook with nothing of ours"),
+    "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
@@ -264,13 +271,15 @@ WRITES = {
     "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
-    "app/tauri/src/commands.rs": (3, 1, "no: an original, a PDF's copy, or a page's file, saved where the person picked; a talk translated, saved as a file, is still on the screen if that fails"),
-    "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
-    "app/tauri/src/pdf.rs": (0, 9, "no: the open PDF has the changes, and says when they were not saved; new files beside it (a copy, a page as a picture, an attached file, an album): what they are made from stays"),
+    "app/tauri/src/commands.rs": (3, 1, "no: an original, a PDF's copy, or a page's file, saved where the person picked; a translation: `save_file` keeps it in the inbox while a sync has storage"),
     "app/files/src/sheets.rs": (0, 1, "yes: what was typed in an open Excel file since it was last saved, if the app ends; saving gives it to storage, and the window asks before the file is left"),
-    "app/translate/src/lib.rs": (2, 0, "yes: how Translate reads and speaks, on this device alone; and a mark that its model is being fetched"),
-    "app/translate/src/mic.rs": (1, 0, "no: a stand-in's model, in a test build"),
-    "app/translate/src/models.rs": (3, 0, "no: its models, fetched again"),
+    "app/dictation/src/lib.rs": (0, 1, "no: a transcript, made from its recording again"),
+    "app/translate/src/lib.rs": (2, 0, "yes: the languages chosen, on this device alone; the mark of a download: no"),
+    "app/translate/src/models.rs": (3, 0, "no: models, fetched again"),
+    "app/translate/src/mic.rs": (1, 0, "no: the phone test's made-up model"),
+    "core/voice/src/models.rs": (1, 0, "yes: which of two models hears, on this device alone; chosen again if lost"),
+    "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
+    "app/tauri/src/pdf.rs": (0, 9, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, some pages, smaller, locked, a page as a picture), its attachments and an album: made from it, or from the pictures, again"),
     "app/tauri/src/page_export.rs": (1, 0, "no: a page saved where the person picked"),
     "app/tauri/src/save.rs": (1, 0, "no: a file saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
@@ -280,7 +289,7 @@ WRITES = {
 
 class Writes(unittest.TestCase):
     def test_an_app_saves_through_core(self):
-        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
+        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/kept_tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
         named = {f: n[:2] for f, n in WRITES.items()}
         more = {f: n for f, n in found.items() if any(a > b for a, b in zip(n, named.get(f, (0, 0))))}
         self.assertEqual(more, {}, "save it with the device's `saves` (app/device/src/saves.rs, docs/design/layers-saving.md)")

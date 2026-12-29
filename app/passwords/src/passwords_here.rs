@@ -37,6 +37,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    // out of core's saves too, where each waits a moment first
+    fn sent(d: &Device) {
+        until("sent", || { let _ = d.send_now(Duration::from_secs(1)); d.saves_waiting().is_empty() });
+        until_whole(d);
+    }
     fn here(d: &Device, what: &str) -> Value {
         d.here(&json!({ "do": what, "things": [{ "app": "passwords", "id": "all", "title": "Passwords" }] })).unwrap()
     }
@@ -61,17 +66,17 @@ mod tests {
         d.set_setting("cacheMb", &json!(0)).unwrap();
         d.change_settings(|s| s.passwords = true).unwrap();
         let s = store(&d);
+        let sender = d.clone();
+        std::thread::spawn(move || sender.upload_loop());
         s.put("items/one", b"{}").unwrap();
         s.put(A, &deed(1)).unwrap();
         // the person's own file is none of it
         d.with_client_mut(|c| c.put_on("Trip/plan.pdf", b"x", None).map(drop).map_err(|e| e.to_string())).unwrap();
-        until_whole(&d);
+        sent(&d);
         here(&d, "keep");
         until("both", || whole(&d, 2));
         s.put(B, &deed(2)).unwrap();
-        // what waits in core's saves, as the uploader gives it
-        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
-        until_whole(&d);
+        sent(&d);
         until("the one attached later", || whole(&d, 3));
         slow.off(true);
         for folder in ["cache", "keep"] {
