@@ -1245,6 +1245,7 @@ mod columns;
 mod moving;
 #[path = "pages_whole.rs"]
 mod whole;
+pub(crate) use whole::ToCome;
 #[path = "pages_look.rs"]
 mod look;
 #[path = "pages_files.rs"]

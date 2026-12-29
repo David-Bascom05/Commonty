@@ -627,6 +627,8 @@ dropped on the window go the same way. Built
   provider, how many pictures and files, and that they go with later questions
   too. When another provider is picked for the chat, what was given before is
   said again, as it goes there with the next question.
+- What came into a chat after a provider's last answer there is new to it, and is
+  said again when the person goes back to it (`newTo`).
 - **ChatGPT, this device's model and a box take no pictures.** A chat that has
   some goes on with them: they are told only that a picture was there.
 - **Hostile input**: each part of a Word or Excel file is unpacked up to 64

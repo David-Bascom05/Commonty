@@ -7000,6 +7000,24 @@ int whisper_full_with_state(
         }
     }
 
+    // Commonty: giving up also ends an encoding or a decoding that runs, not only what would come after it: on a processor one
+    // takes a second
+    struct giving_up {
+        whisper_state & state;
+        void set(ggml_abort_callback f, void * data) {
+            for (ggml_backend_t backend : state.backends) {
+                ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+                ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+                auto * fn = reg ? (ggml_backend_set_abort_callback_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_abort_callback") : nullptr;
+                if (fn) {
+                    fn(backend, f, data);
+                }
+            }
+        }
+        ~giving_up() { set(nullptr, nullptr); }
+    } gives_up { *state };
+    gives_up.set(params.abort_callback, params.abort_callback_user_data);
+
     // Commonty: the language is looked for in the window that is asked for, not always in thirty seconds, and what was
     // encoded for it is what the words begin with
     state->exp_n_audio_ctx = params.audio_ctx;

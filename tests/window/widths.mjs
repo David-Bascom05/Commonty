@@ -42,7 +42,7 @@ const APP = `(() => {
     pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
     dictation: (a) => ({ state: { account: { clean_up: true, clean_up_chinese: false, history: "month", modes: [{ app: "Terminal", mode: "code" }, { app: "KeePassXC", never: true }] }, device: { hotkey: "Ctrl+Alt+Space", languages: [] },
       vocabulary: { words: [{ text: "Commonty" }], corrections: [{ heard: "come on tea", written: "Commonty" }] }, apps: [{ app: "Firefox", key: "firefox", lines: true }] }, status: { hotkey: "on" }, models: { models: [] } })[a.do] ?? null,
-    translate: () => ({ models: { here: 3.5e6 } }),
+    translate: () => ({ models: { here: 3.5e6 }, choices: { faster: false }, voice: { can: true } }),
     org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
     projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},

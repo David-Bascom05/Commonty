@@ -12,6 +12,7 @@ const over = matchMedia("(max-width: 1100px)");
 const words = (b) => b.text?.trim() || b.title || b.name || "A line without words";
 
 export function comments({ ask, fail, flush }) {
+  let which = "all"; // those shown: all, open or resolved
   let shown = null; // the panel: { v, el, draw }
 
   // the words of open threads, marked where they are now
@@ -105,20 +106,26 @@ export function comments({ ask, fail, flush }) {
           if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
         } }))));
     };
+    // all of them, the open ones, or those that are done
+    const show = el("c-button", { className: "cwhich", variant: "quiet", size: "small", icon: "filter", hidden: true, onclick: () => import("../../kit/menu.js").then((m) => m.menu(show, [["all", "All"], ["open", "Open"], ["resolved", "Resolved"]]
+      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; draw(); } })), { label: "Comments shown" })).catch(fail) });
     // what is being written stays when the threads are drawn anew
     const kept = new Map();
     const draw = () => {
-      for (const s of list.children) kept.set(s.dataset.thread, s.querySelector(".creply c-field")?.value ?? "");
+      for (const s of list.querySelectorAll(".cthread")) kept.set(s.dataset.thread, s.querySelector(".creply c-field")?.value ?? "");
       const at = list.contains(document.activeElement) ? document.activeElement.closest(".cthread").dataset.thread : null;
-      list.replaceChildren(...v.threads.map((t) => row(t)));
-      for (const s of list.children) {
+      const seen = v.threads.filter((t) => which === "all" || Boolean(t.resolved) === (which === "resolved") || t.id === thread);
+      list.replaceChildren(...(seen.length ? seen.map((t) => row(t)) : [el("p", { className: "empty", text: v.threads.length ? `No ${which} comments` : "No comments yet" })]));
+      show.label = { all: "All", open: "Open", resolved: "Resolved" }[which];
+      show.hidden = !v.threads.some((t) => t.resolved) && which === "all";
+      for (const s of list.querySelectorAll(".cthread")) {
         const f = s.querySelector(".creply c-field");
         if (f && kept.get(s.dataset.thread)) f.value = kept.get(s.dataset.thread);
         if (f && s.dataset.thread === at) f.focus();
       }
     };
     const box = el("aside", { className: "cpanel", ariaLabel: "Comments", onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } } },
-      el("div", { className: "chead" }, el("h2", { text: "Comments" }), el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Close comments", onclick: shut })),
+      el("div", { className: "chead" }, el("h2", { text: "Comments" }), show, el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Close comments", onclick: shut })),
       el("div", { className: "cnew" }, about, fresh, el("c-button", { label: "Comment", variant: "secondary", size: "small", onclick: async () => {
         if (!fresh.value.trim() || !await done({ do: "comment_add", text: fresh.value, ...(block ? { block, ...chosen() } : {}) })) return;
         fresh.value = "";

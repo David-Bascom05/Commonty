@@ -76,6 +76,7 @@ fn main() {
     if std::env::var_os("COMMONTY_ENGINE_CPU").is_none() {
         match std::env::var("COMMONTY_TEST_START").as_deref() {
             Ok("exit") => std::process::exit(9),
+            Ok("slow") => std::thread::sleep(Duration::from_millis(1200)),
             Ok("hang") => std::thread::sleep(Duration::from_secs(3600)),
             _ => {}
         }

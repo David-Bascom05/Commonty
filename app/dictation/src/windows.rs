@@ -4,7 +4,7 @@
 //! and hands its press and release to the dictator. Text is typed with Unicode
 //! `SendInput`; where Windows takes none of it (a window that runs as administrator)
 //! it says so, and where an app drops the events the clipboard and Ctrl+V are used.
-use super::host::{Hosted, Platform};
+use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -48,6 +48,7 @@ pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut platform = Win(sitting);
+    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut Win(sitting)));
     let mut dictator = Dictator::default();
     while working(sitting) {
         let Some(chord) = chord_of(device, &id) else {
@@ -76,7 +77,7 @@ pub(crate) fn run(sitting: &Sitting) {
                 WEdge::Down => Edge::Down,
                 WEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));

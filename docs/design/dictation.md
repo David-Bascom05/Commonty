@@ -117,6 +117,27 @@ What we reuse is engines, not apps: whisper.cpp and llama.cpp (ggml,
 MIT). The apps' code is reference; the platform pieces are small and are
 ours (Dependencies).
 
+### Coming from Wispr Flow
+
+What Flow says it does (its own site and help pages, read 2026-12-28; not tried by us),
+and what a person who changes to Commonty finds. "Built" is in the app; the rest is not.
+
+| | Built | Not built |
+|---|---|---|
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
+| Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
+| "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
+| "Make this an email", "as a list", "shorter" | The phrases and the model's instructions, tested, but nothing in the app carries them out: text is typed before the model runs, so they are typed as said | Doing it, to what is being said or to selected text (Flow: Command Mode). Its shortcut has a place in the settings' file and none on the page until it does something |
+| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
+| Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
+| Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
+| Text by a short cue (Flow: snippets) | A correction does it for a short phrase: heard "my address", written the address, up to 80 characters | Longer texts, with line breaks |
+| On every device | Linux, Windows, macOS, Android (Windows and macOS are built and not yet tried by a person; Android needs a computer that hears it) | iPhone |
+| Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
+
+What such a person would miss most, in our judgement and in this order:
+commands on selected text, words learnt from corrections, a tone per app.
+
 ## Engines
 
 Recommended (for David's approval, Dependencies 1): one runtime, ggml,
@@ -357,7 +378,20 @@ after ten minutes, when nothing more of it is kept: the microphone is closed,
 the text goes to history (to Notes when no history is kept) and is typed
 nowhere, and the Record page says so. Speech the engine could not recognise,
 whether it did not start, had no model, refused or stopped answering, stays in
-memory for "Try again" until the next recording or a lock.
+memory until it is tried again, thrown away (both on the Record page) or
+Commonty locks. A new recording leaves it there, and a meeting's notes wait
+with it.
+
+**Pressed while the last text is still worked out**, or while the speech
+model still loads: the microphone opens at once, and nothing said waits for
+either. Each recording is worked out and typed on a second thread
+(`Typist`, `app/dictation/src/host.rs`), one after the other in the order
+they were spoken; a text waits until the keys of the next one are let go. The
+engine does one thing at a time: the last pass of a recording goes before the
+words shown of the next, and ending or throwing away one recording never
+stops the engine at another's (`Turn`, `core/voice/run/src/live.rs`). Those
+that the engine fails are all kept, and tried in their order. A lock ends
+all of them.
 
 - Reading evdev (as Handy and OpenWhispr do) would work on every Linux
   desktop, but it needs the `input` group or a udev rule and gives the app
@@ -412,6 +446,12 @@ memory for "Try again" until the next recording or a lock.
   the portal has answered; so Dictation asks it for the layout after each
   key and goes on when it answers. Then nothing is left to type when a lock
   comes, or when the person's layout is set again.
+- Two dictations one after the other: a space goes between them where the text typed last is known to stand right before the cursor still,
+  ends in no space or line break, and neither side is a script that writes none (Chinese, Japanese, Thai). Known on X11 only
+  (`core/voice/typex/src/since.rs`): from the end of a text to the first press, the X server says when any key, button or finger goes
+  down. If that was not the shortcut, or another window has the keyboard, there is no space. Which key it was is not kept. Elsewhere it is
+  typed as said: Wayland tells no app of a press or of the window in front, and on Windows a click could only be known by hearing every
+  move of the mouse.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
 - A tab in the text is typed as a space.
@@ -476,8 +516,19 @@ memory for "Try again" until the next recording or a lock.
   "new paragraph", "delete that" and "scratch that" (removes the last
   sentence before typing), and the vocabulary's replacements are applied
   by code before the model sees the text. The model is only for what code
-  cannot do: fillers, self-corrections, sentence breaks, and the format
+  cannot do: fillers, other self-corrections, sentence breaks, and the format
   commands.
+- What the person takes back is not typed (`core/voice/src/amend.rs`): "on
+  Wednesday, no wait, Thursday" is typed "on Thursday". By rule, since the
+  text goes out before the model has read it, and only where it is plain
+  what is taken back: a day, a month or a number for another of its kind
+  after "no wait", "or rather", "sorry" and the like, or a short part said again
+  from the same small word ("to Anna, no wait, to Ben"), and only where the new
+  one ends the part or the same word follows it. In doubt every word is typed as
+  said ("Wednesday, no, Thursday at five" is): one too many is easier for a
+  person than one that is lost. History keeps both. English only; not in a
+  terminal, not where clean-up is off, and not on Wayland, which does not say
+  which app it is: it may be a terminal.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
@@ -991,6 +1042,7 @@ only their purpose is written here (GNOME 48's was not seen: it was tried agains
    asks once: the token is kept.
 2. F9 starts. A notice of the desktop's says *Listening*, then *Writing*, and goes when the text is typed; it takes no keyboard. If
    nothing could be typed it says why. GNOME also shows its orange sharing sign, as long as the dictation lasts.
+   Pressed while it still writes, F9 starts the next one at once.
 3. F9 again, or three seconds of silence, ends; F9 held to talk ends when it is let go. Pressed while Commonty is closed or locked, a notice says so.
 
 4. While it writes, the person stays in the window and presses no keys: Settings says so beside the shortcut. A lock, or the end of the
@@ -1110,6 +1162,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
+- **Whisper after the key is let go** (2026-12-29, the processor alone, 4 virtual CPUs of a 2.3 GHz Xeon; the key is let go 0.3 s after the last
+  word, `COMMONTY_LET_GO=0.3`; `core/voice/run/tests/speed.rs`; median, and the longest; word errors before and after):
+
+  | speech | recordings | small, before | small, after | word errors | base, before | base, after | word errors |
+  |---|---|---|---|---|---|---|---|
+  | 5 s | 6 | 1.30 s (2.02) | 0.73 s (0.93) | 2, 2 of 75 | 0.18 s (0.51) | 0.16 s (0.30) | 7, 6 |
+  | 15 s | 4 | 1.55 s (2.08) | 0.83 s (1.18) | 7, 7 of 143 | 0.33 s (0.50) | 0.15 s (0.22) | 11, 11 |
+  | 60 s | 3 | 1.06 s (1.33) | 0.52 s (0.92) | 22, 22 of 440 | 0.25 s (0.26) | 0.13 s (0.20) | 38, 37 |
+
+  Most of what was heard is written by then, and the model is loaded: what is left is one pass over the end, and four fifths of that is the
+  encoder. Two things made it long. **The file has five bits a weight** (Q5_1), which keeps the download small and which the processor
+  must spread out each time: `native/shim_eight.cpp` makes eight of them (Q8_0) as the file is read: loading small takes 0.5 s for 0.15 s, and 75 MB more memory (0.39 GB for 0.32). Not with a graphics card. All 73 recordings
+  at once: small 113 s before, 67 s after, 74 and 75 word errors of 1,150; base 26 s and 17 s, 121 and 112. **A pass that was no longer wanted**
+  went on to the end of the encoder, up to a second, before the last one could begin: it is ended in the middle now
+  (`patches/whisper.cpp-stop-in-the-middle.patch`). Looked at and left: a window of 7 s or 5 s in place of 10 s at the least is a quarter to two fifths quicker again, but small then
+  has 68 or 69 word errors where it had 56 (of 904); the newer processors' instructions (AVX-512, VNNI) give a tenth to a fifth.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). The language is looked for in the same window, and the words begin with what was encoded for it
   (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds of its own it took longer than the words did.
