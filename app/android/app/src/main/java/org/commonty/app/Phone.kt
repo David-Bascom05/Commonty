@@ -637,11 +637,6 @@ object Phone {
         return JSONObject().put("total", info.totalMem).toString()
     }
 
-    // on a network that counts what it carries (mobile data, a hotspot)
-    @JvmStatic
-    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
-        JSONObject().put("metered", context.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered).toString()
-
     // The update Rust checked against the release key, waiting to be put in
     // front of the person: the system's installer asks them to confirm, once
     // the app is in front; once a check, not again until the next
