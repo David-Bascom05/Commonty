@@ -1586,7 +1586,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 198 are the same, 51 differ, 48 are missing. A pull request that closes
+297 lines: 201 are the same, 51 differ, 45 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1677,7 +1677,7 @@ then the rest from the top.
 | Page in a page | same |  |
 | Link to a page as a line | differs | ours is a link in the text, and is not under the page in the sidebar |
 | Table of contents as a line | same |  |
-| Table of contents at the page's right edge | missing |  |
+| Table of contents at the page's right edge | same |  |
 | Columns by dragging | same |  |
 | Width of a column drawn by its edge | same |  |
 | Code | same |  |
@@ -1715,13 +1715,13 @@ then the rest from the top.
 |---|---|---|
 | "/table" in the page | same |  |
 | "+" for a row and a column at the edges | same |  |
-| Both at once from the corner | missing |  |
+| Both at once from the corner | same |  |
 | Column's width drawn by its edge | missing |  |
 | Header row and column | same |  |
 | Colour of a cell, row or column | differs | only of the words in a cell |
 | Fit to the page's width | missing |  |
 | Merge cells | missing |  |
-| Several cells selected, filled with Ctrl+R and Ctrl+D | missing |  |
+| Several cells selected, filled with Ctrl+R and Ctrl+D | same | the words, without what is marked in them |
 | Paste of several cells | same | ours can, Notion's cannot |
 | Turn into a database | same |  |
 

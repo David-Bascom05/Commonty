@@ -54,6 +54,7 @@ import { showButton } from "../../shared/embed-frame.js";
 import { picker } from "./move.js";
 import { writers } from "./writers.js";
 import { sideEdge } from "./edge.js";
+import { outline } from "./outline.js";
 import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -2538,7 +2539,7 @@ function pageView(page, data, aside = false) {
   return v.top.dress(el("article", { className: "pbody" }, field, title, ...(data.form ? [formNote(data.form.db)] : []), ...(node?.template ? [templateNote(() => madeOf(page))] : []), ...(fields ? [fields.box] : []), ed.holder, ...(start ? [start] : []), ed.tail, from));
 }
 
-const topped = async (page, body) => { const b = await body; return [tops.get(page).cover, b]; };
+const topped = async (page, body) => { const b = await body; return [view?.mirror.id === page ? outline(view) : null, tops.get(page).cover, b]; };
 
 // what `open` says, for every drawing: the spaces it names
 function hear(o) {

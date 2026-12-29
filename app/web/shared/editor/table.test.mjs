@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 
 // (the kit's parts need a window: only what is worked out is tried here)
 const text = await readFile(new URL("./table.js", import.meta.url), "utf8");
-const { asDatabase, step, lines, place } = await import(`data:text/javascript,${encodeURIComponent(text.replace(/^import .*$/gm, ""))}`);
+const table = await import(`data:text/javascript,${encodeURIComponent(text.replace(/^import .*$/gm, ""))}`);
+const { asDatabase, step, lines, place } = table;
 
 const c = (id) => ({ id });
 const t = { cols: ["x", "y"], rows: [{ id: "1", cells: [c("a"), c("b")] }, { id: "2", cells: [c(null), c("d")] }, { id: "3", cells: [c("e"), c("f")] }] };
@@ -71,4 +72,17 @@ test("a database made of a table has its head, its kinds and its rows in order",
   const plain = make(w(["1", ""], ["2", ""]));
   assert.deepEqual(plain.filter((e) => e.def).map((e) => [e.def.name, e.def.type]), [["Name", "text"], ["Column 2", "text"]]);
   assert.equal(plain.filter((e) => e.do === "add_row").length, 2);
+});
+
+test("several cells: filled from the first, down or to the right, and copied as a spreadsheet has them", () => {
+  const { spanOf, wordsIn, fillOf, asSheet } = table;
+  const rows = [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]].map((r) => ({ cells: r.map((text) => ({ text })) }));
+  const s = spanOf({ r: 2, c: 1 }, { r: 0, c: 0 });
+  assert.deepEqual(s, { top: 0, left: 0, bottom: 2, right: 1 });
+  assert.deepEqual(wordsIn(rows, s), [["a", "b"], ["d", "e"], ["g", "h"]]);
+  assert.deepEqual(fillOf(rows, s, true), { r: 1, c: 0, words: [["a", "b"], ["a", "b"]] });
+  assert.deepEqual(fillOf(rows, s, false), { r: 0, c: 1, words: [["a"], ["d"], ["g"]] });
+  assert.equal(fillOf(rows, spanOf({ r: 1, c: 0 }, { r: 1, c: 2 }), true), null);
+  const words = [['say "hi"', "two\nlines"], ["", '"yes"'], ["a\tb", '"q\n']];
+  assert.deepEqual(sheet(asSheet(words), "", true), words);
 });
