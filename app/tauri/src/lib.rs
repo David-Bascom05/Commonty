@@ -16,6 +16,8 @@ mod page_export;
 mod page_own;
 mod doortest;
 // the test device and its boxes are Unix's alone
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;

@@ -73,14 +73,14 @@ crate::backups: impl OfSitting for Held
 crate::backups: pub trait BackupsExt
 crate::backups: pub trait BackupsExt :: fn backup_me(&self) -> Result<String, String>
 crate::backups: pub trait BackupsExt :: fn backup_running(&self, on: bool)
-crate::backups: pub trait BackupsExt :: fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups<R: Runtime>(&self, app: &tauri::AppHandle<R>, action: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_browse<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_estimate(&self) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>
-crate::backups: pub trait BackupsExt :: fn backups_tick(&self, app: &tauri::AppHandle)
-crate::backups: pub trait BackupsExt :: fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_restore<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_search<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_start<R: Runtime>(&self, app: &tauri::AppHandle<R>, confirmed: bool, scheduled: bool) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_tick<R: Runtime>(&self, app: &tauri::AppHandle<R>)
+crate::backups: pub trait BackupsExt :: fn backups_versions<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_view(&self) -> Value
 crate::backups: pub trait BackupsExt :: fn folder_plan(&self) -> Result<Plan, String>
 crate::backups: pub trait BackupsExt :: fn save_to_files(&self, store: &ClientStore, e: &Entry, path: &str, done: &mut Restored)
