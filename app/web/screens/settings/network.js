@@ -1,6 +1,6 @@
 // Settings, Network (docs/design/compute.md, Networking): the private
 // networks this device is on with the computers there, ports of this computer
-// carried to names on them, and joining through the system once the person
+// carried to names on them, and every program using them once the person
 // allows it
 "use strict";
 
@@ -44,7 +44,7 @@ function network(n) {
     // connected is as it should be, and not said
     [kind[n.kind] && el("span", { className: "net-kind", text: kind[n.kind] }), n.joined ? null : el("c-badge", { text: "Connecting", tone: "amber" })],
     el("div", { className: "card rows" },
-      computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", meta: n.joined?.system ? `${me}\nJoined through the system, ${n.joined.system}` : me }),
+      computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", meta: n.joined?.system ? `${me}\nUsed by every program, ${n.joined.system}` : me }),
       // a link is made when something is sent: without one a computer is not down
       ...n.nodes.map((x) => computer(x, x.connected ? { badge: "Connected" } : { badge: "Idle", badgeTone: "grey" }))));
 }
@@ -88,8 +88,8 @@ function forwards(all, done) {
     el("c-button", { label: "Forward a port", variant: "secondary", size: "small", onclick: () => newForward(done) }));
 }
 
-function systemRow(s, done, title = "Join through the system") {
-  if (!s.systemOffered) return el("c-row", { icon: "lock", title, meta: "This device joins in the app" });
+function systemRow(s, done, title = "Use your networks in every program") {
+  if (!s.systemOffered) return el("c-row", { icon: "lock", title, meta: "This device can only use them in Commonty" });
   const toggle = el("c-toggle", { label: title, checked: s.system });
   const set = (on) => ask({ do: "system", on });
   toggle.addEventListener("change", async () => {
@@ -103,7 +103,7 @@ function systemRow(s, done, title = "Join through the system") {
       text: "Every program on this device will reach your networks' computers, sites and servers by name. The system asks you to allow it next.",
       onyes: async () => { try { await set(true); } catch (e) { fail(e); throw e; } } });
   });
-  return el("c-row", { icon: "lock", title, meta: "Lets every program on this device reach your networks", end: toggle });
+  return el("c-row", { icon: "lock", title, end: toggle });
 }
 
 // The switch alone, for a guest: they have Games and no Settings, and a game

@@ -451,7 +451,9 @@ c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); 
   c-sidenav button:focus-visible { outline-offset: -2px; border-radius: 0; }
   c-sidenav .i-back { display: inline-block; color: var(--ink-off); }
   c-row { padding: 12px 16px; }
-  c-row .acts:has(.ask) { width: 100%; justify-content: flex-start; padding-left: 38px; }
+  /* the question on a line of its own, its answers together where the row's buttons were */
+  c-row .acts:has(.ask) { width: 100%; padding-left: 38px; }
+  c-row .acts > .ask { flex: 1 0 100%; }
 }
 
 /* c-header's space switcher */
