@@ -568,10 +568,16 @@ impl Pages {
     fn gathered(&mut self, page: &str, inside: bool, outside: bool) -> Result<(String, Vec<Value>), String> {
         // a database is its table: all of it in a file
         let (_, node) = self.find(page).ok_or("no such page")?;
-        if node.kind == "database" { return Ok((node.title, self.rows_as_table(page, outside)?.split_off(1))); }
-        let read = self.read(page)?;
-        let title = read["title"].as_str().unwrap_or_default().to_string();
-        let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        let table = if node.kind == "database" { Some(self.rows_as_table(page, outside)?.split_off(1)) } else { None };
+        // (a link has the pages of its rows too, where the person chose the pages inside)
+        let (title, mut blocks) = match table {
+            Some(t) if !(outside && inside) => return Ok((node.title, t)),
+            Some(t) => (node.title.clone(), t),
+            None => {
+                let read = self.read(page)?;
+                (read["title"].as_str().unwrap_or_default().to_string(), read["blocks"].as_array().cloned().unwrap_or_default())
+            }
+        };
         // the pages inside it, each below its own title, in the sidebar's order
         if inside {
             self.inside(&node, &mut blocks, outside)?;
@@ -655,7 +661,9 @@ impl Pages {
     }
 
     fn inside(&mut self, node: &PageNode, out: &mut Vec<Value>, outside: bool) -> Result<(), String> {
-        for n in &node.children {
+        // of the pages of a table's rows, only of those a stranger sees
+        let hidden = if outside && node.kind == "database" { self.hidden_rows(node)? } else { Default::default() };
+        for n in node.children.iter().filter(|n| !hidden.contains(&n.page)) {
             // a table that stands in its page is there already
             if out.iter().any(|b| b["inline"] == true && b["page"] == n.page) { self.inside(n, out, outside)?; continue; }
             let title = if n.title.is_empty() { "Untitled" } else { &n.title };
