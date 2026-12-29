@@ -110,11 +110,13 @@ async function atWork(ev, act) {
   try { await act(); } finally { b.busy = false; }
 }
 
-function cmd(label, name, onclick, extra = {}) {
+function cmd(label, name, onclick, more = {}) {
+  const b = btn(label, onclick, { icon: name, disabled: true, ...more });
+  b.classList.add("cmd");
   // its words as its tip where the window has room for the icon alone (mail.css)
-  const tips = () => { if (!label) return; if (words.clientWidth > 1) delete b.dataset.tip; else b.dataset.tip = words.textContent; };
-  const words = label ? el("span", { text: label }) : null;
-  const b = el("button", { type: "button", className: "cmd", onclick, onpointerover: tips, onfocus: tips, ...extra }, icon(name), words);
+  const tips = () => { if (b.words.clientWidth > 1) delete b.dataset.tip; else b.dataset.tip = b.label; };
+  b.addEventListener("pointerover", tips);
+  b.addEventListener("focusin", tips);
   return b;
 }
 
@@ -142,24 +144,23 @@ export const mail = {
 
     // the command bar
     // until the person says, a small window has none (mail.css)
-    const toggle = cmd("", "menu", () => { view.pane = !screen.folders.checkVisibility(); drawFolders(); toggle.ariaExpanded = String(view.pane); },
-      { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane ?? innerWidth > 860) });
-    toggle.classList.add("square");
+    const toggle = el("c-iconbutton", { icon: "menu", label: "Show or hide folders", expanded: view.pane ?? innerWidth > 860,
+      onclick: () => { view.pane = !screen.folders.checkVisibility(); drawFolders(); toggle.expanded = view.pane; } });
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
-    screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
-    screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry), { disabled: true });
-    screen.moveTo = withMenu(cmd("Move", "folder", null, { disabled: true }), () => own.targets([screen.message.entry]), { label: "Move to" });
-    screen.snooze = withMenu(cmd("Snooze", "clock", null, { disabled: true }), () => sleeps(screen.message.entry), { label: "Snooze until" });
-    screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry), { disabled: true });
-    screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
+    screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry));
+    screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry));
+    screen.moveTo = withMenu(cmd("Move", "folder"), () => own.targets([screen.message.entry]), { label: "Move to" });
+    screen.snooze = withMenu(cmd("Snooze", "clock"), () => sleeps(screen.message.entry), { label: "Snooze until" });
+    screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry));
+    screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }));
     screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
       onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") { e.stopPropagation(); askLabel(false); } } });
-    screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected), { disabled: true });
-    screen.reply = cmd("Reply", "reply", () => reply(), { disabled: true });
+    screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected));
+    screen.reply = cmd("Reply", "reply", () => reply());
     screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
-    screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
+    screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true, disabled: false });
     screen.replyAll.classList.add("brief");
-    screen.forward = cmd("Forward", "forward", forward, { disabled: true });
+    screen.forward = cmd("Forward", "forward", forward);
     screen.forward.classList.add("brief");
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
       toggle, write, el("span", { className: "rule" }), el("span", { className: "cmd-acts" }, screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label),
@@ -1020,10 +1021,10 @@ function drawMessage() {
     return;
   }
   const e = m.entry;
-  screen.archive.lastChild.textContent = archived(e) ? "Move to inbox" : "Archive";
-  screen.trash.lastChild.textContent = trashed(e) ? "Put back" : "Delete";
-  screen.spam.lastChild.textContent = e.spam ? "Not spam" : "Spam";
-  screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
+  screen.archive.label = archived(e) ? "Move to inbox" : "Archive";
+  screen.trash.label = trashed(e) ? "Put back" : "Delete";
+  screen.spam.label = e.spam ? "Not spam" : "Spam";
+  screen.read.label = e.read ? "Mark unread" : "Mark read";
   screen.reply.disabled = !canAnswer(m);
   if (!canAnswer(m) && m.noReply) screen.replyTip.dataset.tip = m.noReply;
 
