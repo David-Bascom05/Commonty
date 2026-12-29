@@ -781,6 +781,9 @@ pub struct DraftText {
     /// conversation by that
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
+    /// it waits to be sent, or goes by itself at a time
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub goes: bool,
 }
 
 /// A mail that began to go: its words stand, and who has it is
