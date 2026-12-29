@@ -14,6 +14,7 @@ import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { keyList, keysUse } from "../../shared/keys/keys.js";
 import { montyTab } from "./monty.js";
+import { keptHere } from "./here.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
@@ -504,17 +505,19 @@ function storageTab() {
   }) : null;
   return el("c-sections", { className: "tab storage-tab" }, usage,
     section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread)),
+    keptHere(section, rows, toggle),
     // about the account's boxes, not this device
     notOnBoxes || homes || sharedRow ? section("Protection", rows(notOnBoxes, homes, sharedRow)) : null);
 }
 
+function toggle(label, on, name) {
+  const t = el("c-toggle", { label, checked: on });
+  t.addEventListener("change", (e) => setting(name, e.detail));
+  return t;
+}
+
 function device() {
   const s = status.settings;
-  const toggle = (label, on, name) => {
-    const t = el("c-toggle", { label, checked: on });
-    t.addEventListener("change", (e) => setting(name, e.detail));
-    return t;
-  };
   const minutes = [5, 15, 30, 60, 240, 1440];
   if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
