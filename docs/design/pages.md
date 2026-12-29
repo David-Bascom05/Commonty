@@ -1586,7 +1586,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 201 are the same, 51 differ, 45 are missing. A pull request that closes
+297 lines: 202 are the same, 51 differ, 44 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1814,7 +1814,7 @@ then the rest from the top.
 | A section for each team space | missing |  |
 | Sections folded, moved and hidden | differs | folded, not moved or hidden |
 | Sorted by last change | same |  |
-| Views under a database | missing |  |
+| Views under a database | same |  |
 | Width drawn by its edge, hidden and shown | same |  |
 | Trash with a search and a filter | same |  |
 | Delete for good; gone by itself after 30 days | missing |  |

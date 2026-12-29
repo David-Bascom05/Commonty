@@ -677,3 +677,6 @@
 /* (no room beside the words, or something else stands there) */
 @media (max-width: 1200px), (pointer: coarse) { .pages-screen .poutside { display: none; } }
 .pages-screen:has(> .pbeside, > .phist, .cpanel) .poutside { display: none; }
+
+/* a table with its views under it is no folder */
+.pages-side c-tree .leaf.dir .name .icon { color: inherit; }

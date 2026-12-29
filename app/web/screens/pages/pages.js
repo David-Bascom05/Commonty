@@ -916,6 +916,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   holder.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && rowsOn.on()) { e.preventDefault(); rowsOn.clear(); } });
   const show = (d) => {
     state.views = d.views;
+    viewsNow(page, d.views);
     state.view = d.view;
     const v = now();
     state.mode = formOf(v, d.columns);
@@ -1240,15 +1241,33 @@ async function orderBy(section, how) {
 const STARS = "stars";
 const starred = () => stars.map((id) => tree.find((n) => n.id === id)).filter(Boolean);
 
+const VIEW_ICONS = { list: "list", gallery: "photos", calendar: "clock", timeline: "clock" };
+// each table's views under it in the list: { its id: its views }, asked for when it is
+// opened there and as the table last had them
+const under = new Map();
+const viewRows = (page) => under.get(page).map((v) => ({ name: nameOf(v), path: `${page}/${v.id}`, icon: VIEW_ICONS[v.type] ?? "all", fixed: true, of: page, view: v.id }));
+const kidsOf = (n) => [...(under.has(n.id) ? viewRows(n.id) : []), ...inOrder(childrenOf(n.id, n.section), n.section).map(entry)];
+const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads),
+  ...(n.kind === "database" ? { dir: true } : {}), ...(n.kind !== "database" || under.has(n.id) ? { kids: kidsOf(n) } : {}) });
+const viewsUnder = async (page) => { under.set(page, (await ask({ do: "db_read", page, inside: true })).views); return kidsOf(tree.find((n) => n.id === page)); };
+function viewsNow(page, views) {
+  const n = under.has(page) && tree.find((x) => x.id === page);
+  if (!n) return;
+  const was = JSON.stringify(viewRows(page));
+  under.set(page, views);
+  if (JSON.stringify(viewRows(page)) !== was) inSide(page, { kids: kidsOf(n) });
+}
+
 // a section's pages, each with those inside it
 function sideTree(section, title, page) {
   const first = section === STARS;
-  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: inOrder(childrenOf(n.id, n.section), n.section).map(entry) });
   return el("c-tree", { label: title, items: (first ? starred() : inOrder(childrenOf(null, section), section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last]), .ptrash", // (Recent is no place to put a page)
-    pick: (e) => go("pages", { page: e.path }),
-    acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
-      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean),
-    move: (id, into, head) => {
+    load: viewsUnder,
+    pick: (e) => { if (e.view) lookAt(e.of, e.view); go("pages", { page: e.of ?? e.path }); },
+    acts: (e) => (e.view ? null : [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
+      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean)),
+    move: (id, path, head) => {
+      const into = path?.split("/")[0]; // (let go on a view: into its table)
       if (head.classList.contains("ptrash")) deletePage(id);
       else if (head.dataset.section === STARS || (first && into && isStar(id))) star(id, true, into);
       else if (into) movePage(id, into, page);
