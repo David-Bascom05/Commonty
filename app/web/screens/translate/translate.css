@@ -18,6 +18,15 @@
 /* right to left where its language is */
 .tr-screen.typing textarea { unicode-bidi: plaintext; }
 .tr-into { display: flex; align-items: center; justify-content: center; gap: 8px; }
+/* the built-in phrases: a list, or one of them large */
+.tr-phrase { display: flex; flex-direction: column; gap: 18px; }
+.tr-phrase[hidden], .tr-said[hidden] { display: none; }
+.tr-phrase .tr-swap { align-self: center; }
+.tr-phrase .tr-means { font-size: 37px; text-align: center; } /* read from across a table, whatever size is chosen */
+.tr-phrases { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.tr-row { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0; background: none; color: var(--ink); text-align: left; font-family: var(--sans); font-size: var(--t); cursor: pointer; }
+.tr-row + .tr-row { border-top: 1px solid var(--line); }
+.tr-row span + span { color: var(--ink-2); }
 .tr-means.turned { transform: rotate(180deg); }
 /* what the typed text means: its lines as typed */
 .tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

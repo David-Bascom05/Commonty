@@ -46,6 +46,11 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
+- **Phrases.** 19 short phrases, English and Mandarin, built in: there before
+  the download and while it runs, and beside Type text after it. One tapped is
+  large and turned to the person opposite; Say it says it with the phone's own
+  offline voice, slowly; without one it says so, with Voice settings. They were written for this list and no native speaker
+  has read them yet (`app/web/screens/translate/phrases.js`).
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
   It waits for no sync: while one has the storage, the text is kept sealed on
@@ -118,6 +123,26 @@ neither app was tried.
 | Large words | Apple: one translation over the whole screen, for words and phrases | Four sizes (Aa), up to 37 px, in both halves; not one line over the whole screen |
 | Going back while the talk goes on | Not said | Built |
 | Finished talks kept | Google: a transcript is shown; keeping it is not said | Save only; a history is David's to decide |
+
+### From Home to the first sentence, the first time
+
+Counted in the page. The download's time is its size over the line's speed; the
+rest is what was measured or calculated for the Pixel 9 (translator-live.md).
+
+| To | Taps from Home | Downloaded | Waits |
+| --- | --- | --- | --- |
+| a phrase read | 3: Translate, Phrases, the phrase | nothing | none |
+| the same, heard | 4: and Say it | nothing, if the phone has that offline voice | none |
+| a typed sentence | 3: Translate, Download, Type text | 1.18 GB | the download, then up to 10 s |
+| a talk on the screen | 4: Translate, Download, Start, Android's question for the microphone | the same | the download, then up to 10 s less what Start came later |
+| a talk heard | 5: and Speak before Start | the same | the same |
+
+1.18 GB takes 95 s at 100 Mbit/s, 3 min 9 s at 50 and 7 min 53 s at 20.
+
+Languages one by one would save nothing: one file of 1,013 MB translates all of
+them, and the 169 MB that listen know both spoken ones together. Typing alone
+needs the 1,013 MB, 86% of the whole, so it could begin 27 s earlier at 50
+Mbit/s; not built, as the engine reads both halves together.
 
 ## Languages for typed text
 
