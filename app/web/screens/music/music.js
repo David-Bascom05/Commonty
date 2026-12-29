@@ -10,7 +10,8 @@
 import { carry } from "../../monty/corner.js";
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
-import { invoke, go, fail, toast } from "../../app.js";
+import { invoke, go, fail, toast, when, size } from "../../app.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 import { hub } from "./hub.js";
@@ -217,6 +218,8 @@ export const music = {
   render(params = {}) {
     const t0 = performance.now();
     readMenu().catch(fail);
+    linksWith({ invoke, fail, size, when, go });
+    offered().then(({ on }) => { linking = on; });
     view = params.view ?? view;
     page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main", tabIndex: -1, onscroll: (e) => nearRows(e.currentTarget) })),
@@ -371,7 +374,10 @@ function change(op, here) {
     return r; },
     (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
-const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, radio: radioOf, queueing });
+// a link to a playlist's songs in words, for people without Commonty, once one would open
+let linking = false;
+const copyLink = (from) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("music", from); };
+const lists = playlists({ linkable: () => linking, copyLink, library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, radio: radioOf, queueing });
 
 // a song to Trash and back: on the page at once, then kept; the library as it then is says the rest
 function trashed(action, here) {

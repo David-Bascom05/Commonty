@@ -404,6 +404,20 @@ async function adds() {
 }
 const all1 = all;
 
+// ---- a playlist
+
+async function music() {
+  const said = [{ title: "Low <b>Tide</b>", artist: "The Choir", album: "Harbour", ms: 185_000 }, { title: "Untitled", artist: "", album: "" }];
+  const l = await link({ title: "Sunday", kind: "music", items: [["Sunday.txt", Buffer.from("The Choir - Low Tide\nUntitled\n"), { songs: 2 }, { songs: Buffer.from(JSON.stringify(said)) }]] });
+  links.set(l.id, l);
+  const p = await open(l.hash, { width: 390, height: 780 });
+  await p.until("document.querySelectorAll('.lk-songs li').length === 2", "the songs");
+  check("its songs in words, never run", (await words(p)).includes("Low <b>Tide</b>") && (await words(p)).includes("The Choir · Harbour") && (await words(p)).includes("3:05") && (await words(p)).includes("2 songs, 3 min"));
+  check("as wide as the phone", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await shot(p, "music");
+  await p.close();
+}
+
 // ---- photos
 
 async function photos() {
@@ -430,7 +444,7 @@ async function photos() {
   await p.close();
 }
 
-for (const f of [vectors, adds, photos, seen, plays, saves, hostile, password, ends, comes]) {
+for (const f of [vectors, adds, photos, music, seen, plays, saves, hostile, password, ends, comes]) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

@@ -555,6 +555,7 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::links: #[cfg(any(test, feature = "testing"))] impl Device
 crate::links: #[derive(Debug, Deserialize)] pub enum Action
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: End { id: String }
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: List {}
@@ -565,6 +566,7 @@ crate::links: impl Device
 crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Value, String>
 crate::links: impl Device :: pub fn links_look(&self)
 crate::links: impl Device :: pub fn links_now(&self)
+crate::links: impl Device :: pub fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String>
 crate::links: impl OfSitting for Looking
 crate::links: impl One
 crate::links: impl Seen
@@ -964,6 +966,7 @@ crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
 crate::testing::links: pub fn ask(d: &Device, action: Value) -> Value
+crate::testing::links: pub fn known_to_both(w: &LinkWorld, id: &str)
 crate::testing::links: pub fn link(d: &Device, id: &str) -> Option<Value>
 crate::testing::links: pub fn opened(site: &str, address: &str, password: Option<&str>) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>
 crate::testing::links: pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn Fn()) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>

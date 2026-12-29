@@ -140,17 +140,6 @@ fn all_there(d: &Device, id: &str) -> bool {
     shown["parts"]["packs"].as_object().unwrap().keys().all(|n| d.test_link_pack(id, n.parse().unwrap()).unwrap())
 }
 
-/// The phone has the links and, once it asked and was answered, their keys.
-fn known_to_both(w: &LinkWorld, id: &str) {
-    sync(&w.ann);
-    sync(&w.phone);
-    until("the phone has the keys", || {
-        let got = w.phone.test_link_pack(id, 0);
-        let _ = w.ann.test_link_pack(id, 0);
-        got.ok()
-    });
-}
-
 #[test]
 fn what_is_chosen_while_a_link_is_still_sending_counts_at_once() {
     let w = world();

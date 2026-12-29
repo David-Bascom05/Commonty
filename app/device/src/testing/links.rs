@@ -90,6 +90,17 @@ pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &
     Ok((list, files))
 }
 
+/// The phone has the links and, once it asked and was answered, their keys.
+pub fn known_to_both(w: &LinkWorld, id: &str) {
+    sync(&w.ann);
+    sync(&w.phone);
+    until("the phone has the keys", || {
+        let got = w.phone.test_link_pack(id, 0);
+        let _ = w.ann.test_link_pack(id, 0);
+        got.ok()
+    });
+}
+
 type Get<'a> = &'a dyn Fn(&str, u64, u64) -> Result<(u64, Vec<u8>), u16>;
 
 fn part_of(get: Get, part: &Sealed) -> Result<Vec<u8>, u16> {

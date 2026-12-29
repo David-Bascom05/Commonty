@@ -963,7 +963,9 @@ only typed is not.
   public page showing its titles, artists, albums and lengths, nothing
   else. The list is sealed under a key after `#` in the link, as other
   links (storage.md), so the box holding it cannot read it. No audio, no
-  cover art from the library, no file of any kind.
+  cover art from the library, no file of any kind. Built: "Copy a link to
+  the list" in the playlist's menu (`app/music/src/music_links.rs`); the link
+  follows the playlist.
 - Someone with Commonty can import a shared list, matched against their
   own libraries as above.
 - No public streaming of files, ever.
@@ -1133,7 +1135,7 @@ T12 Look-up services learn the library.
 T13 A shared playlist leaks music.
     Met: lists only, sealed under the link's key.
     Test: the shared object holds only the listed fields; no file key or
-    object reference.
+    object reference (`a_playlist_opens_as_words_and_holds_nothing_of_the_music`).
 T14 A device on the network joins a group and hears it.
     Met: iroh with signed records; Sendspin paired; Snapcast off until
     turned on, its plaintext said when it is.

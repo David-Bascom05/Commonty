@@ -7,11 +7,14 @@ mod music_archive;
 mod music_cast;
 mod music_cast_serve;
 mod music_lookup;
+mod music_links;
 mod music_podcast;
 mod music_queue;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod e2e_queue;
+#[cfg(all(test, unix))]
+mod e2e_links;
 mod music_servers;
 mod music_remote;
 mod music_server;
@@ -35,6 +38,15 @@ impl Service for Music {
     // the queue and the place in its song go up with the last send
     fn closing(&self, device: &Device) {
         music::closing(device);
+    }
+    // what other devices added is read again before a link says what is in it
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("music") {
+            music::read_later(device);
+        }
+    }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(music_links::linked(device, from))
     }
     // no longer a member of the account: not even a queue kept whole plays on
     fn revoked(&self) {

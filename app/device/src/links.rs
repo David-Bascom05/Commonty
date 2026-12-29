@@ -1138,8 +1138,11 @@ impl Device {
     pub(crate) fn test_collect_none(&self) -> std::sync::MutexGuard<'_, ()> {
         self.collecting_links.lock().unwrap()
     }
+}
 
-    pub(crate) fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String> {
+#[cfg(any(test, feature = "testing"))]
+impl Device {
+    pub fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String> {
         let space = self.link_space(false)?.ok_or("no space")?;
         self.with_shared(space, false, |content| Ok(pack_there(content, &unhex(id)?, pack).is_some()))
     }

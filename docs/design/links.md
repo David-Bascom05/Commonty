@@ -17,7 +17,7 @@ what is shown and how its page draws it.
 | Photos: a photo, one's own album (`app/photos/src/photos_links.rs`) | built |
 | Photos: an album shared in an organisation | to do |
 | Passwords: Sends (passwords.md) | to do |
-| Music: an album, a playlist | to do |
+| Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
 | Movies: a film | to do |
 
 ## How it works
@@ -201,6 +201,18 @@ What waits whole is never dropped for its age.
 | --- | --- |
 | A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
+
+## Music
+
+- A playlist is shown as words: each song's title, artist, album and length.
+  No sound, no cover, no id, so a link never gives music away (music.md, T13).
+  What is saved is a text file, `Artist - Title` a line, which Commonty's own
+  playlist import and other players read.
+- The link follows the playlist. Songs in Trash are not in it.
+
+| Threat | Test |
+| --- | --- |
+| A link to a list gives the music, or tells of songs beside it | `a_playlist_opens_as_words_and_holds_nothing_of_the_music` |
 
 ## An app's part
 
