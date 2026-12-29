@@ -112,6 +112,45 @@ fn only_what_the_person_allowed_leaves_and_the_answer_says_what_did() {
     ok(json!({ "do": "set", "things": { "mail": "off", "files": "off" } }));
     assert!(!ask(question, true).0.contains("SECRET"));
 
+    // what an earlier answer took from a mail goes where the mail may go, also with the answers made from it
+    ok(json!({ "do": "set", "things": { "mail": "all" } }));
+    let mut last = ok(json!({ "do": "send", "text": "What did the kettle cost?", "pin": pin, "things": true }));
+    let mut next = |text: Option<&str>, search: bool| {
+        if let Some(text) = text {
+            last = ok(json!({ "do": "send", "chat": last["chat"], "parent": last["answer"], "text": text, "pin": pin, "things": false, "search": search }));
+        }
+        let body = sent.recv_timeout(Duration::from_secs(20)).unwrap()["messages"].to_string();
+        done(&last["chat"]);
+        let answer = open(&last["chat"])["records"].as_array().unwrap().iter().find(|x| x["id"] == last["answer"]).unwrap().clone();
+        (body, answer)
+    };
+    let (_, first) = next(None, false);
+    assert_eq!((&first["from"], &first["parts"][0]["text"]), (&json!(["mail"]), &json!("PRICE 42 euros")));
+    let (body, second) = next(Some("Is that a lot?"), false);
+    assert!(body.contains("PRICE") && second["from"] == json!(["mail"]) && second["things"].is_null() && second["without"].is_null());
+    for to in ["own", "off"] {
+        ok(json!({ "do": "set", "things": { "mail": to } }));
+        let (body, answer) = next(Some("And now?"), false);
+        assert!(!body.contains("PRICE") && !body.contains("SECRET") && body.matches("left out").count() == 2, "{to}: {body}");
+        assert_eq!((&answer["without"], &answer["from"]), (&json!({ "apps": ["mail"], "search": false }), &Value::Null), "{to}");
+    }
+    // allowed again: again; beside a search never
+    ok(json!({ "do": "set", "things": { "mail": "all" } }));
+    let (body, answer) = next(Some("What is a good price?"), true);
+    assert!(!body.contains("PRICE") && answer["without"] == json!({ "apps": ["mail"], "search": true }), "{body}");
+    assert!(next(Some("And now?"), false).0.contains("PRICE"));
+
+    // turned off while its things are looked through: not used for that question
+    SLOW.store(true, SeqCst);
+    ASKED.store(false, SeqCst);
+    let r = ok(json!({ "do": "send", "text": question, "pin": pin, "things": true }));
+    within("the apps are not asked", || ASKED.load(SeqCst));
+    ok(json!({ "do": "set", "things": { "mail": "off" } }));
+    SLOW.store(false, SeqCst);
+    let body = sent.recv_timeout(Duration::from_secs(20)).unwrap().to_string();
+    done(&r["chat"]);
+    assert!(!body.contains("SECRET"), "{body}");
+
     // stopped, and locked, while they are looked through: nobody is sent anything
     ok(json!({ "do": "set", "things": { "mail": "all" } }));
     SLOW.store(true, SeqCst);

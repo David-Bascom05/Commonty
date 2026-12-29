@@ -16,7 +16,7 @@ use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::{NotSaved, Stamp};
 use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
-use commonty_ai::chat::{self, Chat, Meta, Record};
+use commonty_ai::chat::{self, Chat, Meta, Record, Without};
 use commonty_ai::context::NOTHING;
 use commonty_ai::files::{File, HERE, MOST_FILES};
 use commonty_ai::keep::{self, Loaded};
@@ -903,11 +903,13 @@ impl AiDevice for Device {
         }
         let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
         let mut ch = self.ai_chat(&chat_id)?;
-        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at: now(), unfinished: false };
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
         let mut meta = self.ai_meta(&chat_id);
         begun_in(&mut meta, action);
+        let settings = self.ai_settings();
+        let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
         local::read(self, projects::of(self, &meta)?.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
@@ -986,7 +988,7 @@ impl AiDevice for Device {
             if parts.is_empty() && files.is_empty() {
                 return Err("an empty message".into());
             }
-            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at: now(), unfinished: false };
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
             self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
             ch.add(q.clone());
             q.id
@@ -1001,7 +1003,7 @@ impl AiDevice for Device {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
-        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at: now(), unfinished: true };
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: true };
         write(self, &chat_id, &ch, &meta, &project, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
@@ -1067,18 +1069,20 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
     let (search, own_things) = (meta.search && !meta.things, meta.things);
     let question = r.parent.clone().ok_or("which question")?;
     let asked = asked(ch, &question);
-    let mut messages: Vec<Message> = project.messages(ch, &question, room(&pin));
     let so_far = r.message().joined();
     if !so_far.is_empty() {
-        if pin.provider.is_some() {
+        // nor is one made from what was turned off since gone on with
+        let settings = d.ai_settings();
+        if pin.provider.is_some() || !r.from.iter().all(|app| things::may_go(&settings, &pin, false, app)) {
             // a provider would be asked, and paid, for the whole answer again: that is the person's to say
             let cut = Record { unfinished: false, error: Some("Cut short when Commonty was locked".into()), ..r };
             d.ai_write(&chat::record_path(chat_id, &cut.id).ok_or("not a chat")?, &cut.bytes())?;
             tell(&json!({ "chat": chat_id, "id": cut.id, "done": cut }));
             return Ok(());
         }
-        messages.push(r.message());
     }
+    let begun = (!so_far.is_empty()).then(|| r.message());
+    let (ch, project) = (ch.clone(), project.clone());
     let name = chat::record_path(chat_id, &r.id).ok_or("not a chat")?;
     let on = copies(d, &name)?.1;
     let sitting = Begun::now(d)?;
@@ -1114,10 +1118,32 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
             tell(&json!({ "chat": w.chat, "id": id, "looking": true }));
             passages = things::passages(s, &settings, &pin, &asked, &|| held(&w.stop).is_none());
             tell(&json!({ "chat": w.chat, "id": id, "looking": false }));
-            if passages.is_empty() {
-                if let Some(m) = messages.iter_mut().rfind(|m| m.role == Role::User) {
-                    m.parts.insert(0, Part::Text { text: format!("({NOTHING})\n") });
-                }
+        }
+        // as they are now: an app turned off while its things were looked through gives nothing
+        let settings = if own_things { d.ai_settings() } else { settings };
+        let allowed = |app: &str| things::may_go(&settings, &pin, search, app);
+        let (ch, mut from, left) = ch.only(&question, &allowed);
+        let mut messages: Vec<Message> = project.messages(&ch, &question, room(&pin));
+        messages.extend(begun);
+        // before anything is asked: an answer cut short holds them too
+        for p in passages.iter().filter(|p| allowed(&p.service)) {
+            if !from.contains(&p.service) {
+                from.push(p.service.clone());
+            }
+        }
+        let without = (!left.is_empty()).then_some(Without { apps: left, search: search && pin.provider.is_some() });
+        if without.is_some() {
+            tell(&json!({ "chat": w.chat, "id": id, "without": without }));
+        }
+        {
+            let mut r = held(&w.record);
+            // one gone on with keeps what its first words were made from
+            from.extend(r.from.iter().filter(|a| !from.contains(a)).cloned().collect::<Vec<_>>());
+            (r.from, r.without) = (from, without);
+        }
+        if own_things && passages.is_empty() {
+            if let Some(m) = messages.iter_mut().rfind(|m| m.role == Role::User) {
+                m.parts.insert(0, Part::Text { text: format!("({NOTHING})\n") });
             }
         }
         let found = things::names(&passages);

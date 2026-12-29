@@ -5,7 +5,7 @@
 use commonty_ai::chat::Thing;
 use commonty_ai::context::{self, Index, Look, BUDGET};
 use commonty_ai::provenance::Provenance;
-use commonty_ai::route::{Limit, Passage, ServiceRoutes, Settings};
+use commonty_ai::route::{Limit, Passage, Route, ServiceRoutes, Settings};
 use commonty_app_device::hooks;
 use commonty_app_device::sitting::Sitting;
 use serde_json::Value;
@@ -31,6 +31,14 @@ pub fn choose(s: &mut Settings, chosen: &Value) -> Result<(), String> {
         s.services.insert(app.clone(), routes);
     }
     Ok(())
+}
+
+/// Whether an app's things may go where a chat's answers come from. The person's own hardware is one place: an
+/// answer may come from the device where the box is away. Beside a search nothing goes: what a mail or a file
+/// says could make the model put another one's words into it
+pub(crate) fn may_go(settings: &Settings, pin: &Limit, search: bool, app: &str) -> bool {
+    let to = settings.service(app);
+    if pin.provider.is_some() { !search && to.allows(Route::Provider) } else { to.allows(Route::Device) && to.allows(Route::Own) }
 }
 
 /// The passages for `question`, from the apps turned on. `on` is asked again

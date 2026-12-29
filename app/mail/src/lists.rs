@@ -350,6 +350,11 @@ pub(crate) fn filter_here(d: &Device) -> spam::Filter {
     crate::records::record::<Training>(d, FILTER).ok().flatten().map(|t| t.0.clone()).unwrap_or_default()
 }
 
+/// The same, or none where it cannot be read: mail that came in then was not looked at by any
+pub(crate) fn filter_read(d: &Device) -> Option<spam::Filter> {
+    crate::records::record::<Training>(d, FILTER).ok().map(|t| t.map(|t| t.0.clone()).unwrap_or_default())
+}
+
 /// Whether a message's file was deleted: asked of the messages on the way to
 /// the screen, never of every file
 pub(crate) fn gone(c: &Client, e: &Entry) -> bool {

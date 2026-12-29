@@ -48,6 +48,16 @@ pub struct Thing {
     pub title: String,
 }
 
+/// Whose things the answers left out were made from, and whether that was for a web search
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Without {
+    pub apps: Vec<String>,
+    pub search: bool,
+}
+
+/// Sent in the place of an answer left out, so that the turns stay in order
+pub const LEFT_OUT: &str = "(This answer is left out here. If it is needed, say that it was made from things that may not be sent with this question.)";
+
 /// One message, as kept
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +82,13 @@ pub struct Record {
     /// the person's own things whose passages were sent for it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub things: Option<Vec<Thing>>,
+    /// the apps whose things an answer's words may hold: of the passages sent for it, and of the earlier
+    /// answers it was given
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// the earlier answers that were not sent for it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without: Option<Without>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -175,6 +192,27 @@ impl Chat {
             .max_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)))
     }
 
+    /// The branch of `leaf` without the words of answers made from apps that are not `allowed` where it goes: the
+    /// chat to send, the apps those that stay were made from, and the apps of those left out
+    pub fn only(&self, leaf: &str, allowed: &dyn Fn(&str) -> bool) -> (Chat, Vec<String>, Vec<String>) {
+        let (mut out, mut from, mut left) = (Chat::default(), vec![], vec![]);
+        for r in self.path(leaf) {
+            let mut r = r.clone();
+            let goes = r.from.iter().all(|a| allowed(a));
+            for a in &r.from {
+                let to = if goes { &mut from } else if allowed(a) { continue } else { &mut left };
+                if !to.contains(a) {
+                    to.push(a.clone());
+                }
+            }
+            if !goes {
+                r.parts = vec![Part::Text { text: LEFT_OUT.into() }];
+            }
+            out.add(r);
+        }
+        (out, from, left)
+    }
+
     /// The other answers or edits beside a record, itself included, in order
     pub fn siblings(&self, id: &str) -> Vec<&Record> {
         let Some(r) = self.records.get(id) else { return vec![] };
@@ -208,7 +246,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at, unfinished: false }
     }
 
     #[test]

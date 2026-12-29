@@ -77,7 +77,11 @@ impl KeySigner for Signer {
 
 // what the spam filter reads of a message
 pub(crate) fn spam_text(e: &Entry, raw: &[u8]) -> String {
-    format!("{} {} {}", e.from, message::decode_header(&e.subject), message::text_of(raw))
+    spam_words(e, &message::text_of(raw))
+}
+
+pub(crate) fn spam_words(e: &Entry, text: &str) -> String {
+    format!("{} {} {}", e.from, message::decode_header(&e.subject), text)
 }
 
 // the devices the checked users log lists for an account

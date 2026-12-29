@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
-/// Lists one model and answers each chat; gives each chat's body
+/// Lists one model and answers each chat, with a price where it was sent one; gives each chat's body
 pub fn provider() -> (u16, Receiver<Value>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -24,8 +24,14 @@ pub fn provider() -> (u16, Receiver<Value>) {
         r.read_exact(&mut body).unwrap();
         let mut s = r.into_inner();
         let says = if post {
-            let _ = tx.send(serde_json::from_slice(&body).unwrap());
-            "data: {\"choices\":[{\"delta\":{\"content\":\"42 euros\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let knows = ["SECRET-MAIL", "PRICE"].iter().any(|w| body.to_string().contains(w));
+            let _ = tx.send(body);
+            if knows {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"PRICE 42 euros\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"No idea\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            }
         } else {
             r#"{"data":[{"id":"m"}]}"#
         };
