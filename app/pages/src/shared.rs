@@ -7,9 +7,9 @@
 //! An edit is on this device's disk before the window hears back, then an
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
-use crate::pages::{file_parts, parse_object, Chain, Covered, Objects, Pages, JOURNAL, PRIVATE, ROOT, STATE};
-use crate::pages_boxes::{keep_file, own_devices, restored_in, set_aside, Disk};
-use crate::{close, now_ms, writes, Docs, Open, PagesExt};
+use crate::pages::{file_parts, parse_object, Chain, Covered, Objects, Pages, ToCome, JOURNAL, PRIVATE, ROOT, STATE};
+use crate::pages_boxes::{keep_file, own_devices, restored_in, set_aside, Boxes as Store, Disk, Fetched};
+use crate::{close, now_ms, writes, Docs, Open, PagesExt, READ_MOST};
 use commonty_accounts::users::hex32;
 use commonty_accounts_keys::content::Content;
 use commonty_accounts_core::access::{allows, Access, Kind, Rung, Service, Where, Who as AWho};
@@ -138,6 +138,8 @@ pub(crate) struct Places {
     searched: Option<Instant>,
     // what the window tells once: something kept here did not open
     said: Option<String>,
+    // the pages that are read now because somebody is to have them; whether no box answers
+    fetched: BTreeMap<String, bool>,
     // held while the pictures of a page are read
     looking: Arc<std::sync::Mutex<()>>,
     #[cfg(all(test, unix))]
@@ -380,7 +382,10 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
     if let Err(e) = load(d, s) { return Some(Err(e)); }
     match a["do"].as_str() {
         Some("people") => return Some(people(d, s, a)),
-        Some("share" | "unshare") => return Some(share(d, s, a)),
+        Some("share") => return Some(match not_whole(d, s, a) { Ok(Some(wait)) => Ok(wait), Ok(None) => share(d, s, a), Err(e) => Err(e) }),
+        Some("unshare") => return Some(share(d, s, a)),
+        // whether `share` would wait: asked until it would not
+        Some("share_ready") => return Some(not_whole(d, s, a).map(|w| w.unwrap_or_else(|| json!({ "waits": null })))),
         // files: attach.rs, which asks here where they are
         Some("file_put" | "file_show" | "files" | "emoji_use" | "web_preview") => return None,
         // a star is the person's own, on whosever page
@@ -769,6 +774,61 @@ fn share(d: &Device, s: &Sitting, a: &Value) -> Result<Value, String> {
     people(d, s, a)
 }
 
+// What this device has not read yet of one's own page and those in it
+fn to_come(d: &Device, s: &Sitting, page: &str) -> Result<Option<ToCome>, String> {
+    let lists: Vec<String> = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with(ROOT)).collect()))?;
+    s.memory(|o: &mut Docs| o.0.as_ref().map(|o| o.pages.to_come(page, &lists))).flatten().ok_or_else(|| "locked".into())
+}
+
+// A page with one in it that this device has not read is not shared yet: whoever is asked in
+// would find that one blank. It is read behind the window, which shares when all of it is here
+fn not_whole(d: &Device, s: &Sitting, a: &Value) -> Result<Option<Value>, String> {
+    let page = a["page"].as_str().ok_or("no page")?;
+    // (in shared content already, where all of it is)
+    if s.memory(|p: &mut Places| p.holding(page).is_some()).ok_or("locked")? { return Ok(None); }
+    // (opened, if they are not)
+    d.pages(&json!({ "do": "open" }))?;
+    let Some(rest) = to_come(d, s, page)? else { return Ok(None) };
+    let (new, away) = s.memory(|p: &mut Places| { let had = p.fetched.get(page).copied(); (had.is_none(), *p.fetched.entry(page.into()).or_default()) }).ok_or("locked")?;
+    if new {
+        let page = page.to_string();
+        d.behind("pages", move |s| {
+            fetch(s, &page);
+            s.memory(|p: &mut Places| p.fetched.remove(&page));
+        });
+    }
+    Ok(Some(json!({ "waits": { "title": rest.title, "pages": rest.pages, "away": away } })))
+}
+
+// Reads what is missing of a page until all of it is here, beside the client: nobody waits for it
+fn fetch(s: &Sitting, page: &str) {
+    let d = s.device();
+    let mut pause = 1;
+    while s.now() {
+        let rest = match to_come(d, s, page) { Ok(Some(r)) => r, Ok(None) => return, Err(e) => { eprintln!("pages: a page to share is not read: {e}"); return } };
+        let (mut got, mut bytes, mut away) = (BTreeMap::new(), 0, false);
+        for name in rest.names {
+            if bytes > READ_MOST || away { break; }
+            #[cfg(all(test, unix))]
+            if s.memory(|p: &mut Places| p.out_of_reach) == Some(true) { away = true; break; }
+            match d.with_client(|c| c.get(&name).map_err(|e| e.to_string())) {
+                Ok(b) => { bytes += b.len(); got.insert(name, Ok(b)); }
+                Err(e) => { eprintln!("pages: {name} of a page to share is not read yet: {e}"); away = true; }
+            }
+        }
+        let some = !got.is_empty();
+        let taken = d.with_client_mut_bg(|c| s.memory(|o: &mut Docs| o.0.as_mut().map(|o| {
+            let boxes = Store { client: &mut *c, dir: &o.dir, seal: o.seal };
+            o.pages.pull(&Fetched { boxes, got })
+        })).flatten().unwrap_or_else(|| Err("locked".into())));
+        if let Err(e) = taken { eprintln!("pages: a page to share, read again later: {e}"); }
+        if s.memory(|p: &mut Places| if let Some(x) = p.fetched.get_mut(page) { *x = away; }).is_none() { return; }
+        if some && !away { pause = 1; continue; }
+        std::thread::sleep(Duration::from_secs(pause));
+        pause = (pause * 2).min(20);
+    }
+}
+
 // The shared contents under one's own record that this device does not know yet
 fn copies(d: &Device, s: &Sitting) -> Result<(), String> {
     let record = record_id(&d.users()?.owner(), &d.account_key()?);
@@ -919,6 +979,10 @@ pub(crate) fn reach(d: &Device, on: bool) { d.this_sitting().unwrap().memory(|p:
 pub(crate) fn folder_of(d: &Device, page: &str) -> PathBuf {
     d.this_sitting().unwrap().memory(|p: &mut Places| p.all[p.holding(page).unwrap()].open.dir.clone()).unwrap()
 }
+
+/// One's own page as on a device that knows of it and has not read it
+#[cfg(all(test, unix))]
+pub(crate) fn not_read(d: &Device, page: &str) { d.this_sitting().unwrap().memory(|o: &mut Docs| o.0.as_mut().unwrap().pages.not_read(page)).unwrap(); }
 
 /// The name of one object that waits to go out, made now as a send makes it
 #[cfg(all(test, unix))]

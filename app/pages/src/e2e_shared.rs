@@ -506,3 +506,38 @@ fn a_shared_page_whose_place_does_not_open_holds_up_nothing() { two(|Two { ann, 
     shared::all(ann).unwrap();
     assert!(lines(ann, &bad).contains(&"after that".to_string()));
 }) }
+
+// A page inside the one that is shared is not read on this device yet: it is read first, and
+// nobody is asked in to a blank one, also where no box answers for a while
+#[test]
+fn a_page_is_shared_when_all_in_it_has_been_read() { two(|Two { ann, ravi, .. }| {
+    crate::register();
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    let inside = id(ann.pages(&json!({ "do": "add_page", "parent": page })).unwrap());
+    let deep = id(ann.pages(&json!({ "do": "add_page", "parent": inside })).unwrap());
+    ann.pages(&json!({ "do": "edit", "page": deep, "edits": [{ "do": "set_title", "title": "Dough" }] })).unwrap();
+    for (p, text) in [(&page, "Flour"), (&inside, "Yeast"), (&deep, "Wait an hour")] { write(ann, p, text).unwrap(); }
+    // stored, and then as on a device that has the list and not that page
+    let stored = || ann.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(&format!(".commonty/pages/{deep}/"))))).unwrap();
+    assert!((0..200).any(|_| { let _ = ann.sync_now(); stored() || { std::thread::sleep(std::time::Duration::from_millis(50)); false } }), "{:?}", ann.with_client(|c| Ok(c.list().iter().map(|l| l.path.clone()).collect::<Vec<_>>())));
+    shared::not_read(ann, &deep);
+    shared::reach(ann, false);
+    let share = || ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN }));
+    let first = share().unwrap();
+    assert_eq!((first["waits"]["title"].as_str(), first["waits"]["pages"].as_u64()), (Some("Dough"), Some(1)), "{first}");
+    let ready = || ann.pages(&json!({ "do": "share_ready", "page": page })).unwrap();
+    let until = |what: &str, f: &dyn Fn(&Value) -> bool| assert!((0..100).any(|_| f(&ready()["waits"]) || { std::thread::sleep(std::time::Duration::from_millis(100)); false }), "{what}: {}", ready());
+    until("no box answers", &|w| w["away"] == true);
+    assert_eq!(tree(ann).iter().find(|n| n["id"] == *page).unwrap()["section"], "private", "nothing is shared yet");
+    shared::reach(ann, true);
+    until("read", &|w| w.is_null());
+    assert_eq!(share().unwrap()["people"].as_array().unwrap().len(), 2);
+    ravi.shared_maintenance().unwrap();
+    ann.shared_maintenance().unwrap();
+    shared::all(ann).unwrap();
+    ravi.shared_maintenance().unwrap();
+    shared::all(ravi).unwrap();
+    assert!(lines(ravi, &deep).contains(&"Wait an hour".to_string()));
+    assert!(lines(ravi, &inside).contains(&"Yeast".to_string()));
+}) }
