@@ -1644,6 +1644,8 @@ const ADD_LINK_WHILE_JOINING: Step = s("AddLinkWhileJoining", "__w.world({ opene
 const ADD_LINK: Step = s("AddLink", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ opened: 'commonty://add#k7d2-p4x9-m2c8-qrtv' }).then(() => window.dispatchEvent(new Event('commonty-link'))), 300); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'K7D2-P4X9-M2C8-QRTV' && !document.querySelector('.approve-card')");
 const ADD_LINK_PHONE: Step = s("AddLinkPhone", "__w.world({ opened: 'https://commonty.org/add#M2C8-QRTV-K7D2-P4X9' }).then(() => document.dispatchEvent(new Event('visibilitychange'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'M2C8-QRTV-K7D2-P4X9' && !document.querySelector('.approve-card')");
 const ADD_LINK_CONTINUE: Step = s("AddLinkContinue", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'");
+// a guest's invite: filled in, and nothing goes on before a press
+const JOIN_BY_LINK: Step = s("JoinByLink", "document.querySelector('.gate .out .link')?.click(); __w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' && !document.querySelector('c-field#new-name')");
 // a friend link is for one signed in, and says so
 const FRIEND_LINK_SIGNED_OUT: Step = s("FriendLinkSignedOut", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('Sign in first')) && !!document.querySelector('c-field#device-code')");
 // a phone without a screen lock: the link waits for one
@@ -1678,7 +1680,7 @@ fn desktop() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('login'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300); }))", "c-field#invite"),
         // an invite's link opens the app with it filled in; nothing goes on before a press
-        s("JoinByLink", "document.querySelector('.gate .out .link')?.click(); __w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' && !document.querySelector('c-field#new-name')"),
+        JOIN_BY_LINK,
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
         s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
@@ -4015,6 +4017,7 @@ fn android() -> Vec<Step> {
         s("Scanned", "__w.world({ netSlow: 0 })", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
+        JOIN_BY_LINK,
     ];
     // from the invite to Home the screens and their steps are the computer's
     steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
