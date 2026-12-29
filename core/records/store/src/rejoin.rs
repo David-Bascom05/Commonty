@@ -660,7 +660,7 @@ impl Syncing<'_> {
                 if let Some((end, _)) = self.chain.access.cut(&log) {
                     let mut done = self.shut_done();
                     let from = done.entry(log).or_insert(u64::MAX);
-                    *from = end.min(*from);
+                    *from = rules::made_now(rules::Past { counts: end, made: *from });
                     self.keep_shut_done(&done)?;
                 }
             }
@@ -689,23 +689,23 @@ impl Syncing<'_> {
         for log in mine {
             let Some((cut, _)) = self.chain.access.cut(&log) else { continue };
             let from = self.replica.shut_out(&log).map_or(cut, |n| n.min(cut));
-            let to = done.get(&log).copied().unwrap_or(u64::MAX);
+            let past = rules::Past { counts: from, made: done.get(&log).copied().unwrap_or(u64::MAX) };
             // one not gone over yet is made again from its journal
-            if !self.replica.batches().any(|x| x.0 == log && (from..to).contains(&x.1)) || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
+            if !self.replica.batches().any(|x| x.0 == log && rules::make_again(past, x.1)) || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
                 continue;
             }
             // no journal: only what is held here, laid out to be read as that log
             let mut old = self.laid_out(log)?;
             old.take_over(&self.replica);
             // what this folder wrote where another self's counted is made again already
-            let batches: Vec<(u64, Vec<u8>)> = self.replica.closed_batches(&log).into_iter().filter(|x| x.0 < to).collect();
+            let batches: Vec<(u64, Vec<u8>)> = self.replica.closed_batches(&log).into_iter().filter(|x| x.0 < past.made).collect();
             for (n, sealed) in &batches {
                 old.take_back(*n, sealed);
             }
             let whole = old.own_whole_to() >= from;
             self.remake(&old, from, whole, false)?;
             drop(old);
-            done.insert(log, from);
+            done.insert(log, rules::made_now(past));
             self.keep_shut_done(&done)?;
             std::fs::remove_file(self.dir.join("again"))?;
         }

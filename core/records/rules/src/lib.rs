@@ -283,6 +283,25 @@ pub fn gives_way(a: Ranked, b: Ranked) -> bool {
     stamp_before(a.own, b.own)
 }
 
+/// A log its writer has moved on from: how many of its batches count, and from
+/// which on they have been made again in a later log
+#[derive(Clone, Copy)]
+pub struct Past {
+    pub counts: u64,
+    pub made: u64,
+}
+
+/// Whether its batch `n` is to be made again now, or asked about: it counts no
+/// more, and that was not done before
+pub fn make_again(p: Past, n: u64) -> bool {
+    p.counts <= n && n < p.made
+}
+
+/// From which on they have been, once that is done
+pub fn made_now(p: Past) -> u64 {
+    if p.counts < p.made { p.counts } else { p.made }
+}
+
 /// Whether a change written again replaces the value at `there`, which shows
 /// now: only one of its `own` log, written before it, or one that its version
 /// before this replaced too (`before`). What came meanwhile its writer had not
