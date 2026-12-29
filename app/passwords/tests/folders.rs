@@ -198,12 +198,12 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     let full = say(&ann, json!({ "do": "sharedNew", "org": family, "name": "Full" })).unwrap()["id"].as_str().unwrap().to_string();
     let its = commonty_accounts_worker::content::Namespace { thing: full[64..].into(), ..ns.clone() };
     ann.with_shared(its.clone(), true, |c| {
-        for n in 0..5000 { c.put(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"), b"{}", 1_700_000_000)?; }
+        for n in 0..4000 { c.put(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"), b"{}", 1_700_000_000)?; }
         c.commit().map(|_| ())
     }).unwrap();
     assert!(of_ann.put(&full, &login(7, "One more", "made-up"), None).unwrap_err().contains("this folder is full"));
     ann.with_shared(its, true, |c| {
-        for n in 0..5000 { c.remove(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"))?; }
+        for n in 0..4000 { c.remove(&format!("items/8a9b0c1d-0000-4000-9000-{n:012}.json"))?; }
         c.commit().map(|_| ())
     }).unwrap();
 
