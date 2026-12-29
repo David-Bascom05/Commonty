@@ -7558,3 +7558,83 @@ fn a_line_written_anew_outlasts_two_copies_put_back() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is put back empty after its password was sent and settled, and
+/// writes another, having seen none. That goes up under the next number of the
+/// same log, and the folder is put back once more: the second password, made
+/// again from the box, does not take the first away
+#[test]
+fn a_password_of_another_self_is_not_taken_away_from_the_box() {
+    const CODE: Kept = Kept::new("code");
+    let id = [1; 16];
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let open = |who: &str, id: u8| open_with_keys(&home(who), id, 0);
+        drop(open("c", 13));
+        copy_dir(&home("c"), &home("copy"));
+        let put_back = || {
+            std::fs::remove_dir_all(home("c")).unwrap();
+            copy_dir(&home("copy"), &home("c"));
+            open("c", 13)
+        };
+        let (mut a, mut b) = (open("a", 11), open("b", 12));
+        add(&mut a, "of a");
+        for db in [&mut a, &mut b] {
+            sync(db, &boxes, days(0));
+        }
+        let code = |db: &mut Db, text: &str| db.edit(&T, |e| e.put(id, CODE, text)).unwrap();
+        let mut c = open("c", 13);
+        code(&mut c, "first");
+        sync(&mut c, &boxes, days(0));
+        a.checkpoint(&boxes).unwrap();
+        // it agrees, and that is not settled with the rest
+        if on(0) {
+            add(&mut c, "gone on");
+        }
+        c.checkpoint(&boxes).unwrap();
+        for _ in 0..if on(1) { 1 } else { 2 } {
+            for db in [&mut a, &mut b] {
+                db.checkpoint(&boxes).unwrap();
+                sync(db, &boxes, days(0));
+            }
+        }
+        drop(c);
+        let mut c = put_back();
+        add(&mut c, "other");
+        if on(2) {
+            drop(c);
+            c = open("c", 13);
+        }
+        code(&mut c, "second");
+        // its answer or its new log may not get there
+        let mut sent = false;
+        for call in if on(3) { vec![12, 20] } else { vec![1000] } {
+            sent = c.syncer().unwrap().sync_at(&[&Going(&place, call.into())], days(0)).is_ok();
+        }
+        let held = c.kept(&T, id, CODE);
+        let told = !sent || c.unsent().iter().any(|u| u.value.as_deref() == Some(b"second"));
+        drop(c);
+        if on(4) {
+            sync(&mut a, &boxes, days(0));
+        }
+        let mut c = put_back();
+        for _ in 0..4 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let asked = |text: &str| c.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
+        for text in ["first", "second"] {
+            let shown = [&a, &b, &c].map(|db| db.kept(&T, id, CODE).iter().any(|v| v == text));
+            if shown != [true; 3] && !asked(text) && !(text == "second" && told) {
+                wrong.push(format!("way {way:05b}: \"{text}\" shows to a, b and c {shown:?}, not asked; sent {sent}, held {held:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
