@@ -258,7 +258,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     // what was at the top stays there
     const other = pages.clientWidth !== breadth;
     breadth = pages.clientWidth;
-    if (other && read && sizes.length && !pages.hidden) { putBack(read); shown(); }
+    if (other && read && sizes.length && !pages.hidden) { if (full.on()) full.place(); else putBack(read); shown(); }
     sharpen();
   }, { press: true });   // a jump to a page meanwhile was put back
   room.observe(pages);
