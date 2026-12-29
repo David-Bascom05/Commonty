@@ -138,22 +138,63 @@ Not offered:
 | Mongolian | 57.3 | 49.3 | 5.5 | 24 |
 | Kazakh | 47.1 | 63.3 | 3.8 | 24 |
 
-Then 24 everyday sentences (a train ticket, the rent, a medicine, an allergy,
-an appointment moved) went from English into each language that had passed.
-More than 2 with a wrong thing, amount, time or "not", and it is not offered:
+Then 24 everyday sentences went from English into each language that had
+passed. More than 2 with a wrong thing, amount, time or "not", and it is not
+offered. This rule was set after the first 8 sentences, before the other 16.
 
-| Language | Wrong |
-| --- | --- |
-| German | Wednesday became Tuesday; the bill became the change; the deposit became a down payment |
-| Italian | nuts became berries; a tablet became a table; Wednesday became no word at all |
-| Hebrew | nuts, a tablet, the soup and the rent became other things |
-| Persian | peanuts became insects; a tablet, the shirts and the parcel became other things |
-| Thai | "out of the reach of children" became its opposite; passport became postcard; a sore throat became a dry mouth |
+1. Can we meet on Tuesday at 2 p.m. instead of Monday?
+2. Please don't take this medicine if you are allergic to penicillin.
+3. The rent is 850 euros a month, and the deposit is two months' rent.
+4. Take one tablet three times a day after meals, but never more than four.
+5. My flight leaves on Thursday, 14 March at 6:45 in the morning.
+6. I am allergic to nuts. Does this dish have any peanuts in it?
+7. The doctor said she does not need an operation.
+8. Turn left at the second traffic light, then walk 300 metres.
+9. My son has a fever and a sore throat since yesterday.
+10. Is there milk or egg in this soup?
+11. I don't eat pork. Do you have something with chicken or fish?
+12. Where can I buy a train ticket to the airport?
+13. The washing machine is broken and water is running onto the floor.
+14. Please call an ambulance, my husband can't breathe.
+15. I lost my passport and my wallet at the bus stop.
+16. Could I have the bill, please? We would like to pay by card.
+17. The appointment was moved from 9:30 to 11:15 next Wednesday.
+18. Keep this bottle out of the reach of children.
+19. She is my sister, not my wife.
+20. How much does a kilo of apples cost? I only need half a kilo.
+21. You must not park here between 7 and 9 in the morning.
+22. We are leaving tomorrow, so I need my shirts back today.
+23. Do I have to pay for the parcel, or is it already paid?
+24. The key is under the flowerpot next to the back door.
 
-The others had at most 2, Chinese too: it said "the crucial point" for a door's
-key, and "nomination" for an appointment. So nothing here is fit for what a
-life or a contract hangs on without somebody who reads both. They were
-judged without native speakers.
+| Language | Mistakes | Which, by the sentence's number |
+| --- | --- | --- |
+| Chinese | 2 | 17: "appointment" is the one to an office; 24: "key" is the crucial point |
+| Indonesian | 1 | 19: "sister" is any brother or sister |
+| Malay | 1 | 18: "out of the reach" became no phrase that says it |
+| Czech | 2 | 8: "traffic light" became a grid of light; 13: "washing machine" is no word |
+| Spanish | 0 | none |
+| French | 2 | 17: "appointment" is an interview; 23: "parcel" became the delivery |
+| Dutch | 2 | 6: "peanuts" stayed English; 23: "parcel" became the sending |
+| Portuguese | 1 | 4: "tablet" is a bar, as of chocolate |
+| Vietnamese | 0 | none |
+| Turkish | 1 | 6: gravity was added |
+| Russian | 2 | 1: the hour is said two ways at once; 4: four tablets became four times a day |
+| Ukrainian | 2 | 4: four tablets became four times; 24: "flowerpot" became the flower |
+| Arabic | 2 | 3: "deposit" is no word; 24: "flowerpot" became a pink vessel |
+| Korean | 2 | 3: "deposit" is a down payment; 22: getting the shirts back became giving them back |
+| Japanese | 2 | 17: moved from 9:30 to 11:15 became: is now from 9:30 until 11:15; 22: getting the shirts back became giving them back |
+| German, not offered | 3 | 3: "deposit" is a down payment; 16: "the bill" became the change; 17: Wednesday became Tuesday |
+| Italian, not offered | 3 | 4: "tablet" is a table of figures; 6: nuts became berries, and "peanuts" is no word; 17: "Wednesday" is no word |
+| Hebrew, not offered | 5 | 3: "rent" became wages; 4: "tablet" became another word; 6: nuts and peanuts became other things; 10: "soup" became a batter; 17: "appointment" became an order |
+| Persian, not offered | 5 | 4: "tablet" became another word; 6: peanuts became insects; 12: "where" became "how"; 22: the shirts became clothes, and "back" is missing; 23: "parcel" became the packaging |
+| Thai, not offered | 5 | 1: the hour is said as in the evening; 6: "peanuts" is no word, near to peas; 9: a sore throat became a dry mouth; 14: passport became postcard; 18: became its opposite |
+
+No native speaker judged this: whoever speaks one of them can overturn it. All
+480 translations are in [translator-sentences.md](translator-sentences.md).
+A language comes back, or goes, by its line in `core/translate/src/tongues.rs`.
+The offered ones make mistakes too, so no translation here is fit for what a
+life or a contract hangs on without somebody who reads both.
 
 What the score cannot say: it is a program's, its numbers are not quite the
 same thing in each language, and no native speaker has read any of it. Some
