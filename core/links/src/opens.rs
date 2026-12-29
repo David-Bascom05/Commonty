@@ -20,8 +20,11 @@ const AWAY: &str = "opens-away";
 pub const MOST_OPENS: u32 = 10;
 /// Openings a door remembers, of all members: past it nothing more is opened.
 const MOST_HELD: usize = 200_000;
-/// Opened links a door remembers of members it dropped.
+/// Openings a door remembers besides, of members it dropped. With those above
+/// the file stays well under what is read at the start.
 const MOST_AWAY: usize = 100_000;
+/// Bytes of either file.
+const MOST_READ: u64 = 64 << 20;
 /// How long a browser gets what it opened again, in seconds.
 pub const LASTS: u64 = 600;
 
@@ -46,14 +49,14 @@ pub struct Opens {
 
 impl Opens {
     pub(crate) fn new(file: PathBuf) -> io::Result<Opens> {
-        let mut held = match read(&file, 64 << 20) {
+        let mut held = match read(&file, MOST_READ) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => All::new(),
             // not read is not never opened
             Err(e) => return Err(e),
         };
         held.values_mut().flatten().for_each(|(_, at)| *at = None);
-        let away = match read(&file.with_file_name(AWAY), 64 << 20) {
+        let away = match read(&file.with_file_name(AWAY), MOST_READ) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Away::new(),
             Err(e) => return Err(e),
@@ -123,8 +126,8 @@ impl Opens {
         }
         let mut next = away.clone();
         next.entry(hex::encode(account)).or_default().extend(opened);
-        if next.values().map(BTreeSet::len).sum::<usize>() > MOST_AWAY {
-            return Err(io::Error::other("too many opened links are remembered"));
+        if next.values().flatten().filter_map(|l| all.get(l)).map(Vec::len).sum::<usize>() > MOST_AWAY {
+            return Err(io::Error::other("too many openings of members who are away are remembered"));
         }
         self.put(&mut away, next)
     }
@@ -151,6 +154,54 @@ impl Opens {
         let next: All = all.iter().filter(|(l, _)| named(l)).map(|(l, o)| (l.clone(), o.clone())).collect();
         if serde_json::to_vec(&next).is_ok_and(|b| write(&self.file, &b).is_ok()) {
             *all = next;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(a: usize, b: usize) -> Key {
+        let mut k = [7; 32];
+        k[..8].copy_from_slice(&(a as u64).to_be_bytes());
+        k[8..16].copy_from_slice(&(b as u64).to_be_bytes());
+        k
+    }
+
+    /// `links` of member `a`, each opened `each` times.
+    fn opened(opens: &Opens, a: usize, links: usize, each: usize) -> Vec<String> {
+        let names: Vec<String> = (0..links).map(|l| hex::encode(key(a, l))).collect();
+        let one = |n| (hex::encode(key(n, a)), Some(1_000_000_000_000));
+        opens.all().extend(names.iter().map(|l| (l.clone(), (0..each).map(one).collect())));
+        names
+    }
+
+    #[test]
+    fn a_door_starts_again_with_as_many_openings_as_it_may_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("opens");
+        // however often each link was opened
+        for each in [MOST_OPENS as usize, 1] {
+            let _ = (std::fs::remove_file(&file), std::fs::remove_file(dir.path().join(AWAY)));
+            let opens = Opens::new(file.clone()).unwrap();
+            // one member after another is dropped, until no more may be
+            let room = MOST_AWAY / (1000 * each);
+            for a in 0..=room {
+                let names = opened(&opens, a, 1000, each);
+                assert_eq!(opens.leave(&key(a, 0), &mut names.iter()).is_ok(), a < room, "{a} of {room}, {each} openings a link");
+            }
+            // and those who are here open as many as they may
+            opens.all().retain(|l, _| !l.starts_with(&hex::encode(key(room, 0))[..16]));
+            opened(&opens, usize::MAX, MOST_HELD / each - 1, each);
+            for n in 0..each {
+                assert!(opens.open(&key(1, usize::MAX), &key(n, 1), MOST_OPENS, 5).unwrap());
+            }
+            assert!(opens.open(&key(2, usize::MAX), &key(1, 1), 1, 5).is_err(), "no more than it may");
+            let size = std::fs::metadata(&file).unwrap().len();
+            assert!(size < MOST_READ, "{size} bytes");
+            drop(opens);
+            assert!(Opens::new(file.clone()).unwrap().over(&key(0, 0), each as u32, 5), "it is still known");
         }
     }
 }

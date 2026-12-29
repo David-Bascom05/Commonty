@@ -297,7 +297,7 @@ unless the person chooses another end.
   nobody, not to that browser either: it cannot tell how long ago it was. If an
   answer was cut short by that, the person sends a new link.
 - A full door drops members with no index in force. Which of their links were
-  opened stays, in a list of its own (100,000 links), until their index is in
+  opened stays, in a list of its own (100,000 openings), until their index is in
   force there again. If that can't be written or the list is full, the member stays.
 - Such a link is ordered only once the links site has answered how often the
   member's links were opened: a door from before that was counted would give it
