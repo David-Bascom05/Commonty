@@ -545,4 +545,31 @@ fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
     assert_eq!(b.outlived("movies/").unwrap().len(), 1);
     let lib = w.look(1);
     assert!(lib.titles[&t].name == "Another" && lib.videos.len() == 1, "once all of it is read");
+
+    // a title and its video stay together: the person changed one, the app the other
+    for of_the_video in [false, true] {
+        let mut w = world();
+        let (t, v) = (w.title.clone(), w.video.clone());
+        w.look(1);
+        let (b, m) = &mut w.devices[0];
+        m.trash(b, &t, 200).unwrap();
+        m.purge(b, 200 + 30 * DAY).unwrap();
+        let (b, m) = &mut w.devices[1];
+        if of_the_video {
+            m.set_still(b, &t, "still").unwrap();
+            let name = format!("movies/v/{v}");
+            let mut r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+            r["episode"] = 5.into();
+            b.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+        } else {
+            m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+            m.set_probed(b, vec![(v.clone(), commonty_movies_core::probe::Probe { duration_ms: 9, ..Default::default() })]).unwrap();
+        }
+        w.sync();
+        let b = &w.devices[1].0;
+        assert_eq!(b.outlived("movies/").unwrap().len(), 2);
+        assert_eq!(commonty_movies_store::outlived::settle(&Partly(b, false), &|_| None).unwrap(), Default::default(), "the video changed: {of_the_video}");
+        let lib = w.look(1);
+        assert!(lib.titles.contains_key(&t) && lib.videos.contains_key(&v), "once all of it is read, the video changed: {of_the_video}");
+    }
 }

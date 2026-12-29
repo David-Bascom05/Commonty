@@ -117,8 +117,13 @@ pub fn settle(b: &dyn Blobs, known: &dyn Fn(&str) -> Option<(String, String)>) -
     for (name, (o, v)) in &videos {
         if stay.contains(name.as_str()) { continue; }
         let (mine, file) = (by_a_person(o), file(&v.content));
-        if mine && file == File::Unsure { continue; }
         let title = title_name(&v.title);
+        // not known: it stays, and so does what it belongs to
+        if !mine && unsure.contains(title.as_str()) { continue; }
+        if mine && file == File::Unsure {
+            if let Some((o, _)) = titles.get(&title) { unsure.insert(&o.name); }
+            continue;
+        }
         let of = match titles.get(&title) { Some((_, t)) => Some(t.clone()), None => match b.list(&title)?.iter().any(|(n, _)| *n == title) { true => read(&b.get(&title)?), false => None } };
         if mine && file == File::There {
             stay.insert(name);
