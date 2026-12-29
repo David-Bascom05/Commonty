@@ -153,6 +153,23 @@ let
       while read -r f; do [ -z "$f" ] || install -Dm644 /dev/null "$f"; done < "$namesPath"
     '';
 
+  # our crates at opt-level 1 on every core, not as shipped on one, and an
+  # overflow fails. The outside crates are the shipped ones, which main keeps
+  # (.github/nix-crates.py)
+  quickly =
+    overrides: pkgs: attrs:
+    pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; } (
+      attrs
+      // lib.optionalAttrs (dirs ? ${attrs.crateName}) {
+        codegenUnits = 16;
+        extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [
+          "-C opt-level=1"
+          "-C lto=off"
+          "-C overflow-checks=on"
+        ];
+      }
+    );
+
 in
 {
   inherit testOnly shipped;
@@ -213,13 +230,13 @@ in
       # gives a workspace: resolved for each program alone, 121 of 608 crates
       # had several, and all above them were compiled for each
       beside =
-        member:
+        how: member:
         (cargo.internal.builtRustCratesWithFeatures {
           packageId = "box";
           features = [ ];
           runTests = false;
           buildRustCrateForPkgsFunc =
-            pkgs: pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; };
+            how;
           crateConfigs = cargo.internal.crates // {
             box = {
               crateName = "box";
@@ -240,7 +257,11 @@ in
         member
         // {
           # overridden, it is built alone, as crate2nix has it
-          build = beside name // { inherit (member.build) override; };
+          build =
+            beside (pkgs: pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; }) name
+            // { inherit (member.build) override; };
+          # the same, made `quickly`: for a check that asks what a program says, not how fast
+          quick = beside (quickly overrides) name;
           alone = member.build;
           testSource = sources.${name} or (source dirs.${name} false);
         }
@@ -273,10 +294,9 @@ in
       };
     });
 
-  # a member's test programs alone, made quickly, for a long test of many of our
-  # crates: ours at opt-level 1 on every core instead of as shipped on one, and
-  # none built a second time for the library that `tested` puts beside them. The
-  # outside crates are the shipped ones, which main keeps (.github/nix-crates.py)
+  # a member's test programs alone, made `quickly`, for a long test of many of our
+  # crates, and none built a second time for the library that `tested` puts beside
+  # them
   testPrograms =
     made: name:
     let
@@ -292,19 +312,7 @@ in
       inherit (member) packageId;
       features = rootFeatures;
       runTests = true;
-      buildRustCrateForPkgsFunc =
-        pkgs: attrs:
-        pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; } (
-          attrs
-          // lib.optionalAttrs (made.workspaceMembers ? ${attrs.crateName}) {
-            codegenUnits = 16;
-            extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [
-              "-C opt-level=1"
-              "-C lto=off"
-              "-C overflow-checks=on"
-            ];
-          }
-        );
+      buildRustCrateForPkgsFunc = quickly overrides;
     }).crates.${member.packageId}.override
       { buildTests = true; };
 
