@@ -18,8 +18,10 @@ pub enum Error {
     Cycle(crate::ObjId),
     /// What a file asks of a reader that this one does not do (yet): named
     Unsupported(&'static str),
-    /// Encrypted, and not with the empty password
+    /// Encrypted, and the password given (none: the empty one) does not open it
     Encrypted,
+    /// Encrypted in a way this does not read
+    Cipher,
 }
 
 impl fmt::Display for Error {
@@ -33,6 +35,7 @@ impl fmt::Display for Error {
             Error::Cycle(id) => write!(f, "object {} {} refers to itself", id.num, id.gen),
             Error::Unsupported(what) => write!(f, "not supported: {what}"),
             Error::Encrypted => write!(f, "the file is encrypted"),
+            Error::Cipher => write!(f, "it is encrypted in a way Commonty does not know"),
         }
     }
 }

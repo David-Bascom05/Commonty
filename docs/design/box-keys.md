@@ -28,6 +28,8 @@ changes: no box and no Worker. It builds on accounts.md
    or it was retired and nobody looked for a month) is said to be that, and a
    person can take it off the list, on every device. Its key is kept, not
    marked: should a claim made with it still arrive, the box is listed again.
+   The box added again, by a code, a stick or as a pinned one, gets a new key,
+   which no such mark names, so it is on the list on every device.
 5. **Two keys for one box.** Both are kept. The controller names one as the
    owner's: a request it refuses for the key is made with the other.
 6. **A new device.** Once approved it reads the account's storage, and with
