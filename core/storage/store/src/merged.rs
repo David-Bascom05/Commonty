@@ -55,7 +55,10 @@ struct Rules<'a, T> {
 }
 
 fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>) -> Result<Merged<T>, Error> {
-    let heads = c.heads_of(path);
+    read_these(c, path, rules, c.heads_of(path))
+}
+
+fn read_these<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, heads: Vec<Version>) -> Result<Merged<T>, Error> {
     let Some(first) = heads.first() else {
         // never saved (or purged); or every version deleted, and then the
         // last one there was
@@ -150,14 +153,31 @@ pub struct Made {
     over: Option<Vec<VersionId>>,
 }
 
-/// `update` up to its writing
-pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String> {
-    let rules = Rules {
+/// The versions `of` of the record at `path`, joined by what they were made
+/// from, and those that were read; an error when none of them was
+pub fn joined(c: &Client, path: &str, join: Join, of: &[VersionId]) -> Result<(Vec<u8>, Vec<VersionId>), String> {
+    let mut these = c.versions_of(path);
+    these.retain(|v| of.contains(&v.id));
+    // the first is the one that has to be read: one that is here, if any is
+    these.sort_by_key(|v| (!c.version_here(v), v.id));
+    if these.is_empty() {
+        return Err("no longer there".into());
+    }
+    let r = by_join(join, |rules| read_these(c, path, rules, these)).map_err(|e| e.to_string())?;
+    Ok((r.value.ok_or("no longer there")?, r.base.into_iter().chain(r.over).collect()))
+}
+
+fn by_join<R>(join: Join, f: impl FnOnce(&Rules<Vec<u8>>) -> R) -> R {
+    f(&Rules {
         decode: &|b: &[u8]| join(None, b, b).map(|_| b.to_vec()),
         merge: &|base: Option<&Vec<u8>>, a: &Vec<u8>, b: &Vec<u8>| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone()),
-    };
+    })
+}
+
+/// `update` up to its writing
+pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String> {
     let heads = ids(&c.heads_of(path));
-    let r = read_by(c, path, &rules).map_err(|e| e.to_string())?;
+    let r = by_join(join, |rules| read_by(c, path, rules)).map_err(|e| e.to_string())?;
     let new = change(r.value.as_deref())?;
     let changed = new.is_some() && new != r.value;
     let over = (changed || r.conflicted()).then_some(r.over);

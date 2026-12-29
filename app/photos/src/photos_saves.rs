@@ -2,7 +2,7 @@
 //! saves.rs): on this device when the call returns, with a sync under way or
 //! no box in reach, and sent by the device later.
 use commonty_app_device::device::Device;
-use commonty_app_device::saves::{NotSaved, Stamp, Saves, MOST_BYTES};
+use commonty_app_device::saves::{NotSaved, Stamp, MOST_BYTES};
 use commonty_photos_store::{joined, library};
 use commonty_storage::merged::Join;
 
@@ -18,45 +18,8 @@ fn join_of(name: &str) -> Join {
 /// What `update` left: the file as it now is, or nothing saved.
 pub(crate) enum Saved { As(Option<Vec<u8>>), TooLarge }
 
-// Every text of a name joined, and the stamps of those that were
-struct Now { all: Vec<u8>, joined: Vec<Stamp> }
-
-fn read(s: &Saves, name: &str) -> Result<Option<Now>, String> {
-    let Some(t) = s.read(name)? else { return Ok(None) };
-    let mut stamps = std::iter::once(t.stamp).chain(t.others.iter().map(|o| o.stamp));
-    // the text typed here and still waiting, joined with another device's on
-    // what it was typed on: else its changes and theirs look alike
-    let unsent = stamps.find(Stamp::waits);
-    let base = unsent.map(|u| s.typed_on(name, u)).unwrap_or(Ok(None));
-    let (mut all, first) = match unsent {
-        Some(u) if u != t.stamp => (s.read_other(name, u)?, u),
-        _ => (t.bytes.clone(), t.stamp),
-    };
-    let mut joined = vec![first];
-    let base = match base {
-        Ok(base) => base,
-        // without it, nothing is joined: the text here stands, theirs beside
-        Err(e) => {
-            eprintln!("photos: {name} not joined yet: {e}");
-            return Ok(Some(Now { all, joined }));
-        }
-    };
-    for stamp in std::iter::once(t.stamp).chain(t.others.iter().map(|o| o.stamp)).filter(|o| *o != first) {
-        // one that cannot be read now stays beside, for a later change
-        let other = if stamp == t.stamp { Ok(t.bytes.clone()) } else { s.read_other(name, stamp) };
-        match other {
-            Ok(other) => {
-                all = join_of(name)(base.as_deref(), &all, &other).ok_or_else(|| format!("{name} does not read, so it is left as it is"))?;
-                joined.push(stamp);
-            }
-            Err(e) => eprintln!("photos: {name} not joined yet: {e}"),
-        }
-    }
-    Ok(Some(Now { all, joined }))
-}
-
 pub(crate) fn get(d: &Device, name: &str) -> Result<Vec<u8>, String> {
-    read(&d.saves("photos"), name)?.map(|r| r.all).ok_or_else(|| format!("{name} is not there"))
+    d.saves("photos").joined(name, join_of(name))?.map(|r| r.bytes).ok_or_else(|| format!("{name} is not there"))
 }
 
 // one change at a time: two of this device's never save over each other
@@ -68,10 +31,10 @@ pub(crate) fn update(d: &Device, name: &str, change: &mut commonty_storage::merg
     let s = d.saves("photos");
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        let now = read(&s, name)?;
-        let Some(new) = change(now.as_ref().map(|r| r.all.as_slice()))? else { return Ok(Saved::As(now.map(|r| r.all))) };
+        let now = s.joined(name, join_of(name))?;
+        let Some(new) = change(now.as_ref().map(|r| r.bytes.as_slice()))? else { return Ok(Saved::As(now.map(|r| r.bytes))) };
         if !fits(new.len()) { return Ok(Saved::TooLarge); }
-        let Some(joined) = now.map(|r| r.joined) else {
+        let Some(joined) = now.map(|r| r.of) else {
             match s.save_now(name, &new, None) {
                 Ok(_) => return Ok(Saved::As(Some(new))),
                 Err(NotSaved::Changed) => continue,
@@ -122,19 +85,25 @@ pub(crate) fn fits(bytes: usize) -> bool { bytes <= MOST_BYTES }
 /// here and not there yet, without any removed here.
 pub(crate) fn list(d: &Device, prefix: &str, mut listed: Vec<(String, String)>) -> Result<Vec<(String, String)>, String> {
     let s = d.saves("photos");
+    let mut waits = std::collections::BTreeSet::new();
     for w in s.waiting() {
         let Some(name) = w.name.filter(|n| n.starts_with(prefix)) else { continue };
-        // a stamp of its own while it waits: storage's says nothing of it
-        let stamp = format!("saved {}", w.at);
-        match listed.iter_mut().find(|(n, _)| *n == name) {
-            Some(there) => there.1 = stamp,
-            None => listed.push((name, stamp)),
-        }
+        if !listed.iter().any(|(n, _)| *n == name) { listed.push((name.clone(), format!("saved {}", w.at))); }
+        waits.insert(name);
     }
     let mut out = Vec::new();
     for (name, stamp) in listed {
-        // one that cannot be read now stays listed: the reader says so
-        if !matches!(s.read(&name), Ok(None)) { out.push((name, stamp)); }
+        match s.read(&name) {
+            Ok(None) => {}
+            // every text there is of it, this device's and the others': one
+            // more that comes while this one waits is read too
+            Ok(Some(t)) if waits.contains(&name) || !t.others.is_empty() => {
+                let all: Vec<String> = std::iter::once(t.stamp).chain(t.others.iter().map(|o| o.stamp)).map(|s| s.to_string()).collect();
+                out.push((name, format!("saved {}", all.join(" "))));
+            }
+            // one that cannot be read now stays listed: the reader says so
+            _ => out.push((name, stamp)),
+        }
     }
     Ok(out)
 }

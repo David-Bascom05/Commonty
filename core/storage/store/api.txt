@@ -1443,6 +1443,7 @@ crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
 crate::merged: pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>, before: &[u8], mine: &[u8]) -> Result<(VersionId, Vec<u8>), String>
 crate::merged: pub fn here(c: &Client, path: &str) -> bool
+crate::merged: pub fn joined(c: &Client, path: &str, join: Join, of: &[VersionId]) -> Result<(Vec<u8>, Vec<VersionId>), String>
 crate::merged: pub fn of_stamp(stamp: &str) -> Option<VersionId>
 crate::merged: pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String>
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>

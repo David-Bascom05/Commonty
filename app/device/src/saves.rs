@@ -14,8 +14,9 @@ use commonty_storage::boxes::atomic_write;
 use commonty_storage::client::Client;
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::{seal_to, Ring};
+use commonty_storage::merged::{self, Join};
 use commonty_storage::{inbox, Error, VersionId};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -126,6 +127,14 @@ pub struct Text {
     pub bytes: Vec<u8>,
     pub stamp: Stamp,
     pub others: Vec<Other>,
+}
+
+/// `Saves::joined`: one text, and the texts that are in it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joined {
+    pub bytes: Vec<u8>,
+    /// the one to save on is first
+    pub of: Vec<Stamp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -676,6 +685,51 @@ impl Folder {
         all
     }
 
+    fn joined(&self, c: &Client, app: &str, name: &str, join: Join) -> Result<Option<Joined>, String> {
+        if !under(app, name) {
+            return Err(format!("not a name of {app}'s"));
+        }
+        let k = self.kept(name).map_err(|e| e.to_string())?;
+        let texts: Vec<Stamp> = Folder::texts(c, name, k.as_ref()).into_iter().map(|o| o.stamp).collect();
+        let Some(own) = k.filter(|k| k.kind == Kind::Text) else {
+            let there: Vec<VersionId> = texts.iter().filter_map(|t| t.base).collect();
+            if there.is_empty() {
+                return Ok(None);
+            }
+            let (bytes, read) = merged::joined(c, name, join, &there)?;
+            return Ok(Some(Joined { bytes, of: texts.into_iter().filter(|t| t.base.is_some_and(|b| read.contains(&b))).collect() }));
+        };
+        let stamp = Stamp { at: own.at, base: own.base };
+        let text = own.open(c.ring()).map_err(|e| e.to_string())?.1;
+        let theirs: Vec<Stamp> = texts.into_iter().filter(|t| *t != stamp).collect();
+        if theirs.is_empty() {
+            return Ok(Some(Joined { bytes: text, of: vec![stamp] }));
+        }
+        // the text here has in it what it was typed on and what was let go for
+        // it; only what storage has beyond those is new to it. All of storage
+        // against all of those: a version made from one of them knows nothing
+        // of the others, and has undone nothing
+        let there: Vec<VersionId> = c.heads_of(name).into_iter().map(|v| v.id).collect();
+        let known: BTreeSet<VersionId> = c.versions_of(name).into_iter().map(|v| v.id).collect();
+        let on: Vec<VersionId> = own.base.into_iter().chain(own.gone.iter().copied()).filter(|v| known.contains(v)).collect();
+        let whole = |of: &[VersionId]| {
+            let (bytes, read) = merged::joined(c, name, join, of)?;
+            if read.len() == of.len() { Ok(bytes) } else { Err("not all of it can be read now".to_string()) }
+        };
+        let both = whole(&there).and_then(|now| {
+            let was = if on.is_empty() { None } else { Some(whole(&on)?) };
+            join(was.as_deref(), &text, &now).ok_or_else(|| "it does not read as what it is".to_string())
+        });
+        Ok(Some(match both {
+            Ok(bytes) => Joined { bytes, of: std::iter::once(stamp).chain(theirs).collect() },
+            // the text here stands, theirs beside it
+            Err(e) => {
+                eprintln!("{name} not joined yet: {e}");
+                Joined { bytes: text, of: vec![stamp] }
+            }
+        }))
+    }
+
     /// The bytes of one text of `name` (`Text::others`)
     pub fn bytes(&self, c: &Client, app: &str, name: &str, stamp: Stamp) -> Result<Vec<u8>, String> {
         if !under(app, name) {
@@ -878,18 +932,18 @@ impl Saves {
         crate::reads::within(crate::reads::READ_DEADLINE, move || f.bytes(&c, app, &name, stamp))
     }
 
-    /// The text that the waiting text `stamp` was typed on, to join it with
-    /// another device's. None: `stamp` is storage's own, or typed on nothing
-    pub fn typed_on(&self, name: &str, stamp: Stamp) -> Result<Option<Vec<u8>>, String> {
-        if !under(self.app, name) {
-            return Err(format!("not a name of {}'s", self.app));
+    /// Every text of `name` joined into one, for a record that several
+    /// devices write: each device's changes since what they were all made
+    /// from (`merged`). None: there is no text. One that cannot be read now is
+    /// not in it, and stays beside for a later change
+    pub fn joined(&self, name: &str, join: Join) -> Result<Option<Joined>, String> {
+        let (c, f, app) = (self.device.read_copy()?, self.folder(), self.app);
+        let typed = f.heads(|all| all.get(&file_of(name)).is_some_and(|k| k.kind == Kind::Text));
+        if !typed && c.is_here(name) && c.heads_of(name).len() == 1 {
+            return f.joined(&c, app, name, join);
         }
-        let Some(base) = stamp.base.filter(|_| stamp.waits()) else { return Ok(None) };
-        let (c, name) = (self.device.read_copy()?, name.to_string());
-        crate::reads::within(crate::reads::READ_DEADLINE, move || {
-            let v = c.versions_of(&name).into_iter().find(|v| v.id == base).ok_or("no longer there")?;
-            c.read_version(&v).map(Some).map_err(|e| e.to_string())
-        })
+        let name = name.to_string();
+        crate::reads::within(crate::reads::READ_DEADLINE, move || f.joined(&c, app, &name, join))
     }
 
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
