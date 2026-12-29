@@ -65,7 +65,7 @@ crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub last:
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub line: u64
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub text: String
 crate::listen: impl Follower
-crate::listen: impl Follower :: pub fn hear(&mut self, pcm: &mut[i16], end: bool) -> Result<Option<Phrase>, Error>
+crate::listen: impl Follower :: pub fn hear(&mut self, pcm: &mut[i16], end: bool) -> Result<Vec<Phrase>, Error>
 crate::listen: impl Follower :: pub fn into_recogniser(self) -> Box<dyn Recogniser>
 crate::listen: impl Follower :: pub fn new(asr: Box<dyn Recogniser>) -> Self
 crate::listen: pub struct Follower
