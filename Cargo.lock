@@ -2070,6 +2070,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-web",

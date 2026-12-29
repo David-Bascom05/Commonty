@@ -673,8 +673,11 @@ As Movies' TMDB, from the device only:
   choices. While albums without a picture are there and nothing was chosen
   for covers, Home asks in one line: "Look up missing covers? MusicBrainz and
   the Cover Art Archive learn which albums they are.", Yes or No; the answer
-  is kept on all devices and never asked for again. A version before this one
-  knows one choice for both and goes by the one for lyrics.
+  is kept on all devices and never asked for again. It is a record of its own
+  (`music/p/covers`): an app from before the question writes the settings
+  without it and so cannot drop it. No record is never a yes, whatever is
+  chosen for lyrics. A version from before the question knows one choice for
+  both and goes by the one for lyrics.
 - One run asks for up to 150 covers, then for the lyrics of up to 40 songs,
   and each cover is shown as it comes. That a service has nothing is
   remembered; that it did not answer is not, and it is asked at the next

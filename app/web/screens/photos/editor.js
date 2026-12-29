@@ -444,7 +444,7 @@ export const photoEdit = {
     };
     document.addEventListener("keydown", keys);
     document.addEventListener("keyup", keys);
-    const seen = watchSizes(fit);
+    const seen = watchSizes(fit, { press: true });
     seen.observe(stage);
     photoEdit.leave = () => {
       stepped();

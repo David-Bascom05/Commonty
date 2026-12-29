@@ -3,7 +3,7 @@
 "use strict";
 
 import { lastOf } from "./when.js";
-import { isStatus, kindOf, STAGES, stageOf } from "./grid.js";
+import { isStatus, isWriter, kindOf, STAGES, stageOf } from "./grid.js";
 
 export const DAY = 86_400_000;
 export const BY = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
@@ -40,7 +40,7 @@ export function groupsOf(rows, col, view, options = {}) {
     const v = r.cells[col.id];
     const on = [];
     if (kind === "checkbox") on.push(all.get(v === true ? "1" : ""));
-    else if (kind === "people") for (const p of Array.isArray(v) ? v : []) on.push(add(p.id ?? String(p), p.name ?? String(p), p));
+    else if (kind === "people" || isWriter(col)) for (const p of Array.isArray(v) ? v : []) on.push(add(p.id ?? String(p), p.name ?? String(p), p));
     else if (kind === "relation") for (const id of v ?? []) { if (all.has(id)) on.push(all.get(id)); }
     else if (stages) { if (v) { const k = stageOf(col, v); on.push(Object.assign(add(k, STAGES.find(([x]) => x === k)[1], all.get(k)?.value ?? v), { stage: true })); } }
     else if (v?.date != null) { const at = startOf(v.date, by, view.week ?? 1); on.push(add(String(at), said(at, by), { date: at })); }

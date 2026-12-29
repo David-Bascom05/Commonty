@@ -31,6 +31,8 @@ fn block(b: &Value) -> Value {
     out
 }
 
+fn writer(col: &Value) -> bool { col["type"] == "text" && matches!(col["as"].as_str(), Some("madeby" | "changedby")) }
+
 /// The groups a row stands in, by the names a view keeps of those it leaves
 /// out: groupsOf in app/web/screens/pages/groups.js
 fn groups_of(col: &Value, view: &Value, v: &Value, there: &Value) -> Vec<String> {
@@ -73,7 +75,7 @@ fn groups_of(col: &Value, view: &Value, v: &Value, there: &Value) -> Vec<String>
 impl Pages {
     /// A database's table: all of it, or for a link what its first tab shows.
     /// A column hidden there, a row its filter leaves out and a group that is
-    /// hidden are not a stranger's to see either
+    /// hidden are not a stranger's to see either, and who wrote a row is told in no link
     pub(super) fn table_for(&mut self, page: &str, outside: bool) -> Result<Value, String> {
         if !outside { return self.handle(&json!({ "do": "db_read", "page": page })); }
         let mut t = self.handle(&json!({ "do": "db_read", "page": page, "view": null, "exact": true }))?;
@@ -83,6 +85,8 @@ impl Pages {
         // (a calendar has no groups; a board without one takes the first choice there is)
         let by = columns.iter().find(|c| c["id"] == view["group"] && c["id"] != "name").or_else(|| columns.iter().find(|c| view["type"] == "board" && c["type"] == "select"));
         if let (Some(col), false) = (by, shut.is_empty() || view["type"] == "calendar") {
+            // (their names are the window's to find)
+            if writer(col) { return Err("rows are hidden in it by who wrote them, which a link does not tell".into()); }
             let (id, there) = (col["id"].as_str().unwrap_or_default(), t["options"][col["id"].as_str().unwrap_or_default()].clone());
             if let Some(rows) = t["rows"].as_array_mut() {
                 rows.retain(|r| {
@@ -91,7 +95,7 @@ impl Pages {
                 });
             }
         }
-        t["columns"] = columns.into_iter().filter(|c| c["id"] == "name" || view["hide"][c["id"].as_str().unwrap_or_default()] != true).collect();
+        t["columns"] = columns.into_iter().filter(|c| !writer(c)).filter(|c| c["id"] == "name" || view["hide"][c["id"].as_str().unwrap_or_default()] != true).collect();
         Ok(t)
     }
 
@@ -237,6 +241,16 @@ mod tests {
         // a group that is hidden in it is hidden there
         view(&mut p, "first", json!({ "group": "s", "shut": ["maybe"] }));
         assert_eq!(table_in(&shown(&mut p)), ["Name|Answer|Seats", "Cleo|yes|1", "Ann|yes|2"]);
+
+        // when a row was made is told, who made it is not, whatever is hidden by it
+        db(&mut p, &guests, json!([col("ma", json!({ "name": "Made", "type": "text", "as": "madeat" })), col("mb", json!({ "name": "MADE-BY", "type": "text", "as": "madeby" }))]));
+        let one = shown(&mut p);
+        let made = table_in(&one);
+        assert_eq!((made[0].as_str(), made.len()), ("Name|Answer|Seats|Made", 3));
+        assert!(made[1].starts_with("Cleo|yes|1|20") && !one.to_string().contains("MADE-BY") && !one.to_string().contains("peer"), "{one}");
+        view(&mut p, "first", json!({ "group": "mb" }));
+        assert!(p.shown_outside(&page, false).unwrap_err().contains("who wrote"));
+        view(&mut p, "first", json!({ "group": "s", "hide/ma": true }));
 
         // a filter of a later version: the person's own window leaves it out, a link then
         // shows nothing new; one on a column that is gone holds nothing back in either

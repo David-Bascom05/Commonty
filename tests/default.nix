@@ -741,7 +741,7 @@ in
       gib = 1024 * 1024 * 1024;
       boxOf =
         memory: system:
-        (self.lib.mkBox {
+        ((self.lib.mkBox {
           name = "box";
           fleet = {
             adminKeys = [ "ssh-ed25519 AAAA test" ];
@@ -773,6 +773,9 @@ in
               images = [ "nixos" ];
             };
           };
+        }).extendModules {
+          # the scripts only name the job program, which the CI tests check: made quickly
+          modules = [ { commonty.ci.package = pkgs.callPackage ../core/ci/package.nix { quick = true; }; } ];
         }).config;
       settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
       big = boxOf (16 * gib) "x86_64-linux";

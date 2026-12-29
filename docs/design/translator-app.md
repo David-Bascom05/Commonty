@@ -14,7 +14,7 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
 - **Before a talk.** The two as they sit: Them above ("Top half, turned to
   them"), You below ("Bottom half"), each with its language, by its own name and
   in English; one button swaps them. Under Them the list also has the languages
-  that nobody listens for yet, as "To type": picking one opens Type text with it.
+  that nobody listens for yet, as "To type": picking one opens a talk that both type.
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person. The models are read as soon as this
   screen opens (7.8 to 10.0 s on the Pixel 9), so that Start and the first typed
@@ -57,6 +57,21 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
+- **Both type.** A talk with somebody whose language nobody listens for has the
+  talk's screen: a half for each, Copy, Say again in the phone's voice for that
+  language, Turn, Save. Type is the person's own; the other button and the box it opens
+  are in the other one's language, and their half is the right way up while
+  they have the phone. No microphone. The seven words on their buttons, in 16
+  languages, were written for this and not read by native speakers yet
+  (`app/web/screens/translate/words.js`).
+- **Translated back.** What the person types for somebody else, up to 500
+  characters, is put back into their own language under the translation, also under a
+  line typed into a talk. 30 everyday sentences into Spanish on the real model
+  (2026-12-29): 4 were wrong, Thursday as Monday, peanuts as apples, a quarter to
+  six as 5:40, ten to eight as 10:08; three other ways of asking the model were no
+  better. Put back, all 4 showed; 3 right ones came back a little off (wallet as
+  briefcase). It takes about 1 s a sentence on a computer, begins once the
+  translation is there and nothing was typed for 0.8 s, and holds up neither.
 - **Phrases.** 25 short phrases in the 16 languages of typed text, built in:
   there before the download and while it runs, and beside Type text after it.
   The other person's language is picked above them, and Swap turns the two
@@ -183,6 +198,21 @@ talk is English and Mandarin; elsewhere it is typed text and phrases.
 | Sun on the screen | Near-black on white, 16.7 to 1; words not final yet 8.1 to 1; up to 37 px | - | The screen isn't made brighter: the phone's own automatic brightness does |
 | Old and slow | Pauses of 0.9 s after every third word: the words are heard nearly as well. Large words, Say again | The translation is rougher, since words are fixed before the sentence is known | A longer patience |
 | Somebody interrupts | New: an answer in the other language is a line of its own without a pause (translator-live.md) | An answer with no gap is partly not heard. While the phone speaks aloud nobody is heard: new, both halves say so; earbuds avoid it | Two voices at once told apart |
+
+### A conversation in Spanish
+
+Gone through at a hotel's desk (2026-12-29), 15 turns on the real model on a computer,
+1 to 3.5 s each; the page in its walk.
+
+| What happens | Before | Now |
+| --- | --- | --- |
+| Them is Español | Type text opened: one text at a time | A talk both type, on the talk's screen |
+| They answer | Swap put the translation into the box, to be typed over; everything around it was English | Their own empty box and buttons in Spanish |
+| What was said before | Gone with the next text | Both halves keep it; Save keeps it for later |
+| Hearing it | Not for typed text | Say again under any line, with the phone's Spanish voice |
+| A wrong word nobody notices | "Peanuts too" was read as apples, Thursday as Monday | Translated back, under what the person typed |
+| Their words into English | Good; "de guardia" (a pharmacy on duty) as a guard, "diez y media" as ten and a half, "vale" and "sí" left as they are | The same |
+| Speaking instead of typing | Not in Spanish | The same: a speech model, or the microphone key of the phone's own keyboard, which may send the sound to its maker |
 
 ### The end of a talk, and a week later
 

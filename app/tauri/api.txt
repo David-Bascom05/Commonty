@@ -158,7 +158,7 @@ crate::commands: pub fn rewrite(device: State<'_, Device>, action: serde_json::V
 crate::commands: pub fn scan_code() -> Result<String, String>
 crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Device>, name: String, value: serde_json::Value) -> Result<Settings, String>
 crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
-crate::commands: pub fn status(device: State<'_, Device>) -> Status
+crate::commands: pub fn status(app: tauri::AppHandle, device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
@@ -295,6 +295,10 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::policy: pub const HOLDS: &str
+crate::policy: pub const TRY: &str
+crate::policy: pub fn of(config: &tauri::Config) -> Option<HeaderValue>
+crate::policy: pub fn on_answer(asked: &Request<Vec<u8>>, answer: &mut Response<Cow<'static, [u8]>>, policy: Option<&HeaderValue>)
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits
@@ -338,7 +342,8 @@ crate::services::prelude: pub use commonty_app_people::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
-crate::smoke: pub fn seen_status()
+crate::smoke: pub fn on() -> bool
+crate::smoke: pub fn seen_status(app: &tauri::AppHandle)
 crate::smoke: pub fn shipped() -> Vec<String>
 crate::smoke: pub fn start()
 crate::tell: pub fn account(app: &tauri::AppHandle)
