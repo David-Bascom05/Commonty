@@ -191,7 +191,7 @@
   .mv-c-row .grow { min-width: 0; }
   /* the list of episodes has the next one too */
   .mv-c-row .mv-ic.next { display: none; }
-  .mv-pick { left: 12px; right: 12px; width: auto; }
+  .mv-menu.mv-pick { left: 12px; right: 12px; width: auto; }
   .mv-pick .mv-ep { grid-template-columns: 20px 84px minmax(0, 1fr); gap: 10px; } .mv-pick .mv-still { width: 84px; } .mv-pick .mv-ep .len { display: none; }
   .mv-sound:hover .mv-volume, .mv-sound:focus-within .mv-volume { width: 64px; margin: 0 4px; }
 }

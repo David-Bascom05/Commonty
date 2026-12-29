@@ -379,9 +379,10 @@ The Import screen (M4):
   name and the seconds left, with Play now and Stay here. It begins by itself at
   the end; after four in a row with nobody touching anything it waits. The whole
   screen stays from one episode to the next.
-- A film that stands still in its last half second for 1.5 s has ended: the window's
-  player sometimes stops a few pictures early and never says so. Play then begins
-  it again.
+- The window is told when it has all of a film: it waited at the last picture for
+  good where the file says it lasts longer than its picture (subtitles past it).
+  A film that all the same stands still in its last half second for 1.5 s has
+  ended. Play then begins it again.
 - The bar is thin until a pointer is on it; its knob stands where the played part
   ends, and shows under a pointer, by the keyboard and while paused.
 - While it plays the overlay stays small and is drawn once: each large
