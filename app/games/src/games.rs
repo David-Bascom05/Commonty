@@ -25,6 +25,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+/// How a game asked to stop came to its end, by its box's word
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Saved,
+    // it did not end by itself, so its server ended it
+    Cut,
+    Unsaid,
+}
+
 const GIB: u64 = 1 << 30;
 /// the copy of the last answers kept on the device, per account
 pub const KEPT: &str = "games-kept";
@@ -1220,7 +1229,7 @@ impl Games {
                 }
                 if what != "start" {
                     if let Some(late) = self.unsaved(&*src, &k, id) {
-                        return Ok(json!({ "unsaved": true, "late": late, "anyway": false }));
+                        return Ok(json!({ "unsaved": true, "late": late == Ended::Saved, "cut": late == Ended::Cut, "anyway": false }));
                     }
                 }
                 if what != "stop" {
@@ -1246,7 +1255,7 @@ impl Games {
                     self.let_go(id);
                 } else if running {
                     if let Some(late) = self.unsaved(&*src, &k, id) {
-                        return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
+                        return Ok(json!({ "unsaved": true, "late": late == Ended::Saved, "cut": late == Ended::Cut, "anyway": true }));
                     }
                 }
                 self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "rebuild" })), LOOK_WAIT).inspect_err(|_| {
@@ -1449,19 +1458,23 @@ impl Games {
     // the game stopped its own way, by its box's word: its world is on the
     // server's disk. A box that says nothing is given up on sooner than a
     // game that saves
-    fn saved(&self, src: &dyn Source, k: &Known) -> bool {
+    fn saved(&self, src: &dyn Source, k: &Known) -> Ended {
         let none_runs = |e: &str| NONE_RUNS.contains(&e);
         match self.ask(src, k, node_ask(&k.node, json!({ "do": "status" })), HEAR_WAIT) {
-            Err(e) if none_runs(&e) => return true,
-            Err(e) if !e.contains("busy") => return false,
+            Err(e) if none_runs(&e) => return Ended::Saved,
+            Err(e) if !e.contains("busy") => return Ended::Unsaid,
             _ => {}
         }
-        self.ask_in_turn(src, k, json!({ "do": "stop" }), SAVE_WAIT).map_or_else(|e| none_runs(&e), |v| v["status"]["status"] == "stopped")
+        match self.ask_in_turn(src, k, json!({ "do": "stop" }), SAVE_WAIT) {
+            Err(e) if none_runs(&e) => Ended::Saved,
+            Ok(v) if v["status"]["status"] == "stopped" => if v["itself"] == false { Ended::Cut } else { Ended::Saved },
+            _ => Ended::Unsaid,
+        }
     }
 
-    // None once the game has saved and its server may end; else whether it
-    // saved after it was let go of
-    fn unsaved(&self, src: &dyn Source, k: &Known, id: &str) -> Option<bool> {
+    // None once the game has saved and its server may end; else what is known
+    // of it, which can be that it saved after it was let go of
+    fn unsaved(&self, src: &dyn Source, k: &Known, id: &str) -> Option<Ended> {
         let mine = Arc::new(());
         self.waits.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), mine.clone());
         let saved = self.saved(src, k);
@@ -1470,7 +1483,7 @@ impl Games {
         if held {
             waits.remove(id);
         }
-        if held && saved { None } else { Some(saved) }
+        if held && saved == Ended::Saved { None } else { Some(saved) }
     }
 
     fn change(&self, src: &dyn Source, id: &str, ask: Value, anyway: bool) -> Result<Value, String> {
@@ -1486,7 +1499,7 @@ impl Games {
             self.let_go(id);
         }
         if let Some(late) = told.and_then(|k| self.unsaved(src, k, id)) {
-            return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
+            return Ok(json!({ "unsaved": true, "late": late == Ended::Saved, "cut": late == Ended::Cut, "anyway": true }));
         }
         let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
             // the server stays as it was, and so does its game
@@ -3379,6 +3392,12 @@ mod tests {
                 assert_eq!(act(what, true), (false, vec!["controller".to_string()]), "{what} anyway: {no:?}");
             }
         }
+        // one its server had to end is said to be, and the person goes on
+        *f.stops.lock().unwrap() = Some(Ok(json!({ "status": { "status": "stopped" }, "itself": false })));
+        run();
+        let r = g.handle(src.clone(), &json!({ "do": "stop", "id": id })).unwrap();
+        assert_eq!((&r["unsaved"], &r["cut"], &r["late"]), (&json!(true), &json!(true), &json!(false)));
+        assert_eq!(act("stop", true), (false, vec!["controller".to_string()]));
         // kept on: a game that stops late is started again
         assert_eq!(act("keep", false), (false, vec!["game start".to_string()]));
         // nothing at all from the box: its game is not even asked to stop

@@ -3,9 +3,10 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{exchange, files, ids, players, shipped, world};
+use crate::{ending, exchange, files, ids, players, shipped, world};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
+use commonty_games_core::start;
 use commonty_games_core::state::Status;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
@@ -31,7 +32,11 @@ pub struct Layout {
 }
 
 pub const TRIES_MAX: u32 = 3;
+// a game saves in this, and all of a stop ends within the 90 s its box gives
+// the VM to go off
 const STOP_GRACE: Duration = Duration::from_secs(60);
+// what the start line does after its game
+const TIDY: Duration = Duration::from_secs(5);
 
 pub struct Running {
     child: Child,
@@ -250,7 +255,7 @@ impl Server {
         self.say(Status::Starting);
         world::mark_played(&self.spec.game, &self.spec.env, &self.folder).map_err(|e| format!("which world is played: {e}"))?;
         let env = self.environment();
-        let (line, missing) = render::startup(&self.spec.game.recipe.startup, &env);
+        let (line, missing) = render::startup(&start::with_programs(&self.spec.game.recipe.startup), &env);
         for m in missing {
             self.console.push(&format!("== the startup line names {m}, which is not set"));
         }
@@ -264,7 +269,7 @@ impl Server {
             _ => None,
         };
         self.console.push("== starting");
-        let mut child = self.command(&line).stdin(Stdio::piped()).spawn().map_err(|e| format!("the game could not start: {e}"))?;
+        let mut child = self.command(&start::script(&line)).stdin(Stdio::piped()).spawn().map_err(|e| format!("the game could not start: {e}"))?;
         let ready = Arc::new(Mutex::new(self.spec.game.recipe.ready.is_none()));
         self.pipe_output(&mut child, Some(ready.clone()), self.spec.game.recipe.ready.clone());
         let stdin = child.stdin.take();
@@ -309,6 +314,10 @@ impl Server {
         let run = r.as_mut()?;
         match run.child.try_wait() {
             Ok(Some(s)) => {
+                // its start line can end first: a game being stopped still saves
+                if *self.stopping.lock().unwrap() && ending::plays(run.child.id() as i32) {
+                    return None;
+                }
                 // what the game started and left behind goes with it: the
                 // whole group, so a stopped server holds no port and no file
                 unsafe { libc::kill(-(run.child.id() as i32), libc::SIGKILL) };
@@ -340,25 +349,29 @@ impl Server {
         Some(crate::webrcon::command(([127, 0, 0, 1], port).into(), password, line, Duration::from_secs(5)))
     }
 
-    fn signal(&self, sig: i32) {
-        if let Some(r) = self.running.lock().unwrap().as_ref() {
-            // the whole group: the shell, the game and anything it started
-            unsafe { libc::kill(-(r.child.id() as i32), sig) };
-        }
-    }
-
     /// The egg's stop: its command, or ^C as an interrupt; then a minute,
-    /// then terminate, then kill.
-    pub fn stop(&self) {
+    /// then an interrupt for one that did not hear its command, then
+    /// terminate, then kill. False if the game had to be ended, so what it
+    /// had not saved is lost
+    pub fn stop(&self) -> bool {
         *self.stopping.lock().unwrap() = true;
         self.exited();
-        let Some(going) = self.pid() else { return self.say(Status::Stopped) };
+        let Some(going) = self.pid() else {
+            self.say(Status::Stopped);
+            return true;
+        };
+        let group = going as i32;
         self.say(Status::Stopping);
-        let stop = self.spec.game.recipe.stop.trim().to_string();
-        if stop == "^C" || stop == "^^C" || stop.is_empty() || !self.told(&stop) {
-            self.signal(libc::SIGINT);
-        }
-        for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
+        let recipe = &self.spec.game.recipe;
+        let stop = recipe.stop.trim();
+        let shell = ending::shell_ends_it(&recipe.startup);
+        let mut played = ending::plays(group);
+        let told = stop != "^C" && stop != "^^C" && !stop.is_empty() && self.told(stop);
+        let mut itself = told || ending::ask(group, shell);
+        // the shell sees to it, or the game was asked already
+        let mut asked = !told && !shell;
+        let mut over: Option<Instant> = None;
+        for (wait, then) in [(STOP_GRACE, libc::SIGINT), (Duration::from_secs(15), libc::SIGTERM), (Duration::from_secs(5), libc::SIGKILL)] {
             let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
                 // whoever saw it go: the runner's loop looks too, and one
@@ -367,17 +380,49 @@ impl Server {
                 let now = self.running.lock().unwrap();
                 match now.as_ref().map(|r| r.child.id()) {
                     Some(pid) if pid == going => {}
-                    Some(_) => return,
+                    Some(_) => return itself,
                     // said with the lock held, so before a next one runs
-                    None => return self.say(Status::Stopped),
+                    None => {
+                        self.say(Status::Stopped);
+                        drop(now);
+                        return self.ended(itself);
+                    }
+                }
+                let left = ending::of(group);
+                let plays = left.iter().any(|p| p.kind == ending::Kind::Game);
+                played |= plays;
+                if played && !plays {
+                    // the game has gone: only its start line is left
+                    if over.get_or_insert_with(Instant::now).elapsed() >= TIDY {
+                        ending::send(group, libc::SIGKILL);
+                    }
+                } else if shell && !asked && !left.iter().any(|p| p.kind == ending::Kind::Shell) {
+                    asked = true;
+                    itself = ending::ask(group, false);
                 }
                 drop(now);
                 std::thread::sleep(Duration::from_millis(200));
             }
-            self.signal(then);
+            match then {
+                libc::SIGINT if asked => {}
+                libc::SIGINT => itself = ending::ask(group, false),
+                _ => {
+                    itself = false;
+                    ending::send(group, then);
+                }
+            }
         }
+        std::thread::sleep(Duration::from_millis(200));
         let _ = self.exited();
         self.say(Status::Stopped);
+        self.ended(itself)
+    }
+
+    fn ended(&self, itself: bool) -> bool {
+        if !itself {
+            self.console.push("== the game did not end by itself, so it was ended: what was played since its last save may be lost");
+        }
+        itself
     }
 
     fn told(&self, stop: &str) -> bool {
@@ -496,6 +541,157 @@ mod tests {
         assert!(bad.failed_try(&err));
         assert!(!bad.failed_try(&err));
         assert!(matches!(bad.status(), Status::Failed { .. }));
+    }
+
+    // a game that saves for a second when it is asked to end
+    const SAVES: &str = "#!/usr/bin/env python3\nimport signal, sys, time\ndef end(*_):\n    time.sleep(1)\n    open('saved', 'a').write('x')\n    sys.exit(0)\nsignal.signal(signal.SIGINT, end)\nprint('up', flush=True)\nwhile True:\n    time.sleep(0.05)\n";
+
+    fn put_game(s: &Server) {
+        s.folder.write("game", SAVES.as_bytes()).unwrap();
+        std::fs::set_permissions(s.server_dir().join("game"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    // each way the start lines run theirs
+    #[test]
+    fn a_game_saves_before_it_ends_however_its_start_line_runs_it() {
+        let two = "coproc other ( ./game ); ./game; echo over";
+        for (how, line, times) in [
+            ("alone", "./game", 1),
+            ("read by another", "./game | sed -u s/a/b/", 1),
+            ("in the background", "./game & P=$!; tail -c0 -F log --pid=$P", 1),
+            ("its shell ends first", "./game & sleep 1", 1),
+            ("its shell sees to it", "end() { kill -2 $P; wait $P; echo over; exit; }; trap end 15 2; ./game & P=$!; until false; do sleep 1 & wait $!; done", 1),
+            ("two of them", two, 2),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = probe(dir.path(), line, "", Some("up"), "^C");
+            put_game(&s);
+            s.launch().unwrap();
+            assert!(s.console.wait_for(0, "up", Duration::from_secs(20)), "{how}");
+            std::thread::sleep(Duration::from_millis(600));
+            let from = Instant::now();
+            assert!(s.stop(), "{how}");
+            assert_eq!(s.folder.read("saved").map(|b| b.len()).unwrap_or(0), times, "{how}");
+            assert!(from.elapsed() < Duration::from_secs(12), "{how}: {:?}", from.elapsed());
+            assert_eq!(s.status(), Status::Stopped);
+        }
+    }
+
+    // the runner of box release 0.48, whose start and stop are these few
+    // lines: the box's words for it (`start::before`) save there as well
+    #[test]
+    fn a_game_saves_on_a_server_of_0_48() {
+        let lines = "#!/usr/bin/env python3\nimport sys, time\nprint('up', flush=True)\nfor l in sys.stdin:\n    print('heard', l.strip(), flush=True)\n    if l.strip() == 'end':\n        break\ntime.sleep(1)\nopen('saved', 'a').write('x')\n";
+        let ways = [
+            ("alone", "./game", "^C", SAVES, "x"),
+            ("read by another", "./game | sed -u s/a/b/", "^^C", SAVES, "x"),
+            ("in the background", "./game & P=$!; tail -c0 -F log --pid=$P", "^C", SAVES, "x"),
+            ("its shell sees to it", "end() { kill -2 $P; wait $P; exit; }; trap end 15 2; ./game & P=$!; until false; do sleep 1 & wait $!; done", "^C", SAVES, "x"),
+            ("two of them", "coproc other ( ./game ); ./game && echo end >&\"${other[1]}\"", "end", lines, "xx"),
+        ];
+        std::thread::scope(|all| {
+            for (how, line, stop, game, saved) in ways {
+                all.spawn(move || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let s = probe(dir.path(), line, "", Some("up"), stop);
+                    s.folder.write("game", game.as_bytes()).unwrap();
+                    std::fs::set_permissions(s.server_dir().join("game"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+                    let (line, stop) = start::before(&s.spec.game.recipe);
+                    let mut child = s.command(&render::startup(&line, &s.environment()).0).stdin(Stdio::piped()).spawn().unwrap();
+                    let mut stdin = child.stdin.take().unwrap();
+                    s.pipe_output(&mut child, None, None);
+                    assert!(s.console.wait_for(0, "up", Duration::from_secs(20)), "{how}");
+                    std::thread::sleep(Duration::from_secs(1));
+                    if stop == "commonty-stop" && game == lines {
+                        writeln!(stdin, "say hi").unwrap();
+                        assert!(s.console.wait_for(0, "heard say hi", Duration::from_secs(5)), "{how}");
+                    }
+                    writeln!(stdin, "{stop}").unwrap();
+                    let from = Instant::now();
+                    while child.try_wait().unwrap().is_none() {
+                        assert!(from.elapsed() < Duration::from_secs(30), "{how}");
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                    assert_eq!(s.folder.read("saved").map(|b| String::from_utf8(b).unwrap()).unwrap_or_default(), saved, "{how}");
+                });
+            }
+        });
+    }
+
+    // the programs a start line's own container has: here, they are ours
+    #[test]
+    fn the_programs_start_lines_call_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let addr = crate::rcon::fake::serve("pw", |cmd| format!("did {cmd}"));
+        let (web, told) = crate::webrcon::fake::serve("pw");
+        let port = addr.port();
+        let line = format!(
+            "wine() {{ echo \"wine $* on $DISPLAY\"; }}; export DISPLAY=:99; xvfb-run -a -s '-screen 0' --auto-servernum proton run ./x.exe -log; nc -z -v -w5 127.0.0.1 {port} && echo there; nc -z 127.0.0.1 1 || echo not there; \
+             rcon -t rcon -a localhost:{port} -p pw save all; rcon -a 127.0.0.1:{port} -p no x || echo refused; echo hello | rcon -t rcon -a 127.0.0.1:{port} -p pw; rcon -t web -a 127.0.0.1:{} -p pw quit && echo over",
+            web.port()
+        );
+        let s = probe(dir.path(), &line, "", None, "^C");
+        s.launch().unwrap();
+        assert!(s.console.wait_for(0, "over", Duration::from_secs(20)), "{:?}", s.console.since(0));
+        let all: Vec<String> = s.console.since(0).0.into_iter().map(|l| l.1).collect();
+        for want in ["wine ./x.exe -log on :99", "there", "not there", "did save all", "rcon: the game refused the password", "refused", &format!("Waiting commands for 127.0.0.1:{port} (or type :q to exit)"), "did hello"] {
+            assert!(all.iter().any(|l| l == want), "{want}: {all:?}");
+        }
+        assert_eq!(told.recv_timeout(Duration::from_secs(5)).unwrap(), "quit");
+        // Rust reads no console: on a server of 0.48 its lines go there too
+        let mut s = probe(dir.path(), "sleep 60 +rcon.web true +rcon.port {{RCON_PORT}} +rcon.password \"{{RCON_PASS}}\" || sleep 60", "", None, "quit");
+        s.spec.env.extend([("RCON_PORT".to_string(), web.port().to_string()), ("RCON_PASS".to_string(), "pw".to_string())]);
+        let (line, stop) = start::before(&s.spec.game.recipe);
+        let mut child = s.command(&render::startup(&line, &s.environment()).0).stdin(Stdio::piped()).spawn().unwrap();
+        for (line, want) in [("say it's \"on\"", "say it's \"on\""), (&stop, "quit")] {
+            writeln!(child.stdin.as_mut().unwrap(), "{line}").unwrap();
+            assert_eq!(told.recv_timeout(Duration::from_secs(10)).unwrap(), want);
+        }
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        child.wait().unwrap();
+    }
+
+    // what runs the game is sent no interrupt. A copy of the shell stands for
+    // it, as nothing else has its name
+    #[test]
+    fn what_runs_the_game_is_not_interrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        let bash = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|p| p.join("bash")).find(|p| p.exists()).unwrap();
+        let wrap = dir.path().join("bwrap");
+        std::fs::copy(bash, &wrap).unwrap();
+        let mut s = probe(dir.path(), "./game", "", Some("up"), "^C");
+        put_game(&s);
+        // dies at an interrupt, and its child with it
+        s.layout.wrap = vec![wrap.to_string_lossy().into_owned(), "-c".into(), "trap 'kill -9 $!; exit 130' INT; \"$@\" & wait $!".into(), "x".into()];
+        s.start(Duration::from_secs(20)).unwrap();
+        assert!(s.stop());
+        assert_eq!(s.folder.read("saved").unwrap(), b"x");
+    }
+
+    // by hand, with a real wrapper and a real game: COMMONTY_TRY_WRAP, _LINE
+    // and _SAVED, the file it writes last
+    #[test]
+    #[ignore]
+    fn a_real_game_saves_before_it_ends() {
+        let var = |k: &str| std::env::var(k).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = probe(dir.path(), &var("COMMONTY_TRY_LINE"), "", None, "^C");
+        s.layout.wrap = var("COMMONTY_TRY_WRAP").split_whitespace().map(str::to_string).collect();
+        s.start(Duration::from_secs(20)).unwrap();
+        std::thread::sleep(Duration::from_secs(12));
+        let from = Instant::now();
+        let itself = s.stop();
+        println!("itself {itself}, {:?}, {:?}", from.elapsed(), s.folder.read(&var("COMMONTY_TRY_SAVED")).map(|b| String::from_utf8_lossy(&b).into_owned()));
+    }
+
+    #[test]
+    fn a_game_with_no_hand_for_a_stop_is_said_to_have_been_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = probe(dir.path(), "echo up; exec -a game perl -e 'sleep 300'", "", Some("up"), "^C");
+        s.start(Duration::from_secs(20)).unwrap();
+        assert!(!s.stop());
+        assert!(s.console.wait_for(0, "did not end by itself", Duration::from_secs(5)));
     }
 
     #[test]

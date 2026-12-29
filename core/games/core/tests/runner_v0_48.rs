@@ -14,7 +14,7 @@ mod settings;
 mod spec;
 
 use commonty_games_core::catalogue::{bundled, ModSource};
-use commonty_games_core::spec as now;
+use commonty_games_core::{spec as now, start};
 
 #[test]
 fn a_server_of_0_48_reads_todays_description_of_every_game() {
@@ -40,6 +40,9 @@ fn a_server_of_0_48_reads_todays_description_of_every_game() {
         assert_eq!((&old.env, old.memory_mib, old.backup_every_secs), (&s.env, 4096, s.backup_every_secs));
         let (mut was, mut is) = (serde_json::to_value(&old.game).unwrap(), serde_json::to_value(g).unwrap());
         let (had, _) = (was["mods"].take(), is["mods"].take());
+        // the start line and stop are its own kind, tried in the runner's tests
+        let (startup, stop) = start::before(&g.recipe);
+        (is["recipe"]["startup"], is["recipe"]["stop"]) = (startup.into(), stop.into());
         assert_eq!(was, is, "{}: a field that runner passes over", g.id);
         // the mods it knows are where they are, the others none
         let knows = g.mods.as_ref().filter(|m| matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore | ModSource::Files));

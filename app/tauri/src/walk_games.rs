@@ -138,6 +138,8 @@ pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
 static SILENT: AtomicBool = AtomicBool::new(false);
+// a game that does not end by itself, so its server ends it
+static CUT: AtomicBool = AtomicBool::new(false);
 // or nothing to anyone, not even how it is (`gamesMute`)
 static MUTE: AtomicBool = AtomicBool::new(false);
 // quiet's game answers the query: three play, and it names one
@@ -249,6 +251,7 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesHeard"].as_bool() { GUS.store(if on { 2 } else { 0 }, Ordering::SeqCst); }
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesCut"].as_bool() { CUT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesCounted"].as_bool() { COUNTED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
@@ -428,7 +431,7 @@ impl Source for Stand {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "stop" => {
                 s.failed = false;
-                json!({ "status": { "status": "stopped" } })
+                json!({ "status": { "status": "stopped" }, "itself": !CUT.load(Ordering::SeqCst) })
             }
             "status" if s.failed => json!({ "vm": true, "spec": true, "status": { "status": "failed", "why": "the game exited (exit status: 1), 3 times" }, "want_running": true, "asleep": false, "game": s.game }),
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),

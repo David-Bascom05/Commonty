@@ -3,6 +3,7 @@
 pub mod confined;
 pub mod console;
 pub mod control;
+pub mod ending;
 pub mod exchange;
 pub mod files;
 pub mod game;

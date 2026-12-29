@@ -7,6 +7,7 @@
 use crate::catalogue::{self, Catalogue, Game, ModSource, Mods};
 use crate::idle::AutoStop;
 use crate::settings::{self, Env};
+use crate::start;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -56,6 +57,10 @@ struct Told {
     game: Game,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mods: Option<Value>,
+    // the start line and stop as they are, over the ones in `game`, which are
+    // for a runner of before this (`start::before`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own: Option<Own>,
     env: Env,
     #[serde(default)]
     update_on_start: bool,
@@ -66,6 +71,12 @@ struct Told {
     backup_every_secs: u64,
     #[serde(default, skip_serializing_if = "is_play")]
     purpose: Purpose,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Own {
+    startup: String,
+    stop: String,
 }
 
 fn is_play(p: &Purpose) -> bool {
@@ -93,14 +104,19 @@ fn first_known(m: &Mods) -> Option<Mods> {
 impl From<Spec> for Told {
     fn from(s: Spec) -> Told {
         let mods = s.game.mods.as_ref().and_then(|m| serde_json::to_value(m).ok());
-        let game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
-        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs, purpose: s.purpose }
+        let mut game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
+        let (startup, stop) = start::before(&game.recipe);
+        let own = (startup != game.recipe.startup).then(|| Own { startup: std::mem::replace(&mut game.recipe.startup, startup), stop: std::mem::replace(&mut game.recipe.stop, stop) });
+        Told { game, mods, own, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs, purpose: s.purpose }
     }
 }
 
 impl From<Told> for Spec {
     fn from(t: Told) -> Spec {
         let mut game = t.game;
+        if let Some(own) = t.own {
+            (game.recipe.startup, game.recipe.stop) = (own.startup, own.stop);
+        }
         if let Some(mods) = t.mods {
             // of a newer box: mods this runner can't read are none here, and the game runs
             game.mods = serde_json::from_value(mods).ok();

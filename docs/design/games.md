@@ -875,6 +875,41 @@ warned, and Commonty's own planned downtime is warned of the same way.
   before, and then it stays up. One that was off already is not started.
 - The tab shows only where the box says it knows of schedules.
 
+### Stops
+
+How each of the 147 games hears a stop. Every one gets a minute to save and
+end; one that did not hear its command is then interrupted, given 15 seconds,
+and only then ended (80 seconds in all, within the 90 a box gives a VM).
+
+| Hears | Games |
+|---|---|
+| its start line sends `DoExit` over RCON, and `saveworld` before it for Evolved | 2: ARK: Survival Ascended, Ark: Survival Evolved |
+| `quit` over its websocket | 3: Rust, Rust Autowipe, Rust Staging |
+| its command over telnet or RCON | 3: 7 Days To Die, Empyrion: Galactic Survival, Palworld |
+| its command down its console | 49: Avorion, Banana Shooter, Black Mesa, Brickadia, Counter-Strike 2, Counter-Strike: Source, CryoFall, Custom HLDS Engine Game, Custom ReHLDS Engine Game, Don't Starve Together, Eco, Factorio, Fistful of Frags, Insurgency, IOSoccer, Left 4 Dead, Left 4 Dead 2, Luanti (Minetest), Military Conflict: Vietnam, Mindustry, Minecraft, Minecraft Bedrock, Minecraft: a Modrinth modpack, Minecraft: Fabric, Minecraft: Forge, Minecraft: NeoForge, Minecraft: Paper, Necesse, NeosVR, No More Room in Hell, Open Fortress, OpenTTD, Project Zomboid, Quake Live, Resonite, Rising World Java Legacy, SCP:SL, SCP:SL - Exiled, SuperTuxKart, Sven Co-op, Team Fortress 2 Classic, Terraria, Terraria: tModLoader, Terraria: TShock, Unturned, Veloren, Vintage Story, Wurm Unlimited, Xonotic |
+| an interrupt, to the game itself | 53: American Truck Simulator, Among Us (Impostor), Arma Reforger, Astro Colony, Barotrauma, BATTALION: Legacy, Citadel: Forged with Fire, Colony Survival, Conan Exiles Enhanced, Core Keeper, Craftopia, DDNet, Euro Truck Simulator 2, Frozen Flame, Holdfast NaW, HumanitZ, Hurtworld, Insurgency: Sandstorm, Killing Floor 2, Longvinter, Modiverse, Nightingale, Nova-Life: Amboise, Onset, OpenRA: Red Alert, Operation Harsh Doorstop, Pavlov VR, Plains of Pain, Post Scriptum, Puck, QANGA, Rising World Unity, RuneScape: Dragonwilds, Satisfactory, Smalland: Survive the Wilds, Solace Crafting, Soldat, Soulmask, SourceCoop, Starbound, Stationeers, Stationeers (BepInEx), Subnautica, Teeworlds, The Battle for Wesnoth, The Bus, The Front, The Isle, Tower Unite, Valheim, Valheim (BepInEx), Valheim Plus, VEIN |
+| an interrupt, which Wine hands on as Ctrl-C | 37: Abiotic Factor, Astroneer, Cubic Odyssey, Dead Matter, Enshrouded, Foundry, Ground Branch, Icarus, Midnight Ghost Hunt, Mordhau, Mount & Blade II: Bannerlord, Myth of Empires, Night Of The Dead, No Love Lost, No One Survived, PixARK, Portal Knights, Risk of Rain 2, Sons Of The Forest, Space Engineers, Space Engineers - Torch, Squad, StarRupture, Stormworks: Build and Rescue, Subsistence, Swords 'n Magic and Stuff, TerraTech Worlds, The Forest, The Lord of the Rings: Return to Moria, The Ship: Murder Party, V Rising, V Rising (BepInEx), Voyagers of Nera, Windrose, Wreckfest, Wreckfest 2, Zombie Survival Game Online |
+
+- The interrupt goes to the game, not to what runs it or reads its output
+  (`ending.rs`). The stop is over when the game has gone, not when its start
+  line has.
+- A server whose runner is older gets a start line that hears the stop itself
+  (`start::before`). The box sends it, so it needs the box's
+  release and one start, no new image.
+- `proton`, `xvfb-run`, `rcon`, `telnet` and `nc`, which start lines call as
+  their eggs' own containers have them, come with the line as shell
+  functions (`core/games/core/src/start`): 27 games call one.
+- A VM that goes off has its runner stop the game first.
+- The page: "The game did not stop by itself, so it was ended. What was played
+  since its last save may be lost." (Stop, Start it again) where the runner
+  says so, and "The game has not confirmed that it saved." where nothing does.
+- Tried with stand-in games: each way a start line runs its game, on this
+  runner and on the older one's words, and a Windows program under the image's
+  Wine and the Steam runtime's wrapper. No game's own server was. That a game
+  writes its world when it hears the stop is its maker's part: confirmed here
+  for none of them. Games of matches (the Source ones and the like) have no
+  world to write.
+
 ## Decided 2026-12-19
 
 David decided the questions this page left open:
@@ -1053,7 +1088,7 @@ Built:
   line run as the `container` user in `/home/container`, ready at the egg's
   line or the port bound; three tries, then failed with why; Windows
   servers under Wine with a virtual display; the egg's stop, then a minute,
-  then terminate; whatever the game left running goes with it. The live console (numbered lines, the log turned over at
+  then terminate (Stops); whatever the game left running goes with it. The live console (numbered lines, the log turned over at
   8 MiB), commands down the console or over RCON on the VM's loopback,
   players read from the game's list, kick, ban, say and the whitelist with
   checked names, backups after the game's own save command (on the

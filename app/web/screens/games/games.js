@@ -554,10 +554,10 @@ async function end(s, what, again, anyway = false, more = {}) {
     const now = ending.get(s.id);
     // let go of meanwhile: the question stands, with what the game now says
     if (now !== mine) {
-      if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
+      if (now?.of === mine && (r.late || r.cut)) { now.late = r.late; now.cut = r.cut; redrawHead(s.id, again); }
       return;
     }
-    if (r.unsaved) ending.set(s.id, { what, more, may: r.anyway, late: r.late }); else ending.delete(s.id);
+    if (r.unsaved) ending.set(s.id, { what, more, may: r.anyway, late: r.late, cut: r.cut }); else ending.delete(s.id);
   } catch (e) {
     if (ending.get(s.id) !== mine) return;
     ending.delete(s.id);
@@ -603,11 +603,11 @@ function endingRow(s, again) {
         })));
   }
   return el("div", { className: "ending", role: "alert" },
-    el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
+    el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : e.cut ? "The game did not stop by itself, so it was ended." : "The game has not confirmed that it saved." })),
     e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
     el("div", { className: "row" },
-      e.may ? btn(HOW[e.what][e.late ? 0 : 1], () => end(s, e.what, again, true, e.more)) : null,
-      main("Keep it running", () => {
+      e.may ? btn(HOW[e.what][e.late || e.cut ? 0 : 1], () => end(s, e.what, again, true, e.more)) : null,
+      main(e.cut ? "Start it again" : "Keep it running", () => {
         ending.delete(s.id);
         redrawHead(s.id, again);
         ask({ do: "keep", id: s.id }).catch(fail);

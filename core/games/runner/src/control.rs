@@ -537,8 +537,8 @@ impl Control {
                 *self.want.lock().unwrap() = false;
                 self.asleep.store(false, Ordering::SeqCst);
                 let _ = self.save();
-                s.stop();
-                json!({"status": s.status()})
+                let itself = s.stop();
+                json!({"status": s.status(), "itself": itself})
             }
             Request::Start => {
                 s.try_anew();
@@ -583,6 +583,13 @@ impl Control {
                 json!({"ok": true})
             }
         })
+    }
+
+    /// The VM goes off: the game ends its own way first. No backup is made:
+    /// there are 90 seconds for all of it, and the world is on the disk
+    pub fn off(&self) {
+        *self.want.lock().unwrap() = false;
+        self.server.stop();
     }
 
     /// One look at the player count; true when the server should save and stop.
