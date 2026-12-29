@@ -2,7 +2,7 @@
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS) over up to SHARDS
 # machines walking side by side (docs/design/ci.md, The walk side by side).
 # Every section asked for is walked on exactly one of them; "shell" (signing
-# up, Home, locking) is walked on each, as WALK_SECTIONS always walks it.
+# up to Home) is walked on each, as WALK_SECTIONS always walks it.
 #   walk-shards.py "<sections, comma separated; empty: the whole walk>"
 # prints the walk job's matrix: [{"shard": 1, "sections": "...", "agent": true}]
 # Tests: .github/tests/test_walk_shards.py
@@ -12,14 +12,14 @@ import sys
 SHARDS = 3
 # seconds each section took in one whole walk (app.yml run 51147653520), to
 # share them out evenly; only the balance depends on these
-SECONDS = {"mail": 22, "photos": 119, "movies": 177, "files": 10, "git": 192,
+SECONDS = {"home": 83, "mail": 22, "photos": 119, "movies": 177, "files": 10, "git": 192,
            "settings": 213, "games": 40, "computers": 59, "org": 92,
            "passwords": 15, "pages": 60, "projects": 90, "music": 30, "ai": 78}
 # passwords, pages, projects and music: guesses from their steps (9, 37, 47 and 15, about 1.7 s each as
 # Passwords' were), not measured yet; ai: its 21 steps at 3.7 s, each photographed
 # walked together, on one machine: organisations' steps start from Settings
-# and expect Home as Settings' steps arranged it (walk.rs, NEEDS)
-TOGETHER = {"org": "settings"}
+# and expect Home as Settings' steps arranged it, and home's friend (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings"}
 
 
 def shards(sections, n=SHARDS):

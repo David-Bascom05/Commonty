@@ -61,17 +61,17 @@ class Units(unittest.TestCase):
     def test_a_service_walks_its_section_and_the_shell(self):
         p = plan("app/photos/src/photos.rs")
         self.assertEqual(p["units"], ["commonty-app-photos"])
-        self.assertEqual(p["sections"], ["shell", "photos"])
+        self.assertEqual(p["sections"], ["shell", "home", "photos"])
 
     def test_the_device_api_walks_its_dependents_sections_and_the_shell_alone(self):
         p = plan("app/device/api.txt")
-        self.assertEqual(p["sections"], ["shell", "mail", "photos", "files", "settings"])
+        self.assertEqual(p["sections"], ["shell", "home", "mail", "photos", "files", "settings"])
 
     def test_a_screen_walks_its_section(self):
         p = plan("app/web/screens/git/git.js")
         self.assertEqual(p["units"], [])
-        self.assertEqual(p["sections"], ["shell", "git"])
-        self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "org"])
+        self.assertEqual(p["sections"], ["shell", "home", "git"])
+        self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "home", "org"])
 
     def test_the_pages_start_app_cores_audits_not_its_walk(self):
         names, deps = dict(NAMES, **{"app/core": "commonty-app-core"}), dict(DEPS, **{"app/core": set()})
@@ -79,7 +79,7 @@ class Units(unittest.TestCase):
         self.assertIn("commonty-app-core", p["units"])
         p = units.plan(["app/web/screens/git/git.js"], names, deps)
         self.assertEqual(p["units"], ["commonty-app-core"])
-        self.assertEqual(p["sections"], ["shell", "git"])
+        self.assertEqual(p["sections"], ["shell", "home", "git"])
 
     def test_a_unit_started_for_its_audits_counts_what_starts_it(self):
         names, deps = units.graph()
@@ -112,13 +112,14 @@ class Units(unittest.TestCase):
 
     def test_every_service_has_its_screens(self):
         own = {s for v in units.SCREENS.values() for s in v}
-        self.assertEqual(own, set(units.SECTIONS))
+        # home is the shell's: walked with every one
+        self.assertEqual(own, set(units.SECTIONS) - {"home"})
 
     def test_the_windows_own_code_walks_everything(self):
         self.assertEqual(plan("app/tauri/src/commands.rs")["sections"], units.SECTIONS)
 
     def test_a_walk_fixture_walks_its_section(self):
-        self.assertEqual(plan("app/tauri/src/walk_movies.rs")["sections"], ["shell", "movies"])
+        self.assertEqual(plan("app/tauri/src/walk_movies.rs")["sections"], ["shell", "home", "movies"])
         self.assertEqual(plan("app/tauri/src/walk.rs")["sections"], units.SECTIONS)
 
     def test_files_read_from_outside_touch_their_readers(self):
@@ -164,15 +165,15 @@ class Units(unittest.TestCase):
 
 class Shards(unittest.TestCase):
     def test_every_section_is_walked_once_beside_what_it_starts_from(self):
-        for asked in (units.SECTIONS, ["shell", "org", "settings"], ["shell", "mail"], ["shell"]):
+        for asked in (units.SECTIONS, ["shell", "home", "org", "settings"], ["shell", "home", "mail"], ["shell", "home"]):
             got = units.shards(asked)
             walked = [s for m in got for s in m["sections"].split(",")]
-            self.assertEqual(sorted(walked), sorted(s for s in asked if s != "shell") or ["shell"])
+            self.assertEqual(sorted(walked), sorted(s for s in asked if s != "shell"))
             self.assertLessEqual(len(got), units.SHARDS)
             self.assertEqual([m["agent"] for m in got], [True] + [False] * (len(got) - 1))
             for m in got:
                 if "org" in m["sections"].split(","):
-                    self.assertIn("settings", m["sections"].split(",")) if "settings" in asked else None
+                    self.assertLessEqual({"settings", "home"} & {*asked}, {*m["sections"].split(",")})
         self.assertEqual(units.shards([]), [])
         self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
 
@@ -181,7 +182,7 @@ class Shards(unittest.TestCase):
             limit = int(re.search(r"run_case walk (\d+) ", f.read())[1])
         for m in units.shards(units.SECTIONS):
             took = sum(units.SECONDS[s] for s in m["sections"].split(","))
-            # the shell is walked too, about 90 s; a quarter of the limit stays free for a slow machine
+            # the shell is walked too, about 12 s, and all that starts a window; a quarter of the limit stays free for a slow machine
             self.assertLessEqual(took + 90, limit * 3 / 4, m["sections"])
 
 

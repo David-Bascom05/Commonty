@@ -3341,7 +3341,7 @@ fn desktop() -> Vec<Step> {
         // again: what is typed before that goes to the `cat` it was pasted at
         s("ComputerTerminalCopied", "(() => { __t.say(\"clear; echo 'mark-me/中文.txt beside'\\n\"); setTimeout(() => { const v = document.querySelector('.cp-terminal .c-term .view'), l = [...v.querySelectorAll('.line')].find((x) => x.textContent === 'mark-me/中文.txt beside').getBoundingClientRect(); const at = { button: 0, pointerId: 1, clientX: l.left + 20, clientY: l.top + 5, bubbles: true, cancelable: true }; v.setPointerCapture = () => {}; for (const what of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(what, at)); delete v.setPointerCapture; const i = document.querySelector('.cp-terminal .c-term textarea'); const held = new DataTransfer(); i.dispatchEvent(new ClipboardEvent('copy', { clipboardData: held, bubbles: true, cancelable: true })); window.__copied = held.getData('text/plain'); __t.say('cat\\n'); setTimeout(() => { const from = new DataTransfer(); from.setData('text/plain', `one ${window.__copied}\\ntwo\\n`); i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: from, bubbles: true, cancelable: true })); setTimeout(() => __t.say('\\u0004'), 500); }, 400); }, 1200); })()", "=(window.__note = JSON.stringify([window.__copied, __t.lines().filter(Boolean)])) && __t.lines().filter(Boolean).at(-1) !== 'two' && window.__copied === 'mark-me/中文.txt' && __t.lines().filter((x) => x === 'one mark-me/中文.txt').length === 2 && __t.lines().filter((x) => x === 'two').length === 2"),
         s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood, l = __t.lines(), over = l.includes('flood is over'); if (over) f.done ??= performance.now(); window.__note = `${over ? '5 MB in' : 'not over after'} ${Math.round((f.done ?? performance.now()) - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms${over ? '' : `; at the end: ${JSON.stringify(l.filter(Boolean).slice(-4))}`}`; return over && l.length < 120; })()"),
-        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__left = false; m.go('computers'); setTimeout(() => { window.__left = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__left && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
+        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__termLeft = false; m.go('computers'); setTimeout(() => { window.__termLeft = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__termLeft && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
         // a lock: what was on it is gone, and opened again it is a new one
         s("ComputerTerminalLocked", "(() => { window.dispatchEvent(new CustomEvent('commonty-locked')); window.__termGone = !document.querySelector('.cp-term').childElementCount; import('./app.js').then((m) => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' })); })()", "=window.__termGone && document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$') && !document.querySelector('.cp-terminal .c-term').textContent.includes('flood is over')"),
         s("ComputerTerminalOver", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = 'exit\\n'; i.dispatchEvent(new Event('input')); })()", "=document.querySelector('.cp-term-over:not([hidden])')?.textContent === 'The connection was closed'"),
@@ -3875,7 +3875,8 @@ fn desktop() -> Vec<Step> {
 
 fn phone() -> Vec<Step> {
     vec![
-        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
+        // from wherever the section before it ended, Home too
+        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => { __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
@@ -4085,16 +4086,18 @@ const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
-/// shell (signing up, Home, locking) and one section a service. A step is
+/// shell every walk starts with (signing up to Home), "home" (the help, no
+/// connection, Friends, locking) and one section a service. A step is
 /// in the section of the last of these at or before it; the organisation
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "home", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Login", "shell"),
+    ("Docs", "home"),
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
@@ -4102,7 +4105,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("VideoHevc", "photos"),
     ("Files", "files"),
     ("GitHome", "git"),
-    ("StateOffline", "shell"),
+    ("StateOffline", "home"),
     ("SettingsAccount", "settings"),
     ("AiHome", "ai"),
     ("GamesLibrary", "games"),
@@ -4110,7 +4113,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
-    ("Locked", "shell"),
+    ("Locked", "home"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -4124,13 +4127,14 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
-    ("PhoneLocked", "shell"),
+    ("PhoneLocked", "home"),
 ];
 
 /// What a section's steps find left by another's: walked with it, in the
 /// walk's order. The organisations' steps start from Settings (the phone's
-/// from its side list) and expect Home as Settings' steps arranged it
-const NEEDS: &[(&str, &str)] = &[("org", "settings")];
+/// from its side list) and expect Home as Settings' steps arranged it, and
+/// offer the friend that home's steps found
+const NEEDS: &[(&str, &str)] = &[("org", "settings"), ("org", "home")];
 
 /// The sections WALK_SECTIONS asks for, with what they need; None for all
 fn chosen() -> Option<Vec<&'static str>> {
@@ -5060,7 +5064,7 @@ mod sections {
     // the build does not list
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
-        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
+        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org"].contains(s)).collect();
         let listed = commonty_app_core::apps::BUILT.iter().copied().collect();
         assert_eq!(walked, listed);
     }
