@@ -102,7 +102,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
-    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
+    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
   })(answers.mail);
   // notices pressed on the phone, each there until the page has done it
   window.__notes = [];
@@ -998,6 +998,7 @@ await look({
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-open-${width}.png`, await p.shot());
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value += " or not"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`!${notes} && window.__sends === null`, "a mail that was changed still goes by itself");
+      await see(`(({ body, goes }) => body.endsWith(" or not") && goes === false)(window.__mail.findLast((x) => x.do === "draftSave").text)`, "a mail that was changed is still kept as one that goes by itself");
       // nothing answers: it waits, says so under Drafts, and goes by itself
       await mail();
       await open1();
