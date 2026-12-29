@@ -32,9 +32,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod bar;
 mod here;
 mod record;
 pub mod tv;
+pub use bar::Bar;
 pub use here::Kept;
 
 /// How much of a video plays from this device before the network is

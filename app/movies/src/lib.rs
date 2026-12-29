@@ -15,6 +15,7 @@ mod named_on_a_device;
 #[cfg(all(test, unix))]
 mod e2e_trash;
 pub mod movies;
+pub mod movies_bar;
 pub mod movies_cast;
 pub mod movies_cast_film;
 pub mod movies_convert;
@@ -33,6 +34,7 @@ use commonty_storage_net::tv_give::Giving;
 /// What this crate adds to the device
 pub mod prelude {
     pub use crate::movies::MoviesExt;
+    pub use crate::movies_bar::MoviesBarExt;
     pub use crate::movies_cast::MoviesCastExt;
     pub use crate::movies_convert::MoviesConvertExt;
 }

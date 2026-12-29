@@ -79,7 +79,7 @@ fn name_of(file: &str) -> Option<String> {
 }
 
 /// The names Movies' recent cache owns in its folder.
-pub const MOVIES: &[&str] = &["movies/art/", "movies/h/"];
+pub const MOVIES: &[&str] = &["movies/art/", "movies/h/", "movies/b/"];
 
 // what the recent cache holds: each file's size on disk and when it was
 // last used (a count), the files by that count, and their bytes in all
