@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Sign};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Sign, LONGEST};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -61,6 +61,8 @@ struct Log {
     decline_next_start: bool,
     /// Start is answered a moment later
     slow: bool,
+    /// it takes a key and never answers
+    hangs: bool,
     /// who said which app they are (the registry): the connection and the app
     registered: Vec<(String, String)>,
     /// what the desktop answers to a bind: None sends no list; Some(trigger) binds it as that, Some("") not at all
@@ -158,6 +160,7 @@ fn fake(address: &str) -> Fake {
                     l.lock().unwrap().registered.push((sender.clone(), app));
                     c.reply(&header, &()).unwrap();
                 }
+                "NotifyKeyboardKeysym" if l.lock().unwrap().hangs => {}
                 "NotifyKeyboardKeysym" if iface == "org.freedesktop.portal.RemoteDesktop" => {
                     let (_s, _o, keysym, state): (ObjectPath, HashMap<String, OwnedValue>, i32, u32) = msg.body().deserialize().unwrap();
                     l.lock().unwrap().keys.push((keysym, state));
@@ -315,7 +318,9 @@ fn a_desktop_that_does_not_know_the_program_says_so() {
 #[test]
 fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
     let b = bus();
-    assert!(first_layout(Some(&b.1)).is_err(), "nobody to ask: nothing is typed");
+    assert!(first_layout(Some(&b.1), &|| true).is_err(), "nobody to ask: nothing is typed");
+    let _f = fake(&b.1);
+    let (kb, _closer, _token) = keyboard(Some(&b.1), APP, None).unwrap();
     let conn = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().name("org.kde.keyboard").unwrap().build().unwrap();
     // the layout in use, and every change of it
     let now = Arc::new(Mutex::new((1u32, vec![])));
@@ -337,19 +342,19 @@ fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
             _ => continue,
         };
     });
-    let first = first_layout(Some(&b.1)).unwrap();
+    let first = first_layout(Some(&b.1), &|| true).unwrap();
     assert_eq!(now.lock().unwrap().0, 0);
     drop(first);
     assert_eq!(*now.lock().unwrap(), (1, vec![0, 1]));
     // an error, or a lock, in the middle
     let ended = (|| -> Result<(), ()> {
-        let _first = first_layout(Some(&b.1)).map_err(drop)?;
+        let _first = first_layout(Some(&b.1), &|| true).map_err(drop)?;
         Err(())
     })();
     assert!(ended.is_err() && now.lock().unwrap().0 == 1);
     // KWin makes a map for a character once more after the person's layout is back, which puts them on the first
-    let first = first_layout(Some(&b.1)).unwrap();
-    first.through().unwrap();
+    let first = first_layout(Some(&b.1), &|| true).unwrap();
+    kb.press(keysym('ж'), Some(&first), &|| true).unwrap();
     let n = now.clone();
     let late = std::thread::spawn(move || {
         while n.lock().unwrap().0 == 0 {
@@ -362,8 +367,61 @@ fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
     assert_eq!(now.lock().unwrap().0, 1);
     // the first is in use: nothing is changed
     *now.lock().unwrap() = (0, vec![]);
-    drop(first_layout(Some(&b.1)).unwrap());
+    drop(first_layout(Some(&b.1), &|| true).unwrap());
     assert_eq!(*now.lock().unwrap(), (0, vec![]));
+}
+
+#[test]
+fn a_desktop_that_hangs_holds_nothing_and_a_lock_ends_the_wait_at_once() {
+    use std::time::{Duration, Instant};
+    let b = bus();
+    let f = fake(&b.1);
+    let (kb, _closer, _token) = keyboard(Some(&b.1), APP, None).unwrap();
+    // KDE's keyboard answers while `kwin`, its portal never
+    let named = |name: &'static str| zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().name(name).unwrap().build().unwrap();
+    let _portal = named("org.freedesktop.impl.portal.desktop.kde");
+    let conn = named("org.kde.keyboard");
+    let (layout, kwin) = (Arc::new(Mutex::new(1u32)), Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let (n, answers, incoming) = (layout.clone(), kwin.clone(), MessageIterator::from(conn.clone()));
+    std::thread::spawn(move || for msg in incoming.flatten() {
+        let h = msg.header();
+        match h.member().map(|m| m.to_string()).as_deref() {
+            _ if !answers.load(std::sync::atomic::Ordering::Relaxed) => {}
+            Some("getLayout") => conn.reply(&h, &*n.lock().unwrap()).unwrap(),
+            Some("setLayout") => {
+                *n.lock().unwrap() = msg.body().deserialize().unwrap();
+                conn.reply(&h, &true).unwrap()
+            }
+            _ => {}
+        };
+    });
+    // locked 200 ms after it was asked
+    let locked = || {
+        let t = Instant::now();
+        move || t.elapsed() < Duration::from_millis(200)
+    };
+    let (soon, most) = (Duration::from_secs(1), LONGEST + Duration::from_secs(1));
+    let ends = |ask: &dyn Fn() -> Result<(), Error>, with: Error, before: Duration| {
+        let t = Instant::now();
+        assert_eq!(ask(), Err(with));
+        assert!(t.elapsed() < before, "{:?}", t.elapsed());
+    };
+    let first = first_layout(Some(&b.1), &|| true).unwrap();
+    assert_eq!(*layout.lock().unwrap(), 0);
+    ends(&|| kb.press(65, Some(&first), &locked()), Error::Ended, soon);
+    ends(&|| kb.press(66, Some(&first), &|| true), Error::Silent, most);
+    let t = Instant::now();
+    drop(first);
+    assert!(*layout.lock().unwrap() == 1 && t.elapsed() < soon, "the person's layout is back, without the portal");
+    // GNOME's way: no layout to change
+    f.log.lock().unwrap().hangs = true;
+    ends(&|| kb.press(67, None, &locked()), Error::Ended, soon);
+    ends(&|| kb.press(67, None, &|| true), Error::Silent, most);
+    // KWin itself
+    kwin.store(false, std::sync::atomic::Ordering::Relaxed);
+    ends(&|| first_layout(Some(&b.1), &locked()).map(drop), Error::Ended, soon);
+    let t = Instant::now();
+    assert!(first_layout(Some(&b.1), &|| true).is_err() && t.elapsed() < most);
 }
 
 #[test]

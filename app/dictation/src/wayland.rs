@@ -51,25 +51,37 @@ pub fn start_hotkey(device: &Device) {
 enum Stopped {
     /// locked, or Dictation turned off
     Locked,
-    Desktop(String),
+    Desktop(PortalError),
 }
 
 impl Stopped {
+    /// Why the desktop's keyboard is gone. Not for one that did not answer: it may the next time.
+    fn of_the_desktop(&self) -> Option<&PortalError> {
+        match self {
+            Stopped::Desktop(why) if *why != PortalError::Silent => Some(why),
+            _ => None,
+        }
+    }
+
     fn told(self) -> TypeError {
         TypeError::Refused(match self {
             Stopped::Locked => "Commonty was locked, or Dictation turned off, so no more was typed: what you said is in your history.".to_string(),
+            Stopped::Desktop(PortalError::Silent) => "Your desktop did not answer, so no more was typed: what you said is in your history.".to_string(),
             Stopped::Desktop(e) => format!("Your desktop stopped the typing: {e}. What you said is in your history."),
         })
     }
 }
 
 /// Presses the keys one after the other. `still` is asked before each: a long text takes seconds, and a lock ends it where it is.
-fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), String>) -> Result<(), Stopped> {
+fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), PortalError>) -> Result<(), Stopped> {
     for k in keys {
         if !still() {
             return Err(Stopped::Locked);
         }
-        press(*k).map_err(Stopped::Desktop)?;
+        press(*k).map_err(|e| match e {
+            PortalError::Ended => Stopped::Locked,
+            e => Stopped::Desktop(e),
+        })?;
     }
     Ok(())
 }
@@ -101,9 +113,13 @@ impl Platform for Portal<'_> {
             Action::Text(t) => t.chars().map(|c| if c == '\n' { 0xff0d } else { keysym(c) }).collect(),
             Action::Return => vec![0xff0d],
         }).collect();
-        let first = first_layout(None).map_err(|e| TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")))?;
-        press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).and_then(|()| first.through()).map_err(|e| e.to_string())).map_err(|e| {
-            if let Stopped::Desktop(why) = &e {
+        let still = || working(self.sitting);
+        let first = first_layout(None, &still).map_err(|e| match e {
+            PortalError::Ended => Stopped::Locked.told(),
+            e => TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")),
+        })?;
+        press_all(&keys, &still, &mut |k| kb.press(k, Some(&first), &still)).map_err(|e| {
+            if let Some(why) = e.of_the_desktop() {
                 self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {why}. Restart Commonty to be asked again."));
             }
             e.told()
@@ -125,7 +141,7 @@ pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
         PortalError::Unknown => format!("Your desktop sets a shortcut only for an app it knows, and does not know Commonty yet, so {chord} is not available. Set the shortcut up in Dictation settings. Until then use the Record button."),
         PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
         PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
-        PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
+        why @ (PortalError::Silent | PortalError::Ended | PortalError::Failed(_)) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
     }
 }
 
@@ -231,7 +247,8 @@ impl Platform for Alone<'_> {
                 Action::Return => keys.push(0xff0d),
             }
         }
-        press_all(&keys, &|| working(self.0), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(Stopped::told)
+        let still = || working(self.0);
+        press_all(&keys, &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
     }
 
     fn paste_text(&mut self, _text: &str) -> Result<(), String> {
@@ -452,9 +469,11 @@ mod tests {
         let mut n = 0;
         let ended = press_all(&keys, &|| true, &mut |_| {
             n += 1;
-            if n == 3 { Err("the session was closed".into()) } else { Ok(()) }
+            if n == 3 { Err(Error::Failed("the session was closed".into())) } else { Ok(()) }
         });
-        assert_eq!((ended, n), (Err(Stopped::Desktop("the session was closed".into())), 3));
+        assert_eq!((ended, n), (Err(Stopped::Desktop(Error::Failed("the session was closed".into()))), 3));
+        // the wait for a key's answer was ended: the same as before a key
+        assert_eq!(press_all(&keys, &|| true, &mut |_| Err(Error::Ended)), Err(Stopped::Locked));
         assert_eq!(press_all(&keys, &|| true, &mut |_| Ok(())), Ok(()));
     }
 
