@@ -29,12 +29,15 @@ const TYPED_WAITING: usize = 64;
 pub struct Taken {
     pub data: Vec<u8>,
     pub ended: Option<i32>,
+    /// the last words of one that does not print them itself
+    pub why: Option<String>,
 }
 
 #[derive(Default)]
 struct Out {
     data: Vec<u8>,
     ended: Option<i32>,
+    why: Option<String>,
     closed: bool,
 }
 
@@ -184,7 +187,13 @@ impl One {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        // at a terminal it said them there
+        let why = {
+            let mut child = held(&self.child);
+            child.stderr.is_some().then(|| crate::keys::words(crate::keys::why(&mut child)))
+        };
         let mut out = held(&self.out);
+        out.why = why;
         out.ended = Some(code);
         let closed = out.closed;
         drop(out);
@@ -197,9 +206,10 @@ impl One {
         let mut out = held(&self.out);
         let data = std::mem::take(&mut out.data);
         let ended = if data.is_empty() { out.ended } else { None };
+        let why = ended.and_then(|_| out.why.clone());
         drop(out);
         self.taken.notify_all();
-        Taken { data, ended }
+        Taken { data, ended, why }
     }
 
     /// What the person typed or pasted
@@ -236,12 +246,18 @@ pub fn run(mut command: Command, cols: u16, rows: u16) -> Result<(Arc<One>, Typi
             Ok(())
         });
     }
-    let (typed, waiting) = sync_channel(TYPED_WAITING);
-    let to = master.try_clone().map_err(why)?;
     let child = command.spawn().map_err(why)?;
     // `command` and `slave`, the program's end, are let go of here: with one
     // of them open, no end would ever be read
-    Ok((Arc::new(One { master, child: Mutex::new(child), out: Mutex::default(), taken: Condvar::new(), typed }), Typing(to, waiting)))
+    held_by(master, child).map_err(why)
+}
+
+/// A program started already, which leads its own group: `ours` is the other
+/// end of what it reads and prints
+pub fn held_by(ours: std::fs::File, child: Child) -> std::io::Result<(Arc<One>, Typing)> {
+    let (typed, waiting) = sync_channel(TYPED_WAITING);
+    let to = ours.try_clone()?;
+    Ok((Arc::new(One { master: ours, child: Mutex::new(child), out: Mutex::default(), taken: Condvar::new(), typed }), Typing(to, waiting)))
 }
 
 #[cfg(test)]

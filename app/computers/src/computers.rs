@@ -451,7 +451,12 @@ impl Door<'_> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<u64, String> {
-    let (one, typing) = crate::terminal::run(command_here(name)?, cols, rows)?;
+    shown_here(crate::terminal::run(command_here(name)?, cols, rows)?, sitting)
+}
+
+// an open one, held until the page closes it or a lock ends it: its number
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn shown_here((one, typing): (std::sync::Arc<crate::terminal::One>, crate::terminal::Typing), sitting: &Sitting) -> Result<u64, String> {
     let n = sitting.memory(|t: &mut crate::terminal::Terminals| t.add(&one)).unwrap_or_else(|| Err("locked".into()));
     if n.is_err() {
         one.end(9);
@@ -467,6 +472,23 @@ fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<
     n
 }
 
+/// A computer's desktop (desktop.rs): `desktop` says whether it has one,
+/// `desktopInstall` puts one there, `desktopOpen` opens its screen, whose
+/// number the page uses as a terminal's, `desktopEnd` ends all that runs on it
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn desktop(sitting: &Sitting, what: &str, id: &str, name: &str) -> Result<Value, String> {
+    let d = sitting.device();
+    let door = d.computer_door(id, name)?;
+    let v = match what {
+        "desktopOpen" => json!({ "terminal": shown_here(crate::desktop::open(door.login())?, sitting)? }),
+        "desktopInstall" => crate::desktop::told(door.login(), "install")?,
+        "desktopEnd" => crate::desktop::told(door.login(), "end")?,
+        _ => crate::desktop::told(door.login(), "state")?,
+    };
+    connected(&d.dir, &d.username()?, name, commonty_app_device::device::now());
+    Ok(v)
+}
+
 /// What the page tells and asks of a terminal by its number; `memory` gives
 /// the open ones
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -480,7 +502,7 @@ pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::
     match action["do"].as_str().unwrap_or("") {
         "terminalTake" => {
             let t = one?.take();
-            return Ok(json!({ "data": b64.encode(t.data), "ended": t.ended }));
+            return Ok(json!({ "data": b64.encode(t.data), "ended": t.ended, "why": t.why }));
         }
         "terminalType" => one?.typed(b64.decode(action["data"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?)?,
         "terminalSize" => one?.resize(size("cols")?, size("rows")?)?,
@@ -715,6 +737,16 @@ impl ComputersExt for Device {
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 Err(format!("{id}: not on this system yet"))
+            }
+            what @ ("desktop" | "desktopInstall" | "desktopOpen" | "desktopEnd") => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    let c = self.computer_by_id(sitting, &username, id)?;
+                    desktop(sitting, what, id, c["name"].as_str().unwrap_or_default())
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(format!("{id}: {what} is not on this system yet"))
             }
             "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]

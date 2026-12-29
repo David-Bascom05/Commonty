@@ -1,6 +1,8 @@
 //! The app's remote computers (docs/design/compute.md): made, listed,
 //! started, stopped, reached, and the images they start from
 pub mod computers;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod desktop;
 pub mod images;
 pub mod kept;
 pub mod keys;

@@ -260,11 +260,29 @@ impl Login<'_> {
         }
     }
 
+    /// What `script` run there says, its first 4 KB
+    pub fn said(self, script: &str) -> Result<String, No> {
+        use std::io::Read;
+        let (from, into) = std::os::unix::net::UnixStream::pair().map_err(failed)?;
+        let mut child = self.start(&[], Some(script), std::process::Stdio::from(std::os::fd::OwnedFd::from(into)), &mut || false)?;
+        let mut said = Vec::new();
+        from.take(4096).read_to_end(&mut said).map_err(failed)?;
+        match child.wait() {
+            Ok(s) if s.success() => Ok(String::from_utf8_lossy(&said).into_owned()),
+            _ => Err(why(&mut child)),
+        }
+    }
+
     /// ssh with `more` of its own options, running `script` there or nothing:
     /// back once it ended or `there` says it is let in. No other program can
     /// use it: it shares its connection with none, and the keys sign for the
     /// very process started here
-    pub fn start(mut self, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No> {
+    pub fn start(self, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No> {
+        self.fed(more, script, None, out, there)
+    }
+
+    /// The same, `script` reading `into`
+    pub fn fed(mut self, more: &[String], script: Option<&str>, into: Option<std::process::Stdio>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No> {
         use std::os::unix::fs::DirBuilderExt;
         let mut n = [0u8; 4];
         getrandom::getrandom(&mut n).map_err(|e| No::Else(e.to_string()))?;
@@ -273,12 +291,12 @@ impl Login<'_> {
         let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
         let dir = base.join(format!("commonty-k{}", hex::encode(n)));
         std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(failed)?;
-        let r = self.served(&dir.join("a"), more, script, out, there);
+        let r = self.served(&dir.join("a"), more, script, into, out, there);
         let _ = std::fs::remove_dir_all(&dir);
         r
     }
 
-    fn served(&mut self, socket: &std::path::Path, more: &[String], script: Option<&str>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No> {
+    fn served(&mut self, socket: &std::path::Path, more: &[String], script: Option<&str>, into: Option<std::process::Stdio>, out: std::process::Stdio, there: &mut dyn FnMut() -> bool) -> Result<std::process::Child, No> {
         use ed25519_dalek::Signer;
         use std::process::Stdio;
         // the keys go to ssh as signatures, never as files
@@ -289,7 +307,10 @@ impl Login<'_> {
         let ssh = &mut self.ssh;
         // none of the person's own settings for ssh: they may name a shared
         // connection, or a program to run
-        ssh.args(["-F", "/dev/null", "-T", "-n"]);
+        ssh.args(["-F", "/dev/null", "-T"]);
+        if into.is_none() {
+            ssh.arg("-n");
+        }
         for o in ["BatchMode=yes", "IdentityFile=none", "PreferredAuthentications=publickey", "StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null", "LogLevel=ERROR",
             "ControlMaster=no", "ControlPath=none", "ServerAliveInterval=5", "ServerAliveCountMax=3", "ExitOnForwardFailure=yes"] {
             ssh.arg("-o").arg(o);
@@ -299,7 +320,7 @@ impl Login<'_> {
         if let Some(script) = script {
             ssh.arg(format!("exec sh -c '{}'", script.replace('\'', r"'\''")));
         }
-        let mut child = ssh.stdin(Stdio::null()).stdout(out).stderr(Stdio::piped()).spawn().map_err(|e| No::Else(format!("ssh: {e}")))?;
+        let mut child = ssh.stdin(into.unwrap_or_else(Stdio::null)).stdout(out).stderr(Stdio::piped()).spawn().map_err(|e| No::Else(format!("ssh: {e}")))?;
         let (pid, keys) = (child.id(), self.keys);
         let public: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
         let public = &public;
@@ -346,6 +367,15 @@ pub fn end(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// What a page says of a login that did not work
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn words(no: No) -> String {
+    match no {
+        No::NotLetIn => "it lets in none of your account's keys".into(),
+        No::Else(e) => e,
+    }
+}
+
 /// Why an ssh that ended did, from its last words
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn why(child: &mut std::process::Child) -> No {
@@ -385,7 +415,12 @@ impl Drop for Whole {
 /// either side closes
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn between(s: std::net::TcpStream, address: &str) {
-    let to = std::net::ToSocketAddrs::to_socket_addrs(&(address, 22)).ok().and_then(|mut a| a.find_map(|a| std::net::TcpStream::connect_timeout(&a, WAIT).ok()));
+    between_port(s, address, 22);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn between_port(s: std::net::TcpStream, address: &str, port: u16) {
+    let to = std::net::ToSocketAddrs::to_socket_addrs(&(address, port)).ok().and_then(|mut a| a.find_map(|a| std::net::TcpStream::connect_timeout(&a, WAIT).ok()));
     let (Some(to), Ok(s2)) = (to, s.try_clone()) else { return };
     let Ok(to2) = to.try_clone() else { return };
     std::thread::scope(|t| {
