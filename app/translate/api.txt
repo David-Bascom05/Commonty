@@ -2,6 +2,7 @@
 crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String>
 crate: #[cfg(target_os = "android")] pub use selftest::run as phone_test
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub faster: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub into: String
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub listen_only: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub mobile_data: bool
@@ -17,6 +18,7 @@ crate: impl OfSitting for Mine
 crate: impl Service for Translator
 crate: impl Translate
 crate: impl Translate :: pub fn choices(&self) -> Choices
+crate: impl Translate :: pub fn closed(self: &Arc<Self>)
 crate: impl Translate :: pub fn earbuds_gone(&self)
 crate: impl Translate :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
 crate: impl Translate :: pub fn hear(&self, sound: &[i16])
@@ -145,14 +147,17 @@ crate::voice: impl Queue :: pub fn clear(&mut self)
 crate::voice: impl Queue :: pub fn done(&mut self, id: u64)
 crate::voice: impl Queue :: pub fn hush(&mut self, out: Out)
 crate::voice: impl Queue :: pub fn late(&self, now: Instant) -> bool
+crate::voice: impl Queue :: pub fn pace(&mut self, faster: bool) -> Vec<(u64, u32)>
 crate::voice: impl Queue :: pub fn piece(&mut self, line: u64, solid: &str) -> Option<String>
 crate::voice: impl Queue :: pub fn ready(&mut self, now: Instant) -> Vec<Utterance>
 crate::voice: pub const FASTEST: u32
 crate::voice: pub const LATE: Duration
+crate::voice: pub const NORMAL: u32
 crate::voice: pub trait Voice: Send + Sync
 crate::voice: pub trait Voice: Send + Sync :: fn can(&self) -> bool
 crate::voice: pub trait Voice: Send + Sync :: fn earbuds(&self) -> bool
 crate::voice: pub trait Voice: Send + Sync :: fn hush(&self)
 crate::voice: pub trait Voice: Send + Sync :: fn missing(&self, lang: Lang) -> bool
+crate::voice: pub trait Voice: Send + Sync :: fn pace(&self, id: u64, speed: u32)
 crate::voice: pub trait Voice: Send + Sync :: fn say(&self, utterance: &Utterance)
 crate::voice: pub trait Voice: Send + Sync :: fn settings(&self)

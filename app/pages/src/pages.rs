@@ -209,6 +209,7 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => { self.free_pages()?; Ok(self.open()) }
+            Some("titles") => Ok(self.titles()),
             Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
@@ -278,6 +279,12 @@ impl Pages {
     // why no edit is taken now, or null
     fn held(&self) -> Value {
         if self.behind() { json!(self.why_behind()) } else { Value::Null }
+    }
+
+    /// Every page there is by its title, for another app that links to them
+    fn titles(&mut self) -> Value {
+        let rows = self.row_names();
+        json!({ "pages": self.all_nodes().into_iter().map(|(_, n, _)| json!({ "id": n.page, "title": rows.get(&n.page).unwrap_or(&n.title) })).collect::<Vec<_>>() })
     }
 
     fn open(&mut self) -> Value {
@@ -805,6 +812,16 @@ impl Pages {
         // the window's block ids no longer mean anything here
         self.alias.retain(|(p, _), _| *p != unhex(&page).unwrap_or_default());
         Ok(json!({ "ok": true }))
+    }
+
+    // the pages of the person's own section, by id, with their titles
+    pub(crate) fn own(&self) -> Vec<(String, String)> {
+        self.all_nodes().into_iter().filter(|(s, ..)| s == PRIVATE).map(|(_, n, _)| (n.page, n.title)).collect()
+    }
+
+    // a page's words, a block to a line
+    pub(crate) fn words_of(&self, page: &str) -> Option<String> {
+        Some(self.pages.get(&unhex(page)?)?.blocks().iter().flat_map(table::words).collect::<Vec<_>>().join("\n"))
     }
 
     /// Pages whose title or text holds every word of the query, titles first,
@@ -3852,6 +3869,12 @@ pub(crate) mod tests {
         assert!(p.handle(&json!({ "do": "search", "query": "x".repeat(201) })).is_err());
         let h = p.handle(&json!({ "do": "search", "query": "paint" })).unwrap();
         assert!(h["hits"][0]["snippet"].as_str().unwrap().to_lowercase().contains("paint"));
+        // for a question asked of them: the person's own, never a shared section's
+        p.set_spaces(vec![("ab".repeat(16), "Family".into())]);
+        let theirs = p.handle(&json!({ "do": "add_page", "section": "ab".repeat(16) })).unwrap()["id"].as_str().unwrap().to_string();
+        let own: Vec<String> = p.own().into_iter().map(|(id, _)| id).collect();
+        assert!(own.contains(&a) && own.contains(&b) && !own.contains(&theirs));
+        assert!(p.words_of(&a).unwrap().contains("tiles and Paint"));
     }
 
     #[test]

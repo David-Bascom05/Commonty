@@ -17,6 +17,7 @@ mod folders;
 mod labels;
 mod later;
 mod rules;
+mod said;
 mod server;
 mod records;
 mod send;
@@ -53,5 +54,8 @@ impl commonty_app_device::hooks::Service for Mail {
     }
     fn kept_files(&self, device: &commonty_app_device::device::Device, id: &str) -> Result<Option<Vec<String>>, String> {
         mail_here::kept_files(device, id)
+    }
+    fn texts(&self, device: &commonty_app_device::device::Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> {
+        said::texts(device, wanted, take)
     }
 }

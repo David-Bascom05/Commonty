@@ -1,6 +1,7 @@
 // Which frames are a page's own (app/extension/ownframe.js)
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import "../../app/extension/suffixes.js";
 import "../../app/extension/ownframe.js";
 
@@ -51,6 +52,11 @@ test("a host where people get names of their own is nobody's site", () => {
   // every page around it counts, not the outermost alone
   assert.equal(ownFrame("https://login.ana.github.io", "https://ana.github.io", "https://ana.github.io", "https://github.io"), false);
   assert.equal(ownFrame("https://a.example"), false);
+});
+
+test("the app has the same list", () => {
+  const own = readFileSync(new URL("../../core/passwords/pages/suffixes.txt", import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("//"));
+  assert.deepEqual(own, globalThis.suffixes.split(" "));
 });
 
 test("the site of a name, as the list has it", () => {

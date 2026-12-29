@@ -33,6 +33,7 @@ crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deseriali
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub level: Option<Level>
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub max_output: u32
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub search: bool
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub seed: Option<u64>
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub temperature: Option<f32>
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub top_p: Option<f32>
@@ -49,7 +50,9 @@ crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub e
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Choice { options: Vec<(String, f64)> }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Embedding { index: usize, vector: Vec<f32> }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Reading { read: u32, all: u32 }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Searching
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Segment { start: f32, end: f32, text: String, lang: Option<String>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Source { url: String, title: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Text { text: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Thinking
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: ToolCall { call: ToolCall }

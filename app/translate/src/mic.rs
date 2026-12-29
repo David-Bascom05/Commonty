@@ -88,6 +88,9 @@ impl Voice for Phone {
             eprintln!("translate: the voice: {e}");
         }
     }
+    fn pace(&self, id: u64, speed: u32) {
+        android::voice_pace(id, speed);
+    }
     fn hush(&self) {
         android::voice_hush();
     }
@@ -137,9 +140,8 @@ impl Told for Translate {
     fn heard(&self, sound: &[i16]) {
         self.hear(sound);
     }
-    // told on the screen's thread, so the stopping is another's
     fn ended(self: Arc<Self>) {
-        self.aside(|t| t.stop());
+        self.closed();
     }
     fn playing(&self, speaker: bool, on: bool) {
         Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);

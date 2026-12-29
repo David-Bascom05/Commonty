@@ -489,7 +489,9 @@ function keep(p, token) {
     else if (m.do === "unlock" || m.do === "again") look(true);
     else if (m.do === "open") ask({ do: "passwords.open" }, true);
     else if (m.do === "keep") {
-      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null }, true);
+      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null,
+        // one the app named: an app from before does not know the word
+        ...(s.first.ok?.folders?.some((f) => f.id === m.folder) && { folder: m.folder }) }, true);
       if (v.error) return say(v);
       forget(tab);
       if (s.port === p) p.postMessage({ done: true });
@@ -594,6 +596,6 @@ function passkey(p, token) {
     }
   });
   const host = new URL(k.site).hostname.replace(/^www\./, "");
-  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: new URL(k.site).hostname }); // the very name it is for
+  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: k.ask.rp, by: new URL(k.site).hostname }); // the name it is for, which the app has held against the site
   say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host });
 }

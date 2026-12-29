@@ -55,8 +55,9 @@ pub const COMMANDS: &[&str] = &[
     "crash",
     "backups",
     "buckets",
-    "git_keys",
+    "api_keys",
     "git_save",
+    "git_add",
     "projects",
     "dictation",
     "passwords",
@@ -104,7 +105,7 @@ pub fn scanned_code(text: &str) -> Option<String> {
 }
 
 /// What a mail's notice on a phone was pressed for
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Noted {
     pub id: String,
     /// "open", "archive" or "reply"
@@ -781,6 +782,9 @@ pub struct DraftText {
     /// conversation by that
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
+    /// it waits to be sent, or goes by itself at a time
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub goes: bool,
 }
 
 /// A mail that began to go: its words stand, and who has it is

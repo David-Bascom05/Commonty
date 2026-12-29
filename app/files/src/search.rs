@@ -6,6 +6,7 @@
 use crate::APP;
 use commonty_app_device::device::Device;
 use commonty_app_device::files::{shown, Shown};
+use commonty_app_device::hooks::Said;
 use commonty_app_device::shelf::{self, Kept, Shelf, Shelved};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::client::Client;
@@ -340,6 +341,32 @@ fn in_part(shelf: &Shelf, part: usize, list: &Listed, query: &Query, found: &mut
             said.push(id.clone());
         }
     })
+}
+
+/// The files' texts, for a question asked of them (hooks.rs, `texts`): those
+/// read here so far, the last read first
+pub(crate) fn texts(d: &Device, wanted: Option<&HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+    let s = d.this_sitting().ok_or("locked")?;
+    let list = listed(&s)?;
+    let Some(shelf) = shelf::of::<Files>(d) else { return Ok(()) };
+    // one text of several files goes by the newest one's name
+    let of = |id: &Arc<str>| list.by_id.get(id).and_then(|all| all.iter().map(|n| &list.all[*n].2).find(|f| wanted.is_none_or(|w| w.contains(&f.name))));
+    for part in (0..shelf.parts()).rev() {
+        if !shelf.ids_in(part).any(|id| of(id).is_some()) {
+            continue;
+        }
+        let mut on = true;
+        shelf.each(part, &mut |id, text| {
+            if let Some(f) = of(id).filter(|_| on) {
+                let title = f.name.rsplit('/').next().unwrap_or(&f.name);
+                on = take(Said { id: &f.name, title, text: &commonty_words::written(text) });
+            }
+        });
+        if !on {
+            break;
+        }
+    }
+    Ok(())
 }
 
 // (the device's test helpers are there on Unix only)

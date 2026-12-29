@@ -214,15 +214,23 @@ pub fn unlocked(now: bool) {
     }
 }
 
-/// What a mail's notice was pressed for (Notify.kt): the message, and to open
-/// it, archive it or answer it. Once
-pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
-    commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
-}
-
-/// The message whose notice said Archive while the app was unlocked, once
-pub fn archive_noted() -> Option<String> {
-    commonty_app_core::commands::noted(&call("archiveNoted", "").ok()?).map(|n| n.id)
+/// What mails' notices were pressed for since the last look (Notify.kt), to
+/// wait in `presses` until each is done
+pub fn gather_presses() {
+    for (method, to) in [("openedNotes", &crate::presses::OPENED), ("archivedNotes", &crate::presses::ARCHIVED)] {
+        let said = match call(method, "") {
+            Ok(said) => said,
+            Err(e) => {
+                eprintln!("the notices pressed: {e}");
+                continue;
+            }
+        };
+        for n in said["notes"].as_array().into_iter().flatten() {
+            if let Some(note) = commonty_app_core::commands::noted(n) {
+                to.add(note, std::time::Duration::from_millis(n["ago"].as_u64().unwrap_or(0)));
+            }
+        }
+    }
 }
 
 /// Mail taken in after a sync (`take_in`, how many), said in a notification
@@ -403,6 +411,11 @@ pub fn voice_state() -> Result<Value, String> {
 /// {"id", "text", "lang", "out"}: said on the earbuds or the speaker
 pub fn voice_say(utterance: &Value) -> Result<(), String> {
     call("voiceSay", &utterance.to_string()).map(|_| ())
+}
+
+/// Utterance `id`, being said now, goes on at `speed`, in hundredths
+pub fn voice_pace(id: u64, speed: u32) {
+    let _ = call("voicePace", &serde_json::json!({ "id": id, "speed": speed }).to_string());
 }
 
 pub fn voice_hush() {
