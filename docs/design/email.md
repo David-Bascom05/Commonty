@@ -213,7 +213,7 @@ where the list's one file allows:
 - A search reads the texts this device keeps for it: in small letters, the
   first 64 KB of each message, compressed and sealed to a key of this
   device's, in a file of the app's (`mail-search-<account>`), which is never
-  synced. They are taken when a message is read anyway, and behind the window
+  synced: the index every app's search uses (search.md). They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
   message's text goes with it, and the file lost or damaged is made again.
   The key is random, made on the device and sealed to its device key. A

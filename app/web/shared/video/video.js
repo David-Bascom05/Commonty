@@ -33,7 +33,7 @@ const MOST_EARLY = 8;
 const taken = (r) => r.arrayBuffer().then((ab) => ({ status: r.status, range: r.headers.get("content-range"), ab }));
 export function ahead(url) {
   if (early.has(url)) return;
-  early.set(url, fetch(url, { headers: { Range: `bytes=0-${CHUNK - 1}` } }).then(taken).catch(() => null));
+  early.set(url, fetch(url, { headers: { Range: `bytes=0-${CHUNK - 1}` } }).then(taken).catch(() => null)); // asked for again, and said, when it is played
   while (early.size > MOST_EARLY) early.delete(early.keys().next().value);
 }
 
@@ -127,7 +127,7 @@ function player(video, source, url) {
   };
   let first = (early.get(url) ?? Promise.resolve(null)).then((got) => got ?? range(0));
   early.delete(url);
-  first.catch(() => {});
+  first.catch(() => {}); // said by the pump, which waits for it
 
   // What was read before the index was, kept: a file whose index comes after
   // its media (a phone's) is read from its start, then from its index at the
@@ -235,7 +235,7 @@ function player(video, source, url) {
     } catch (e) { fail(String(e)); return; }
     ready = true;
     file.start();
-    if (!waiting) video.play?.().catch(() => {});
+    if (!waiting) video.play?.().catch(() => {}); // not let play by itself: its button does
   };
   file.onSegment = (id, sb, buffer, sampleNumber) => {
     sb.queue.push(buffer);
@@ -293,7 +293,7 @@ function player(video, source, url) {
     window.__videoPhases = phases;
     if (why) { cannot(why); return stop; }
     if (turnedBy) turned(turnedBy);
-    if (ready) video.play?.().catch(() => {});
+    if (ready) video.play?.().catch(() => {}); // not let play by itself: its button does
     pump();
     return stop;
   };

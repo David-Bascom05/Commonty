@@ -30,8 +30,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
 # Google Takeout's files, as Games reads a world's
 zip = { version = "9", default-features = false, features = ["deflate"] }
-# the texts kept for the search (texts.rs), as storage compresses its files
-zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 # the message size the mail Worker and the sealed format take
