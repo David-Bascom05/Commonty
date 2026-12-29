@@ -10,4 +10,8 @@ description: Start a group, choose whose storage it uses, and leave one.
 
 On its page, **Storage** says whose space it uses. When someone leaves, their things stay with it.
 
+## When someone adds you
+
+Open **Settings**, then **Organisations**. The group stands under **Invitations**. Click **Accept** to join its private network and game servers, or **Leave** to get out. You can use its files either way until you leave.
+
 **Leave** takes you out. An owner cannot leave this way.

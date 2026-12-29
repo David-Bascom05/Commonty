@@ -54,7 +54,7 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
-| flate2 | git, photos-store, pdf | zlib/deflate | **Keep**: compression |
+| flate2 | git, photos-store, pdf, words | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
@@ -126,7 +126,7 @@ dependency, (t) target-specific.
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |
-| zstd | backup, git, photos-import, storage | compression | **Keep**: compression |
+| zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
 Unused internal dependency, removed with the above: ci-client's
@@ -220,7 +220,8 @@ this table when it lands.
   libraries, the processor and Vulkan backends, the headers and the licences.
   Built from source by `core/ai/engine/build.rs` (CMake) and linked statically
   behind our own C layer, as approved by David on 2026-12-20. Dictation's
-  branch carries the same files.
+  branch carries the same files. Our changes to them are listed in
+  `core/ai/engine/vendor/VENDOR`.
 - To build with the graphics card (`--features vulkan`): `glslc`, the Vulkan
   headers and the SPIR-V headers, at build time only. The system's Vulkan
   loader is opened at run time; without one the processor answers.

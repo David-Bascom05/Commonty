@@ -14,5 +14,8 @@
   "size": {
     "app/web/screens/settings/org.css": 2,
     "app/web/screens/settings/settings.css": 15
+  },
+  "worked": {
+    "app/web/screens/settings/org.js": 1
   }
 }
