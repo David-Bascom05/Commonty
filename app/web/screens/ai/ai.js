@@ -10,8 +10,9 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
-import { APPS, CHATGPT, MOST_FILE, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
+import { remembered, writeLine } from "./memory.js";
 import { nameOf, nameProject, projectPage } from "./project.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -192,8 +193,10 @@ function composer(chatId, meta, project = null) {
   // what it finds goes to who answers: off until pressed too. Never both, so that nothing a mail says gets into a search
   const things = el("c-iconbutton", { icon: "folder", label: "Look in your own things", className: "ai-seek ai-things", hidden: true, pressed: Boolean(meta?.things), onclick: () => { things.pressed = !things.pressed; if (things.pressed) { seek.pressed = false; stopAhead(); } } });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
+  const memory = remembered(Boolean(meta?.noMemory), () => ahead());
   const bar = el("div", { className: "ai-bar" });
   const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; 
+    memory.draw(Boolean(pin.provider));
     const may = asked(Boolean(pin.provider));
     things.hidden = !may.length;
     things.label = `Look in your own things: ${may.map((a) => APPS[a].name).join(", ")}`;
@@ -235,7 +238,7 @@ function composer(chatId, meta, project = null) {
         await kept.read();
         // changed, sent or left meanwhile
         if (read.text !== text || read.files !== given || !box.isConnected) return;
-        await ask({ do: "read", chat: chatId ?? kept.chat, project, parent, text, files: given });
+        await ask({ do: "read", chat: chatId ?? kept.chat, project, memory: memory.ids(), parent, text, files: given });
       } catch { showFar(null); } // sent, it is read all the same
     }, 500);
   };
@@ -248,12 +251,12 @@ function composer(chatId, meta, project = null) {
     const sent = again ? [] : edited ? edited.images : images, given = again ? [] : (edited ?? { files }).files;
     const parent = (again ?? edited)?.parent ?? (again || edited ? null : parentNow());
     const since = Date.now();
-    const pin = where.pin();
+    const pin = where.pin(), sentLines = memory.ids();
     act.disabled = true;
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, memory: sentLines, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -271,6 +274,8 @@ function composer(chatId, meta, project = null) {
       let oc = ai.opened.get(r.chat);
       if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
       oc.meta = r.meta;
+      // seen now
+      for (const l of ai.state.memory ?? []) if (sentLines?.includes(l.id)) l.shown = true;
       if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], files: given, at: Date.now() / 1000 });
       // a quick answer may be whole already
       if (!oc.records.has(r.answer)) {
@@ -290,6 +295,7 @@ function composer(chatId, meta, project = null) {
   bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), act);
   const button = () => {
     where.refresh();
+    memory.draw();
     ahead();
     const w = writing(chatId);
     // made again only when it changes: it keeps its focus
@@ -300,7 +306,7 @@ function composer(chatId, meta, project = null) {
   };
   button();
   return {
-    el: el("div", { className: "ai-foot-bar" }, refused, plan, wrap),
+    el: el("div", { className: "ai-foot-bar" }, refused, plan, memory.el, wrap),
     button, send,
     far(of) {
       if (of.chat !== (chatId ?? kept.chat) || !read.text) return;
@@ -340,7 +346,8 @@ function message(chat, c, r, comp, redraw, edit) {
         edit.now = editor(r, comp, () => { edit.now = null; redraw(); });
         redraw();
         edit.now.focus();
-      } }));
+      } }),
+      mayGo("memory") !== "off" && words(r).trim() ? el("c-iconbutton", { className: "ai-edit ai-keep", icon: "star", label: "Remember this", size: "small", onclick: () => writeLine({ text: words(r) }) }) : null);
   }
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
