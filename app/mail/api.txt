@@ -18,8 +18,10 @@ crate::folders: pub const FOLDERS: &str
 crate::groups: impl Group
 crate::groups: impl Mergeable for Groups
 crate::groups: pub const GROUPS: &str
+crate::holiday: impl Holiday
 crate::holiday: impl Mergeable for Holiday
 crate::holiday: impl OfSitting for Told
+crate::holiday: impl Told
 crate::holiday: pub const HOLIDAY: &str
 crate::labels: impl Labels
 crate::labels: impl Mergeable for Labels
