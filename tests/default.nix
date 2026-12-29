@@ -474,6 +474,38 @@ in
         bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
       '';
 
+  # a page's scroll bar in the app's own engine: moved, it is drawn once and the
+  # page is not styled again (tests/kit/bar-end.sh)
+  bar-end =
+    pkgs.runCommand "bar-end"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/bar-end.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
@@ -962,6 +994,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -1029,8 +1072,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1047,6 +1095,10 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # and whole, over two made-up members, the real users Worker and a made-up clock
@@ -1055,6 +1107,13 @@ in
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
   monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window = inBrowser "popups-window" [ ] ''
+    node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''
@@ -1106,6 +1165,22 @@ in
     cat log
     mv log $out
   '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window = inBrowser "widths-window" [ ] ''
+    node ${./window}/widths.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
+    cat log
+    mv log $out
+  '';
   # the text editor every app has, the whole of it in a real Chromium (its
   # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
   editor-window = inBrowser "editor-window" [ ] ''
@@ -1114,11 +1189,11 @@ in
     mv log $out
   '';
   # the browser extension in a real Chromium, a small set of its tests in four
-  # browsers side by side, and its finder on every form of ours: under two
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
   # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
   # that no Rust is built and only a change to the extension runs it. The whole
   # set is run by hand (docs/design/extension.md, Tests)
-  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
     mkdir -p repo/tests repo/app/agent/src
     cp -r ${../app/extension} repo/app/extension
     cp -r ${./extension} repo/tests/extension
@@ -1131,6 +1206,7 @@ in
       timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
     done
     timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
     ended=0
     for one in "''${parts[@]}"; do wait "$one" || ended=1; done
     cat part?

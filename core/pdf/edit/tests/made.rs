@@ -121,6 +121,43 @@ fn a_field_taken_off_is_gone_with_what_was_in_it() {
 }
 
 #[test]
+fn of_round_buttons_with_one_name_one_answer_is_on() {
+    let one = |page, name: &str, top, answer: &str| Made { bounds: [20.0, top, 34.0, top + 14.0], ..field(page, name, top, Making::One(answer.into())) };
+    let start = open(stream(&objects(3)));
+    // across two pages, one of them required, and another field that is called the same already
+    let had = made(&start, &[field(2, "Pets", 20.0, text())], &[]).unwrap();
+    let on_ = [one(0, "Pets", 20.0, "None"), one(0, "Rooms", 20.0 + 80.0, "Two"), one(0, "Pets", 45.0, "Zwölf Hühner"), Made { required: true, ..one(1, "Pets", 20.0, "Cat") }, one(1, "Rooms", 45.0, "Three")];
+    let new = made(&had, &on_, &[]).unwrap();
+    let pets: Vec<Field> = [on(&new, 0), on(&new, 1)].concat().into_iter().filter(|f| f.name == "Pets").collect();
+    let states: Vec<&str> = pets.iter().map(|f| match &f.kind { Kind::Tick { state, one: true } => state.as_str(), k => panic!("{k:?}") }).collect();
+    assert_eq!(states, ["None", "Zwölf Hühner", "Cat"]);
+    assert!(pets.iter().all(|f| f.of == pets[0].of && f.required && f.value.is_empty()) && !of(&new, "Rooms").required && of(&new, "Rooms").of != pets[0].of);
+    let put = |d: &Document, v: &str| open(fill(d, &[(pets[0].of, v.to_string())], &Cancel::new()).unwrap().data().to_vec());
+    let (hens, cat) = (put(&new, "Zwölf Hühner"), put(&put(&new, "Zwölf Hühner"), "Cat"));
+    assert!(on(&hens, 0).iter().filter(|f| f.name == "Pets").all(|f| f.value == "Zwölf Hühner"));
+    assert_eq!((of(&cat, "Pets").value, of(&cat, "Rooms").value), ("Cat".into(), String::new()));
+    // the dot is on the one that is picked, here and in poppler; the grey ring on all
+    let dark = |d: &Document, page: usize, top: f64| {
+        let c = Cancel::new();
+        let b = d.render_page(&d.pages(&c).unwrap()[page], 4.0, &c).unwrap();
+        let at = ((top + 7.0) as usize * 4 * b.width + 27 * 4) * 4;
+        b.data[at] < 60
+    };
+    assert_eq!([(&new, 0, 45.0), (&hens, 0, 45.0), (&hens, 0, 20.0), (&hens, 1, 20.0), (&cat, 0, 45.0), (&cat, 1, 20.0)].map(|(d, p, t)| dark(d, p, t)), [false, true, false, false, false, true]);
+    if let Some(json) = other(&hens, &["qpdf", "--json", "--json-key=acroform", "@"]) {
+        assert_eq!((json.matches("\"isradiobutton\": true").count(), json.matches("\"value\": \"/Zwölf Hühner\"").count()), (5, 3), "{json}");
+    }
+    other(&hens, &["qpdf", "--check", "@"]);
+    // taken off, all of its buttons go
+    let off = made(&cat, &[], &[pets[0].of]).unwrap();
+    assert_eq!([on(&off, 0), on(&off, 1), on(&off, 2)].concat().iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Rooms", "Rooms", "Pets"]);
+    // the same answer twice, none, and the one that means none
+    for bad in [vec![one(0, "A", 20.0, "Yes"), one(0, "A", 45.0, "Yes")], vec![one(0, "A", 20.0, " ")], vec![one(0, "A", 20.0, "Off")], vec![one(0, "A", 20.0, &"x".repeat(128))]] {
+        assert!(made(&start, &bad, &[]).is_err());
+    }
+}
+
+#[test]
 fn a_name_is_a_name_once() {
     let d = made(&open(stream(&objects(2))), &[field(0, "Name", 20.0, text()), field(0, "Name", 45.0, text()), field(0, " St. Anna\n", 70.0, text())], &[]).unwrap();
     let d = made(&d, &[field(1, "Name", 20.0, text())], &[]).unwrap();

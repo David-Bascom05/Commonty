@@ -6,6 +6,7 @@ crate: pub mod library
 crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod tv
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
 crate: pub use shared::Shared
@@ -215,6 +216,15 @@ crate::library: pub struct Upload :: pub name: String
 crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::
+crate::library: pub use here::Kept
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Photo([u8; 32])
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: View(View)
+crate::library::here: impl Kept
+crate::library::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
+crate::library::here: impl Photos
+crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>
@@ -272,3 +282,42 @@ crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(),
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub items: BTreeSet<String>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub list: List
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub objects: BTreeSet<[u8; 32]>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub waiting: Vec<(String, String)>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Keys(pub BTreeMap<String, String>)
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub albums: Vec<Album>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Album
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Album :: pub id: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Album :: pub keys: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Album :: pub name: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Album :: pub photos: Vec<Photo>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub drawn: Option<String>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub height: u32
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub id: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub made_of: String
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub offset: i16
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub taken: i64
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub tile: Option<String>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub video_ms: Option<u32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Photo :: pub width: u32
+crate::tv: impl Keys
+crate::tv: impl Keys :: pub fn decode(bytes: &[u8]) -> Result<Keys, String>
+crate::tv: impl Keys :: pub fn of(&self, photo: &str) -> Result<Vec<u8>, String>
+crate::tv: impl Making<'_>
+crate::tv: impl Photos
+crate::tv: impl Photos :: pub fn tv_shelf(&self, albums: &BTreeSet<String>, make: &mut Making) -> Result<Shelf, String>
+crate::tv: pub const HEAD: u64
+crate::tv: pub fn playable(head: &[u8]) -> Result<(u64, u64), String>
+crate::tv: pub struct Making<'a>
+crate::tv: pub struct Making<'a> :: pub before: &'a List
+crate::tv: pub struct Making<'a> :: pub has: &'a mut dyn FnMut(&str) -> bool
+crate::tv: pub struct Making<'a> :: pub key: &'a ShelfKey
+crate::tv: pub struct Making<'a> :: pub keys: &'a mut dyn FnMut(&str) -> Result<SharedFile, String>
+crate::tv: pub struct Making<'a> :: pub pictures: &'a mut dyn FnMut(&Item) -> Result<Pictures, String>
+crate::tv: pub struct Making<'a> :: pub put: &'a mut dyn FnMut(OnShelf) -> Result<(), String>
+crate::tv: pub type Pictures = (Vec<u8>, Option<Vec<u8>>)

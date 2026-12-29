@@ -251,6 +251,9 @@ if [[ $beside != 0 ]]; then
   # what a locked app answers, every call: seconds, so before the walk
   run_case door-test 120 1280x800
   grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
+  # and what a TV answers: its own page alone (tauri/src/tvtest.rs)
+  run_case tv-test 120 1280x800
+  grep -qF 'calls refused, a TV answers its own page alone' "$ui_logs/tv-test.log"
 fi
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
