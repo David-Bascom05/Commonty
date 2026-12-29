@@ -223,6 +223,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let Some(draft) = draft.filter(|_| !check) else { return go(d, l, None, draft, check) };
     let files: Vec<_> = l.files.iter().map(|f| (f.name.clone(), blake3::hash(&f.bytes).to_hex().to_string())).collect();
     let of = drafts::content(l.to, l.cc, l.bcc, l.subject, l.body, &files);
+    // a time it had is over: it goes now
+    later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
     if let Err(e) = drafts::wait(d, &draft.id, &of) {
         eprintln!("mail: that a draft waits is not written down: {e}");
     }
@@ -237,6 +239,9 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 }
 
 fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
+    if matches!(went, Ok(Sent::Later | Sent::Full)) {
+        drafts::goes(d, &draft.id).unwrap_or_else(|e| eprintln!("mail: a draft that waits is not marked so: {e}"));
+    }
     // locked meanwhile, it waits on
     if !matches!(went, Ok(Sent::Later | Sent::Full | Sent::Stopped)) && d.account_key().is_ok() {
         drafts::settled(d, &draft.id, of);
@@ -505,8 +510,14 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
             return Ok(());
         }
         if !before.is_empty() {
-            let old = format!("mail/{}.", hex::encode(id_of(&before)));
+            let [old, new] = [&before, &had].map(|h| format!("mail/{}.", hex::encode(id_of(h))));
+            // what waits here is in storage before any change of it: both are
+            // there, and the one before goes only if the new one is. The list
+            // knows a message is gone by its deleted file
             d.by("mail").with_client_mut(|c| {
+                if !c.list().iter().any(|l| l.name.starts_with(&new)) {
+                    return Err("the new copy in Sent waits yet".to_string());
+                }
                 let files: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(&old)).collect();
                 files.iter().try_for_each(|f| c.delete(f).map(drop)).map_err(|e| e.to_string())
             })?;
@@ -761,10 +772,10 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
     // or it is there and the app stopped before it was listed: under this
     // message's own id, the same but for its date, so that one is listed
     let of = format!("mail/{}.", entry.id);
-    let there = d.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
+    let there = drafts::saves(d).names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
     match there {
         Some(hash) => entry.hash = hash,
-        None => d.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
+        None => drafts::keep_whole(d, &message_file(&entry), &opened.raw)?,
     }
     words::seen(d, said);
     lists::change(d, |index| {

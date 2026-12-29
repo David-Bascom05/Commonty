@@ -16,7 +16,7 @@ use commonty_app_device::saves::Saves;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_voice::api::{Api, Files, Listed};
 use commonty_voice::models::{self, Role};
-use commonty_voice_run::{Context, Finished, Kind, Recorder};
+use commonty_voice_run::{Context, Ended, Finished, Kind, Recorder, NONE_KEPT};
 pub use commonty_voice_run::MEETING_SECONDS;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -87,8 +87,12 @@ struct Live {
     turns: u64,
     /// the last thing that went wrong with a recording started by the shortcut, with how long it is shown
     notice: Option<(u64, String)>,
-    /// the meeting being recorded, recognised or kept for another try: its notes and its text have this id
+    /// the meeting being recorded: its notes and its text have this id
     meeting: Option<String>,
+    /// the meetings that are over and being worked out
+    working_out: Vec<String>,
+    /// those kept for another try, each after what the recorder knows it by (`Recorder::end_kept`)
+    kept_meetings: Vec<(String, String)>,
     /// the settings and words the last recording began with
     with: Option<(commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary)>,
     /// see `Own::turn`
@@ -153,14 +157,14 @@ impl Files for Own<'_> {
         }
         // typed on what is there, so another device's text is kept beside, never overwritten
         let on = self.saves.read(path)?.map(|t| t.stamp);
-        self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
+        self.saves.save(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String> {
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         match self.saves.read(path)? {
-            Some(t) if t.bytes == was => self.saves.save_now(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
+            Some(t) if t.bytes == was => self.saves.save(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
             _ => Ok(false),
         }
     }
@@ -582,11 +586,11 @@ fn live_notes(own: &Own, id: &str) -> Result<Option<Notes>, String> {
 /// The notes of meetings that were never saved (a lock, a crash, an engine that failed): offered in the meetings list.
 /// Notes whose meeting is in the library went into it: only their removal was cut off, and is done here
 fn left_over(device: &Device, own: &Own, me: &str) -> Vec<(String, Notes)> {
-    let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.meeting.clone())).flatten();
+    let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.working_out.iter().chain(&l.meeting).chain(l.kept_meetings.iter().map(|k| &k.1)).cloned().collect::<Vec<_>>())).unwrap_or_default();
     let mut out = Vec::new();
     for path in own.list(LIVE).names {
         let Some(id) = path.strip_prefix(LIVE).and_then(|n| n.strip_suffix(".json")) else { continue };
-        if current.as_deref() == Some(id) {
+        if current.iter().any(|c| c == id) {
             continue;
         }
         // not known now: neither offered nor removed
@@ -627,14 +631,14 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     // what to expect, for the words shown while the person speaks
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
+    // never the recorder itself: a lock drops it, and the microphone with it
+    let watched = Watched(Arc::downgrade(&rec), run);
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
     let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.with) = (meeting, None, Some(with)));
-    // never the recorder itself: a lock drops it, and the microphone with it
-    let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
-    device.behind(APP, move |sitting| {
+    let begun = device.behind(APP, move |sitting| {
         while working(sitting) {
-            match watched.upgrade() {
+            match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
                 Some(r) if left_alone(sitting, run) || (r.is_full(run) && is_talk(sitting, run)) => return r.cancel_run(run),
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
@@ -644,7 +648,20 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     });
-    Ok(run)
+    // no watch, and so closed again
+    if begun { Ok(run) } else { Err("The recording could not begin".into()) }
+}
+
+/// The watch over a recording: no recording goes on without it. An earlier one that is still worked out may hold the recorder over a
+/// lock, and the microphone with it; and a lock that comes at once leaves the watch no time to begin
+struct Watched(std::sync::Weak<Recorder>, u64);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(r) = self.0.upgrade() {
+            r.cancel_run(self.1);
+        }
+    }
 }
 
 /// How long the page of a recording spoken into a message may be silent about it: it asks twice a second
@@ -790,8 +807,31 @@ fn expire_daily(sitting: &Sitting) {
     }
 }
 
-/// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
+/// A recording that is over, with all that working it out needs: another one may begin meanwhile.
+struct Spoken {
+    // a lock drops the recorder, and then there is nothing to work out
+    recorder: std::sync::Weak<Recorder>,
+    ended: Ended,
+    with: (commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary),
+    at: u64,
+    title: String,
+    /// what it is saved as
+    record: String,
+    meeting: Option<String>,
+    notes: Vec<(f32, String)>,
+    /// the notes are all here
+    whole: bool,
+    talk: bool,
+}
+
 fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, take: Take) -> Result<Value, String> {
+    let spoken = end_recording(device, api, id, as_heard, take)?;
+    work_out(device, api, id, app, spoken)
+}
+
+/// Closes the microphone, and nothing that takes long.
+/// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
+fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Take) -> Result<Spoken, String> {
     // what is being said is not lost for settings that cannot be read now: those it began with
     let began = || sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.with.clone())).flatten();
     let (mut account, settings, vocab) = api.current().or_else(|e| began().ok_or(e))?;
@@ -800,38 +840,54 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     }
     // a date to go by later
     let at = dated(told(device), now());
-    let title = meeting_title(at);
     let own = Own::new(device);
     let s = sitting(device)?;
-    let meeting = s.memory(|l: &mut Live| l.meeting.clone()).flatten();
+    let rec = recorder(device)?;
+    let talk = matches!(take, Take::Talk(_));
+    let (ended, before) = match take {
+        Take::Any => (rec.end()?, None),
+        Take::Run(run) | Take::Talk(run) => (rec.end_run(run)?, None),
+        Take::Kept => rec.end_kept().map(|(e, id)| (e, Some(id))).ok_or(NONE_KEPT)?,
+    };
+    let is_meeting = ended.kind() == Kind::Meeting;
+    let meeting = s.memory(|l: &mut Live| {
+        let m = match &before {
+            Some(id) => l.kept_meetings.iter().position(|k| k.0 == *id).map(|at| l.kept_meetings.remove(at).1),
+            None => l.meeting.take_if(|_| is_meeting),
+        };
+        l.working_out.extend(m.clone());
+        m
+    }).flatten();
     // a meeting is saved under its notes' own id, so that notes left beside a saved one are known for what they are. Notes that
     // cannot be read now stay where they are, and are offered later
     let (record, notes, whole) = match meeting.as_deref().map(|m| live_notes(&own, m)) {
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
+    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk })
+}
+
+/// Recognises it, and keeps the text.
+fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<Value, String> {
+    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk } = spoken;
+    let rec = rec.upgrade().ok_or("locked")?;
+    let s = sitting(device)?;
+    let own = Own::new(device);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
-    let rec = recorder(device)?;
-    if matches!(take, Take::Kept) && !rec.has_kept() {
-        return Err("There is no recording to try again".into());
-    }
-    let talk = matches!(take, Take::Talk(_));
     let dir = models_dir(device);
-    let done = match take {
-        Take::Any => rec.stop(&dir, &ctx),
-        Take::Run(run) | Take::Talk(run) => rec.stop_run(run, &dir, &ctx),
-        Take::Kept => rec.retry(&dir, &ctx),
-    };
+    let done = rec.work_out(ended, &dir, &ctx);
     // the meeting is over, unless it is kept for another try
-    let over = || s.memory(|l: &mut Live| if l.meeting == meeting { l.meeting = None });
+    let over = |kept: bool| s.memory(|l: &mut Live| if let Some(m) = &meeting {
+        l.working_out.retain(|w| w != m);
+        if kept {
+            l.kept_meetings.push((record.clone(), m.clone()));
+        }
+    });
     let done = match done {
         Ok(d) => d,
-        Err(e) if e == NOT_RECORDING => return Err(e),
         Err(e) => {
-            let kept = rec.has_kept();
-            if !kept {
-                let _ = over();
-            }
+            let kept = rec.keeps(&record);
+            let _ = over(kept);
             return Err(unheard(&e, kept));
         }
     };
@@ -870,7 +926,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
-            let _ = over();
+            let _ = over(false);
             // the notes go only now that the meeting they are in is saved
             let e = saved?;
             if whole {
@@ -1093,7 +1149,16 @@ impl DictationExt for Device {
             }
             Some("cancel") => {
                 recorder(self)?.cancel();
-                let _ = sitting(self)?.memory(|l: &mut Live| l.meeting = None);
+                let _ = sitting(self)?.memory(|l: &mut Live| {
+                    l.meeting = None;
+                    l.kept_meetings.clear();
+                });
+                Ok(json!({ "ok": true }))
+            }
+            // the one that "Try again" would try. A meeting's notes stay, and are offered in the meetings list
+            Some("dropKept") => {
+                let (_, id) = recorder(self)?.end_kept().ok_or(NONE_KEPT)?;
+                let _ = sitting(self)?.memory(|l: &mut Live| l.kept_meetings.retain(|k| k.0 != id));
                 Ok(json!({ "ok": true }))
             }
             Some("note") => {

@@ -67,6 +67,28 @@ pub fn read(kind: Kind, bytes: &[u8], most: usize, on: &dyn Fn() -> bool) -> Tex
     Text { whole: out.whole && done.is_some(), text: out.text }
 }
 
+/// A text of `read` as a person would write it: a page and a sheet by their
+/// names, a row's cells after its number
+pub fn written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split('\n') {
+        if let Some(part) = line.strip_prefix(PART) {
+            let (page, name) = (part.starts_with('p'), part.get(1..).unwrap_or_default());
+            out.push_str(if page { "Page " } else { "Sheet " });
+            out.push_str(name);
+        } else if let Some((row, cells)) = line.strip_prefix(ROW).and_then(|l| l.split_once(CELLS)) {
+            out.push_str("Row ");
+            out.push_str(row);
+            out.push_str(": ");
+            out.push_str(cells);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// What is read, as far as it may grow
 pub(crate) struct Out<'a> {
     text: String,

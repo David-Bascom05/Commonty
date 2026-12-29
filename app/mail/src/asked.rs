@@ -1,7 +1,7 @@
 //! What a person typed into Mail's search: words, each of which a message has
 //! to say somewhere, in any order; "a phrase" in quotes stays together; and the
 //! signs other mail programs have, `from:`, `to:`, `subject:`, `label:`,
-//! `has:attachment`, `is:unread` and `is:read`; and `after:` and `before:` a
+//! `has:attachment`, `is:unread`, `is:read` and `is:starred`; and `after:` and `before:` a
 //! day, which the page has made a moment, as only it knows the person's zone
 use commonty_app_core::message;
 use commonty_mail::index::Entry;
@@ -20,6 +20,7 @@ pub(crate) struct Asked {
     label: Vec<String>,
     attachment: bool,
     read: Option<bool>,
+    starred: bool,
     /// received from this moment on, and before that one
     after: Option<u64>,
     before: Option<u64>,
@@ -43,6 +44,7 @@ impl Asked {
                 ("has", "attachment" | "attachments") => a.attachment = true,
                 ("is", "unread") => a.read = Some(false),
                 ("is", "read") => a.read = Some(true),
+                ("is", "starred") => a.starred = true,
                 ("after" | "before", of) if of.chars().all(|c| c.is_ascii_digit() || "-/.".contains(c)) => {
                     let at = if sign == "after" { &mut a.after } else { &mut a.before };
                     // (half a date is still being typed)
@@ -70,6 +72,7 @@ impl Asked {
             && self.label.iter().all(|w| e.labels.iter().any(|l| l.to_lowercase() == *w))
             && (!self.attachment || e.attachments > 0)
             && self.read.is_none_or(|r| e.read == r)
+            && (!self.starred || e.starred())
             && self.after.is_none_or(|at| e.received >= at)
             && self.before.is_none_or(|at| e.received < at);
         asked.then(|| {
@@ -126,7 +129,9 @@ mod tests {
         assert!(at(100_000, "after:100000 before:100001") && !at(99_999, "after:100000") && !at(100_001, "before:100001"));
         // half a date, and what is none
         assert!(at(1, "after:2026 before:2026-0") && Asked::of("before:noon").words == ["before:noon"]);
-        for not in ["from:bob", "subject:friday", "label:shop", "is:read"] {
+        let star = Entry { labels: vec![commonty_mail::index::STARRED.into()], ..e.clone() };
+        assert!(Asked::of("is:starred").left(&star).is_some());
+        for not in ["from:bob", "subject:friday", "label:shop", "is:read", "is:starred"] {
             assert_eq!(left(not), None, "{not}");
         }
     }

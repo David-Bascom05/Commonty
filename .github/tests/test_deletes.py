@@ -81,19 +81,28 @@ MAY = {
     },
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "a copy of it was set aside": "look_at",
+        CARRIES: "delete unlink",
+        "storage has the text, or the removal, on its disk": "given",
+        "the boxes have it; not known is no": "sent",
+        "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
-        "a copy of it was set aside": "set_aside_damaged",
         # (steps of an Excel file: app/files/src/kept.rs)
         "what was kept for a crash is saved, undone or let go by the person": "let_go_here",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
         # what is shown of a space's list, sealed; the files are on the boxes
         "the users service, asked now, says the account is in no such space": "space_read_behind",
         "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
+    "app/device/src/shared/opened.rs": {
+        "this device's sealed copy of an opened file its own list no longer has; the space's file stays on the boxes": "opened_change_held",
+        "the account removed this device: copies of files that are on the boxes": "opened_forget",
     },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
@@ -114,7 +123,6 @@ MAY = {
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
-        ASKED: "remove",
         SPENT: "keep_open not_sent",
         "a copy of it was set aside": "note_at",
     },
@@ -126,10 +134,12 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",
+        "only this device's own updates and older snapshots, in a shared content: the snapshot that has every change of theirs was written by an earlier turn and just read back from the boxes, whole": "write_turn"},
+    "app/pages/src/shared_files.rs": {"this device's copy of a large file: it stands in the shared content, written there just before or found there": "send_one"},
     # Passwords turned off, or this device removed: its copy of the shared folders
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
-        CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
@@ -170,7 +180,8 @@ MAY = {
     "core/ai/box/src/main.rs": {OWN: "run"},
     "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
-    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
+    "core/backup/src/running.rs": {OWN: "begin drop"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
@@ -211,8 +222,8 @@ MAY = {
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
-        OWN: "put",
-        "a save never finished, and complete ones past the number kept": "prune",
+        OWN: "clear_unfinished put save",
+        "a backup whose files the good one before it holds too, byte for byte, or one past the number or the room kept; where only one can stay beside a new one, that one was read to its end first": "let_go",
     },
     "core/git/box/src/bin/commonty-git-box.rs": {OWN: "bundle"},
     "core/git/box/src/scan.rs": {
@@ -238,12 +249,12 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/releases.rs": {ASKED: "drop_files drop_records", OWN: "copy_files reads_back"},
     "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
-    "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "in_packs move_to_with pack_reached transfer_lfs",
-        ASKED: "delete rename_with",
-        SPENT: "send try_history try_purge",
+        ASKED: "delete_now delete_with rename_with",
+        SPENT: "finish_delete send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
@@ -264,11 +275,12 @@ MAY = {
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
     },
     "core/music/store/src/lib.rs": {
+        ASKED: "clear_history",
         OWN: "drop_cache",
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",
     },
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
-    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
+    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema star"},
     "core/passwords/src/api.rs": {
         ASKED: "api screen shared_screen",
         OWN: "upload",
@@ -348,6 +360,9 @@ MAY = {
         "the backup is committed: its upload's own notes": "backup_commit",
         "an upload's own notes, untouched for 14 days": "backup_expire",
     },
+    "core/storage/store/src/based.rs": {
+        "the versions a save given again takes the place of, once the save itself is there": "put_for",
+    },
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",
@@ -423,7 +438,7 @@ COMING = {
     "app/device/src/downloads.rs": {OWN: "drop save"},
     "app/dictation/src/lib.rs": {ASKED: "remove"},
     "app/git/src/gitworld.rs": {OWN: "push_site"},
-    "app/mail/src/drafts.rs": {SPENT: "waits_no_more"},
+    "app/mail/src/drafts.rs": {SPENT: "no_note"},
     "app/mail/src/send.rs": {"the message went, or was deleted by its writer: its draft's files": "go send"},
     "app/people/src/post.rs": {SPENT: "give look"},
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},

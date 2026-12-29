@@ -53,7 +53,7 @@ await look({
     if (await p.run("window.__changed?.change + window.__changed?.key[0]") !== "takeOff2") found.push("another box, or another change");
     await p.run('import("./app.js").then((m) => { m.go("settings", { tab: "admin" }); })');
     await p.until("document.querySelector('.fleet-boxes c-row')", "Admin");
-    const row = "[...document.querySelectorAll('c-row')].find((r) => r.textContent.includes('Your key for box records'))";
+    const row = "[...document.querySelectorAll('c-row')].find((r) => r.textContent.includes('Your key to see whose each box is'))";
     const says = (words) => `${row}?.querySelector("c-badge")?.textContent === ${JSON.stringify(words)}`;
     // asked for once: it waits by itself, with nothing more to press
     await p.run(`[...${row}.querySelectorAll("button")].find((b) => b.textContent.trim() === "Publish").click()`);

@@ -93,6 +93,7 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
+    "tests/kit/bar-end.sh": ("tests/default.nix", "${./kit/bar-end.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
@@ -102,6 +103,7 @@ FILES = {
     # helpers and scripts a person runs, not tests of their own
     "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
+    "tests/movies/jump-film.sh": None,  # makes the films of tests/movies/jumps.py
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
@@ -128,6 +130,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
+    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # makes the recordings that tests/web/terminal.test.mjs reads
     "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check

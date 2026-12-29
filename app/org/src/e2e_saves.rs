@@ -491,6 +491,108 @@ fn what_is_deleted_in_a_space_is_in_its_trash_and_comes_back() {
 }
 
 // Somebody else took the name, or the file, before the rename came
+// From one shared folder of a space to another, out of one, and into one
+#[test]
+fn a_file_goes_from_one_shared_folder_to_another_and_back() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "trip/day/b.txt", "home/a.txt", "home/x/y.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        let shown = |d: &Device| { let mut l: Vec<_> = d.space_things(id).unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        within("the list is here", || shown(&ann).len() == 5 && ann.space_things(id).unwrap().iter().all(|t| !t.unsent));
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let thing = |d: &Device, n: &str| d.space_things(id).unwrap().into_iter().find(|t| t.name.starts_with(n)).unwrap().namespace;
+        let go = |d: &Device, what: &str, n: &str, into: &str| ask(d, json!({ "do": what, "space": id, "items": [{ "thing": thing(d, n), "name": n }], "to": id, "into": into }));
+        assert_eq!(go(&ann, "acrossReaders", "trip/a.txt", "home/x").unwrap()["to"], json!([{ "name": "home", "readers": ["ann"], "change": ["ann"] }]));
+        cut.store(true, SeqCst);
+        go(&ann, "across", "trip/a.txt", "home").unwrap();
+        go(&ann, "across", "home/x/", "").unwrap();
+        go(&ann, "across", "plan.txt", "home").unwrap();
+        let moved = ["home/a (2).txt", "home/a.txt", "home/plan.txt", "trip/day/b.txt", "x/y.txt"];
+        assert_eq!(shown(&ann), moved);
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(shown(&ann), moved);
+        cut.store(false, SeqCst);
+        reached(&ann);
+        let done = |d: &Device| files_under(&d.dir.join("shared/across")).is_empty();
+        within("sent", || { let _ = ann.shared_maintenance(); there(&ann, id) == moved && done(&ann) });
+        assert_eq!((reads(&ann, id, "home/a (2).txt").as_deref(), reads(&ann, id, "home/a.txt").as_deref()), (Some("trip/a.txt"), Some("home/a.txt")));
+        // each of its own shared item: who reads it is who reads that folder
+        assert!(thing(&ann, "home/a (2).txt") == thing(&ann, "home/a.txt") && thing(&ann, "x/y.txt") != thing(&ann, "home/a.txt"));
+
+        let undo = go(&ann, "across", "trip/day/", "home").unwrap()["undo"].clone();
+        within("went", || { let _ = ann.shared_maintenance(); there(&ann, id).contains(&"home/day/b.txt".to_string()) && done(&ann) });
+        ask(&ann, undo).unwrap();
+        within("came back", || { let _ = ann.shared_maintenance(); there(&ann, id) == moved });
+        for (n, into) in [("trip/day/", "trip"), ("trip/day/", "gone"), ("home/", ""), ("home/", "home/x"), ("trip/", ".commonty")] { assert!(go(&ann, "across", n, into).is_err(), "{n} {into}"); }
+    });
+}
+
+// Asked for with no connection it shows at once in both, stands over a
+// restart, and is sent: the copy first, then the original to its Trash
+#[test]
+fn a_file_goes_from_one_space_to_another_and_back() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        let found: Org = serde_json::from_value(json!({ "do": "found", "name": "beta", "kind": "work" })).unwrap();
+        let to = ann.org(&found).unwrap()["id"].as_str().unwrap().to_string();
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "trip/day/b.txt", "trip/c.txt", "top.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        ann.shared_save_file(&to, "trip/theirs.txt", b"theirs").unwrap();
+        let shown = |d: &Device, r: &str| { let mut l: Vec<_> = d.space_things(r).unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        within("both lists are here", || shown(&ann, id).len() == 5 && shown(&ann, &to).len() == 1 && ann.space_things(id).unwrap().iter().all(|t| !t.unsent));
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let items = |d: &Device, n: &str| json!([{ "thing": d.space_things(id).unwrap().into_iter().find(|t| t.name.starts_with(n)).unwrap().namespace, "name": n }]);
+        let readers = |d: &Device| ask(d, json!({ "do": "acrossReaders", "space": id, "items": items(d, "trip/"), "to": to }));
+        // never into the folder of that name, which others may read
+        assert_eq!(readers(&ann).unwrap()["to"], json!([{ "name": "trip (2)", "readers": ["ann"], "change": ["ann"] }]));
+
+        cut.store(true, SeqCst);
+        assert_eq!(readers(&ann).unwrap()["unknown"], true, "said, not guessed");
+        ann.shared_save_file(id, "trip/a.txt", b"changed offline").unwrap();
+        ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "trip/"), "to": to })).unwrap();
+        let moved = ["trip (2)/a.txt", "trip (2)/c.txt", "trip (2)/day/b.txt", "trip/theirs.txt"];
+        assert_eq!((shown(&ann, id), shown(&ann, &to)), (vec!["plan.txt".to_string(), "top.txt".into()], moved.map(String::from).to_vec()));
+        assert_eq!(ann.space_things(&to).unwrap().iter().filter(|t| t.unsent).count(), 3);
+        // taken back before it went, it never left
+        let undo = ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "top.txt"), "to": to })).unwrap()["undo"].clone();
+        ask(&ann, undo.clone()).unwrap();
+        assert!(ask(&ann, undo).is_err(), "not twice");
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!((shown(&ann, id), shown(&ann, &to)), (vec!["plan.txt".to_string(), "top.txt".into()], moved.map(String::from).to_vec()));
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("sent", || { let _ = ann.shared_maintenance(); there(&ann, &to) == moved && there(&ann, id) == ["plan.txt", "top.txt"] });
+        ann.set_setting("space", &json!(to)).unwrap();
+        assert_eq!(reads(&ann, &to, "trip (2)/a.txt").as_deref(), Some("changed offline"));
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("its Trash has them", || ask(&ann, json!({ "do": "trash" })).unwrap().as_array().unwrap().len() == 3);
+
+        // one that went comes back, and its copy goes
+        let undo = ask(&ann, json!({ "do": "across", "space": id, "items": items(&ann, "top.txt"), "to": to })).unwrap()["undo"].clone();
+        within("went", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"top.txt".to_string()) && !there(&ann, id).contains(&"top.txt".to_string()) && files_under(&ann.dir.join("shared/across")).is_empty() });
+        ask(&ann, undo).unwrap();
+        within("came back", || { let _ = ann.shared_maintenance(); there(&ann, &to) == moved && there(&ann, id) == ["plan.txt", "top.txt"] });
+
+        // changed there after it was copied: it is in both, and that is said
+        let thing = ann.space_things(id).unwrap().into_iter().find(|t| t.name == "plan.txt").unwrap().namespace.unwrap();
+        ann.space_across_between(&to, &thing, "plan.txt", &|| {
+            let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+            ann.with_shared(of, true, |c| { c.put("plan.txt", b"changed by somebody", 1)?; c.commit()?; Ok(()) }).unwrap();
+        });
+        within("in both", || { let _ = ann.shared_maintenance(); there(&ann, &to).contains(&"plan.txt".to_string()) && ann.uploads().unwrap()["stays"] == json!(["plan.txt was changed meanwhile: it is in both places"]) });
+        assert_eq!(reads(&ann, id, "plan.txt").as_deref(), Some("changed by somebody"));
+
+        let top = items(&ann, "top.txt");
+        for bad in [json!({ "do": "across", "space": id, "items": top, "to": id }), json!({ "do": "across", "space": to, "items": top, "to": id }),
+            json!({ "do": "across", "space": id, "items": [{ "thing": thing, "name": "gone.txt" }], "to": to }),
+            json!({ "do": "acrossBack", "ids": ["../x"] })] { assert!(ask(&ann, bad.clone()).is_err(), "{bad}"); }
+    });
+}
+
 #[test]
 fn a_rename_that_comes_second_takes_nobodys_file() {
     a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
@@ -597,6 +699,130 @@ fn the_list_of_a_space_goes_with_the_membership() {
         }
         assert!(ann.things().is_err());
     });
+}
+
+// A sent file that was opened here opens with no connection, after a restart
+// too, as the space's list has it; one never opened here does not, and nothing
+// of it is to be read off the disk
+#[test]
+fn a_shared_file_opened_here_opens_with_no_connection() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "secret.txt", b"never opened").unwrap();
+        ann.shared_save_file(id, "other.txt", b"opened, then changed").unwrap();
+        let of = |d: &Device, name: &str| d.things().unwrap().into_iter().find(|t| t.name == name).unwrap().namespace.unwrap();
+        let text = |d: &Device, name: &str| d.space_view(name, Some(&of(d, name))).map(|v| v.text.unwrap());
+        within("the list has them", || ann.things().unwrap().len() == 3);
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+        assert_eq!(text(&ann, "other.txt").unwrap(), "opened, then changed");
+        assert_eq!(copies(&ann), 2);
+        for p in files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared/opened")) {
+            let (name, bytes) = (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap());
+            for word in ["the plan", "plan.txt"] {
+                assert!(!name.contains(word) && !bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word} in {}", p.display());
+            }
+        }
+
+        cut.store(true, SeqCst);
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+        assert!(text(&ann, "secret.txt").is_err(), "only what was opened");
+        let plan = of(&ann, "plan.txt");
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err(), "locked");
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+
+        // changed there: once the list is read again, the old one is gone from
+        // here, and is not shown for the new one
+        cut.store(false, SeqCst);
+        reached(&ann);
+        ann.shared_save_file(id, "other.txt", b"changed").unwrap();
+        within("the changed one goes", || { let _ = ann.things(); copies(&ann) == 1 });
+        cut.store(true, SeqCst);
+        assert!(text(&ann, "other.txt").is_err());
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+    });
+}
+
+// Kept here and never opened: a file and a folder of a space come by
+// themselves, with what is added to the folder and under a new name, and open
+// with no connection after a restart. Out of the space, they go
+#[test]
+fn a_shared_file_kept_here_opens_though_it_never_was() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "lake/a.txt", b"the lake").unwrap();
+        ann.shared_save_file(id, "other.txt", b"not kept").unwrap();
+        let of = |d: &Device, name: &str| d.things().unwrap().into_iter().find(|t| t.name == name).unwrap().namespace.unwrap();
+        let text = |d: &Device, name: &str| d.space_view(name, Some(&of(d, name))).map(|v| v.text.unwrap());
+        within("the list has them", || ann.things().unwrap().len() == 3);
+        let plan = format!("//{id}/{}/plan.txt", of(&ann, "plan.txt"));
+        let kept = json!([{ "app": "files", "id": plan, "title": "plan.txt" }, { "app": "files", "id": format!("//{id}//lake/"), "title": "lake" }]);
+        let none = json!([{ "app": "files", "id": format!("//{id}//sea/"), "title": "sea" }]);
+        assert!(ann.here(&json!({ "do": "keep", "things": none })).is_err(), "no such folder");
+        let size = ann.here(&json!({ "do": "size", "things": kept })).unwrap();
+        assert_eq!((size["bytes"].as_u64(), size["have"].as_u64(), copies(&ann)), (Some(16), Some(0), 0));
+        ann.here(&json!({ "do": "keep", "things": kept })).unwrap();
+        let has = |d: &Device, i: usize, files: u64, bytes: u64| {
+            let l = d.here(&json!({ "do": "list" })).unwrap();
+            let t = &l["things"][i];
+            (t["files"].as_u64(), t["bytes"].as_u64(), t["have"].as_u64()) == (Some(files), Some(bytes), Some(bytes))
+        };
+        within("both are here", || has(&ann, 0, 1, 8) && has(&ann, 1, 1, 8));
+        assert_eq!(copies(&ann), 2, "and nothing else");
+
+        ann.shared_save_file(id, "lake/b.txt", b"more").unwrap();
+        within("what is new in the folder follows", || { let _ = ann.things(); has(&ann, 1, 2, 12) });
+        ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": of(&ann, "plan.txt"), "from": "plan.txt", "to": "moved.txt" }] })).unwrap()).unwrap();
+        // by the sending alone: no reading of the space comes to its help
+        within("it is kept under its new name", || {
+            let _ = ann.shared_maintenance();
+            has(&ann, 0, 1, 8) && ann.here(&json!({ "do": "list" })).unwrap()["things"][0]["id"].as_str().unwrap().ends_with("/moved.txt")
+        });
+
+        cut.store(true, SeqCst);
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        for (name, is) in [("moved.txt", "the plan"), ("lake/a.txt", "the lake"), ("lake/b.txt", "more")] {
+            assert_eq!(text(&ann, name).unwrap_or_else(|e| panic!("{name}: {e}")), is, "{name}");
+        }
+        assert!(text(&ann, "other.txt").is_err(), "not kept, never opened");
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        let _ = org(json!({ "do": "leave", "id": id }));
+        within("out of the space, they go", || { let _ = ann.things(); copies(&ann) == 0 });
+    });
+}
+
+// Taken out of the space: what was opened stays while nobody answers, and is
+// off the disk the first time the device hears of it, whatever is on the screen
+#[test]
+fn an_opened_shared_file_goes_with_the_membership() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        let plan = ann.things().unwrap().remove(0).namespace.unwrap();
+        assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some());
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        let _ = org(json!({ "do": "leave", "id": id }));
+        cut.store(true, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some(), "no answer is not a no");
+        cut.store(false, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err());
+        assert_eq!(copies(&ann), 0, "gone when it was heard");
+        cut.store(true, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err());
+    });
+}
+
+fn copies(d: &Device) -> usize {
+    files_under(d.storage_dir().parent().unwrap()).into_iter().filter(|p| p.extension().is_some_and(|e| e == "copy") && p.to_string_lossy().contains("shared/opened")).count()
 }
 
 fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

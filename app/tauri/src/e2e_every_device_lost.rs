@@ -148,7 +148,7 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     let public = key.verifying_key().to_bytes();
     (place_id(&public), spec(&public, &[Route::Direct(format!("http://{at}"))]), format!("r{n}"), format!("h{n}"), format!("box{n}"))
 }
@@ -464,7 +464,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     for (n, name) in ["First song", "Second song", "Third song"].iter().enumerate() {
         std::fs::write(songs.join(format!("{name}.wav")), wav(0.1 + n as f64 / 10.0)).unwrap();
     }
-    d.music_import_picked(vec![songs]).unwrap();
+    d.music_import_picked(vec![songs], &Value::Null).unwrap();
     until("the songs are not in", || d.music_import_state()["running"] == false);
     assert_eq!(d.music_import_state()["added"], 3, "{}", d.music_import_state());
     let lib = music(d, json!({ "do": "open" }));
@@ -529,7 +529,7 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
     mail(d, json!({ "do": "send", "to": "ann", "subject": "To myself", "body": "buy paint" }));
     let file: Vec<DraftFile> = serde_json::from_value(d.attach_files(&[], vec![("list.txt".into(), b"paint, brushes".to_vec())]).unwrap()).unwrap();
     let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file, ..Default::default() };
-    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None, now: true }).unwrap();
+    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None }).unwrap();
 }
 
 // what a box does: the mail service's hold for this account, into its space
@@ -574,10 +574,10 @@ impl commonty_storage::boxes::PieceStore for Space {
 
 // stock git, through the address the app gives a program with a key
 fn push(d: &Arc<Device>, at: &Path) {
-    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": ["garden"], "write": true, "force": false, "delete": false })).unwrap();
-    let view = commonty_app_git::keys::act(d, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let url = format!("http://{}:{}@{address}garden.git", view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": { "names": ["garden"], "write": true } })).unwrap();
+    let view = commonty_app_git::keys::act(d, 0, 0, key).unwrap();
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let url = format!("http://{}:{}@{address}garden.git", view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let work = at.join("work");
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
@@ -617,7 +617,7 @@ fn fill_released(d: &Device, at: &Path) {
         use sha2::Digest as _;
         let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
         std::fs::write(&file, bytes).unwrap();
-        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64, draft: false }, Some(&file));
         ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
     };
     up("aerial.tif", &noise(5_000_000));

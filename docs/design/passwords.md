@@ -536,7 +536,10 @@ Commonty decides; Bitwarden displays.
   apps sealed to the device's RSA key.
 - Moving an item into a shared folder in a Bitwarden app (`/share`) or in
   the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order.
+  deletes it from the vault, in that order. An app sends its own copy of the
+  entry: one that has not seen the newest version is refused, and so is one
+  that does not say which it saw and leaves out anything the entry has. An
+  entry with attached files is not moved.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The
@@ -654,8 +657,9 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   and every other device's catalog was read, and if then no version of any
   entry names it, conflict copies and Trash included. An entry that cannot be
   read counts as naming it. Otherwise it stays until the next sync, and nobody
-  is told. A device that was away the whole time and put the entry back without
-  having told any box cannot be known of.
+  is told. An entry that is there has the files it names: one that is only in the
+  storage's history, which keeps what was deleted for at least 30 days, is
+  brought back after a sync while Passwords is open.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
@@ -706,7 +710,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - The lookup is made by the app itself and every address it gives is
   checked; a name with even one private address among its answers is refused
   whole, and the connection goes to the addresses that passed (no second
-  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  lookup, so no rebinding; `core/web`, shared with Pages). No proxy, no cookies; redirects are followed by
   the server's own logic, each target checked as a name again. Only `https`
   on port 443.
 - Cached in the app's data folder on this device for 30 days, never in
@@ -759,9 +763,11 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   trash, conflicts at the top until resolved.
 - Edit any item type, TOTP codes shown live, password history.
 - Share a folder (the Files dialog), see who has it, stop sharing.
-- Generator: passwords (length, sets, ambiguity), passphrases (the EFF long
-  word list, shipped with the app), usernames; its defaults in
-  `settings.json`.
+- Generator: passwords (length, sets, ambiguity), passphrases (EFF's long
+  word list, shipped with the app: 7776 words, five unless asked, which is
+  about 65 bits; the app picks them from the system's random source, never the
+  page or the browser; with a capital and a digit where a site wants them),
+  usernames; its defaults in `settings.json`.
 - Sends: make, list, copy, delete.
 - Emergency access: grants made, requests to refuse, vaults given to me.
 - Import and export (Bitwarden JSON, plain or password-protected).
@@ -817,7 +823,8 @@ would reach the account's other devices and the boxes, with the password in
 it. A draft here is sealed the way the entries are.
 
 The screen sends the entry as it stands at most once a second while it is
-typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+typed (`draftKeep`, with the draft's name: the entry's id, in a shared folder the
+folder's before it, for other people choose the ids there; or one of its own
 for each new entry). The draft is sealed as a whole: its JSON (the entry as
 typed, with its id, type, folder, dates and any field the code does not know,
 the draft's name and its time) is one value encrypted under a key made for
@@ -845,7 +852,9 @@ them.
 It goes when the entry is saved, discarded or trashed, when Passwords has been
 turned off on this device, when its key no longer opens it, and after thirty days. A
 draft of an entry another device deleted is not lost: it comes back as a new
-entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+entry, and says so. One typed in a shared folder is kept with that folder's id
+and goes on there; where the person may no longer write to it, it comes back as
+an entry of their own, and says so. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
 
 ### Copying

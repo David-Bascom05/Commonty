@@ -65,7 +65,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
 }
 
 pub(super) struct Away {
-    lines: [Arc<AtomicU8>; 2],
+    pub(super) lines: [Arc<AtomicU8>; 2],
     pub(super) ann_box: PathBuf,
 }
 
@@ -209,6 +209,7 @@ fn a_mail_waits_when_only_the_key_is_not_answered() {
     away.lines[0].store(NO_KEYS, Ordering::SeqCst);
     let t = text("bob", "", "", "at ten");
     assert_eq!(go(ann, &t, keep(ann, &t)).unwrap(), json!({ "ok": true, "waits": true }));
+    assert!(!crate::drafts::older::opens(ann, ID), "an older version shows it as a draft that stays");
     assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 1, "problems": [] }));
     away.lines[0].store(ANSWERS, Ordering::SeqCst);
     assert_eq!(tries(ann), json!({ "sent": 1, "waiting": 0, "problems": [] }));
@@ -251,7 +252,7 @@ const OTHER: &str = "0123456789abcdef0123456789abcdee";
 
 fn keep_as(d: &Device, id: &str, t: &DraftText) -> DraftRef {
     let on = d.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["stamp"].as_str().map(String::from);
-    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on, now: true }).unwrap();
+    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on }).unwrap();
     DraftRef { id: id.into(), stamp: saved["stamp"].as_str().unwrap().into() }
 }
 

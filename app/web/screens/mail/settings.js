@@ -1,12 +1,13 @@
-// Mail's own settings page (docs/design/email.md), opened from Mail's menu: what
-// is done with mail as it comes in, old mail out of files or another mailbox, what the messages opened on this device
+// Mail's own settings page (docs/design/email.md), opened from Mail's menu and from
+// Manage addresses under its folders: the member's addresses, the username and its
+// aliases, each on or off, what is done with mail as it comes in, old mail out of files or another mailbox, what the messages opened on this device
 // take, and letting them go.
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, size, toast, when } from "../../app.js";
-import { appSettings, section } from "../appsettings.js";
+import { invoke, fail, size, status, toast, when } from "../../app.js";
+import { appSettings, block, section, toggle } from "../appsettings.js";
 import { filterRows } from "./filters.js";
 
 const ask = (action) => invoke("mail", { action });
@@ -119,6 +120,48 @@ async function signature() {
   return part;
 }
 
+const full = (name) => `${name}@${status.mailDomain}`;
+const turn = async (name, on) => {
+  try { await ask({ do: "switchAlias", name, on }); toast(on ? "Address on" : "Address off"); return on; }
+  catch (e) { fail(e); return !on; }
+};
+// a new address: what is typed and four letters of its own, so that nobody guesses it
+function makeForm(made) {
+  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => "abcdefghjkmnpqrstvwxyz23456789"[b % 30]).join("");
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const name = el("c-field", { id: "alias-name", label: "New address", placeholder: "shopping" });
+  const make = el("form", { className: "addr-form", noValidate: true },
+    name, el("span", { className: "suffix", text: `.${full(suffix)}` }), el("c-button", { label: "Make address", type: "submit" }), problem);
+  make.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem.hidden = true;
+    const prefix = name.value.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,30}$/u.test(prefix)) { problem.text = "Letters, numbers and hyphens."; problem.hidden = false; return; }
+    try {
+      await ask({ do: "makeAlias", name: `${prefix}.${suffix}` });
+      toast(`${full(`${prefix}.${suffix}`)} made`);
+      make.replaceWith(makeForm(made));
+      made();
+    } catch (err) { problem.failure = err; problem.hidden = false; }
+  });
+  return make;
+}
+// the server is asked for them: with no connection the rest of the page stands
+function addresses() {
+  const part = section("Your addresses"), rows = part.lastChild;
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const own = () => el("c-row", { icon: "at", title: full(status.username), badge: "Main" });
+  const draw = async () => {
+    problem.hidden = true;
+    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: toggle(full(a.name), a.on, (on) => turn(a.name, on)) }))); }
+    catch (e) { rows.replaceChildren(own()); problem.failure = e; problem.hidden = false; }
+  };
+  rows.replaceChildren(own(), el("div", { className: "empty", text: "Loading…" }));
+  part.append(problem);
+  draw();
+  return [part, block("New address", el("div", { className: "card" }, makeForm(draw)))];
+}
+
 // drawn again by themselves once one is changed
 async function filters() {
   const part = section("Filters");
@@ -127,6 +170,6 @@ async function filters() {
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await filters(), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };
