@@ -19,6 +19,10 @@ description: Browse files, branches and commits in the app.
 
 The search box finds code and repositories.
 
+## Read without a connection
+
+Open a private repository of yours, click **Clone**, then **Keep on this device**. Its files, history, issues and pull requests are then here, and later pushes follow. A public repository cannot be kept yet.
+
 ## Related
 
 - [Pull requests](pull-requests.md)

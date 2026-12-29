@@ -4,6 +4,7 @@
 
 import { el } from "../../kit/dom.js";
 import { fail, go, invoke, size } from "../../app.js";
+import { sizeOf } from "../../here.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
 import { base, bytesOf, download, known, list, look, pictureOf, remove, shapesOf, spaceKey, upload, uploads, watch } from "./store.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
@@ -23,6 +24,8 @@ function had(t) {
     },
     url: async () => bytesOf(await known(t)), shapes: async () => shapesOf(await known(t)), picture: async () => pictureOf(await known(t)),
     found: t.found,
+    // one that is not here and that no box gave: no fault of the file's
+    away: () => (namespace || spaceKey() ? Promise.resolve(false) : sizeOf([{ app: "files", id: name, title: base(name) }]).then((s) => s.have < s.bytes, () => false)),
     // files are named by others beside them in the person's own folders alone
     beside: t.page ? undefined : async (path) => { const o = other(path); return o ? bytesOf(o) : null; },
     // a shared space's PDF has no viewer yet
@@ -46,7 +49,7 @@ export const file = {
     let at = Math.max(0, among.findIndex((t) => t.name === p.name && (t.namespace ?? null) === (p.namespace ?? null)));
     const folder = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : "";
     // a file of a page goes back to the page
-    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.name }));
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.namespace ? `${among[at].namespace}/${among[at].name}` : among[at]?.name }));
     const step = (d) => {
       const t = among[at + d];
       // with changes not saved the app asks first
