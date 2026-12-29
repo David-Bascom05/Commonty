@@ -241,6 +241,14 @@ mail with nothing but that is not kept as a draft. Of two written on two
 devices at once the later stands, and the other is a copy in Mail's settings
 until the person uses or deletes it. An older app leaves the file alone.
 
+**Groups.** People a mail goes to together, under one name, in
+`mail/groups.json`, sealed and synced: at most 200 groups of 50 people. To, Cc
+and Bcc offer a group by any word of its name and take its people, whom the
+person then sees; no mail and no draft names the group. Two devices' changes are
+joined by group and by person: whom one added is in it, whom one took out is
+not, and a group deleted on one and changed on the other stays. An older app
+leaves the file alone.
+
 **Filters.** What a person has done with mail as it comes in: for mail from
 somebody, to one of their addresses, with words in it or with a file, into a
 folder, the archive or the Trash, a label, marked read, never in Spam. A filter
