@@ -218,3 +218,29 @@ pub fn most_num(n: u64, seen: &[Need], closed: u64) -> u64 {
         None => u64::MAX,
     }
 }
+
+/// The place of one write: the batch of a log, and the change in it
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub log: u128,
+    pub n: u64,
+    pub index: u32,
+}
+
+/// Whether a change written again replaces the value at `there`, which shows
+/// now: only one of its `own` log, written before it, or one that its version
+/// before this replaced too (`before`). What came meanwhile its writer had not
+/// seen, though the batch that holds it now says so
+pub fn replaces_again(own: u128, there: Place, before: &[Place]) -> bool {
+    if there.log == own {
+        return true;
+    }
+    let mut i = 0;
+    while i < before.len() {
+        if before[i].log == there.log && before[i].n == there.n && before[i].index == there.index {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

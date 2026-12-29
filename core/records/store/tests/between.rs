@@ -813,7 +813,9 @@ fn others_act_in_the_middle_of_a_sync() {
     let next = AtomicU64::new(from);
     // and one that once counted a play twice: a later self of the folder had sent
     // it, and only a batch past a gap still told so
-    let known = [4014670];
+    // and one taken off the list, whose folder was put back, that was asked about a
+    // note of its own that counts
+    let known = [4014670, 12005221];
     let all = Mutex::new([0u64; 8]);
     let wrong: Mutex<BTreeMap<String, (u64, u64, String)>> = Mutex::default();
     std::thread::scope(|s| {

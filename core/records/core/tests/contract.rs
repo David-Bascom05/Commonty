@@ -109,3 +109,64 @@ fn a_rewrite_that_cannot_be_made_yet_changes_nothing() {
     let again = Replica::open(b_log, b.disk.clone(), Plain, access).unwrap();
     assert_eq!(again.cells().record("t", &mine).len(), 1);
 }
+
+/// Written before joining, and written again twice as more of others' work
+/// comes. Its writer had seen none of that, though the batch says so by then:
+/// it all stays beside what is written here
+#[test]
+fn a_change_written_again_twice_replaces_nothing_its_writer_had_not_seen() {
+    let (a_log, b_log) = ([1; 16], [2; 16]);
+    let mut access = Access::default();
+    access.admit(a_log, Vec::new());
+    let mut a = Replica::open(a_log, Mem::default(), Plain, access.clone()).unwrap();
+    let mut early = access.clone();
+    early.expect(b_log);
+    let mut b = Replica::open(b_log, Mem::default(), Plain, early).unwrap();
+    let both = |v: &[u8]| set("t", R, "password", Kind::Both, b"", Some(v));
+    let values = |d: &Replica<Mem, Plain>| d.cells().record("t", &R).iter().flat_map(|(_, v)| v.iter().map(|v| v.bytes.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    a.write(vec![both(b"seen")], 0).unwrap();
+    give(&a, &mut b);
+    b.write(vec![both(b"first of b")], 0).unwrap();
+    b.write(vec![both(b"b")], 0).unwrap();
+    a.write(vec![both(b"a")], 0).unwrap();
+    for n in 0..2 {
+        a.write(vec![set("t", [8 + n; 16], "f", Kind::Latest, b"", Some(b"more"))], 0).unwrap();
+        give(&a, &mut b);
+        b.rewrite_own().unwrap();
+        assert_eq!(values(&b), [b"a".to_vec(), b"b".to_vec()], "written again {} times", n + 1);
+    }
+    access.admit(b_log, vec![(a_log, 4)]);
+    a.set_access(access);
+    give(&b, &mut a);
+    assert_eq!(values(&a), [b"a".to_vec(), b"b".to_vec()]);
+}
+
+/// Two batches under one number, of which only the one that does not count has
+/// come: it stands alone until the other is here. What it wrote is then among
+/// what changed, or a read copy would show it for good
+#[test]
+fn what_a_batch_that_counts_no_more_wrote_is_among_what_changed() {
+    let (a_log, b_log) = ([1; 16], [2; 16]);
+    let mut access = Access::default();
+    access.admit(a_log, Vec::new());
+    access.admit(b_log, Vec::new());
+    let writes = |of: &[u8]| {
+        let mut d = Replica::open(a_log, Mem::default(), Plain, access.clone()).unwrap();
+        for r in of {
+            d.write(vec![set("t", [*r; 16], "f", Kind::Latest, b"", Some(b"v"))], 0).unwrap();
+        }
+        d
+    };
+    let (counts, not) = (writes(&[1, 2]), writes(&[3]));
+    let mut closed = access.clone();
+    let last = counts.applied()[&a_log];
+    closed.remove(a_log, last.count, last.last);
+    let mut b = Replica::open(b_log, Mem::default(), Plain, closed).unwrap();
+    give(&not, &mut b);
+    assert_eq!(b.cells().record("t", &[3; 16]).len(), 1);
+    let before = b.applied().clone();
+    give(&counts, &mut b);
+    assert!(b.cells().record("t", &[3; 16]).is_empty());
+    let changed = b.changed_since(&before).unwrap();
+    assert_eq!(changed, (1..4).map(|r| ("t".to_string(), [r; 16])).collect());
+}

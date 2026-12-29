@@ -33,6 +33,7 @@ members = [
     "core/ai/runtime",
     "core/ai/engine",
     "core/ai/device",
+    "core/ai/box",
     "core/monty/api",
     "core/monty/all",
 
@@ -80,6 +81,7 @@ members = [
     "core/pages/core",
     "core/pdf",
     "core/pdf/edit",
+    "core/words",
     "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",

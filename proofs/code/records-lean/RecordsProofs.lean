@@ -525,4 +525,90 @@ theorem a_lie_names_no_writer_away {W : Type*} (writers : Slice Word) (word : W 
     · cases h
     · exact ⟨x, here, agreed x here named, now⟩
 
+theorem place_eq (a b : Place) : a = b ↔ a.log = b.log ∧ a.n = b.n ∧ a.index = b.index := by
+  cases a; cases b; simp
+
+theorem replaces_again_loop_spec (p : Place) (before : Slice Place) (i : Usize)
+    (_hi : i.val ≤ before.val.length) :
+    replaces_again_loop p.log p.n p.index before i ⦃ r => r = true ↔ p ∈ before.val.drop i.val ⦄ := by
+  unfold replaces_again_loop
+  simp only [Slice.len]
+  split_ifs with h
+  · have hl : i.val < before.val.length := by scalar_tac
+    rw [List.drop_eq_getElem_cons hl]
+    step as ⟨q, hq⟩
+    have same : q = before.val[i.val] := by simp_all
+    rw [← same]
+    simp only [List.mem_cons]
+    split_ifs with h1 h2 h3
+    · have : p = q := (place_eq p q).2 ⟨h1.symm, h2.symm, h3.symm⟩
+      simp [WP.spec_ok, this]
+    all_goals
+      have no : p ≠ q := by
+        intro e
+        subst e
+        simp_all
+      step as ⟨j, hj⟩
+      apply WP.spec_mono (replaces_again_loop_spec p before j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]
+      simp [no]
+  · have : before.val.length ≤ i.val := by scalar_tac
+    simp [WP.spec_ok, List.drop_eq_nil_of_le this]
+termination_by before.val.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- What a change written again replaces, exactly -/
+@[step]
+theorem replaces_again_spec (own : U128) (p : Place) (before : Slice Place) :
+    replaces_again own p before ⦃ r => r = true ↔ p.log = own ∨ p ∈ before.val ⦄ := by
+  unfold replaces_again
+  split_ifs with h
+  · simp [WP.spec_ok, h]
+  · apply WP.spec_mono (replaces_again_loop_spec p before 0#usize (by simp))
+    intro r hr
+    simpa [h] using hr
+
+/-- A change written again, however often, replaces only what its first version's writer had
+seen. `version k` is what the change replaces as written for the `k`th time, `cell k` the
+values that show as it is written once more. Taken from the code around the rule: the first
+version replaces only what its writer saw (`first`), a value of the writer's own log that
+shows then was written before this change (`mine`), and each version replaces only values
+that show and that the rule says yes to (`step`). -/
+theorem made_again_replaces_only_seen (own : U128) (version : ℕ → Slice Place) (cell : ℕ → List Place)
+    (saw : Place → Prop)
+    (first : ∀ p ∈ (version 0).val, saw p)
+    (mine : ∀ k, ∀ p ∈ cell k, p.log = own → saw p)
+    (step : ∀ k, ∀ p ∈ (version (k + 1)).val, p ∈ cell k ∧ replaces_again own p (version k) = ok true) :
+    ∀ k, ∀ p ∈ (version k).val, saw p := by
+  intro k
+  induction k with
+  | zero => exact first
+  | succ k ih =>
+    intro p hp
+    obtain ⟨here, yes⟩ := step k p hp
+    have spec := replaces_again_spec own p (version k)
+    rw [yes] at spec
+    rcases (WP.spec_ok _ |>.mp spec).mp rfl with h | h
+    · exact mine k p here h
+    · exact ih p h
+
+/-- And nothing it replaced comes back by its being written again: the rule says yes to
+whatever its version before replaced. -/
+theorem made_again_replaces_all_it_did (own : U128) (before : Slice Place) :
+    ∀ p ∈ before.val, replaces_again own p before = ok true := by
+  intro p hp
+  have spec := replaces_again_spec own p before
+  cases e : replaces_again own p before with
+  | ret r =>
+    rw [e] at spec
+    have yes : r = true := (WP.spec_ok _ |>.mp spec).mpr (Or.inr hp)
+    rw [yes]
+  | vis x k =>
+    rw [e] at spec
+    exact (WP.spec_vis x k |>.mp spec).elim
+  | div =>
+    rw [e] at spec
+    exact (WP.spec_div |>.mp spec).elim
+
 end RecordsRules
