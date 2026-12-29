@@ -14,6 +14,7 @@ pub mod dictator;
 pub mod field;
 pub mod history;
 pub mod keys;
+pub mod learn;
 pub mod library;
 pub mod marks;
 pub mod meeting;
