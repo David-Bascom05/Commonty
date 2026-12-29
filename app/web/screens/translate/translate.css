@@ -30,17 +30,21 @@ body:has(.tr-screen.talking) #monty { display: none; }
 body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body:has(.tr-screen.running) #offline { display: none; }
 .tr-screen.running { padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .tr-pane { flex: 1; min-height: 0; overflow-y: auto; background: var(--paper); padding: 16px 18px; }
+/* back among earlier lines: the way to the newest, over the lower edge */
+.tr-newest { position: sticky; bottom: 0; height: 0; }
+.tr-newest c-button { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
+.tr-between { flex: none; display: flex; flex-direction: column; }
 .tr-pane.theirs { transform: rotate(180deg); }
 .tr-pane.theirs.beside { transform: none; }
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }
 .tr-line { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--ink); font-family: var(--sans); font-size: var(--tr-text); line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
 .tr-line .grey, .tr-line.waiting .solid { color: var(--ink-3); }
 .tr-listening { color: var(--ink-3); font-size: var(--tr-text); }
-.tr-screen.talking > .tr-allow { align-self: center; margin-bottom: 8px; }
+.tr-between > .tr-allow { align-self: center; margin-bottom: 8px; }
 .tr-original { display: block; font-size: .7em; color: var(--ink-3); margin-top: 2px; } /* smaller than its line, whatever size is chosen */
 .tr-screen.size-0 { --tr-text: 17px; }
 .tr-screen.size-1 { --tr-text: 22px; }
 .tr-screen.size-2 { --tr-text: 29px; }
 .tr-screen.size-3 { --tr-text: 37px; }
 .tr-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block: 1px solid var(--line); background: var(--bar); }
-.tr-screen.talking > c-notice { margin: 8px 12px; width: auto; }
+.tr-between > c-notice { margin: 8px 12px; width: auto; }
