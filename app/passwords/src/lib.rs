@@ -3,8 +3,11 @@
 //! unlock (the key store's PIN step) and its settings, built on the device
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
+pub mod checks;
 pub mod passwords;
 mod passwords_here;
+/// Reading other managers' files, as the server does (the window walk reads one with it)
+pub use commonty_passwords::import;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -35,6 +38,7 @@ impl Service for Passwords {
     // after a sync: the files of attachments no entry names any more
     fn client_synced(&self, device: &Device, _: &Client) {
         passwords::let_files_go(device);
+        passwords::bring_away(device);
     }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {

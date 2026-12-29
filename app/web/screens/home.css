@@ -26,6 +26,7 @@
 .home-page .tile.ai { background: #1F9D8A; } /* the app's own, as each tile's */
 .home-page .tile.music { background: #8C4A6E; }
 .home-page .tile.pages { background: #56616F; }
+.home-page .tile.dictation { background: #8A52B0; } /* the app's own tile, as every app has */
 .home-page .tile.passwords { background: #5B3E96; }
 .home-page .tile.translate { background: #B8336A; } /* a tile's own colour, clear of the others */
 .home-page .tile.friends-tile { background: #C2607A; } /* a tile of its own, not near any other: the palette's are taken */

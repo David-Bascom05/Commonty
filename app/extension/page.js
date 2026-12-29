@@ -21,6 +21,11 @@ if (!globalThis.commonty.page) {
     } catch { return null; }
   })();
 
+  // Firefox: a frame cannot tell what lies over itself. So its menu too is drawn
+  // by the script in the window's page, which can (box.js): only straight in that
+  const held = !("isVisible" in IntersectionObserverEntry.prototype) && window !== top;
+  const parentOf = (() => { try { return framed ?? (held && own && location.ancestorOrigins.length === 1 ? location.ancestorOrigins[0] : null); } catch { return null; } })();
+
   /** The login form a field is in, as found now: its elements, `code` one for each box */
   const form = (field, fresh = false, is = () => true) => {
     const { fields, at } = read(document);
@@ -89,15 +94,20 @@ if (!globalThis.commonty.page) {
 
   const fresh = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""); // not randomUUID: a page over http has none
 
+  // a menu that the window's page draws, for the field here
+  const there = async (field, token, as, m) => {
+    const r = field.getBoundingClientRect();
+    open = { field, token, as, there: true, close: () => { open = null; chrome.runtime.sendMessage({ do: "shut", token }).catch(() => {}); } };
+    const up = await chrome.runtime.sendMessage({ do: "menu", token, ...m, at: { x: r.x, y: r.y, width: r.width, height: r.height } }).catch(() => null);
+    if (up !== true && open?.token === token) open = null;
+  };
+
   // in a payment company's frame, often no higher than its one field: the
   // menu is drawn by the script in the window's page, under the frame
   const offerCard = async (field) => {
     if (open?.field === field || details(field)?.kind !== "card") return;
     close();
-    const token = fresh(), r = field.getBoundingClientRect();
-    open = { field, token, card: true, close: () => { open = null; chrome.runtime.sendMessage({ do: "shut", token }).catch(() => {}); } };
-    const up = await chrome.runtime.sendMessage({ do: "menu", token, framed: true, at: { x: r.x, y: r.y, width: r.width, height: r.height } }).catch(() => null);
-    if (up !== true && open?.token === token) open = null;
+    await there(field, fresh(), undefined, { framed: true });
   };
 
   // in the window's page: which frame is it that speaks to the worker? It
@@ -136,7 +146,9 @@ if (!globalThis.commonty.page) {
     close();
     const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, up: [...location.ancestorOrigins ?? []], details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
+    const m = { code: !f.username && !f.password, fresh: f.fresh.length > 0, up: [...location.ancestorOrigins ?? []], details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null };
+    if (held) return void await there(field, token, as, m);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, ...m }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -250,13 +262,13 @@ if (!globalThis.commonty.page) {
       const d = framed && details(null);
       if (d && Object.keys(d.parts).length) chrome.runtime.sendMessage({ do: "here", n: m.n, parts: Object.keys(d.parts) }).catch(() => {});
     } else if (m.do === "point") {
-      if (framed) parent.postMessage({ commonty: m.n }, framed);
-      answer(Boolean(framed));
+      if (parentOf) parent.postMessage({ commonty: m.n }, parentOf);
+      answer(Boolean(parentOf));
     } else if (m.do === "part") answer(framed ? fill(details(null), m.values) : false);
     else if (m.do === "listen") { listen(m.n); answer(true); }
     else if (m.do === "place") { place(m).then(answer); return true; }
     else if (m.do === "close") {
-      if (open?.card && open.token === m.token) open = null;
+      if (open?.there && open.token === m.token) open = null;
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const byHandNow = Boolean(open?.as);
