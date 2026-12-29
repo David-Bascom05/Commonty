@@ -288,7 +288,7 @@ impl<'a> New<'a> {
                     self.count.had += 1;
                 } else {
                     let e = entry(id, &raw, old.received, place);
-                    let text = message::text_of(&raw);
+                    let text = message::searched(&raw);
                     self.text += text.len();
                     self.texts.insert(e.id.clone(), text);
                     self.size += raw.len();

@@ -759,6 +759,21 @@ pub fn text_of(raw: &[u8]) -> String {
     }
 }
 
+/// Between a message's text and the names of its files in `searched`
+pub const FILES: char = '\u{1c}';
+
+/// What a search looks through: its text, and after `FILES` what its
+/// attachments are called
+pub fn searched(raw: &[u8]) -> String {
+    let mut text = text_of(raw).replace(FILES, " ");
+    let Some(m) = parse(raw).filter(|m| m.parts.len() <= MOST_PARTS) else { return text };
+    for (i, part) in m.attachments.iter().enumerate().filter_map(|(i, &id)| Some((i, m.part(id)?))) {
+        text.push(if i == 0 { FILES } else { '\n' });
+        text += &attachment_name(part, i);
+    }
+    text
+}
+
 /// How many attachments a message carries, for the inbox list: images
 /// with a content id are taken as the HTML's own and not counted
 pub fn count_attachments(raw: &[u8]) -> u32 {

@@ -682,7 +682,7 @@ impl MailExt for Device {
                     judged.push(id.clone());
                 }
                 keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account, marks)?;
-                said.insert(id.clone(), message::text_of(&opened.raw));
+                said.insert(id.clone(), message::searched(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
@@ -893,7 +893,7 @@ impl MailExt for Device {
                 let all = index.all();
                 let mut e = entry_in(self, &all, id)?;
                 let raw = raw_of(self, &e)?;
-                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::text_of(&raw))]);
+                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::searched(&raw))]);
                 if !quietly && !e.read && !behind {
                     arrived::settled(self, std::slice::from_ref(id));
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
@@ -912,7 +912,7 @@ impl MailExt for Device {
                     entry: view(m),
                     // (one not readable here says who and when)
                     start: raw_of(self, m).map(|raw| {
-                        said.insert(m.id.clone(), message::text_of(&raw));
+                        said.insert(m.id.clone(), message::searched(&raw));
                         start_of(&raw)
                     }).unwrap_or_default(),
                 }).collect();
@@ -1031,6 +1031,10 @@ impl MailExt for Device {
                 crate::drafts::send_at(self, id, *when, confirm)?;
                 json!({ "ok": true })
             }
+            Mail::SendSoon { id, confirm } => {
+                crate::drafts::pressed(self, id, confirm.as_ref())?;
+                json!({ "ok": true })
+            }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
             Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
@@ -1042,7 +1046,11 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
-            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
+            Mail::RuleRun { rule } => {
+                let (count, run) = crate::rules::run(self, rule.clone())?;
+                json!({ "count": count, "run": run })
+            }
+            Mail::RuleUndo { run } => json!({ "count": crate::rules::undo(self, *run)? }),
             Mail::FolderRemove { folder } => {
                 let (folders, was) = crate::folders::remove(self, folder)?;
                 json!({ "folders": folders, "was": was })

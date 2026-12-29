@@ -215,9 +215,11 @@ pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dy
     };
     // ended: nothing more is written, and a new start finds the disk as it is
     let end = |d: Device, dir: &Path| {
-        std::mem::forget(d);
         let tmp = tempfile::tempdir().unwrap();
         copy_dir(dir, tmp.path());
+        // what it still does is done in the folder nobody opens again; its memory is let go, for there are thousands of these
+        d.lock(commonty_app_core::lock::Why::Asked);
+        drop(d);
         for f in ["lock", "lock.who"] {
             let _ = std::fs::remove_file(tmp.path().join("laptop").join(crate::device::STORAGE).join(f));
         }
@@ -376,6 +378,15 @@ pub enum Kind {
     Retaining,
     /// without one
     Plain,
+}
+
+/// `boss` takes `who` into the record by `op`, the way it goes with a users
+/// service that wants everybody's own yes: invited, accepted, made
+pub fn comes_in(boss: &Device, who: &Device, record: &Key, op: &serde_json::Value) {
+    let of = |d: &Device| (d.account_key().unwrap(), d.with_client(|c| Ok(c.device_key())).unwrap());
+    let ((b, kb), (w, kw)) = (of(boss), of(who));
+    let (kb, kw) = (crate::signin::Speak(kb.as_ref()), crate::signin::Speak(kw.as_ref()));
+    boss.users().unwrap().comes_in(record, (&b, &kb), (&w, &kw), op).unwrap();
 }
 
 /// A box of its own on the loopback network, taking `owner`'s account and

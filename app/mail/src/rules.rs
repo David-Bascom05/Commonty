@@ -15,7 +15,7 @@ use commonty_app_device::sitting::OfSitting;
 use commonty_mail::index::{Entry, ARCHIVED, TRASHED};
 use commonty_storage::merged::Mergeable;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub const RULES: &str = commonty_app_device::reads::MAIL_RULES;
@@ -300,19 +300,85 @@ pub(crate) fn look(d: &Device, rule: MailRule) -> Result<RuleLook, String> {
     Ok(RuleLook { count: found.len(), unsure, entries })
 }
 
-/// Done with the mail that is here already: how much there was
-pub(crate) fn run(d: &Device, rule: MailRule) -> Result<usize, String> {
+// what a rule changes of a message
+#[derive(Clone, PartialEq)]
+struct Marks {
+    labels: Vec<String>,
+    read: bool,
+    spam: Option<bool>,
+}
+
+impl Marks {
+    fn of(e: &Entry) -> Marks {
+        Marks { labels: e.labels.clone(), read: e.read, spam: e.spam }
+    }
+}
+
+/// The last run over the mail here, for its Undo: each message it changed as
+/// it was and as it is since. Until the next one, or the lock
+#[derive(Default)]
+struct Ran {
+    number: u64,
+    changed: HashMap<String, (Marks, Marks)>,
+}
+
+impl OfSitting for Ran {
+    const APP: &'static str = "mail";
+}
+
+/// Done with the mail that is here already: how much there was, and the
+/// number `undo` knows it by
+pub(crate) fn run(d: &Device, rule: MailRule) -> Result<(usize, u64), String> {
     let r = ready(checked(d, rule)?, &d.cfg.domain);
     let ids: std::collections::HashSet<String> = here(d, &r)?.0.into_iter().map(|e| e.id).collect();
     crate::arrived::settled(d, &ids.iter().cloned().collect::<Vec<_>>());
     let there = folders::settled(d);
-    lists::change(d, |index| {
+    let changed = lists::change(d, |index| {
+        let mut changed = HashMap::new();
         for e in index.entries.iter_mut().filter(|e| ids.contains(&e.id)) {
+            let was = Marks::of(e);
             r.act(e, &there);
             e.labels.sort();
             e.labels.dedup();
+            let now = Marks::of(e);
+            if was != now {
+                changed.insert(e.id.clone(), (was, now));
+            }
         }
-        Ok(ids.len())
+        Ok(changed)
+    })?;
+    let number = d.this_sitting().and_then(|s| {
+        s.memory(|last: &mut Ran| {
+            *last = Ran { number: last.number + 1, changed };
+            last.number
+        })
+    });
+    Ok((ids.len(), number.ok_or("locked")?))
+}
+
+/// That run taken back. Of a message changed again since, only what is still
+/// as the run left it goes back: what the person did afterwards stands
+pub(crate) fn undo(d: &Device, run: u64) -> Result<usize, String> {
+    let changed = d.this_sitting().and_then(|s| s.memory(|last: &mut Ran| (last.number == run).then(|| last.changed.clone()))).ok_or("locked")?;
+    let changed = changed.ok_or("This cannot be undone any more")?;
+    crate::arrived::settled(d, &changed.keys().cloned().collect::<Vec<_>>());
+    lists::change(d, |index| {
+        let mut back = 0;
+        for e in index.entries.iter_mut() {
+            let Some((was, now)) = changed.get(&e.id) else { continue };
+            let before = Marks::of(e);
+            if e.labels == now.labels {
+                e.labels.clone_from(&was.labels);
+            }
+            if e.read == now.read {
+                e.read = was.read;
+            }
+            if e.spam == now.spam {
+                e.spam = was.spam;
+            }
+            back += usize::from(before != Marks::of(e));
+        }
+        Ok(back)
     })
 }
 

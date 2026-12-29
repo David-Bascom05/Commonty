@@ -31,7 +31,7 @@ const FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 fn a_feed_gives_its_show_and_the_episodes_that_have_audio_at_a_web_address() {
     let mut s = read_feed(FEED).unwrap();
     assert_eq!((s.title.as_str(), s.author.as_str(), s.image.as_deref()), ("Field Notes & Other Things", "Anna Lind", Some("https://example.test/art.jpg")));
-    assert_eq!(s.description, "Walks, <b>tides</b> & weather");
+    assert_eq!(s.description, "Walks, tides & weather");
     // the file: address and the item with no audio are left out
     assert_eq!(s.episodes.len(), 2);
     let e = &s.episodes[0];

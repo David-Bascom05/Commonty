@@ -5,6 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { invoke, fail, take, when } from "../../app.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { appSettings, section, block, toggle, select } from "../appsettings.js";
@@ -13,17 +14,20 @@ import { watched } from "../../shared/take/watched.js";
 const ask = (action, pin) => invoke("music", { action, pin: pin ?? null });
 
 export const musicSettings = appSettings({ app: "music", label: "Music", load: async () => {
-  let [p, sound] = await Promise.all([ask({ do: "prefs" }), ask({ do: "sound" })]);
+  let [p, sound] = await Promise.all([ask({ do: "prefs" }), ask({ do: "sound" }).catch((e) => ({ failed: e }))]);
+  // how it sounds is a file of this device alone: one that does not read leaves the others where they are
   const save = (key, on) => ask({ do: "prefs", [key]: on }).then((n) => (p = n)[key], (e) => { fail(e); return p[key]; });
   return [
     section("Import", el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
       end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save("smallCopies", on)) })),
     p.folders ? foldersSection() : null,
     section("Playing", el("c-row", { icon: "music", title: "Play the original on mobile data", meta: "Off, the small copy of a song plays where the network is metered",
-      end: toggle("Play the original on mobile data", p.originalOnData === true, (on) => save("originalOnData", on)) }), fadeRow(sound)),
-    equalizerSection(sound),
-    section("Look-ups", el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
-      end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) })),
+      end: toggle("Play the original on mobile data", p.originalOnData === true, (on) => save("originalOnData", on)) }), sound.failed ? null : fadeRow(sound)),
+    sound.failed ? block("Sound", says(el("div", { className: "empty" }), `The sound settings of this device could not be read: ${sound.failed}`)) : equalizerSection(sound),
+    section("Look-ups", el("c-row", { icon: "globe", title: "Look up missing covers", meta: "Asks MusicBrainz and the Cover Art Archive with an album's title and artist; off, nothing is asked",
+      end: toggle("Look up missing covers", p.covers === true, (on) => save("covers", on)) }),
+    el("c-row", { icon: "globe", title: "Look up lyrics", meta: "Asks LRCLIB with a song's title, artist, album and length; off, nothing is asked",
+      end: toggle("Look up lyrics", p.lookups === true, (on) => save("lookups", on)) })),
     section("What you listen to", el("c-row", { icon: "clock", title: "Remember what you listen to", meta: "For your most played songs and your year; kept with your own things, for no one else",
       end: toggle("Remember what you listen to", p.history !== false, (on) => save("history", on)) }),
     el("c-row", { icon: "trash", title: "Forget what you listened to", meta: "On all your devices",

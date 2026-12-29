@@ -27,6 +27,21 @@ translator (translator.md).
   that half hour, under the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
+- **A line also ends where the language changes**, however short the pause: the
+  answer is the other person's. Before (2026-12-29), a line ended only after
+  0.64 s of silence with no words, and people answer sooner: of answers after
+  0 to 0.8 s, one line often held both, on one side of the screen. On 36
+  recordings, three pairs of voices both ways, gaps of 0 to 1.2 s:
+
+  | Middle speaker's words on their own side | gap 0 to 0.8 s, before | now | 1.2 s |
+  | --- | --- | --- | --- |
+  | Mandarin between English | 29 to 63% | 38 to 72%, all that was heard | 72% |
+  | English between Mandarin | 0% | 64 to 100%, all that was heard | 100% |
+
+  After Chinese, one or two words in Latin letters may be a name in it: they
+  wait for the next word, a third one makes them an answer. A sentence's end
+  before them does at once. What is not mended: an answer with no gap at all is
+  partly not heard, as the recogniser stays with the first language for a moment.
 - **A pause is silence in which no words come either.** By loudness alone a
   quiet voice across the table counted as silence, and each new word was cut
   off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
