@@ -3,7 +3,7 @@
 // Nothing is written before they have seen what is still said elsewhere.
 //
 //   pdfRedact(root, pages, { ask, onReplaced, onDone })
-//     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
+//     ->  { load(box, page, size), unload(page), open(), holds(), close() }
 //
 // - ask, load, unload: as in marks.js
 // - onReplaced(session, sizes): the redacted PDF is in the original's place
@@ -35,7 +35,7 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
-  const leaves = button("Done", () => leave());
+  const leaves = button("Done", leave);
   const makes = button("Save", make, "primary");
   const deletes = button("Uncover", remove);
   const said = el("span", { className: "pdfv-said", role: "status" });
@@ -213,11 +213,10 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
     onDone(says);
   }
 
-  // `then`: what the person goes on to
-  function leave(then) {
+  function leave() {
     if (making) return;
-    if (!holds()) { stop(); then?.(); return; }
-    confirmPopup({ title: "Discard what you covered?", text: "The PDF stays as it is.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
+    if (!holds()) { stop(); return; }
+    confirmPopup({ title: "Discard what you covered?", text: "The PDF stays as it is.", yes: "Discard", onyes: async () => stop() });
   }
 
   const failed = (e) => {
@@ -265,5 +264,5 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
     } catch (e) { failed(e); }
   }
 
-  return { load, unload, open, holds, leave, close() { closed = true; choice?.close(); root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { load, unload, open, holds, close() { closed = true; choice?.close(); root.removeEventListener("keydown", keys); bars.remove(); } };
 }

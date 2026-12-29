@@ -544,37 +544,3 @@ fn a_rule_made_after_a_merge_leaves_the_merge_standing() {
     w.push_file("garden", "beans", "docs/after.md", "After the rule.\n").unwrap();
     assert_eq!(main_tip(&w), merged);
 }
-
-// A new name, or private again: the issues and pull requests are there as they
-// were, and those from before it was public are there again when it is not
-#[test]
-fn issues_and_pull_requests_stay_with_their_repository() {
-    let tmp = tempfile::tempdir().unwrap();
-    let w = World::at(tmp.path(), "david").unwrap();
-    garden(&w);
-    let n = pull(&w, "beans");
-    ask(&w, json!({ "do": "comment", "repo": "garden", "number": n, "text": "Before frost" }));
-    let issue = |repo: &str, title: &str| ask(&w, json!({ "do": "newIssue", "repo": repo, "title": title, "body": "" }));
-    issue("garden", "Which beans");
-    let see = |repo: &str| ["issue", "pull"].map(|kind| ask(&w, json!({ "do": "issues", "repo": repo, "kind": kind }))["items"].clone());
-    let titles = |repo: &str| {
-        let mut t: Vec<String> = see(repo).iter().flat_map(|k| k.as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string())).collect();
-        t.sort();
-        t
-    };
-    let before = see("garden");
-    assert_eq!(titles("garden"), ["Which beans", "beans"]);
-    ask(&w, json!({ "do": "rename", "repo": "garden", "to": "orchard" }));
-    assert_eq!(see("orchard"), before);
-    let all = ask(&w, json!({ "do": "issue", "repo": "orchard", "number": n }));
-    assert!(all.to_string().contains("Before frost"), "{all}");
-
-    // public: what was written in private stays private, through a new name too
-    ask(&w, json!({ "do": "visibility", "repo": "orchard", "public": true }));
-    assert_eq!(titles("orchard"), [""; 0]);
-    issue("orchard", "Which apples");
-    ask(&w, json!({ "do": "rename", "repo": "orchard", "to": "meadow" }));
-    assert_eq!(titles("meadow"), ["Which apples"]);
-    ask(&w, json!({ "do": "visibility", "repo": "meadow", "public": false }));
-    assert_eq!(titles("meadow"), ["Which apples", "Which beans", "beans"]);
-}

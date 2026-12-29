@@ -12,6 +12,7 @@ use crate::signed::{self, Record};
 use crate::storage::Storage;
 use commonty_ci_workflow::cache::{self as rules, Entry};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,12 +150,15 @@ pub fn delete(c: &mut dyn Storage, repo: &str, pick: &dyn Fn(&Cache) -> bool, fr
         fresh.may_publish(c, Some(&m))?;
     }
     let all = list(c, repo)?;
-    let gone: Vec<Cache> = all.into_iter().filter(|e| pick(e)).collect();
+    let (gone, stay): (Vec<Cache>, Vec<Cache>) = all.into_iter().partition(|e| pick(e));
     if gone.is_empty() {
         return Ok(0);
     }
-    let held = crate::left_out::none(c, repo, public, "Deleting the cache", None)?;
-    let kept = held.named(c, repo, public, &|dir, name| dir == Cache::DIR && gone.iter().any(|e| e.name() == name))?;
+    let mut kept: BTreeSet<String> = stay.iter().map(|e| e.oid.clone()).collect();
+    kept.extend(crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())));
+    kept.extend(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)));
+    kept.extend(crate::packages::named(c, repo)?);
+    kept.extend(crate::repo::named_objects(c, repo)?);
     let k = c.device_key();
     let mut a = area(c, repo, public);
     let mut drops = Vec::new();

@@ -86,7 +86,6 @@ let
     compute_now = cfg.computeNow;
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
-    ai = cfg.ai;
     inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
@@ -230,6 +229,11 @@ in
       type = lib.types.str;
       default = "/run/commonty-retention/store.sock";
       description = "Local socket of the separate committed-storage authority.";
+    };
+    readers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Accounts in the socket's group that may only read the store: programs strangers talk to.";
     };
     retentionCustodianSocket = lib.mkOption {
       type = lib.types.str;
@@ -453,11 +457,6 @@ in
       default = null;
       description = "The compute service's game.sock (os/services/compute): with it, the devices on a game server's network reach its runner, as their place there allows. null: they do not.";
     };
-    ai = lib.mkOption {
-      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
-      default = null;
-      description = "The AI service's two sockets, the file that says whose the box is, and the mark that they turned AI on (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
-    };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -594,6 +593,7 @@ in
       environment.RAYON_NUM_THREADS = "2";
       # disposable accounting caches, rebuilt at start, on disk rather than in /tmp
       environment.COMMONTY_USAGE_CACHE = "/var/cache/commonty-retention";
+      environment.COMMONTY_RETENTION_READERS = lib.mkIf (cfg.readers != [ ]) (lib.concatStringsSep " " cfg.readers);
       serviceConfig = {
         Slice = lib.mkForce "commonty-storage.slice";
         MemoryMax = "20%";

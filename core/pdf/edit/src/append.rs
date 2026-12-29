@@ -18,11 +18,6 @@ pub fn may_append(doc: &Document) -> Result<(), Refused> {
     if doc.trailer().contains_key(&Name::new("Encrypt")) {
         return Err(Refused::Encrypted);
     }
-    may_read(doc)
-}
-
-/// The same of what is written anew: whether the file reads without guessing
-pub fn may_read(doc: &Document) -> Result<(), Refused> {
     let revs = doc.revisions();
     let Some(first) = revs.first() else { return Err(Refused::Damaged("no cross-reference data")) };
     if revs.iter().any(|r| r.kind == RevisionKind::Repaired) {

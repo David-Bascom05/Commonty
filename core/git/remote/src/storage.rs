@@ -7,8 +7,6 @@ use std::{io::Read, path::Path, sync::Arc};
 pub trait Storage {
     fn owner(&self) -> Key;
     fn signers(&self) -> Signers;
-    // every key the account ever had; none where it is not known
-    fn signers_ever(&self) -> Option<Signers> { None }
     fn device_key(&self) -> Arc<dyn DeviceKey>;
     fn dir(&self) -> &Path;
     fn boxes(&self) -> &[BoxRec];
@@ -41,7 +39,6 @@ pub trait Storage {
 impl Storage for Client {
     fn owner(&self) -> Key { Client::owner(self) }
     fn signers(&self) -> Signers { Client::signers(self) }
-    fn signers_ever(&self) -> Option<Signers> { Some(self.account().signers_ever()) }
     fn device_key(&self) -> Arc<dyn DeviceKey> { Client::device_key(self) }
     fn dir(&self) -> &Path { Client::dir(self) }
     fn boxes(&self) -> &[BoxRec] { &self.cat.boxes }

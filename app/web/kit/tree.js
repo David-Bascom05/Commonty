@@ -19,28 +19,11 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // Up, Down, Home, End; Right opens and goes in, Left closes and goes out
 const FAR = 5; // so many pixels are a drag and no press
 
-// A press whose row is made anew before the release (an answer came) has no
-// click from the browser: it is given to the same place of the new row
-const PLACES = [".twist", ".name"];
-function pressed(d) {
-  const path = d.target.closest(".leaf")?.dataset.path, place = PLACES.find((c) => d.target.closest(c));
-  if (d.button || d.pointerType !== "mouse" || path === undefined || !place) return;
-  const done = () => { document.removeEventListener("pointerup", up, true); document.removeEventListener("pointercancel", done, true); };
-  const up = (u) => {
-    done();
-    if (d.target.isConnected || Math.hypot(u.clientX - d.clientX, u.clientY - d.clientY) >= FAR) return;
-    const now = document.elementFromPoint(u.clientX, u.clientY)?.closest(`c-tree ${place}`);
-    if (now?.closest(".leaf").dataset.path === path) now.click();
-  };
-  document.addEventListener("pointerup", up, true);
-  document.addEventListener("pointercancel", done, true);
-}
-
 class Tree extends Kit {
   build() {
     this.kids ??= new Map();
     this.opened ??= this._open instanceof Set ? this._open : new Set(this._open ?? []);
-    this.list = el("div", { className: "rows", role: "tree", ariaLabel: this.opt("label", "Files"), onkeydown: (e) => this.key(e), onpointerdown: pressed });
+    this.list = el("div", { className: "rows", role: "tree", ariaLabel: this.opt("label", "Files"), onkeydown: (e) => this.key(e) });
     if (this._paths) {
       this.find ??= el("input", { type: "search", ariaLabel: "Go to file", placeholder: "Go to file", autocomplete: "off",
         oninput: () => this.draw() });
@@ -104,12 +87,10 @@ class Tree extends Kit {
         const to = over;
         end();
         if (!far) return;
-        // it was no press on the name: the click of this release goes nowhere, the next press's does
-        const stop = (c) => { c.preventDefault(); c.stopPropagation(); off(); };
-        const off = () => { document.removeEventListener("click", stop, true); document.removeEventListener("pointerdown", off, true); };
-        document.addEventListener("click", stop, true);
-        document.addEventListener("pointerdown", off, true);
-        setTimeout(off);
+        // it was no press on the name
+        const stop = (c) => { c.preventDefault(); c.stopPropagation(); };
+        document.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => document.removeEventListener("click", stop, true));
         if (to) this._move?.(e.path, to.dataset.path, to);
       };
       const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };

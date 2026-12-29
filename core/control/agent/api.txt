@@ -21,7 +21,6 @@ crate::feed: #[cfg(unix)] pub fn tell_records(socket: &Path, recs: &[Vec<u8>])
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub owner: String
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub space: String
-crate::feed: pub const AI_OWNER: &str
 crate::feed: pub const NODE: &str
 crate::feed: pub const SOCKET: &str
 crate::feed: pub fn ci_name(space: &str, job: &str, state: &str) -> Option<String>
@@ -31,7 +30,6 @@ crate::feed: pub fn notice_name(space: &str, what: &str, at: u64) -> Option<Stri
 crate::feed: pub fn owner_space(file: &Path, owner: Option<&str>) -> Option<String>
 crate::feed: pub fn owner_state(joined: bool, active: bool) -> &'static str
 crate::feed: pub fn placement_records(answer: &commonty_control_worker::network::Answer) -> Vec<Vec<u8>>
-crate::feed: pub fn say_owner(file: &Path, space: Option<&str>) -> Result<(), String>
 crate::feed: pub fn sealed_space(to_box: &str, digest: &str, fleet: &str, key: &ed25519_dalek::SigningKey) -> Result<String, String>
 crate::feed: pub fn tell_owner_change(socket: &Path, space_file: &Path, was: Option<&str>, state: &str, owner: Option<&str>, at: u64) -> Option<String>
 crate::observe: pub const COMPUTE_BEHIND: &str
@@ -65,6 +63,7 @@ crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::private: pub const IMAGE_NOT_READY: &str
 crate::private: pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String>
 crate::private: pub fn claimed(owner: bool, left: bool) -> bool
+crate::private: pub fn ended(running: &[JobAssignment], told: &mut std::collections::BTreeSet<String>, exec: &mut impl Executor) -> bool
 crate::private: pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport>
 crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
 crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>

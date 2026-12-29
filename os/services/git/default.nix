@@ -126,6 +126,8 @@ in
       group = "commonty-git";
     };
     users.groups.commonty-git = { };
+    # it serves strangers from the store and never writes there
+    commonty.storage.readers = [ "commonty-git" ];
     # before the service, whose view of the disk needs the folder there
     systemd.services.commonty-git-files = {
       description = "The git service's files, under its own user";

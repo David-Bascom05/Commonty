@@ -199,6 +199,11 @@ pub fn sort(out: &mut [Package]) {
     out.sort_by(|a, b| b.published.cmp(&a.published).then_with(|| (&a.kind, &a.name, &a.version).cmp(&(&b.kind, &b.name, &b.version))));
 }
 
+/// Every object the repository's packages name, for the other deletes to keep.
+pub fn named(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
+    Ok(list(c, repo)?.into_iter().flat_map(|p| p.files.into_iter().map(|f| f.oid)).collect())
+}
+
 /// What `publish` is told beside the file.
 #[derive(Default)]
 pub struct Options {
@@ -313,9 +318,12 @@ pub fn delete(c: &mut dyn Storage, repo: &str, kind: &str, name: &str, version: 
     }
     let all = list(c, repo)?;
     let old = all.iter().find(|p| p.kind == kind && p.name == name && p.version == version).ok_or("no such package version")?.clone();
-    let held = crate::left_out::none(c, repo, public, "Deleting the package", None)?;
     let gone = Package { seq: old.seq + 1, deleted: true, files: vec![], meta: json!({}), ..old.clone() };
-    let kept = held.named(c, repo, public, &|dir, name| dir == Package::DIR && name == old.name())?;
+    let mut kept: BTreeSet<String> = all.iter().filter(|p| **p != old).flat_map(|p| p.files.iter().map(|f| f.oid.clone())).collect();
+    kept.extend(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)));
+    kept.extend(crate::caches::list(c, repo)?.into_iter().map(|e| e.oid));
+    kept.extend(crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())));
+    kept.extend(crate::repo::named_objects(c, repo)?);
     let key = c.device_key();
     let mut a = area(c, repo, public);
     let mut drops = Vec::new();

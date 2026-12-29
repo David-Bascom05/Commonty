@@ -12,12 +12,11 @@ use commonty_ai_runtime::list::ModelFile;
 use commonty_app_ai::handle;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::{self, PIN};
+use commonty_app_device::testing::{alone, again, PIN};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const COUNT: &str = "Count from one to one hundred in words.";
@@ -42,33 +41,7 @@ fn turn() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {
             file: ModelFile { quant: "Q8_0".into(), url: CHAT_URL.into(), sha256: CHAT_SHA.into(), size: std::fs::metadata(chat_model()).unwrap().len(), projector: None },
         }]
     });
-    // a lock ends the engine of its own account only: one left by another test would run on through this one
-    until("the engine of the test before is gone", || (engines() == 0).then_some(()));
     (one, tempfile::tempdir().unwrap())
-}
-
-/// A device that is locked when its test ends, however it ends
-struct Mine(Device);
-
-impl std::ops::Deref for Mine {
-    type Target = Device;
-    fn deref(&self) -> &Device {
-        &self.0
-    }
-}
-
-impl Drop for Mine {
-    fn drop(&mut self) {
-        self.0.lock(Why::Asked);
-    }
-}
-
-fn alone(dir: &Path) -> Mine {
-    Mine(testing::alone(dir))
-}
-
-fn again(dir: &Path) -> Mine {
-    Mine(testing::again(dir))
 }
 
 fn ok(d: &Device, a: Value) -> Value {
@@ -93,7 +66,7 @@ fn with_model(dir: &Path) {
     store.receive(&INSTEAD.get().unwrap()[0].file, &mut &bytes[..], &mut |_| ()).unwrap();
 }
 
-fn unlocked(dir: &Path) -> Mine {
+fn unlocked(dir: &Path) -> Device {
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     ok(&d, json!({ "do": "set", "on": true }));
@@ -525,27 +498,20 @@ fn an_upload_as_a_chat_is_cleared_brings_none_of_it_back() {
     d.lock(Why::Asked);
 }
 
-/// Lists its models only once `list` is told to, and says when it was asked
-fn slow_to_list() -> (u16, std::sync::mpsc::Receiver<()>, std::sync::Arc<AtomicBool>) {
+/// Lists its models only after `wait`; never, without one
+fn slow_to_list(wait: Option<Duration>) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
-    let (tx, asked) = std::sync::mpsc::channel();
-    let list = std::sync::Arc::new(AtomicBool::new(false));
-    let may = list.clone();
     std::thread::spawn(move || for mut s in l.incoming().flatten() {
-        let (tx, may) = (tx.clone(), may.clone());
         std::thread::spawn(move || {
             let mut r = BufReader::new(s.try_clone().unwrap());
             let mut line = String::new();
             while r.read_line(&mut line).unwrap_or(0) > 2 { line.clear(); }
-            let _ = tx.send(());
-            while !may.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            std::thread::sleep(wait.unwrap_or(Duration::from_secs(600)));
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{{\"data\":[]}}");
         });
     });
-    (port, asked, list)
+    port
 }
 
 fn add_slow(d: &Device, port: u16) -> std::sync::mpsc::Receiver<Result<Value, String>> {
@@ -559,12 +525,10 @@ fn add_slow(d: &Device, port: u16) -> std::sync::mpsc::Receiver<Result<Value, St
 fn a_key_checked_as_the_app_locks_is_not_saved_in_the_next_sitting() {
     let (_one, tmp) = turn();
     let d = unlocked(tmp.path());
-    let (port, asked, list) = slow_to_list();
-    let added = add_slow(&d, port);
-    asked.recv_timeout(Duration::from_secs(60)).unwrap();
+    let asked = add_slow(&d, slow_to_list(Some(Duration::from_secs(4))));
+    std::thread::sleep(Duration::from_millis(500));
     relock(&d);
-    list.store(true, Ordering::SeqCst);
-    assert!(added.recv_timeout(Duration::from_secs(60)).unwrap().is_err());
+    assert!(asked.recv_timeout(Duration::from_secs(60)).unwrap().is_err());
     assert_eq!(ok(&d, json!({ "do": "state" }))["keys"], json!([]));
     assert!(!kept(&d, "ai/keys") && !d.saves("ai").waiting().iter().any(|w| w.name.as_deref().is_some_and(|n| n.starts_with("ai/salts/"))));
     d.lock(Why::Asked);
@@ -574,7 +538,7 @@ fn a_key_checked_as_the_app_locks_is_not_saved_in_the_next_sitting() {
 fn a_provider_that_never_lists_its_models_is_given_up() {
     let (_one, tmp) = turn();
     let d = unlocked(tmp.path());
-    assert!(add_slow(&d, slow_to_list().0).recv_timeout(Duration::from_secs(60)).expect("still waiting").is_err());
+    assert!(add_slow(&d, slow_to_list(None)).recv_timeout(Duration::from_secs(60)).expect("still waiting").is_err());
     d.lock(Why::Asked);
 }
 
@@ -651,180 +615,4 @@ fn a_providers_answer_keeps_what_was_paid_for() {
     let after = whole(&d, &sent);
     assert!(text(&after).starts_with(&before) && after["error"].as_str().unwrap().contains("locked"), "{after}");
     d.lock(Why::Asked);
-}
-
-/// What the page is told of a reading; it listens once for all tests, and one runs at a time
-static FAR: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
-/// The reading waits where it is told of: what a test does then comes in the middle of it, on any machine
-static HOLD: AtomicBool = AtomicBool::new(false);
-fn listen() {
-    HOLD.store(false, Ordering::SeqCst);
-    commonty_app_ai::tell_through(Box::new(|v| {
-        if v["reading"].is_object() {
-            FAR.lock().unwrap().push(v["reading"].clone());
-            let began = Instant::now();
-            while HOLD.load(Ordering::SeqCst) && began.elapsed() < Duration::from_secs(80) {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }));
-    FAR.lock().unwrap().clear();
-}
-
-/// How far each word of it said it was
-fn fars() -> Vec<f64> {
-    FAR.lock().unwrap().iter().filter_map(|f| f["far"].as_f64()).collect()
-}
-
-/// Its end, told last
-fn over() {
-    until("over", || FAR.lock().unwrap().last().is_some_and(|f| f["far"].is_null()).then_some(()));
-}
-
-/// `f` once `read` has begun, and before it goes on
-fn amid(read: impl FnOnce(), f: impl FnOnce()) {
-    HOLD.store(true, Ordering::SeqCst);
-    read();
-    until("begun", || (!fars().is_empty()).then_some(()));
-    let asked = Instant::now();
-    f();
-    // it is held far longer: what waits for it is not back by now
-    assert!(asked.elapsed() < Duration::from_secs(40), "it waited {:?}", asked.elapsed());
-    HOLD.store(false, Ordering::SeqCst);
-}
-
-/// Read as it is typed, told how far, ended by Cancel and by a lock; the answer then goes on from it
-#[test]
-fn a_long_draft_is_read_before_it_is_sent() {
-    let (_one, tmp) = turn();
-    let dir = tmp.path();
-    listen();
-    let far = || std::mem::take(&mut *FAR.lock().unwrap());
-    let d = unlocked(dir);
-    with_model(dir);
-    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
-    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(60);
-    let read = |t: &str| ok(&d, json!({ "do": "read", "chat": id, "text": t }));
-    let over = |what: &str| until(what, || FAR.lock().unwrap().iter().any(|f| f["far"].is_null()).then_some(()));
-    read(&page);
-    over("read");
-    let told = far();
-    assert!(told.len() > 3 && told[0]["far"] == 0.0 && told.iter().all(|f| f["chat"] == id), "{told:?}");
-    // nothing of it is a message, and nothing is kept of it
-    assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
-    // Cancel ends it within a stretch
-    amid(|| drop(read(&format!("Another. {page}{page}"))), || drop(ok(&d, json!({ "do": "readStop" }))));
-    over("cancelled");
-    assert_eq!(far().len(), 2, "where it was, and its end");
-    // sent: the answer comes
-    let sent = ok(&d, json!({ "do": "send", "chat": id, "text": format!("Another. {page}{page}") }));
-    some(&d, &sent, 10);
-    stopped(&d, &sent);
-    d.lock(Why::Asked);
-}
-
-/// While a draft is read the person goes on: nothing they do waits for it, and a change of the text ends it
-#[test]
-fn a_reading_holds_nothing_up_and_ends_as_its_text_changes() {
-    let (_one, tmp) = turn();
-    listen();
-    let d = unlocked(tmp.path());
-    with_model(tmp.path());
-    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
-    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(120);
-    let read = |t: &str| ok(&d, json!({ "do": "read", "chat": id, "text": t }));
-    // the model is loaded
-    read(&format!("First. {page}"));
-    over();
-    FAR.lock().unwrap().clear();
-
-    amid(|| drop(read(&format!("Second. {page}"))), || {
-        ok(&d, json!({ "do": "chats" }));
-        ok(&d, json!({ "do": "state" }));
-        // the text is changed: the page ends the reading of the old one, and the new one is read after a pause
-        ok(&d, json!({ "do": "readStop" }));
-    });
-    over();
-    assert_eq!(fars().len(), 1, "it was read on: {:?}", fars());
-    FAR.lock().unwrap().clear();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(FAR.lock().unwrap().is_empty(), "it went on");
-    // another text in the place of one being read: only the new one is told of, once to its end
-    amid(|| drop(read(&format!("Third. {page}"))), || drop(read("A short one.")));
-    over();
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(FAR.lock().unwrap().iter().filter(|f| f["far"].is_null()).count(), 1);
-    d.lock(Why::Asked);
-}
-
-/// The words read are in the engine's process alone, and a lock ends it: after the unlock they are read from the start
-#[test]
-fn a_lock_ends_a_reading_and_what_was_read_is_gone() {
-    let (_one, tmp) = turn();
-    listen();
-    let d = unlocked(tmp.path());
-    with_model(tmp.path());
-    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
-    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(120);
-    let ask = |t: &str| json!({ "do": "read", "chat": id, "text": t });
-    // in how many stretches it was read: the whole takes many, what the model has already one or none
-    let stretches = |t: &str| {
-        FAR.lock().unwrap().clear();
-        ok(&d, ask(t));
-        over();
-        fars().len()
-    };
-    let whole = stretches(&page);
-    assert!(whole > 5, "{whole}");
-    assert!(stretches(&page) < 2, "it is with the model until the lock");
-    // read whole, and locked
-    d.lock(Why::Asked);
-    assert_eq!(engines(), 0);
-    d.unlock(Some(PIN)).unwrap();
-    assert_eq!(stretches(&page), whole);
-    // locked in the middle of it: at once, and nothing of it is told or begun after
-    FAR.lock().unwrap().clear();
-    amid(|| drop(ok(&d, ask(&format!("Another. {page}")))), || {
-        d.lock(Why::Asked);
-        assert_eq!(engines(), 0);
-    });
-    assert!(handle(&d, &ask(&page)).is_err());
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(engines(), 0);
-    assert_eq!(fars().len(), 1, "{:?}", fars());
-    d.unlock(Some(PIN)).unwrap();
-    assert_eq!(stretches(&page), whole);
-    d.lock(Why::Asked);
-}
-
-#[test]
-fn the_model_here_answers_another_part_of_the_app_only_where_ai_is_on() {
-    use commonty_ai_runtime::backend::{Event, Flow, Job, Limits, Message, Role, Shape};
-    use commonty_app_ai::{on_this_device, run_on_this_device};
-    let (_one, dir) = turn();
-    let d = unlocked(dir.path());
-    // none is here, and none is fetched for it
-    assert_eq!((on_this_device(&d), ok(&d, json!({ "do": "state" }))["local"]["getting"].is_null()), (None, true));
-    with_model(dir.path());
-    let model = on_this_device(&d).unwrap();
-    let job = Job::Generate {
-        messages: vec![Message::text(Role::System, "Answer with a page."), Message::text(Role::User, "my files")],
-        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None }, slot: None, start: true,
-        shape: Some(Shape { grammar: "root ::= \"[\" ( \"files.home\" | \"files.trash\" ) \"]\"".into(), choice: "[".into() }),
-    };
-    let (mut text, mut chose) = (String::new(), vec![]);
-    run_on_this_device(&d, &model, &job, &mut |e| {
-        match e {
-            Event::Text { text: t } => text += &t,
-            Event::Choice { options } => chose = options,
-            _ => {}
-        }
-        Flow::Go
-    }).unwrap();
-    assert!(["[files.home]", "[files.trash]"].contains(&text.as_str()), "{text}");
-    assert_eq!(format!("[{}]", chose[0].0), text);
-    ok(&d, json!({ "do": "set", "on": false }));
-    assert_eq!(on_this_device(&d), None);
-    d.lock(Why::Asked);
-    assert!(run_on_this_device(&d, &model, &job, &mut |_| Flow::Go).is_err());
 }

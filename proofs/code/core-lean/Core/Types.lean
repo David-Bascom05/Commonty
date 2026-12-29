@@ -205,11 +205,4 @@ structure throttle.Bucket where
   tokens : Std.U64
   last : Std.U64
 
-/-- [commonty_storage_core::waiting::Watch]
-    Source: 'core/storage/core/src/waiting.rs', lines 18:0-21:1
-    Visibility: public -/
-structure waiting.Watch where
-  waited : Std.U64
-  last : Std.U64
-
 end StorageCore

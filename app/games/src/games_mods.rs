@@ -4,7 +4,6 @@
 use crate::games::{Games, Source};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use base64::Engine;
 use commonty_games_core::catalogue::{Lies, ModSource};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -103,41 +102,6 @@ impl Games {
         }
         self.look_soon(src, id)?;
         Ok(json!({ "restart": true, "leftOut": left_out }))
-    }
-
-    /// A code for the mods that are on, which a player's mod manager
-    /// (r2modman, Thunderstore's own) takes: with it they get the same ones at
-    /// the same versions, and the loader. What Thunderstore does not have is
-    /// named, to be put in by hand
-    pub fn mod_code(&self, src: &dyn Source, id: &str) -> Result<Value, String> {
-        use commonty_games_mods::thunderstore;
-        let k = self.known(src, id)?;
-        let (g, _) = self.mods_of(src, &k)?;
-        let loader = thunderstore::loader(&g.id).ok_or("this game's mods have no code")?;
-        let on = self.mods_on(src, &k)?;
-        let (mut mods, mut by_hand) = (vec![], vec![]);
-        for name in on["mods"].as_array().into_iter().flatten().filter(|m| m["on"] == true).filter_map(|m| m["name"].as_str()) {
-            match thunderstore::named(name) {
-                Some(m) => mods.push(m),
-                None => by_hand.push(name),
-            }
-        }
-        if mods.is_empty() {
-            return Err("none of the mods that are on came from Thunderstore, so there is no code for them".into());
-        }
-        if !mods.iter().any(|(p, _)| p.ends_with(loader.rsplit('/').next().unwrap_or(loader))) {
-            let url = thunderstore::package_url(loader).ok_or("a package name")?;
-            let said = serde_json::from_slice(&src.mods_get(&url)?).map_err(|_| "Thunderstore said something else")?;
-            let (file, _) = thunderstore::pick(&said).map_err(|e| e.to_string())?;
-            mods.insert(0, thunderstore::named(file.file_name.trim_end_matches(".zip")).ok_or("Thunderstore said something else")?);
-        }
-        let odd = |e: &dyn std::fmt::Display| format!("the code was not made: {e}");
-        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        z.start_file("export.r2x", zip::write::SimpleFileOptions::default()).map_err(|e| odd(&e))?;
-        std::io::Write::write_all(&mut z, thunderstore::profile(&k.name, &mods).as_bytes()).map_err(|e| odd(&e))?;
-        let whole = z.finish().map_err(|e| odd(&e))?.into_inner();
-        let code = thunderstore::code(&src.mods_share(&base64::engine::general_purpose::STANDARD.encode(whole))?).map_err(|e| e.to_string())?;
-        Ok(json!({ "code": code, "byHand": by_hand }))
     }
 }
 

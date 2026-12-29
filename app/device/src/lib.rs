@@ -4,14 +4,12 @@
 //! -mail, -git, -computers, -org, -updater) is built on it and adds to it
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
-mod again;
 pub mod accountkey;
 pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
 pub mod ask_pace;
-pub mod box_keys;
 pub mod boxes;
 pub mod buckets;
 pub mod control;
@@ -20,9 +18,7 @@ pub mod device;
 pub mod devkey;
 pub mod emoji;
 pub mod feed;
-pub mod downloads;
 pub mod files;
-pub mod files_open;
 pub mod guest_words;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
@@ -31,17 +27,14 @@ pub mod kept;
 pub mod net;
 pub mod notify;
 pub mod online;
-pub mod openfiles;
 pub mod ownership;
 pub mod plans;
 pub mod played;
 pub mod privnet;
 pub mod reads;
-pub mod recovery_test;
 pub mod saves;
 pub mod send;
 pub mod shared;
-pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;

@@ -124,8 +124,6 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
-      "commonty-app-people"
-      "-p"
       "commonty-app-ai"
       "-p"
       "commonty-app-mail"
@@ -242,10 +240,6 @@ if runTests then
       path = (rust.tested pure.commonty-app-keystore).test;
     }
     {
-      name = "backup";
-      path = (rust.tested pure.commonty-app-backup).test;
-    }
-    {
       name = "window";
       path = app;
     }
@@ -311,9 +305,6 @@ if runTests then
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart walk-pixel.mp4
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart walk-iphone.mov
         export WALK_VIDEO=$PWD/walk-pixel.mp4 WALK_VIDEO_HEVC=$PWD/walk-iphone.mov
-        # a sound for Files, as long as a song
-        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -f lavfi -i sine=frequency=220:duration=240 -c:a aac -b:a 96k -movflags +faststart walk-sound.m4a
-        export WALK_SOUND=$PWD/walk-sound.m4a
         # a film as films come, for Movies' player, rewrapped by the ffmpeg on the path
         bash ${../tests/movies/walk-film.sh} ${ffmpeg-headless}/bin/ffmpeg walk-film.mkv
         export WALK_MOVIE=$PWD/walk-film.mkv PATH=${ffmpeg-headless}/bin:$PATH
@@ -321,8 +312,6 @@ if runTests then
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         # Photos' buttons, keys and scroll bar by the X server's own pointer
         export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool GDK_CORE_DEVICE_EVENTS=1
-        # as few open files as a system may give an app (check-native-ui.sh)
-        ulimit -n 1024
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }

@@ -52,9 +52,9 @@ dependency, (t) target-specific.
 | curve25519-dalek 4 | storage-net | X25519 public key for Noise | **Keep**: crypto |
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
-| fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
+| fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
-| flate2 | git, photos-store, pdf, words | zlib/deflate | **Keep**: compression |
+| flate2 | git, photos-store, pdf | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
@@ -69,7 +69,7 @@ dependency, (t) target-specific.
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
+| libc | agent, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
@@ -118,7 +118,7 @@ dependency, (t) target-specific.
 | tracing-subscriber | network-testing, transport-testing | log output of two test programs | **Keep** |
 | tss-esapi | app-keystore (t Linux) | TPM | **Keep**: platform binding, keys |
 | ureq | 11 crates | blocking HTTPS | **Keep**: HTTP/TLS client parsing untrusted responses |
-| voprf 0.5 | accounts-worker | anonymous allowance tokens and stamps (docs/design/people.md): RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
+| voprf 0.5 | accounts-worker | anonymous allowance tokens: RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
 | weezl | pdf (also via image/gif) | LZW, which PDFs use | **Keep**: decoder of untrusted data, bounded by the caller's output limit; at 0.1 |
 | windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
@@ -126,7 +126,7 @@ dependency, (t) target-specific.
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |
-| zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |
+| zstd | git, photos-import, storage | compression | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
 Unused internal dependency, removed with the above: ci-client's
@@ -220,8 +220,7 @@ this table when it lands.
   libraries, the processor and Vulkan backends, the headers and the licences.
   Built from source by `core/ai/engine/build.rs` (CMake) and linked statically
   behind our own C layer, as approved by David on 2026-12-20. Dictation's
-  branch carries the same files. Our changes to them are listed in
-  `core/ai/engine/vendor/VENDOR`.
+  branch carries the same files.
 - To build with the graphics card (`--features vulkan`): `glslc`, the Vulkan
   headers and the SPIR-V headers, at build time only. The system's Vulkan
   loader is opened at run time; without one the processor answers.

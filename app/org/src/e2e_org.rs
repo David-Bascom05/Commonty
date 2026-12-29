@@ -15,8 +15,6 @@ use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::SignIn;
 use commonty_app_core::org::Org;
 use commonty_app_keystore::FileStore;
-use commonty_network::kept::{chain_record, Keeper, Rec, Signers};
-use commonty_network::rules::Kind;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -32,56 +30,36 @@ fn org(d: &Device, v: Value) -> Result<Value, String> {
     d.org(&serde_json::from_value::<Org>(v).unwrap())
 }
 
-struct World {
-    tmp: tempfile::TempDir,
-    url: String,
-    admin: String,
-    names_key: [u8; 32],
-    users: Users,
-    david: [u8; 32],
-    laptop: SigningKey,
-    _svc: Arc<std::sync::Mutex<Service>>,
-}
-const OWNER: [u8; 32] = [5; 32];
-
-impl World {
-    fn new() -> World {
-        let tmp = tempfile::tempdir().unwrap();
-        let (admin, admin_public) = commonty_app_device::testing::ssh_key(tmp.path());
-        let names = SigningKey::from_bytes(&[77; 32]);
-        let names_key = Speaker::public(&names);
-        let mut service = Service::new(OWNER, vec![admin_public.clone()]);
-        service.set_names_key(names);
-        let (addr, _svc) = serve(service).unwrap();
-        let url = format!("http://{addr}");
-        let users = Users::http(&url, OWNER, vec![admin_public.clone()]);
-        let first = invite_key(&new_secret().unwrap());
-        commonty_app_device::testing::first_invite(&users, &admin, Speaker::public(&first));
-        users.hold(&first, "david").unwrap();
-        let laptop = SigningKey::from_bytes(&[6; 32]);
-        let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
-        World { tmp, url, admin: admin_public, names_key, users, david, laptop, _svc }
-    }
-
-    fn signers(&self) -> Signers {
-        let controller = SigningKey::from_bytes(&[88; 32]).verifying_key().to_bytes();
-        Signers { owner: OWNER, admins: vec![self.admin.clone()], names: self.names_key, controller }
-    }
-
-    // the app on `name`'s device, started
-    fn open(&self, name: &str) -> Device {
-        let dir = self.tmp.path().join(name);
+#[test]
+fn an_organisation_founded_shared_with_git_only_and_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = commonty_app_device::testing::ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    commonty_app_device::testing::first_invite(&u, &admin, Speaker::public(&first));
+    u.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = u.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let device = |name: &str| {
+        let dir = tmp.path().join(name);
         let d = Device::with_parts(
             &dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
-                transport: Arc::new(Http::new(&self.url)),
-                owner: Some(OWNER),
-                admins: vec![self.admin.clone()],
+                transport: Arc::new(Http::new(&url)),
+                owner: Some(owner_key),
+                admins: vec![admin_public.clone()],
                 boxes: vec![],
                 mail_url: None,
                 mail_keys: vec![],
-                names_key: Some(self.names_key),
+                names_key: Some(names_key),
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
@@ -91,60 +69,14 @@ impl World {
             None,
             None,
         );
-        d.privnet.keeper(&dir, Some(self.signers())).unwrap();
-        d
-    }
-
-    fn member(&self, name: &str) -> Device {
-        let d = self.open(name);
         let secret = new_secret().unwrap();
-        self.users.invite(&self.david, &self.laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        u.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
         d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
         d.test_sign_up(pin()).unwrap();
         d
-    }
-}
-
-// Each change to who is in an organisation is in what the device hands the box
-// followed, with no sync between; one made where no box was reached is still
-// there after the app was closed, with nobody looking at the organisation
-#[test]
-fn a_change_is_handed_to_the_box_as_it_is_made() {
-    let w = World::new();
-    let (ann, ravi) = (w.member("ann"), w.member("ravi"));
-    let device = commonty_transport::NodeKey(ravi.with_client(|c| Ok(c.device_key().public())).unwrap());
-    let chains: Vec<Vec<u8>> = [&ann, &ravi].map(|d| d.with_client(|c| Ok(chain_record(c.account()))).unwrap()).to_vec();
-    // what a box that heard all this from ann's device goes by
-    let on = |ann: &Device| {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let k = Keeper::new(w.signers(), None);
-        k.take(&ann.feed.offered(), t);
-        k.take(&chains, t);
-        k.networks(t).iter().any(|n| n.kind == Kind::Org && n.carries(&device))
     };
-    let id = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap()["id"].as_str().unwrap().to_string();
-    assert!(!on(&ann));
-    let v = org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
-    assert!(on(&ann));
-    let key = v["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].clone();
-    org(&ann, json!({ "do": "remove", "id": id, "person": key, "pin": PIN })).unwrap();
-    assert!(!on(&ann));
-    // (that it is there at all, and says so)
-    let told = |d: &Device| d.feed.offered().iter().filter(|r| matches!(Rec::decode(r), Some(Rec::Access { .. }))).count();
-    assert_eq!(told(&ann), 1);
-    let before = ann.feed.offered();
-    drop(ann);
-    let ann = w.open("ann");
-    ann.unlock(Some(PIN)).unwrap();
-    ann.offer_records();
-    let access = |all: &[Vec<u8>]| all.iter().filter(|r| matches!(Rec::decode(r), Some(Rec::Access { .. }))).cloned().collect::<Vec<_>>();
-    assert_eq!(access(&ann.feed.offered()), access(&before));
-}
-
-#[test]
-fn an_organisation_founded_shared_with_git_only_and_left() {
-    let w = World::new();
-    let (ann, ravi) = (w.member("ann"), w.member("ravi"));
+    let ann = device("ann");
+    let ravi = device("ravi");
 
     let v = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap();
     let id = v["id"].as_str().unwrap().to_string();
@@ -186,5 +118,5 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     assert!(org(&ravi, json!({ "do": "list" })).unwrap().as_array().unwrap().is_empty());
     assert_eq!(org(&ravi, json!({ "do": "spaces" })).unwrap()["current"], Value::Null);
     // what was seen is kept on the device, twice
-    assert!(commonty_storage::kept::twins(&w.tmp.path().join("ravi").join("access-seen.json")).iter().all(|f| f.exists()));
+    assert!(commonty_storage::kept::twins(&tmp.path().join("ravi").join("access-seen.json")).iter().all(|f| f.exists()));
 }

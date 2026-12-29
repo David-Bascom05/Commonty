@@ -6,7 +6,7 @@
 //! every request. A model endpoint only: no Commonty data and no tools of
 //! ours. Each answer carries its provenance in `commonty.provenance` and
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
-use crate::{Begun, ai, candidates, held, here_first, load_path, this_device, AiDevice, AppRunner, Https, APP};
+use crate::{Begun, ai, candidates, held, load_path, this_device, AiDevice, AppRunner, Https, APP};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::Sitting;
 use axum::body::Body;
@@ -16,7 +16,7 @@ use axum::response::Response;
 use commonty_ai::engine::{self, Ask};
 use commonty_ai::keep::Loaded;
 use commonty_ai::openai;
-use commonty_ai::route::{self, Candidate, Limit, Settings};
+use commonty_ai::route::Limit;
 use commonty_ai::runtime::backend::{Event, Flow, ToolCall};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -24,8 +24,6 @@ use std::net::SocketAddr;
 pub const OFFERED: bool = cfg!(target_os = "linux");
 /// The port asked for first, so a program set up once keeps working
 pub const PORT: u16 = 41414;
-/// Seconds a program's answer may wait to begin
-const MAX_WAIT: f64 = 60.0;
 
 pub struct Running {
     pub port: u16,
@@ -213,14 +211,13 @@ fn peer_uid_once(peer: SocketAddr, ours: SocketAddr) -> Result<Option<u32>, ()> 
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn same_user(peer: SocketAddr, local_port: u16) -> bool {
+fn same_user(peer: SocketAddr, local_port: u16) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
     let ours = SocketAddr::from(([127, 0, 0, 1], local_port));
     peer.ip().is_loopback() && me.is_some() && peer_uid(peer, ours) == me
 }
 
-/// Not known here
 #[cfg(not(target_os = "linux"))]
 fn same_user(_: SocketAddr, _: u16) -> bool {
     false
@@ -287,12 +284,6 @@ async fn next(rx: &mut tokio::sync::mpsc::Receiver<Result<String, String>>, sitt
     None
 }
 
-/// Where an answer will run, as the header says it; none: nowhere it may
-pub(crate) fn runs_on(settings: &Settings, limit: &Limit, all: &[Candidate]) -> Option<String> {
-    let on = route::choose(settings, limit, all, MAX_WAIT).ok()?.candidate.route;
-    json!(on).as_str().map(String::from)
-}
-
 async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let req = match openai::parse_chat(body) {
         Ok(r) => r,
@@ -307,7 +298,7 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let model = req.model.clone();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<String, String>>(64);
     let stream = req.stream;
-    let (on, runs) = tokio::sync::oneshot::channel::<Option<String>>();
+    let ran_on = if provider { "provider" } else { "device" };
     let (id2, model2) = (id.clone(), model.clone());
     let Some(sitting) = app.this_sitting() else { return err(401, "Commonty is locked") };
     let started = app.behind(APP, move |s| {
@@ -315,15 +306,13 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         let keys = d.ai_keys();
         let settings = d.ai_settings();
         let cands = candidates(d, &keys, provider.then_some(model2.as_str()));
-        // a key of no provider answers with a model of the person's own, by its name or "auto"
+        // a key of no provider answers with this device's model, by its name or "auto"
         let mut limit = key.limit.clone();
         if !provider && model2 != openai::AUTO {
             limit.model = Some(model2.clone());
         }
-        here_first(&mut limit, &cands);
-        let _ = on.send(runs_on(&settings, &limit, &cands));
         let runner = AppRunner { device: d, remember: false, keys: &keys, http: &Https };
-        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: MAX_WAIT, messages: req.messages, passages: vec![], tools: req.tools, limits: req.limits };
+        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: req.messages, passages: vec![], tools: req.tools, limits: req.limits };
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = vec![];
         let r = engine::answer(ask, &runner, &mut |e| {
@@ -373,13 +362,9 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     if !started {
         return err(401, "Commonty is locked");
     }
-    let mut head = Response::builder().status(200);
-    if let Ok(Some(on)) = runs.await {
-        head = head.header("commonty-ran-on", on);
-    }
     if !stream {
         return match next(&mut rx, &sitting).await {
-            Some(Ok(body)) => head.header("content-type", "application/json").body(Body::from(body)).unwrap_or_default(),
+            Some(Ok(body)) => Response::builder().status(200).header("content-type", "application/json").header("commonty-ran-on", ran_on).body(Body::from(body)).unwrap_or_default(),
             Some(Err(e)) => err(502, &e),
             None => err(502, "the answer stopped"),
         };
@@ -392,8 +377,11 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         };
         Some((Ok::<_, std::io::Error>(chunk), (rx, sitting)))
     });
-    head.header("content-type", "text/event-stream")
+    Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
         .header("cache-control", "no-store")
+        .header("commonty-ran-on", ran_on)
         .body(Body::from_stream(s))
         .unwrap_or_default()
 }

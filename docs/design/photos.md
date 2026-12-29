@@ -197,10 +197,8 @@ at the size it is shown. It is met by making loading and drawing fast:
     photos; the share of the screen's photos drawn over the drag's frames, 4
     cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
     since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
-    PhotosBarJump fails under 65 %. In a drag the share follows the machine's
-    speed too closely to have a limit; PhotosBarFast fails when more than a
-    tenth of the photos passed are read one by one and not with their screen,
-    or when a picture that came is not drawn by the next frame.
+    PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
+    share follows the machine's load too closely to have a limit.
   - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
     photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
     place shows its photo's colours in the frame it comes on screen, before
@@ -263,7 +261,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   video's bytes by ranges from the app's own `photo:` address, mp4box.js
   (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
   fragments as they arrive, nothing re-encoded, and a MediaSource plays
-  them (`app/web/shared/video/video.js`). A seek reads from the keyframe
+  them (`app/web/screens/photos/video.js`). A seek reads from the keyframe
   before it. A video the window cannot play (a codec it lacks, a file that
   is not one) says so and offers the original as a download; it never
   fails silently.
@@ -427,26 +425,7 @@ way.
 Everything is searched on the device; boxes only hold encrypted indexes.
 
 - Version one: date, place, album, camera, file type, videos and
-  screenshots, from the photos' own details. Built
-  (`app/photos/src/photos_search.rs`):
-  - The header's search on Photos' screens. What is typed is a view of the
-    timeline, `search/<words>`, drawn by the same grid, so months, the viewer
-    and the way back are the same. The app-wide search says how many there
-    are and opens it.
-  - It reads the library's records, in memory while unlocked. They are the
-    index already, so there is no second one, nothing new on the disk, and
-    no box is asked.
-  - Every word is to hold: a year, a month's name, a day beside a month,
-    `2025-12-24`, the beginning of a word of the town, an album, the camera,
-    the caption or the file's name, a kind, or a file's type. Days are those
-    where the photo was taken. A number of one or two digits is not looked
-    for in a file's name.
-  - The town is the nearest within 50 km that the built-in world names, as in
-    a photo's details, so small towns are not found.
-  - Suggestions finish the word being typed, with how many photos each
-    leaves; the eight with the most.
-  - Never Hidden, open or not, nor Trash (`photos_answer_only_unlocked_and_hidden_ones_ask_again`).
-    Shared albums are not searched.
+  screenshots, from the photos' own details.
 - Version two:
   - Faces, automatically: faces are found and grouped into unnamed people
     without anything to do; the member names a group if they want, and the

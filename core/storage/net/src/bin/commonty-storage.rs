@@ -559,35 +559,6 @@ fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result
         .map_err(|e| e.to_string())
 }
 
-// `commonty-storage restore-test <fleet.json>`, the test account's recovery
-// key on stdin: the scheduled run (.github/workflows/restore-test.yml). Its
-// log is public, so nothing but bare::scheduled's lines is printed, a panic's
-// message included. It fails for anything but a good result
-fn restore_test(args: &[String]) -> ExitCode {
-    use commonty_storage_net::{bare, relay_budget};
-    std::panic::set_hook(Box::new(|p| {
-        eprintln!("NOT TESTED: a panic{}", p.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default());
-    }));
-    relay_budget::init(bare::RUN);
-    let fleet = match args.get(1).map(std::fs::read_to_string) {
-        Some(Ok(text)) => bare::Fleet::parse(&text),
-        _ => None,
-    };
-    let Some(fleet) = fleet else {
-        eprintln!("commonty-storage: restore-test <fleet.json>, the recovery key on stdin");
-        return ExitCode::FAILURE;
-    };
-    let mut key = String::new();
-    let read = std::io::stdin().read_line(&mut key);
-    let (Ok(_), Ok(keys)) = (read, commonty_storage::keys::Keys::from_recovery(key.trim())) else {
-        println!("NOT TESTED: what was given is not a recovery key");
-        return ExitCode::FAILURE;
-    };
-    let (lines, good) = bare::scheduled(&fleet, &keys);
-    lines.iter().for_each(|l| println!("{l}"));
-    if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
-}
-
 // The owner's command: boxes may be directories or, written
 // "net:<box key>?direct=<url>&relay=<url>", boxes on the network.
 fn main() -> ExitCode {
@@ -612,9 +583,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
-    }
-    if args.first().map(String::as_str) == Some("restore-test") {
-        return restore_test(&args);
     }
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();

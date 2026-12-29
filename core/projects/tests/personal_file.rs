@@ -4,7 +4,7 @@
 //! empty and written over, and nothing is shown as saved before it is kept
 use commonty_projects::local::LocalAccess;
 use commonty_projects::model::*;
-use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach};
+use commonty_projects::notify::PersonalFile;
 use commonty_projects::store::Person;
 use commonty_projects::Workspace;
 use serde_json::json;
@@ -165,38 +165,4 @@ fn what_a_newer_app_wrote_in_the_file_is_kept() {
         assert_eq!(part["later"], extra, "{what} lost what a newer app wrote");
     }
     assert_eq!((&kept["subs"]["i1"]["on"], &kept["state"]["n"]["read"], &kept["views"]["shape:mine"][2]["group"]), (&json!(false), &json!(true), &json!("status")));
-}
-
-// A choice made while a device's clock was a year ahead: the next one, made
-// under a right clock on a device that has it, stands on both
-#[test]
-fn a_clock_that_was_ahead_does_not_hold_a_choice_for_a_year() {
-    let ahead = NOW + 365 * 86_400;
-    let (first, second) = (Arc::new(Mutex::new(Disk::default())), Arc::new(Mutex::new(Disk::default())));
-    let mut w = ws(&first);
-    let team = w.handle(&json!({ "do": "newTeam", "name": "Eng", "prefix": "ENG" }), NOW).unwrap()["id"].as_str().unwrap().to_string();
-    let issue = w.handle(&json!({ "do": "create", "team": team, "title": "Gate" }), NOW).unwrap()["id"].as_str().unwrap().to_string();
-    let project = w.handle(&json!({ "do": "newProject", "team": team, "name": "Fence" }), NOW).unwrap()["id"].as_str().unwrap().to_string();
-    let muted = json!({ "on": "team", "id": team });
-    let choices = |on: bool| {
-        [
-            json!({ "do": "setReach", "kind": "assigned", "reach": if on { "popup" } else { "off" } }),
-            json!({ "do": "mute", "scope": muted, "on": !on }),
-            json!({ "do": "subscribe", "issue": issue, "on": on }),
-            json!({ "do": "subscribeProject", "project": project, "on": on }),
-        ]
-    };
-    let file = |d: &Arc<Mutex<Disk>>| Personal::from_bytes(d.lock().unwrap().bytes.as_ref().unwrap()).unwrap();
-    for (n, _) in choices(false).iter().enumerate() {
-        w.handle(&choices(false)[n], ahead).unwrap();
-        // the other device's file, with that choice in it
-        second.lock().unwrap().bytes = first.lock().unwrap().bytes.clone();
-        w.personal_file = Box::new(File(second.clone()));
-        w.handle(&choices(true)[n], NOW + 60).unwrap();
-        let mut back = file(&first);
-        back.merge(&file(&second));
-        let said = [back.settings.reach_of(NoteKind::Assigned) == Reach::Popup, back.settings.muted.is_empty(), back.subscribed(&issue), back.projects.get(&project).is_some_and(|p| p.on)];
-        assert!(said[n], "{}", choices(true)[n]);
-        w.personal_file = Box::new(File(first.clone()));
-    }
 }

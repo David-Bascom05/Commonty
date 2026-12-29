@@ -7,11 +7,9 @@ import { Bad, MOST_BYTES } from "./bytes.js";
 // an ArrayBuffer, or base64 as the app's own answers are, in one or in pieces
 function bytesOf(from) {
   if (from instanceof ArrayBuffer) return new Uint8Array(from);
-  const parts = [from].flat().map((t) => (t instanceof ArrayBuffer ? new Uint8Array(t) : atob(t))), out = new Uint8Array(parts.reduce((n, t) => n + t.length, 0));
+  const texts = [from].flat().map((t) => atob(t)), out = new Uint8Array(texts.reduce((n, t) => n + t.length, 0));
   let at = 0;
-  for (const t of parts) {
-    if (typeof t !== "string") { out.set(t, at); at += t.length; } else for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i);
-  }
+  for (const t of texts) for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i);
   return out;
 }
 

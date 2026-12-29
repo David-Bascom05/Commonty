@@ -1,10 +1,4 @@
 # commonty-shared-pdf: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Begun
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Mark(usize, usize)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Page(usize, f64)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Photo(usize)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Whole(usize, f64)
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub bounds: [f64; 4]
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub line: usize
@@ -15,7 +9,6 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub pages: Vec<Page
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub title: Option<String>
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub warnings: usize
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo
-crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub cut: bool
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub height: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub width: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine
@@ -32,9 +25,8 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooSlow
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Unreadable(String)
-crate: #[derive(Default)] pub struct Sessions(Mutex<Held>)
+crate: #[derive(Default)] pub struct Sessions
 crate: impl From<Refused> for Failure
-crate: impl Held
 crate: impl Info
 crate: impl Info :: pub fn sizes(&self) -> Value
 crate: impl Sessions
@@ -43,52 +35,37 @@ crate: impl Sessions :: pub fn close_all(&self)
 crate: impl Sessions :: pub fn get(&self, id: u64) -> Option<Arc<Viewer>>
 crate: impl Sessions :: pub fn guests(&self, action: &Value) -> Result<Guests, Failure>
 crate: impl Sessions :: pub fn handle(&self, action: &Value) -> Result<Value, String>
-crate: impl Sessions :: pub fn holds(&self, id: u64) -> bool
-crate: impl Sessions :: pub fn locked(&self, id: u64) -> bool
 crate: impl Sessions :: pub fn new() -> Sessions
 crate: impl Sessions :: pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<u64, Failure>
 crate: impl Sessions :: pub fn replace(&self, id: u64, v: Viewer) -> Option<u64>
 crate: impl Sessions :: pub fn tile(&self, id: u64, page: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
-crate: impl Sessions :: pub fn unlock(&self, id: u64, password: &str, cancel: &Cancel) -> Result<bool, Failure>
 crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
-crate: impl Viewer :: pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
-crate: impl Viewer :: pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure>
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
-crate: impl Viewer :: pub fn hold(&self, file: &[u8], cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
-crate: impl Viewer :: pub fn made_lighter(&self, low: bool, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
-crate: impl Viewer :: pub fn open_with(bytes: impl Into<Arc<Vec<u8>>>, password: &str, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
-crate: impl Viewer :: pub fn picture(&self, which: Which, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure>
-crate: impl Viewer :: pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure>
+crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
 crate: impl Viewer :: pub fn signed(&self, cancel: &Cancel) -> bool
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
 crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure>
-crate: impl Viewer :: pub fn totals(&self, action: &Value) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn typed(&self, n: usize) -> Result<Value, Failure>
-crate: impl Viewer :: pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure>
-crate: impl Viewer :: pub fn without_password(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn words(&self, n: usize, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl std::fmt::Display for Failure
 crate: pub const MAX_HITS: usize
 crate: pub const MAX_OPEN: usize
 crate: pub const MAX_QUERY: usize
-crate: pub fn asked(path: &str) -> Option<(u64, Which)>
-crate: pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change)>>
+crate: pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>>
 crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer
 crate: pub type Guests = HashMap<u64, Arc<Viewer>>
-crate: pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE
-crate: pub use commonty_pdf_edit::SEAL_RANDOM

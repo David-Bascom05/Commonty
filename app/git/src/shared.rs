@@ -42,7 +42,7 @@ impl SharedGitExt for Device {
         let scope = Where::Thing(Service::Git, thing);
         let need = match &action {
             Action::Delete { .. } => Rung::Owner,
-            Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
+            Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } | Action::SetAside { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
             | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
             | Action::PackageDelete { .. } => Rung::Write,

@@ -15,7 +15,6 @@ crate: pub mod repair
 crate: pub mod retention
 crate: pub mod spot
 crate: pub mod throttle
-crate: pub mod waiting
 crate::account: pub fn backed_from(links: &[Link], from: usize, v0: &[Hash]) -> bool
 crate::account: pub fn chain_ok(first: &Hash, links: &[Link]) -> bool
 crate::account: pub fn contains_key(keys: &[Hash], k: &Hash) -> bool
@@ -253,12 +252,3 @@ crate::throttle: #[derive(Clone, Copy, Debug)] pub struct Bucket :: pub last: u6
 crate::throttle: #[derive(Clone, Copy, Debug)] pub struct Bucket :: pub tokens: u64
 crate::throttle: pub fn refill(b: Bucket, now: u64, rate: u64, burst: u64) -> Bucket
 crate::throttle: pub fn take(b: Bucket, now: u64, rate: u64, burst: u64, want: u64) -> (bool, Bucket)
-crate::waiting: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Watch
-crate::waiting: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Watch :: pub last: u64
-crate::waiting: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Watch :: pub waited: u64
-crate::waiting: pub const KEPT: u64
-crate::waiting: pub const STEP: u64
-crate::waiting: pub fn first_look(now: u64) -> Watch
-crate::waiting: pub fn goes(w: &Watch, deleted: u64, now: u64) -> bool
-crate::waiting: pub fn look(w: &Watch, now: u64) -> Watch
-crate::waiting: pub fn over(w: &Watch) -> bool

@@ -23,7 +23,7 @@ adopt("preview-picture", `
 .pv-pic .swipe:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-fade { width: 150px; }
 @media (max-width: 640px) { .pv-pic { height: min(62vh, 460px); } .pv-fade { width: 110px; } }
-:is(.pv.change, .pv.fill) .pv-pic { height: 100%; min-height: 0; }
+.pv.change .pv-pic { height: 100%; min-height: 0; }
 `);
 
 export function make({ of, root, body, size, tools, offer, plainly }) {

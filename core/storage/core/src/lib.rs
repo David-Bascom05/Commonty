@@ -38,4 +38,3 @@ pub mod repair;
 pub mod retention;
 pub mod spot;
 pub mod throttle;
-pub mod waiting;

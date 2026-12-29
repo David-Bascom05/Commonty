@@ -174,8 +174,3 @@ fn a_note_typed_on_two_devices_is_kept_twice() {
     assert_eq!(both, [b"from here".to_vec(), b"from there".to_vec()]);
     device.lock(Why::Asked);
 }
-
-// for the other tests that need an app
-pub(crate) fn registered() {
-    register();
-}

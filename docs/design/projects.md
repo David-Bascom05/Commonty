@@ -72,11 +72,6 @@ His answers to the design's questions, the same day:
   device holds, within one frame on a laptop. Nothing waits on the network.
 - Keyboard-first: every action has a key, and the command menu reaches all
   of them.
-- The same keys act wherever issues are: a list, a board, a calendar, the Gantt
-  chart, the inbox and an issue's own page. Caps Lock changes none of them. Esc
-  goes one step back: the menu, the popup, the picked issues, the page. Ctrl+K
-  opens Find also over a menu and from a text, and closes it again; it never
-  takes away a popup being filled in.
 - A change on one device shows on a teammate's board within a second on one
   network and two across homes (feed.md, What it must show).
 - Works offline for weeks, creating issues included, and merges without
@@ -364,21 +359,7 @@ links         Git links, page links, attachments (Integrations)
   changed, a cycle whether it has ended, is under way or is to come, a
   project on the roadmap its icon and health. New project and New initiative
   ask as New issue does. A rate or a cost is asked for in a popup, so the
-  money page holds only what is known. One of a few (how a list is grouped, a
-  setting, what reaches you, the issue time is logged on) is a symbol that
-  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
-  so does the filter. A recurring issue, a field and a holiday are added in a
-  popup. Every line of Find has a symbol, and a related issue its
-  status.
-- In a text a web link has a symbol and stands without its `https://`, and an
-  issue's key stands with its status and title and opens it. That is only how it
-  looks: the Markdown is kept as written, the line being written in shows just
-  that, and nothing is asked of the web. What can be done to a resource is
-  behind one symbol. A project's head also says how it goes, as its last
-  update does; a press there begins the next one.
-- In Settings a label, a template, a field and a recurring issue take one line
-  each: its mark, its name, and a symbol for what can be done to it. What is
-  taken from every issue is asked about first.
+  money page holds only what is known.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

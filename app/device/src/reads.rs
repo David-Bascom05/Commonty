@@ -66,7 +66,6 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("ai") => vec!["ai"],
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
-        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") => vec!["people"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
         // every screen that draws them: the window's own list (shared/emoji)
         Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],

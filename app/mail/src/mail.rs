@@ -22,7 +22,6 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_device::played::Played;
 use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
@@ -238,7 +237,7 @@ fn ids_of(whole: &[&Entry]) -> Vec<String> {
 // takes an answer in
 const PIECE: usize = 3 << 20;
 
-/// The attachment being handed to the file viewer, between its parts
+/// The attachment being handed to a viewer, between its pieces
 #[derive(Default)]
 struct Looked(Option<(String, Arc<Vec<u8>>)>);
 impl commonty_app_device::sitting::OfSitting for Looked {
@@ -331,7 +330,7 @@ pub trait MailExt {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
-    fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
+    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
@@ -738,7 +737,6 @@ impl MailExt for Device {
                     links: shown.links,
                     parts: shown.parts,
                     attachments: shown.attachments,
-                    token: self.files_token()?,
                     blocked: shown.blocked,
                     note: shown.note,
                 };
@@ -790,10 +788,7 @@ impl MailExt for Device {
             }
             Mail::DraftLastOpen => crate::drafts::last_open(&self.dir)?,
             Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
-            Mail::Look { id, index } => {
-                let (name, bytes) = self.attachment(id, *index)?;
-                json!(commonty_app_core::commands::view(&name, &bytes))
-            }
+            Mail::Look { id, index, from } => self.look(id, *index, *from)?,
             Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
@@ -1083,22 +1078,23 @@ impl MailExt for Device {
         self.with_message(id, |raw| message::attachment(raw, index).map(|a| (a.0, a.2)).ok_or_else(|| "no such attachment".into()))
     }
 
-    /// A part of one attachment for the file viewer, at most PIECE. The message
-    /// is opened once for all of them, and the file let go with its last one;
-    /// nothing is given once locked
-    fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String> {
+    /// A piece of one attachment for the page's viewer. The message is opened
+    /// once for all of them, and the file held no longer than its last one
+    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String> {
+        use base64::Engine;
         let sitting = self.this_sitting().ok_or("locked")?;
         let which = format!("{id} {index}");
-        let held = sitting.memory(|l: &mut Looked| l.0.take()).ok_or("locked")?.filter(|(w, _)| *w == which);
-        let all = match held {
+        let held = sitting.memory(|l: &mut Looked| l.0.take()).flatten().filter(|(w, _)| *w == which);
+        let bytes = match held.filter(|_| from > 0) {
             Some((_, b)) => b,
             None => Arc::new(self.attachment(id, index)?.1),
         };
-        let at = usize::try_from(start).ok().filter(|at| *at < all.len()).ok_or("past the file's end")?;
-        let end = all.len().min(at + PIECE.min(usize::try_from(len).unwrap_or(PIECE)));
-        let (bytes, total) = (all[at..end].to_vec(), all.len() as u64);
-        sitting.memory(|l: &mut Looked| if end < all.len() { l.0 = Some((which, all)); }).ok_or("locked")?;
-        Ok(Played { bytes, start, total })
+        let at = from.min(bytes.len());
+        let end = bytes.len().min(at + PIECE);
+        if end < bytes.len() {
+            sitting.memory(|l: &mut Looked| l.0 = Some((which.clone(), bytes.clone())));
+        }
+        Ok(json!({ "size": bytes.len(), "id": which, "data": base64::engine::general_purpose::STANDARD.encode(&bytes[at..end]) }))
     }
 
     /// A link of a message, as listed with it, for the system browser

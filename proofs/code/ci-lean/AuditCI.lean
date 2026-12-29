@@ -25,9 +25,3 @@ import CIProofs
 #print axioms CICore.check_needs_assignment
 #print axioms CICore.pin_moves_visibly
 #print axioms CICore.pin_never_dropped
-#print axioms CICore.start_within_warrant
-#print axioms CICore.private_starts_at_home
-#print axioms CICore.removed_signer_starts_nothing
-#print axioms CICore.record_within_warrant
-#print axioms CICore.only_newer_replaces
-#print axioms CICore.box_tries_again_only_harmless

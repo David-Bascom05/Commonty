@@ -32,7 +32,7 @@ structure checks.CheckFacts where
   elsewhere_required : Bool
 
 /-- [commonty_ci_core::Visibility]
-    Source: 'core/ci/core/src/lib.rs', lines 12:0-15:1
+    Source: 'core/ci/core/src/lib.rs', lines 11:0-14:1
     Visibility: public -/
 @[discriminant isize]
 inductive Visibility where
@@ -40,7 +40,7 @@ inductive Visibility where
 | Private : Visibility
 
 /-- [commonty_ci_core::Material]
-    Source: 'core/ci/core/src/lib.rs', lines 19:0-24:1
+    Source: 'core/ci/core/src/lib.rs', lines 18:0-23:1
     Visibility: public -/
 @[discriminant isize]
 inductive Material where
@@ -50,7 +50,7 @@ inductive Material where
 | Unrestricted : Material
 
 /-- [commonty_ci_core::Placement]
-    Source: 'core/ci/core/src/lib.rs', lines 28:0-35:1
+    Source: 'core/ci/core/src/lib.rs', lines 27:0-34:1
     Visibility: public -/
 structure Placement where
   visibility : Visibility
@@ -61,7 +61,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 57:0-64:1
+    Source: 'core/ci/core/src/lib.rs', lines 56:0-63:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -73,7 +73,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 68:0-74:1
+    Source: 'core/ci/core/src/lib.rs', lines 67:0-73:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -84,7 +84,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 101:0-107:1
+    Source: 'core/ci/core/src/lib.rs', lines 100:0-106:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize
@@ -157,35 +157,5 @@ inductive trigger.Secrets where
 inductive trigger.TriggerDecision where
 | Wait : trigger.TriggerDecision
 | Run : trigger.RunsOn → trigger.Secrets → trigger.TriggerDecision
-
-/-- [commonty_ci_core::warrant::StartFacts]
-    Source: 'core/ci/core/src/warrant.rs', lines 8:0-25:1
-    Visibility: public -/
-structure warrant.StartFacts where
-  signer_counts : Bool
-  names_this_box : Bool
-  own_box : Bool
-  «public» : Bool
-  same_source : Bool
-  job_listed : Bool
-  over : Bool
-  outsider : Bool
-  wants_secret : Bool
-  secrets_listed : Bool
-
-/-- [commonty_ci_core::warrant::RecordFacts]
-    Source: 'core/ci/core/src/warrant.rs', lines 35:0-53:1
-    Visibility: public -/
-structure warrant.RecordFacts where
-  signer_counted : Bool
-  by_a_named_box : Bool
-  own_box : Bool
-  same_run : Bool
-  same_source : Bool
-  job_listed : Bool
-  outsider : Bool
-  newest_attempt : Bool
-  writes : Bool
-  write_listed : Bool
 
 end CICore

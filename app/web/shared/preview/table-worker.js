@@ -50,9 +50,7 @@ serve(["csv", "tsv"], async (file) => {
   }
   const { wide, number } = shape([{ sheet: now }], now.columns);
   postMessage({ is: "done", rows: now.rows - 1, shown: Math.min(MOST_ROWS, now.rows - 1), wide, number, notes: notesOf(), columns: Array.from({ length: now.columns }, (_, c) => ({ name: now.cell(0, c), said: "" })) });
-}, ({ way, from, to, left, right, line }) => {
-  // the row a search's line is in
-  if (line) { postMessage({ is: "found", row: now.on(line) }); return; }
+}, ({ way, from, to, left, right }) => {
   // rows `from` to `to`, columns `left` to `right`: [number, said, cells], a
   // cell its text, or [before, after]
   const out = [];

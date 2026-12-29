@@ -35,7 +35,6 @@ import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
-import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
@@ -44,7 +43,6 @@ import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
-import { install as installMonty, can } from "./monty/places.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
@@ -118,7 +116,7 @@ const screens = {
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
-  licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, testRecovery: settings.testRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
@@ -132,7 +130,6 @@ const screens = {
   ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
-  ...peopleScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...moviesSettingsScreens.screens,
@@ -146,12 +143,7 @@ let current = null;
 let corner = null;
 function syncMonty() {
   if (isOpen() && !corner) {
-    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: catalog.find((a) => a.screen === current?.name)?.name ?? current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key), () => can(hasScreen),
-      () => current?.screen?.service ?? "", {
-        // who else can answer as him, asked for only when one did not
-        others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
-        use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
-      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }));
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;
@@ -183,7 +175,7 @@ export function go(name, params = {}, sure = false) {
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space, friends: asks,
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space,
       appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
@@ -205,15 +197,13 @@ export function hasScreen(name) { return Boolean(screens[name]); }
 
 // Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
 installMontyW9(go, hasScreen);
-// and to the other apps' places
-installMonty(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
   const list = spaceList();
-  // Settings and Friends are the person's own, outside spaces
-  if (list.length < 2 || ["Settings", "Friends", "Docs"].includes(screen.service)) return null;
+  // Settings is the person's own, outside spaces
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -224,24 +214,6 @@ onSpaces(() => {
   if (scoped.includes(current.name)) go(current.name, current.params);
   else header.update({ spaces: spaceBar(current.screen) });
 });
-
-// asks to be friends that wait (docs/design/people.md), for the header; null
-// for who has no Friends: a guest, no account, or before the boxes and the
-// users service can take an ask
-export let asks = null;
-export function friendsWait(n) {
-  if (n === asks) return;
-  asks = n;
-  window.dispatchEvent(new CustomEvent("commonty-friends"));
-  if (current?.screen.frame === "app") header.update({ friends: asks });
-}
-async function countFriends() {
-  if (!status?.unlocked || !status.account || status.account.closed || status.guest) { friendsWait(null); return; }
-  try {
-    const { count } = await invoke("people", { action: { do: "count" } });
-    if (status?.unlocked) friendsWait(count);
-  } catch { /* locked meanwhile: read again at the next unlock */ }
-}
 
 // an app turned on or off, here or on another device: what shows it is drawn
 // again; a screen of one turned off goes Home
@@ -331,7 +303,6 @@ export async function refresh() {
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
-  countFriends();
   renderBanner();
   offline = Boolean(status.offline);
   clockWrong = Boolean(status.clockWrong);
@@ -383,7 +354,6 @@ function renderOffline() {
 window.addEventListener("commonty-changed", (e) => {
   const services = e.detail?.services ?? [];
   if (services.includes("bell")) window.dispatchEvent(new CustomEvent("commonty-bell"));
-  if (services.includes("people")) countFriends();
   if (!current || current.screen.frame !== "app") return;
   if (current.screen.changed) return current.screen.changed(services);
   const mine = String(current.screen.service ?? "").toLowerCase();
@@ -649,12 +619,10 @@ header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
 });
-header.addEventListener("friends", () => go("friends"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
 // Docs keeps where the person was, for its Back
-document.addEventListener("monty-guide", (e) => go("docs", { page: e.detail, from: current && current.name !== "docs" ? { name: current.name, params: current.params } : null }));
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });

@@ -3,11 +3,10 @@ crate: pub mod org
 crate: pub mod prelude
 crate::org: impl OrgExt for Device
 crate::org: impl Records for Live<'_>
-crate::org: pub fn ask_first(v: &mut Value, yes: &dyn Fn(&str) -> bool)
 crate::org: pub fn change(action: &Org, r: &dyn Records, me: &Key, names: &Names, again: &AskAgain) -> Result<Key, String>
 crate::org: pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String>
 crate::org: pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value
-crate::org: pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key, founded: bool) -> Value
+crate::org: pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value
 crate::org: pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value
 crate::org: pub struct Names<'a>
 crate::org: pub struct Names<'a> :: pub name_of: &'a dyn Fn(&Key) -> Option<String>

@@ -99,32 +99,6 @@ impl Client {
         Ok(done)
     }
 
-    // What still opens of bundles marked lost, sealed anew into new ones: which
-    // of them are through. A chunk that no box has whole stays; one that a box
-    // not answering now may have is an error, once all others moved
-    pub(super) fn move_what_opens(&mut self, bundles: &[(Hash, Vec<Hash>)]) -> Result<Vec<Hash>, Error> {
-        let (mut done, mut away) = (Vec::new(), None);
-        for (b, here) in bundles {
-            let mut opens = Vec::new();
-            for id in here {
-                match self.to_move(id, true) {
-                    Ok(_) => opens.push(*id),
-                    Err(e) => {
-                        let at = self.cat.chunks.get(id).map(|l| ChunkRef { id: *id, len: l.plain as u64 });
-                        let lost = self.backup_verify(at.as_slice()).chunks.iter().all(|(_, c)| matches!(c, crate::client::Check::Failed(_)));
-                        if !lost {
-                            away = Some(e);
-                        }
-                    }
-                }
-            }
-            if self.move_chunks(&[(*b, opens.clone())], true)?.len() == 1 && opens.len() == here.len() {
-                done.push(*b);
-            }
-        }
-        away.map_or(Ok(done), Err)
-    }
-
     // a chunk as it goes into its new bundle, opened here before
     pub(super) fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;

@@ -78,20 +78,6 @@ const TESTS = {
       must(setting(title).textContent.includes("Not saved"), `${title} is not marked`);
     }
   },
-  async "what cannot be read now is the owner's to leave, each kind named"() {
-    const no = "stopped before anything was cleared: 1 of your boxes does not answer. Try again when every box answers, or go on without what is missing";
-    const p = await page("access", { repo: { public: true }, setPublic: (repo, open, without) => { if (!without) throw new Error(no); } });
-    await press("Make private");
-    const popup = document.querySelector(".c-popup");
-    for (const kind of ["gone for good", "pushes", "releases", "packages", "CI runs", "issues", "pull requests", "comments", "large files"]) {
-      must(popup?.textContent.includes(kind), `${kind} not named: ${popup?.textContent}`);
-    }
-    await press("Cancel", popup);
-    must(p.asked("setPublic").length === 1, "went on after Cancel");
-    await press("Make private");
-    await press("Make private without them", document.querySelector(".c-popup"));
-    must(p.asked("setPublic").at(-1).at(-1) === true, `sent ${JSON.stringify(p.asked("setPublic"))}`);
-  },
   async "rename is sent once while it runs"() {
     let done;
     const p = await page("general", { rename: () => new Promise((_, no) => { done = no; }) });

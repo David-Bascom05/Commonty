@@ -15,7 +15,7 @@
 use crate::gitcli::Git;
 use crate::record::{Protection, TipRecord};
 use commonty_git_core::collab::{self, Access, Field, Fold, Kind, Rec, Ref, Rung, Verdict};
-use commonty_git_core::protect::{self, Approval, Broken, Commit, File, Pull, Push, Ruleset};
+use commonty_git_core::protect::{self, Approval, Broken, Commit, File, Pull, Push, Rule, Ruleset};
 use std::collections::BTreeMap;
 
 // every ruleset write held, by record: (name, rules, the write's number)
@@ -24,6 +24,8 @@ pub struct Rules {
     pub writes: BTreeMap<Ref, (Vec<u8>, Option<Ruleset>, u64)>,
     // the value of each ruleset register: its name -> the write
     pub current: BTreeMap<Vec<u8>, Ref>,
+    // when each ruleset was first written, as its records say
+    pub since: BTreeMap<Vec<u8>, u64>,
 }
 
 // The ruleset writes held whose author could make them (Manage, judged as
@@ -40,6 +42,8 @@ pub fn rules_of(acc: &Access, recs: &[Rec], fold: &Fold) -> Rules {
         if let collab::Body::Set(s) = &rec.body {
             let may = acc.rung_at(&rec.author, rec.stamp.unwrap_or(acc.newest)) >= Rung::Manage;
             if s.thread == 0 && s.field == Field::Ruleset && may {
+                let since = r.since.entry(s.key.clone()).or_insert(rec.time);
+                *since = rec.time.min(*since);
                 let set = if s.value.is_empty() { None } else { Ruleset::decode(&s.value) };
                 r.writes.insert(rec.at, (s.key.clone(), set, s.seq));
             }
@@ -291,6 +295,49 @@ pub fn tip_passes(
 
 pub fn protection(rules: &Rules, pull: u64, bypassed: Vec<(String, u8)>) -> Protection {
     Protection { pull, rules: rules.named(), bypassed }
+}
+
+// A merge on a device that does not have the pull request it names, or not
+// others' reviews of it: every rule that needs neither is judged (force
+// push, deletion, commits, files), and the tip names each ruleset of its ref
+// that was there before it. The rest was judged where it was made, and by
+// the boxes.
+pub fn counts_without_pull(l: &crate::repo::Loaded, git: &Git, rules: &Rules, rec: &TipRecord, who: &dyn Fn(&str) -> Option<[u8; 32]>) -> bool {
+    let default_branch = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
+    let named: Vec<&Vec<u8>> = rec.protection.rules.iter().filter_map(|r| rules.writes.get(r)).map(|(name, _, _)| name).collect();
+    let must = rules.current.iter().filter(|(name, at)| {
+        rules.writes.get(at).and_then(|(_, s, _)| s.as_ref()).is_some_and(|s| s.covers(rec.refname.as_bytes(), default_branch.as_bytes()))
+            && rules.since.get(*name).is_some_and(|since| *since < rec.time)
+    });
+    if !must.into_iter().all(|(name, _)| named.contains(&name)) {
+        return false;
+    }
+    let mut rest = rules.clone();
+    for (_, set, _) in rest.writes.values_mut() {
+        let Some(set) = set else { continue };
+        set.rules.retain(|r| !matches!(r, Rule::PullRequest { .. } | Rule::Checks { .. } | Rule::Deployments { .. } | Rule::MergeQueue { .. } | Rule::Workflows { .. }));
+        for r in &mut set.rules {
+            if let Rule::Folder { approvals, code_owners, .. } = r {
+                (*approvals, *code_owners) = (0, false);
+            }
+        }
+    }
+    let prev = rec.prev.and_then(|p| l.refs.get(&rec.refname).and_then(|v| v.iter().find(|(i, _)| *i == p)).and_then(|(_, t)| t.target.clone()));
+    // for a bypass that holds only through pull requests
+    let pull = Pull {
+        author: rec.owner,
+        last_pusher: rec.owner,
+        approvals: vec![],
+        changes_requested: false,
+        unresolved: 0,
+        checks: vec![],
+        up_to_date: true,
+        deployed: vec![],
+        method: collab::Method::Merge,
+        stacked: false,
+        queued: false,
+    };
+    tip_passes(git, &rest, rec, prev.as_deref(), &default_branch, rec.owner, Rung::Owner, Some(pull), who)
 }
 
 // Whether one tip record counts for a reader holding `l` (its ref's other

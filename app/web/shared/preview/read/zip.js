@@ -24,7 +24,7 @@ export class Zip {
     for (let i = 0; i < n; i++) {
       if (at + 46 > b.length || this.v.getUint32(at, true) !== 0x02014b50) throw new Bad(BROKEN);
       const u16 = (o) => this.v.getUint16(at + o, true), u32 = (o) => this.v.getUint32(at + o, true);
-      const name = utf8.decode(b.subarray(at + 46, at + 46 + u16(28))).replaceAll("\\", "/"); // as some programs on Windows write them
+      const name = utf8.decode(b.subarray(at + 46, at + 46 + u16(28)));
       this.files.set(name.replace(/^\/+/, "").toLowerCase(), { locked: (u16(8) & 1) === 1, how: u16(10), packed: u32(20), size: u32(24), at: u32(42) });
       at += 46 + u16(28) + u16(30) + u16(32);
     }

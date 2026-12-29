@@ -11,7 +11,6 @@ import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
-import { picker } from "../../shared/people/picker.js";
 
 let list = null;
 const views = new Map();
@@ -324,32 +323,6 @@ function orgTab(id, p) {
   return box;
 }
 
-// one somebody added this person to, waiting for their own yes
-// (accounts.md, Organisations)
-function invitation(o) {
-  const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
-    meta: "Accept to join its private network and game servers", badge: roleLabel[o.role] ?? "Grants", badgeTone: roleTone[o.role] ?? "grey",
-    action2: "Accept", action: "Leave", danger: true, confirm: `Leave ${o.title}?` });
-  row.onaction2 = async () => {
-    try {
-      await invoke("people", { action: { do: "acceptOrg", org: o.id } });
-      toast(`You joined ${o.title}`);
-      loadSpaces();
-      await loadOrgs();
-    } catch (e) { fail(e); }
-  };
-  row.onaction = async () => {
-    try {
-      await act(o.id, { do: "leave" });
-      views.delete(o.id);
-      toast(`You left ${o.title}`);
-      loadSpaces();
-      await loadOrgs();
-    } catch (e) { fail(e); }
-  };
-  return row;
-}
-
 // Settings, Organisations: the families, then the other organisations,
 // each group with its own New and left out when the person has none (its
 // New then waits below); one opened is its own page (`p.org`), a person in
@@ -367,13 +340,11 @@ export function orgsTab(p) {
   })), button("New", () => go("orgFound", { kind })));
   watch(box, () => {
     if (!list) { box.replaceChildren(rows(empty("Loading…"))); return; }
-    const asked = list.filter((o) => o.asked);
     const families = list.filter((o) => o.kind === "family");
     const work = list.filter((o) => o.kind !== "family");
     const missing = [!families.length ? button("New family", () => go("orgFound", { kind: "family" })) : null,
       !work.length ? button("New organisation", () => go("orgFound", { kind: "work" })) : null].filter(Boolean);
-    box.replaceChildren(...[asked.length ? section("Invitations", rows(...asked.map(invitation))) : null,
-      families.length ? group("Family", families, "family") : null,
+    box.replaceChildren(...[families.length ? group("Family", families, "family") : null,
       work.length ? group("Organisations", work, "work") : null,
       missing.length ? el("div", { className: "org-new" }, ...missing) : null].filter(Boolean));
   });
@@ -474,7 +445,7 @@ const orgAdd = {
       const tab = tabOf(v.id);
       const who = p.person ? v.people.find((x) => x.key === p.person) : null;
       const back = who ? { label: who.username, go: () => go("settings", { ...tab, person: who.key }) } : { label: v.title, go: () => go("settings", tab) };
-      const username = who ? null : picker({ people: (action) => invoke("people", { action }), id: "org-username", label: "Username", without: v.people.map((x) => x.key), autofocus: true });
+      const username = who ? null : el("c-field", { id: "org-username", label: "Username", placeholder: "ravi", autofocus: true });
       const wh = whatHow(v, { roles: !who, at: p.at, rung: p.rung, fixed: Boolean(p.at) });
       const title = who ? (p.at ? `${who.username}'s grant` : `Add a grant for ${who.username}`) : `Add a person to ${v.title}`;
       return flow(back, title, form(async () => {
@@ -484,7 +455,7 @@ const orgAdd = {
           toast("Saved");
           go("settings", { ...tab, person: who.key });
         } else {
-          const { name } = await username.pick();
+          const name = username.value.trim().toLowerCase();
           await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
           toast(`${name} added`);
           go("settings", tab);

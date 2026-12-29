@@ -35,7 +35,7 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// `img-src photo:`: Photos' pictures, served by the app itself from this
 /// device (photos.rs); nothing remote. `connect-src photo:` and
 /// `media-src blob:`: its videos, whose bytes the page reads from the same
-/// place and plays through a MediaSource (shared/video/video.js).
+/// place and plays through a MediaSource (screens/photos/video.js).
 /// `img-src pdf:`: a PDF's pages as pictures, drawn by the app itself
 /// (commonty-shared-pdf); nothing remote.
 /// `img-src data:`: a message's own images, which the app decodes and hands
@@ -286,19 +286,16 @@ pub const VENDORED: &[Vendored] = &[
 /// A new worker is reviewed and listed here first. The file viewers'
 /// (docs/design/previews.md), reviewed 2026-12-25: a file's bytes and its
 /// kind go in, a picture's numbers or a sentence shown as text come out;
-/// tests/web/preview.test.mjs holds the worker to reaching nothing else.
-/// Reviewed again 2026-12-26: a row's number for a line found
+/// tests/web/preview.test.mjs holds the worker to reaching nothing else
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
         ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
-        ("shared/preview/paper-worker.js", "postMessage(", 5),
         ("shared/preview/picture-worker.js", "postMessage(", 1),
         ("shared/preview/plan-worker.js", "postMessage(", 3),
         ("shared/preview/read/given.js", "postMessage(", 1),
-        ("shared/preview/sheets-worker.js", "postMessage(", 3),
         ("shared/preview/solid-worker.js", "postMessage(", 1),
-        ("shared/preview/table-worker.js", "postMessage(", 4),
+        ("shared/preview/table-worker.js", "postMessage(", 3),
     ];
 
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {

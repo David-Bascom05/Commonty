@@ -502,8 +502,7 @@ impl Api {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                         let at = match action["what"].as_str() {
                             Some("details") => crate::details::Form::read(action)?.once(),
-                            Some(what @ ("passkey" | "newPasskey")) => crate::passkey::once(what, &page.host, action["challenge"].as_str().ok_or("no challenge")?),
-                            _ => page.host.clone(),
+                            _ => action["challenge"].as_str().map_or(page.host.clone(), |c| crate::passkey::once(&page.host, c)),
                         };
                         o.rush.given(now, &id()?, &at);
                     }
@@ -541,7 +540,7 @@ impl Api {
                     return Err("many logins were saved just now: wait a minute".into());
                 }
                 let into = into.unwrap_or_else(|| crate::fit::fresh(&page, "", wanted.user, ""));
-                let proved = o.rush.take(now, &id, &crate::passkey::once("newPasskey", &page.host, wanted.challenge), what);
+                let proved = o.rush.take(now, &id, &crate::passkey::once(&page.host, wanted.challenge), what);
                 if (action["verify"] == true || crate::fit::asks(&into)) && !proved {
                     return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
                 }
@@ -573,7 +572,7 @@ impl Api {
                     return crate::rush::say(h);
                 }
                 // the PIN given for this one request, and said to the site only then
-                let proved = o.rush.take(now, &id, &crate::passkey::once("passkey", &page.host, challenge), what);
+                let proved = o.rush.take(now, &id, &crate::passkey::once(&page.host, challenge), what);
                 if (action["verify"] == true || crate::fit::asks(r)) && !proved {
                     return Ok(json!({ "ask": { "what": "passkey", "name": r["name"], "site": page.host } }));
                 }
@@ -860,18 +859,18 @@ impl Api {
                     None => (crate::sends::open(&req, &o.keys.user_key, None)?, false),
                 };
                 if keep {
-                    return Err("Enter the shared link's password again to change what it holds".into());
+                    return Err("Enter the Send's password again to change what it holds".into());
                 }
                 r["hasPassword"] = false.into();
                 let password = action["password"].as_str().filter(|p| !p.is_empty());
                 match self.send_publish(o, links.as_ref(), r, None, password, None) {
                     Ok(v) => v,
-                    Err(_) => return Err("the link page did not take it".into()),
+                    Err(_) => return Err("the link page did not take the Send".into()),
                 }
             }
             Some("sendDelete") => {
                 let id = id()?;
-                let r = o.vault.sends.get(&id).cloned().ok_or("no such shared link")?;
+                let r = o.vault.sends.get(&id).cloned().ok_or("no such Send")?;
                 if let Some(links) = self.host.links() {
                     links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
                 }

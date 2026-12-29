@@ -43,7 +43,6 @@ crate: pub mod checks
 crate: pub mod oidc
 crate: pub mod pins
 crate: pub mod trigger
-crate: pub mod warrant
 crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts
 crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub assignment_trusted: bool
 crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub authors_machine: bool
@@ -99,29 +98,3 @@ crate::trigger: pub fn decide_from(stranger: bool, approved: bool, home: bool, u
 crate::trigger: pub fn home(r: Request) -> bool
 crate::trigger: pub fn outsider(r: Request) -> bool
 crate::trigger: pub fn placement(r: Request, place: RunsOn, secrets: Secrets) -> Placement
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub by_a_named_box: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub job_listed: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub newest_attempt: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub outsider: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub own_box: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub same_run: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub same_source: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub signer_counted: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub write_listed: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub writes: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub job_listed: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub names_this_box: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub outsider: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub over: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub own_box: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub public: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub same_source: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub secrets_listed: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub signer_counts: bool
-crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct StartFacts :: pub wants_secret: bool
-crate::warrant: pub fn box_may_try_again(wants_secret: bool, may_write: bool) -> bool
-crate::warrant: pub fn may_start(f: StartFacts) -> bool
-crate::warrant: pub fn record_counts(f: RecordFacts) -> bool
-crate::warrant: pub fn replaces(kept: u64, offered: u64) -> bool

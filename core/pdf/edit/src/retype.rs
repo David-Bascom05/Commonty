@@ -3,13 +3,12 @@
 //! in the line's own font where the file has them there, else in one every
 //! program has that looks like it. What follows on the line moves along;
 //! nothing else on the page does, and that is looked at before the caller
-//! gets the file. The lines of one paragraph are changed together, and broken anew (`rewrap.rs`).
+//! gets the file. Lines are not broken anew: what is typed stays on its line.
 use crate::anew::op;
 use crate::append::{may_append, Clean};
 use crate::arrange::{dict_of, whole_tree};
 use crate::marks::{finish, key, name, Bounds, Out};
 use crate::redact::alike;
-use crate::rewrap::{self, pieces, said};
 use crate::rewrite::{deflated, may_delete};
 use crate::Refused;
 use commonty_pdf::content::{operations, Op};
@@ -22,8 +21,6 @@ use std::rc::Rc;
 
 /// The most letters of a line
 const MOST_LETTERS: usize = 2000;
-/// and typed for a paragraph
-const MOST_TYPED: usize = 10_000;
 // letters read of one page, and "q" inside one another
 const MOST_READ: usize = 200_000;
 const DEEP: usize = 10_000;
@@ -36,14 +33,12 @@ pub struct Typed {
     /// where it is on the page as shown
     pub bounds: Bounds,
     pub text: String,
-    /// how many lines it has: more than one are a paragraph, whose lines are broken anew
-    pub lines: usize,
 }
 
-pub(crate) struct Lettered {
-    pub font: Font,
+struct Lettered {
+    font: Font,
     // the bytes of each letter this font is sure to have, and how far they go
-    pub codes: HashMap<String, (Vec<u8>, f64)>,
+    codes: HashMap<String, (Vec<u8>, f64)>,
 }
 
 #[derive(Clone)]
@@ -60,9 +55,9 @@ struct State {
 }
 
 // an operation that shows text
-pub(crate) struct Show {
+struct Show {
     op: usize,
-    pub font: (Name, Rc<Lettered>),
+    font: (Name, Rc<Lettered>),
     size: f64,
     // letter and word space, in thousandths of the size
     tc: f64,
@@ -70,45 +65,39 @@ pub(crate) struct Show {
     // where it begins and ends along its line, and how long a thousandth of the size is there
     from: f64,
     to: f64,
-    pub unit: f64,
-    // across it, and how far a rise of one goes there and along
-    down: f64,
-    rise: f64,
-    lift: f64,
-    lean: f64,
+    unit: f64,
     // the marked content around it that says other words for it
     says: Vec<usize>,
 }
 
 impl Show {
-    pub fn goes(&self, width: f64, space: bool) -> f64 {
+    fn goes(&self, width: f64, space: bool) -> f64 {
         width + self.tc + if space { self.tw } else { 0.0 }
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct Letter {
-    pub text: String,
-    pub bytes: Vec<u8>,
+struct Letter {
+    text: String,
+    bytes: Vec<u8>,
     // none for a space the page leaves without writing one
-    pub show: Option<usize>,
-    pub from: f64,
+    show: Option<usize>,
+    from: f64,
     // where its ink may end, and how far it goes with its spacing, in thousandths
-    pub to: f64,
-    pub goes: f64,
+    to: f64,
+    goes: f64,
     // across the line, and how large
-    pub down: f64,
-    pub size: f64,
-    pub way: (f64, f64),
+    down: f64,
+    size: f64,
+    way: (f64, f64),
 }
 
-pub(crate) struct Lines {
+struct Lines {
     data: Vec<u8>,
     ops: Vec<Op>,
-    pub shows: Vec<Show>,
-    pub letters: Vec<Letter>,
+    shows: Vec<Show>,
+    letters: Vec<Letter>,
     // the letters of each line that can be changed
-    pub lines: Vec<std::ops::Range<usize>>,
+    lines: Vec<std::ops::Range<usize>>,
 }
 
 impl Lines {
@@ -122,12 +111,12 @@ fn place(way: (f64, f64), along: f64, down: f64) -> (f64, f64) {
 }
 
 // a box on the page, in its own space
-pub(crate) fn boxed(l: &Letter, from: f64, to: f64) -> Bounds {
+fn boxed(l: &Letter, from: f64, to: f64) -> Bounds {
     let (a, b) = (place(l.way, from, l.down - 0.22 * l.size), place(l.way, to, l.down + 0.85 * l.size));
     [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
 }
 
-pub(crate) fn both(a: Bounds, b: Bounds) -> Bounds {
+fn both(a: Bounds, b: Bounds) -> Bounds {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -279,19 +268,19 @@ fn read(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Lines, Refused> 
         let (o0, x0, y0) = (of(tm).apply(0.0, 0.0), of(tm).apply(1.0, 0.0), of(tm).apply(0.0, 1.0));
         let (dx, dy) = (x0.0 - o0.0, x0.1 - o0.1);
         let long = dx.hypot(dy);
+        let size = (y0.0 - o0.0).hypot(y0.1 - o0.1);
         let way = (dx / long, dy / long);
-        // its height, which leaning does not change
-        let size = (y0.1 - o0.1) * way.0 - (y0.0 - o0.0) * way.1;
         // upright letters on a line along the page's edges, painted for the person to see
         let fine = long.is_finite() && long > 1e-6 && gs.size != 0.0 && gs.th > 0.0 && (way.0.abs() > 0.9999 || way.1.abs() > 0.9999)
             && ((y0.0 - o0.0) * way.0 + (y0.1 - o0.1) * way.1).abs() < 0.4 * size
+            && (y0.1 - o0.1) * way.0 - (y0.0 - o0.0) * way.1 > 0.0
             && size >= SMALLEST && (0..=2).contains(&gs.mode) && !marked.hides() && font.font.type3.is_none();
         let along = |p: (f64, f64)| p.0 * way.0 + p.1 * way.1;
         let down = |p: (f64, f64)| p.1 * way.0 - p.0 * way.1;
         if !fine {
             breaks.insert(letters.len());
         }
-        let mut show = Show { op: at, font: (font_name.clone(), font.clone()), size: gs.size, tc: gs.tc / gs.size * 1000.0, tw: gs.tw / gs.size * 1000.0, from: along(o0), to: 0.0, unit: long / 1000.0, down: down(o0), rise: gs.rise, lift: (down(y0) - down(o0)) / gs.size, lean: (along(y0) - along(o0)) / gs.size, says: said.iter().flatten().copied().collect() };
+        let mut show = Show { op: at, font: (font_name.clone(), font.clone()), size: gs.size, tc: gs.tc / gs.size * 1000.0, tw: gs.tw / gs.size * 1000.0, from: along(o0), to: 0.0, unit: long / 1000.0, says: said.iter().flatten().copied().collect() };
         for item in &items {
             let moved = match item {
                 Object::String(s) => {
@@ -378,16 +367,13 @@ fn parted(from: Vec<Letter>, breaks: &BTreeSet<usize>) -> (Vec<Letter>, Vec<std:
     (out, lines)
 }
 
-fn text_of(r: &Lines, of: &[std::ops::Range<usize>]) -> String {
-    if let [line] = of { r.text(line) } else { said(r, of) }
-}
-
-/// The lines and paragraphs of a page's own text that can be changed, in the order the page writes them
+/// The lines of a page's own text that can be changed, in the order the page writes them
 pub fn typed(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Typed>, Refused> {
     let r = read(doc, page, cancel)?;
-    Ok(pieces(&r).iter().map(|of| {
-        let b = of.iter().flat_map(|l| &r.letters[l.clone()]).map(|l| boxed(l, l.from, l.to)).reduce(both).unwrap_or_default();
-        Typed { bounds: crate::marks::to_view(page, b), text: text_of(&r, of), lines: of.len() }
+    Ok(r.lines.iter().map(|line| {
+        let all = &r.letters[line.clone()];
+        let b = all.iter().map(|l| boxed(l, l.from, l.to)).reduce(both).unwrap_or_default();
+        Typed { bounds: crate::marks::to_view(page, b), text: r.text(line) }
     }).collect())
 }
 
@@ -421,7 +407,7 @@ fn standard(base: &str) -> Dict {
 
 // what is written for some words: each letter's bytes, none for a space the font
 // does not have, and how far it goes. Or the letter that is missing
-pub(crate) fn coded(show: &Show, font: &Lettered, words: &str) -> Result<Vec<(Vec<u8>, f64)>, char> {
+fn coded(show: &Show, font: &Lettered, words: &str) -> Result<Vec<(Vec<u8>, f64)>, char> {
     words.chars().map(|c| {
         let c = if c == '\u{a0}' { ' ' } else { c };
         match font.codes.get(c.encode_utf8(&mut [0; 4]) as &str) {
@@ -433,28 +419,24 @@ pub(crate) fn coded(show: &Show, font: &Lettered, words: &str) -> Result<Vec<(Ve
 }
 
 // new words in the operation of `show`, after so many of its letters are passed
-pub(crate) struct Put {
-    pub before: usize,
-    pub at: f64,
-    // across the line it is on
-    pub down: f64,
-    pub words: Vec<(Vec<u8>, f64)>,
+struct Put {
+    before: usize,
+    at: f64,
+    words: Vec<(Vec<u8>, f64)>,
     // the resource the font is under, where it is not the operation's own
-    pub font: Option<Name>,
+    font: Option<Name>,
 }
 
 // what becomes of a page
 #[derive(Default)]
-pub(crate) struct Plan {
-    // letters taken out, and how far others go along and across
-    pub gone: HashSet<usize>,
-    pub moved: HashMap<usize, (f64, f64)>,
-    pub put: HashMap<usize, Vec<Put>>,
-    pub touched: BTreeSet<usize>,
-    pub fonts: BTreeMap<&'static str, Name>,
-    pub places: Vec<Bounds>,
-    // where nothing may be yet
-    pub free: Vec<Bounds>,
+struct Plan {
+    // letters taken out, and how far others go along
+    gone: HashSet<usize>,
+    moved: HashMap<usize, f64>,
+    put: HashMap<usize, Vec<Put>>,
+    touched: BTreeSet<usize>,
+    fonts: BTreeMap<&'static str, Name>,
+    places: Vec<Bounds>,
 }
 
 fn plan(page: &Page, r: &Lines, line: std::ops::Range<usize>, new: &str, to: &mut Plan, other: &dyn Fn(&Font) -> (&'static str, Name, Lettered)) -> Result<(), Refused> {
@@ -518,13 +500,13 @@ fn plan(page: &Page, r: &Lines, line: std::ops::Range<usize>, new: &str, to: &mu
     }
     if shift != 0.0 {
         for (i, l) in all.iter().enumerate().skip(q) {
-            to.moved.insert(line.start + i, (shift, 0.0));
+            to.moved.insert(line.start + i, shift);
             to.touched.extend(l.show);
         }
     }
     if !words.is_empty() {
         to.touched.insert(by);
-        to.put.entry(by).or_default().push(Put { before: line.start + p, at, down: r.shows[by].down, words, font });
+        to.put.entry(by).or_default().push(Put { before: line.start + p, at, words, font });
     }
     Ok(())
 }
@@ -559,24 +541,12 @@ fn anew(r: &Lines, i: usize, own: &[usize], to: &Plan) -> Vec<u8> {
             out.extend(op(&[Object::Array(std::mem::take(list))], b"TJ"));
         }
     };
-    // on another line than it was, by a rise: nothing after it has to know. A letter that leans goes along with it
-    let mut up = 0.0;
-    let raise = |to: f64, up: &mut f64, pen: &mut f64, bytes: &mut Vec<u8>, list: &mut Vec<Object>, out: &mut Vec<u8>| {
-        let new = (to / s.lift * 1000.0).round() / 1000.0;
-        if new != *up {
-            flush(bytes, list, out);
-            out.extend(op(&[Object::Real(s.rise + new)], b"Ts"));
-            *pen += (new - *up) * s.lean;
-            *up = new;
-        }
-    };
     let none = vec![];
     let mut puts = to.put.get(&i).unwrap_or(&none).iter().collect::<Vec<_>>();
     puts.sort_by_key(|p| p.before);
     let mut puts = puts.into_iter().peekable();
     for at in own.iter().map(Some).chain([None]) {
         while let Some(p) = puts.next_if(|p| at.is_none_or(|a| p.before <= *a)) {
-            raise(p.down - s.down, &mut up, &mut pen, &mut bytes, &mut list, &mut out);
             step(p.at, &mut pen, &mut bytes, &mut list);
             if let Some(f) = &p.font {
                 flush(&mut bytes, &mut list, &mut out);
@@ -597,45 +567,14 @@ fn anew(r: &Lines, i: usize, own: &[usize], to: &Plan) -> Vec<u8> {
         }
         let Some(at) = at.filter(|a| !to.gone.contains(a)) else { continue };
         let l = &r.letters[*at];
-        let (along, across) = to.moved.get(at).copied().unwrap_or_default();
-        raise(across, &mut up, &mut pen, &mut bytes, &mut list, &mut out);
-        step(l.from + along, &mut pen, &mut bytes, &mut list);
+        step(l.from + to.moved.get(at).copied().unwrap_or(0.0), &mut pen, &mut bytes, &mut list);
         bytes.extend(&l.bytes);
         pen += l.goes * s.unit;
     }
     // what comes after stands where it stood
-    raise(0.0, &mut up, &mut pen, &mut bytes, &mut list, &mut out);
     step(s.to, &mut pen, &mut bytes, &mut list);
     flush(&mut bytes, &mut list, &mut out);
     out
-}
-
-// what a page says, without its spaces, once these of its lines and paragraphs are changed
-fn whole(r: &Lines, all: &[Vec<std::ops::Range<usize>>], new: &BTreeMap<usize, &str>) -> String {
-    let mut out = String::new();
-    let mut at = 0;
-    for (of, text) in all.iter().enumerate().filter_map(|(i, of)| Some((of, new.get(&i)?))) {
-        let (Some(a), Some(b)) = (of.first(), of.last()) else { continue };
-        out.extend(r.letters[at..a.start].iter().map(|l| l.text.as_str()));
-        out.push_str(text);
-        at = b.end;
-    }
-    out.extend(r.letters[at..].iter().map(|l| l.text.as_str()));
-    out.retain(|c| !c.is_whitespace());
-    out
-}
-
-// whether nothing is drawn in these places but one ground
-fn blank(doc: &Document, page: &Page, places: &[Bounds], cancel: &Cancel) -> Result<bool, Refused> {
-    let (w, h) = page.size();
-    let scale = (1400.0 / w.max(h).max(1.0)).min(2.0);
-    let b = doc.render_page(page, scale, cancel)?;
-    Ok(places.iter().all(|p| {
-        let v = crate::marks::to_view(page, *p).map(|v| v * scale);
-        let to = |v: f64, most: usize| v.clamp(0.0, most as f64 - 1.0) as usize;
-        let ground = b.pixel(to(v[0], b.width), to(v[1], b.height));
-        (to(v[1], b.height)..=to(v[3], b.height)).all(|y| (to(v[0], b.width)..=to(v[2], b.width)).all(|x| b.pixel(x, y).iter().zip(ground).all(|(a, b)| a.abs_diff(b) < 8)))
-    }))
 }
 
 /// `doc` with lines of its own text changed: on a page, a line of `typed`, and
@@ -648,7 +587,7 @@ pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cance
     }
     let mut on: BTreeMap<usize, BTreeMap<usize, &str>> = BTreeMap::new();
     for (page, line, text) in changes {
-        if text.chars().count() > MOST_TYPED || text.chars().any(char::is_control) || on.entry(*page).or_default().insert(*line, text).is_some() {
+        if text.chars().count() > MOST_LETTERS || text.chars().any(char::is_control) || on.entry(*page).or_default().insert(*line, text).is_some() {
             return Err(Refused::TooMuch);
         }
     }
@@ -666,17 +605,9 @@ pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cance
             (base, taken(base), letters)
         };
         let mut to = Plan::default();
-        let all = pieces(&r);
-        let says = whole(&r, &all, &lines);
         for (line, text) in lines {
-            match &all.get(line).ok_or(Refused::OtherFile)?[..] {
-                [_] if text.chars().count() > MOST_LETTERS => return Err(Refused::TooMuch),
-                [line] => plan(page, &r, line.clone(), text, &mut to, &other)?,
-                of => rewrap::plan(page, &r, &all, of, text, &mut to, &other)?,
-            }
-        }
-        if !to.free.is_empty() && !blank(doc, page, &to.free, cancel)? {
-            return Err(Refused::NoRoom);
+            let line = r.lines.get(line).ok_or(Refused::OtherFile)?.clone();
+            plan(page, &r, line, text, &mut to, &other)?;
         }
         if to.touched.is_empty() {
             continue;
@@ -735,20 +666,16 @@ pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cance
             d.insert(key("Resources"), Object::Dict(res));
         }
         out.changed.insert(page.id.num, Object::Dict(d));
-        looks.push((n, to.places, says));
+        looks.push((n, to.places));
     }
     if looks.is_empty() {
         return Err(Refused::Unchanged);
     }
     let new = finish(doc, &pages, out, true, HashSet::new(), cancel)?;
     let now = new.pages(cancel)?;
-    for (n, places, says) in looks {
+    for (n, places) in looks {
         if !alike(doc, &pages[n], &new, now.get(n).ok_or(Refused::ReadBack("its pages"))?, &places, cancel)? {
             return Err(Refused::ReadBack("a page looks other than it should"));
-        }
-        let r = read(&new, now.get(n).ok_or(Refused::ReadBack("its pages"))?, cancel)?;
-        if whole(&r, &[], &BTreeMap::new()) != says {
-            return Err(Refused::ReadBack("a page says other than it should"));
         }
     }
     Ok(new)

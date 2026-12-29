@@ -39,4 +39,3 @@ import CoreProofs.Disks
 
 import CoreProofs.Retention
 import CoreProofs.HomeLoss
-import CoreProofs.Waiting

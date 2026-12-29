@@ -121,25 +121,6 @@ fn two_boxes_keep_each_message_and_the_hold_drops_it_once_a_device_took_it() {
     assert_eq!(box2.list(&format!("o/{SPACE}/mail/")).unwrap().len(), 2);
 }
 
-// The mail Worker lets in what a box takes and nothing else: the same table
-// is tried there (workers/mail/worker.test.mjs)
-#[test]
-fn a_box_takes_the_limits_the_worker_lets_in() {
-    let limits: serde_json::Value = serde_json::from_str(include_str!("limits.json")).unwrap();
-    for case in limits.as_array().unwrap() {
-        let pieces = case["pieces"].as_array().unwrap().iter().flat_map(|run| {
-            vec![vec![0u8; run[1].as_u64().unwrap() as usize]; run[0].as_u64().unwrap() as usize]
-        });
-        let summary = vec![0; case["summary"].as_u64().unwrap() as usize];
-        let head = commonty_mail::sealed::Head { id: [7; 16], gen: 2, enc: [0; 32], summary };
-        let hold = FakeHold::default();
-        hold.add(&Sealed { head, pieces: pieces.collect() });
-        let store = MemStore::new(1 << 30);
-        let kept = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).is_ok_and(|r| r.stored == 1);
-        assert_eq!(kept, case["taken"].as_bool().unwrap(), "{}", case["what"]);
-    }
-}
-
 #[test]
 fn a_box_that_stopped_before_its_ack_acks_without_fetching_again() {
     let pk = public_of(&[1; 32]).unwrap();

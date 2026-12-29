@@ -140,15 +140,6 @@ impl KeyStore for FileStore {
         }
         Ok(Some(open))
     }
-
-    fn delete_key(&self, name: &str) -> Result<()> {
-        check_name(name)?;
-        crate::remove_private(&self.path(name))
-    }
-
-    fn tidy(&self) -> Result<()> {
-        crate::tidy_private(&self.dir)
-    }
 }
 
 // a CKF1 file's associated data is the name alone, as it always was
@@ -249,24 +240,6 @@ mod tests {
         let s = FileStore::new(PathBuf::from("/nonexistent"));
         assert_eq!((s.kib, s.passes), (STRONG_KIB, STRONG_PASSES));
         assert_eq!(s.v1, (64 * 1024, 3));
-    }
-
-    #[test]
-    fn a_name_removed_and_a_write_cut_short_leave_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = store(&dir);
-        s.tidy().unwrap();
-        s.delete_key("spare").unwrap();
-        s.put("device-key", b"kept", Some("1234")).unwrap();
-        s.put("spare", b"kept", Some("1234")).unwrap();
-        std::fs::copy(s.path("spare"), dir.path().join("keys/.device-key.sealed.new")).unwrap();
-        s.delete_key("spare").unwrap();
-        s.tidy().unwrap();
-        let left: Vec<_> = std::fs::read_dir(dir.path().join("keys")).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(left, ["device-key.sealed"]);
-        assert_eq!(s.get("spare", Some("1234")).unwrap(), None);
-        assert_eq!(s.get("device-key", Some("1234")).unwrap().unwrap().as_slice(), b"kept");
-        assert!(s.delete_key("../device-key").is_err());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::document::Document;
 use crate::encoding::{base_named, decode, glyph_unicode, Base};
 use crate::object::{Dict, Object};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// One code of a shown string
 #[derive(Clone, Debug, PartialEq)]
@@ -78,40 +78,6 @@ pub struct Font {
     cid_widths: HashMap<u32, f64>,
     /// the width of a code of a standard font that has no /Widths
     standard: Option<Standard>,
-    /// the outlines drawn so far
-    pub(crate) drawn: Drawn,
-}
-
-/// A font's outlines by their glyphs' codes: each is worked out once, for all the pages that show it
-#[derive(Debug, Default)]
-pub(crate) struct Drawn(Mutex<HashMap<u32, Outline>>);
-pub(crate) type Outline = Option<Arc<Vec<crate::glyph::Cmd>>>;
-
-impl Drawn {
-    // what is kept at most, so that a font of tens of thousands of glyphs does not grow without end
-    const MOST: usize = 2048;
-    pub(crate) fn get(&self, code: u32, make: impl FnOnce() -> Outline) -> Outline {
-        let kept = || self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(o) = kept().get(&code) {
-            return o.clone();
-        }
-        let o = make();
-        // an outline of thousands of points would make 2,048 of them large: it is worked out each time
-        if o.as_ref().is_none_or(|o| o.len() <= 512) {
-            let mut k = kept();
-            if k.len() < Self::MOST {
-                k.insert(code, o.clone());
-            }
-        }
-        o
-    }
-}
-
-// a copy may be changed: it begins without
-impl Clone for Drawn {
-    fn clone(&self) -> Drawn {
-        Drawn::default()
-    }
 }
 
 fn num(doc: &Document, o: &Object) -> Option<f64> {
@@ -164,16 +130,6 @@ impl Standard {
 }
 
 impl Font {
-    /// About how many bytes it holds, without what the library brings along
-    pub(crate) fn held(&self) -> usize {
-        let program = match &self.face {
-            Face::Embedded(d) => d.len(),
-            Face::Type1(t) => t.held(),
-            Face::Stand(..) | Face::Nothing => 0,
-        };
-        program + self.cid_gid.as_ref().map_or(0, |m| m.len() * 2) + self.cid_widths.len() * 16 + self.widths.len() * 8 + 4096
-    }
-
     pub fn load(doc: &Document, dict: &Dict, cancel: &Cancel) -> Font {
         let name_of = |d: &Dict, k: &str| doc.dict_get(d, k).and_then(|o| o.as_name().and_then(|n| n.as_str().map(String::from)));
         let subtype = name_of(dict, "Subtype").unwrap_or_default();
@@ -181,7 +137,7 @@ impl Font {
         let composite = subtype == "Type0";
         let mut f = Font {
             type3: None, face: Face::Nothing, gid_is_code: false, cff_names: false, cid_gid: None, names: vec![None; 256], explicit_base: false, base_font: base_font.clone(), composite, chars: vec![None; 256], to_unicode: None, encoding_cmap: None,
-            first: 0, widths: vec![], missing: 0.0, dw: 1000.0, cid_widths: HashMap::new(), standard: None, drawn: Drawn::default(),
+            first: 0, widths: vec![], missing: 0.0, dw: 1000.0, cid_widths: HashMap::new(), standard: None,
         };
         // ToUnicode
         if let Some(tu) = doc.dict_get(dict, "ToUnicode") {

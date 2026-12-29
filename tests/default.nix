@@ -561,42 +561,6 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
-  # AI on a box is off until its owner turns it on in the app: nothing a
-  # release sets starts it (os/services/ai)
-  ai-config =
-    let
-      box = storageOf {
-        storageUrl = "https://storage.invalid";
-        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
-        controlUrl = "https://control.invalid";
-        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
-        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
-        usersUrl = "https://users.invalid";
-      } {
-        storage = {
-          region = "us-east";
-          home = "house";
-        };
-        cpus = 24;
-        memory = 32 * 1024 * 1024 * 1024;
-      } null;
-      mark = box.commonty.storage.ai.on;
-      units = [ "commonty-ai" "commonty-ai-files" ];
-      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
-    in
-    assert box.commonty.ai.enable;
-    assert builtins.all (
-      n:
-      let
-        s = box.systemd.services.${n};
-      in
-      s.wantedBy == [ ]
-      && s.requiredBy == [ ]
-      && s.unitConfig.ConditionPathExists == mark
-      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
-    ) units;
-    assert made == [ ];
-    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -774,7 +738,8 @@ in
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
     pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images-pinned.serviceConfig.ExecStart);
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
@@ -803,6 +768,30 @@ in
       if MEMINFO=mem room 4; then exit 1; fi
       systemctl() { return 3; }
       MEMINFO=mem room 40
+      # an image of another revision, or of none noted, is taken away; the
+      # pinned one stays, whatever a release gone back to put there between
+      cat > pinned.sh <<'EOS'
+      ${import ../os/services/compute/pinned.nix}
+      EOS
+      . ./pinned.sh
+      dir=$TMPDIR/images; mkdir $dir; touch v1 v2
+      rev=aaaa
+      if unpinned games; then exit 1; fi
+      ln -s $PWD/v1 $dir/games.qcow2
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
+      [ -e v1 ]
+      ln -s $PWD/v1 $dir/games.qcow2
+      built games
+      if unpinned games; then exit 1; fi
+      [ -e $dir/games.qcow2 ]
+      ln -sfn $PWD/v2 $dir/games.qcow2
+      unpinned games
+      ln -s $PWD/v2 $dir/games.qcow2
+      built games
+      rev=bbbb
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
       touch $out
     '';
 
@@ -843,7 +832,6 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
-        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -873,7 +861,6 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
-        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -934,10 +921,6 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
-  # device backups' engine: snapshots, trees, image streams, used-block maps
-  # checked against each filesystem's own tools, retention, checks, the erase
-  # permit (docs/design/device-backups.md)
-  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1047,10 +1030,6 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
-  # friends: the list, and what travels between two people
-  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
-  # and whole, over two made-up members, the real users Worker and a made-up clock
-  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1112,30 +1091,6 @@ in
     node ${./window}/editor.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
-  '';
-  # the browser extension in a real Chromium, a small set of its tests in four
-  # browsers side by side, and its finder on every form of ours: under two
-  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
-  # that no Rust is built and only a change to the extension runs it. The whole
-  # set is run by hand (docs/design/extension.md, Tests)
-  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
-    mkdir -p repo/tests repo/app/agent/src
-    cp -r ${../app/extension} repo/app/extension
-    cp -r ${./extension} repo/tests/extension
-    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
-    chmod -R u+w repo
-    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
-    cd repo/tests/extension
-    parts=()
-    for part in 1 2 3 4; do
-      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
-    done
-    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
-    ended=0
-    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
-    cat part?
-    [ "$ended" = 0 ]
-    cat part? > $out
   '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -1222,7 +1177,6 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
-        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then

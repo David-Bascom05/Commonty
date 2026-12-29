@@ -90,6 +90,8 @@ pub struct Counted {
     pub workflow: String,
     pub passed: bool,
     pub authors_machine: bool,
+    /// when its run was assigned
+    pub issued: u64,
 }
 
 /// Per (workflow, name), the newest assigned run and attempt whose check
@@ -134,6 +136,7 @@ pub fn for_commit(
             workflow: c.assignment.workflow.clone(),
             passed: check_counts(facts(c, repository, commit, assigners, authors_machine, elsewhere)),
             authors_machine,
+            issued: c.assignment.issued,
         })
         .collect()
 }
