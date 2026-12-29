@@ -21,6 +21,7 @@ crate::audio: impl Place :: pub fn hear(&mut self, pcm: &[i16])
 crate::audio: impl Place :: pub fn words(&mut self, new: usize)
 crate::audio: pub const RATE: usize
 crate::audio: pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize>
+crate::clock: pub fn told(text: &str, last: bool) -> Cow<'_, str>
 crate::commit: #[derive(Debug, Default)] pub struct Committer
 crate::commit: impl Committer
 crate::commit: impl Committer :: pub fn begin(&mut self, made: &str, last: bool)
@@ -127,7 +128,7 @@ crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Err
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
-crate::standin: pub const WRITTEN: [(&str, &str, &str); 3]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 4]
 crate::talk: impl Drop for Held
 crate::talk: impl Drop for Piece
 crate::talk: impl Halves

@@ -174,7 +174,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let_go.join().unwrap();
     let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
     assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"][0]["username"]), (1, &json!("ravi")));
-    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    commonty_app_org::testing::agree(&ravi, family.as_str());
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     let people = org(json!({ "do": "read", "id": family }));
     assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"]), (2, &json!([])));

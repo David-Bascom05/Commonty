@@ -11,3 +11,5 @@ pub mod prelude {
 }
 #[cfg(all(test, unix))]
 mod e2e_saves;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

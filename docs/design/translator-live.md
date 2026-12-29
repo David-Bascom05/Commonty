@@ -604,6 +604,36 @@ end of a spoken word, median / slowest tenth:
   Up to 1.5, 88% of the words are said faster than 1.3. Nobody has listened to
   that yet, so 1.3 stays the top.
 
+### Times of day
+
+The model reads "ten to eight" as ten o'clock and eight, and 八点差十分 as minutes
+past. `clock.rs` writes such times as a clock shows them (7:50) before the model gets
+the text; the person's own words stay on the screen as they were said. A range
+stays a range ("open ten to eight", "from ten to eight"), and so do a coin, a
+part of the year and a score: in English "five to three" is a time only after a
+word that says so (at, by, until, it's) and where no thing that could be
+counted follows. In a talk, words that may only have begun a time ("at ten",
+一点 without what follows) wait for the next ones, and "…", the model's sign for
+what was not said yet, is never final.
+
+Sentences with a wrong meaning, of 27 English and 19 Mandarin ones, 16 and 14
+of them with a time and the others only looking so (2026-12-29, on a computer; judged by the
+times and the thing that must be in the translation; the talk's words were
+written into it as the listener writes them, at the pace of speech):
+
+| | Before | Now |
+| --- | --- | --- |
+| Typed, English into Mandarin | 11 | 1 (a quarter as a coin became small change) |
+| Typed, Mandarin into English | 10 | 0 |
+| Talk, English into Mandarin | 13 | 1 (the coin) |
+| Talk, Mandarin into English | 10 | 1 ("Doctor 2 can see you") |
+| A word until it is final, median, English / Mandarin | 0.55 / 0.73 s | 0.67 / 0.73 s |
+| The slowest tenth | 1.16 / 1.27 s | 1.24 / 1.76 s |
+
+These sentences are full of times, so the waiting shows more than in a talk
+about something else. In 2.6 million characters of read sentences, meetings
+and this repository's documents the rules changed nothing.
+
 ### From the end of a sentence
 
 The listener writes a word only when it has heard on. Built, 2026-12-29: after

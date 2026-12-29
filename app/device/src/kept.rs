@@ -8,12 +8,14 @@ use commonty_storage::keys::{seal_to, DeviceKey, Key};
 use commonty_storage::Client;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufReader, Error, ErrorKind, Read, Write};
+use std::io::{BufReader, Error, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const FOLDER: &str = "files";
-const PART: &str = ".part";
+const PART: &str = "part";
+// after the name of one a storage has, before that storage's number
+const IN: &str = "in-";
 // what is sealed at once, so a file larger than memory passes
 const PIECE: usize = 1 << 20;
 const SEALED_MOST: usize = PIECE + 1024;
@@ -24,12 +26,20 @@ fn say(e: impl std::fmt::Display) -> String { e.to_string() }
 static REFUSED: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 fn refused() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, String>> { REFUSED.lock().unwrap_or_else(|p| p.into_inner()) }
 
-/// The random part of a name in storage, which is what its file is called here;
-/// None for a name that is not one of the app's
-pub type Id = fn(&str) -> Option<&str>;
+/// What the file of a name in storage is called here, mostly the random part of
+/// the name; None for a name that is not one of the app's
+pub type Id = fn(&str) -> Option<String>;
 
 /// What `store` gave to storage, for `leave`
 pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>);
+
+/// What opens what `keep` sealed: this device's key, or what `seal` belongs to
+pub trait Opens: Send {
+    fn opens(&self, sealed: &[u8]) -> Result<Vec<u8>, commonty_storage::Error>;
+}
+impl Opens for Arc<dyn DeviceKey> {
+    fn opens(&self, sealed: &[u8]) -> Result<Vec<u8>, commonty_storage::Error> { self.unseal(sealed) }
+}
 
 /// Where one app keeps them
 pub struct KeptFiles {
@@ -70,7 +80,7 @@ fn write_all(part: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result
 // a file kept here, read piece by piece
 struct Kept {
     from: BufReader<File>,
-    key: Arc<dyn DeviceKey>,
+    key: Box<dyn Opens>,
     path: String,
     n: u64,
     last: bool,
@@ -79,14 +89,33 @@ struct Kept {
 }
 
 impl Kept {
-    fn open(file: &Path, id: Id, key: Arc<dyn DeviceKey>) -> Result<Kept, Error> {
-        let mut k = Kept { from: BufReader::new(File::open(file)?), key, path: String::new(), n: 0, last: false, piece: vec![], at: 0 };
+    fn open(file: &Path, id: Id, key: impl Opens + 'static) -> Result<Kept, Error> {
+        let mut k = Kept { from: BufReader::new(File::open(file)?), key: Box::new(key), path: String::new(), n: 0, last: false, piece: vec![], at: 0 };
         k.piece_in()?;
         k.path = String::from_utf8(std::mem::take(&mut k.piece)).map_err(Error::other)?;
         k.at = 0;
-        let of = file.file_name().and_then(|n| n.to_str());
-        if id(&k.path) != of { return Err(Error::other("another file's")); }
+        let of = file.file_name().and_then(|n| n.to_str()).map(|n| n.split_once(&format!(".{IN}")).map_or(n, |n| n.0));
+        if id(&k.path).as_deref() != of { return Err(Error::other("another file's")); }
         Ok(k)
+    }
+    // `len` bytes from `offset`, fewer at its end, the pieces before it not
+    // opened: every piece but the last is as long as the first
+    fn range(mut self, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let begins = self.from.stream_position()?;
+        let mut first = [0u8; 4];
+        self.from.read_exact(&mut first)?;
+        let (n, long) = (offset / PIECE as u64, 4 + u64::from(u32::from_le_bytes(first)));
+        let at = begins.saturating_add(n.saturating_mul(long));
+        if at >= self.from.get_ref().metadata()?.len() {
+            return Ok(vec![]);
+        }
+        self.from.seek(SeekFrom::Start(at))?;
+        self.n = 1 + n;
+        self.piece_in()?;
+        self.at = ((offset % PIECE as u64) as usize).min(self.piece.len());
+        let mut out = vec![];
+        self.take(len).read_to_end(&mut out)?;
+        Ok(out)
     }
     fn piece_in(&mut self) -> Result<(), Error> {
         let mut len = [0u8; 4];
@@ -95,7 +124,7 @@ impl Kept {
         if len > SEALED_MOST { return Err(Error::other("not a piece")); }
         let mut sealed = vec![0u8; len];
         self.from.read_exact(&mut sealed)?;
-        let mut plain = self.key.unseal(&sealed).map_err(Error::other)?;
+        let mut plain = self.key.opens(&sealed).map_err(Error::other)?;
         if plain.len() < 9 || plain[1..9] != self.n.to_le_bytes() { return Err(Error::other("a piece out of its place")); }
         self.last = plain[0] == 1;
         plain.drain(..9);
@@ -132,7 +161,9 @@ impl KeptFiles {
         let dir = self.dir.join(FOLDER);
         let id = (self.id)(path).ok_or("not a file of this app")?;
         std::fs::create_dir_all(&dir).map_err(say)?;
-        let part = dir.join(format!("{id}{PART}"));
+        // its own, as the same file can be added twice at once
+        let own = commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?;
+        let part = dir.join(format!("{id}.{}.{PART}", hex::encode(own)));
         let done = write_all(&part, seal, path, from).and_then(|size| {
             std::fs::rename(&part, dir.join(id))?;
             sync_dir(&dir).map(|()| size)
@@ -166,7 +197,7 @@ impl KeptFiles {
     }
 
     /// A file kept here, to be read piece by piece; None: it is not here
-    pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String> {
+    pub fn open(&self, path: &str, key: impl Opens + 'static) -> Result<Option<impl Read>, String> {
         let Some(f) = self.at(path) else { return Ok(None) };
         match Kept::open(&f, self.id, key) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -174,8 +205,43 @@ impl KeptFiles {
         }
     }
 
+    /// `len` bytes of one from `offset`, fewer at its end; None: it is not here
+    pub fn range(&self, path: &str, key: impl Opens + 'static, offset: u64, len: u64) -> Result<Option<Vec<u8>>, String> {
+        let Some(f) = self.at(path) else { return Ok(None) };
+        match Kept::open(&f, self.id, key).and_then(|k| k.range(offset, len)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            kept => kept.map(Some).map_err(say),
+        }
+    }
+
+    /// One let go: whether it was here
+    pub(crate) fn let_go(&self, path: &str) -> Result<bool, String> {
+        match self.at(path) {
+            Some(f) => gone(f).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// The storage with this number has `file` now, which stays here for
+    /// another that takes its place (Forgot PIN) before a box has it: no more
+    /// listed or read. No: a person let it go before. An error where that is
+    /// not known, as its folder is gone or cannot be looked at
+    pub(crate) fn stored_in(&self, file: &Path, storage: u64) -> Result<bool, String> {
+        let error = |e: Error| format!("a file kept here, in storage now, is not marked so: {e}");
+        match std::fs::rename(file, file.with_extension(format!("{IN}{storage:016x}"))) {
+            Err(e) if e.kind() == ErrorKind::NotFound => std::fs::read_dir(self.dir.join(FOLDER)).map(|_| false).map_err(error),
+            done => done.map(|()| true).map_err(error),
+        }
+    }
+
+    /// Those a storage has, each with that storage's number
+    pub(crate) fn all_stored(&self) -> Result<Vec<(PathBuf, u64)>, Error> {
+        let of = |f: PathBuf| Some((u64::from_str_radix(f.extension()?.to_str()?.strip_prefix(IN)?, 16).ok()?, f)).map(|(n, f)| (f, n));
+        Ok(self.list()?.into_iter().filter_map(of).collect())
+    }
+
     /// The name of the one whose random part this is
-    pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String> {
+    pub fn name_of(&self, id: &str, key: impl Opens + 'static) -> Result<String, String> {
         Ok(Kept::open(&self.dir.join(FOLDER).join(id), self.id, key).map_err(say)?.path)
     }
 
@@ -196,7 +262,7 @@ impl KeptFiles {
         };
         for f in files {
             let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
-            if old && f.extension().is_some() { let _ = std::fs::remove_file(f); }
+            if old && f.extension().is_some_and(|e| e == PART) { let _ = std::fs::remove_file(f); }
         }
     }
 

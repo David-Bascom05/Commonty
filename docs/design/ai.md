@@ -1554,7 +1554,8 @@ can reach neither the app nor the network, and is not begun.
 A chat is shared as a copy: a text file at the top of the family's or
 organisation's Files (`app/ai/src/share.rs`, `core/ai/core/src/share.rs`),
 through what Files uses. Whoever can read the space's files reads it; the
-access records learn nothing new.
+access records learn nothing new. It is offered, and done, once files can go
+into shared spaces (`space_writes`), and with a space the person may add to.
 
 - **Before the press** the person sees who can open it and who can change it,
   how many messages are in it, the names of the files whose words go along,

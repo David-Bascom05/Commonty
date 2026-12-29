@@ -64,7 +64,9 @@ crate: impl Music :: pub fn cache_start(&mut self, b: &dyn Blobs, track: &str, q
 crate: impl Music :: pub fn cached(&self) -> &BTreeMap<String, Cached>
 crate: impl Music :: pub fn cached_bytes(&self) -> u64
 crate: impl Music :: pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String>
+crate: impl Music :: pub fn choose_covers(&mut self, mine: &Mine, on: bool, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn clear_history(&mut self, mine: &Mine, now: i64) -> Result<(), String>
+crate: impl Music :: pub fn covers_chosen(&self) -> Option<bool>
 crate: impl Music :: pub fn details(&self, mbid: &str) -> Option<&serde_json::Value>
 crate: impl Music :: pub fn download_done(&mut self, object: &str) -> Result<(), String>
 crate: impl Music :: pub fn download_part(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<bool, String>
@@ -215,7 +217,6 @@ crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deseriali
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub changed: i64
-crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub covers: Option<bool>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub download_cap: Option<u64>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_from: i64
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub history_paused: bool
@@ -227,6 +228,9 @@ crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Album(String)
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Artist(String)
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Item :: Track(String)
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers :: pub changed: i64
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Covers :: pub on: bool
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub at: i64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub name: String
@@ -286,6 +290,8 @@ crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct 
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub password: String
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub removed: bool
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub user: String
+crate::mine: impl Covers
+crate::mine: impl Covers :: pub fn merge(&self, other: &Covers) -> Covers
 crate::mine: impl Folders
 crate::mine: impl Folders :: pub fn active(&self) -> impl Iterator<Item = (&String, &Folder)>
 crate::mine: impl Folders :: pub fn merge(&self, other: &Folders) -> Folders
@@ -316,8 +322,6 @@ crate::mine: impl Servers :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Servers :: pub fn merge(&self, other: &Servers) -> Servers
 crate::mine: impl Servers :: pub fn valid(&self) -> bool
 crate::mine: impl Settings
-crate::mine: impl Settings :: pub fn covers_chosen(&self) -> Option<bool>
-crate::mine: impl Settings :: pub fn look_for_lyrics(&mut self, on: bool)
 crate::mine: impl Settings :: pub fn looks_up(&self) -> bool
 crate::mine: impl Settings :: pub fn merge(&self, other: &Settings) -> Settings
 crate::mine: impl Subscriptions

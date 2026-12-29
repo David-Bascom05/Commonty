@@ -59,7 +59,7 @@ pub(crate) fn run(lib: &RwLock<Music>, b: &dyn Blobs, fetch: &dyn Fetch, tried: 
     let mut rep = Report::default();
     let read = || lib.read().unwrap_or_else(|e| e.into_inner());
     let write = || lib.write().unwrap_or_else(|e| e.into_inner());
-    let (for_covers, for_lyrics) = { let m = read(); (m.settings().covers_chosen() == Some(true), m.settings().looks_up()) };
+    let (for_covers, for_lyrics) = { let m = read(); (m.covers_chosen() == Some(true), m.settings().looks_up()) };
     let mut pace = Pace::default();
     let mut ask = |rep: &mut Report| { let wait = pace.wait(now()); sleep(wait); rep.asked += 1; told(rep) };
     // covers
@@ -216,6 +216,7 @@ mod tests {
         assert!(!m.settings().lookups, "off until the person turns them on");
         let s = commonty_music_store::mine::Settings { lookups: true, changed: 1, ..m.settings().clone() };
         m.set_settings(&commonty_music_store::Mine(mem), s).unwrap();
+        m.choose_covers(&commonty_music_store::Mine(mem), true, 1).unwrap();
         RwLock::new(m)
     }
 
@@ -262,9 +263,10 @@ mod tests {
         // look-ups off: no service is asked, whatever is missing
         let mine = commonty_music_store::Mine(&mem);
         let mut s = lib.read().unwrap().settings().clone();
-        (s.lookups, s.covers) = (false, Some(false));
+        s.lookups = false;
         s.changed = 5;
         lib.write().unwrap().set_settings(&mine, s).unwrap();
+        lib.write().unwrap().choose_covers(&mine, false, 5).unwrap();
         tried.clear();
         assert_eq!(run(&lib, &mem, &fetch, &mut tried, &Instant::now, &|_| {}, &|_| true), Report::default());
         assert_eq!(fetch.asked.borrow().len(), 2);
@@ -276,8 +278,9 @@ mod tests {
         for (covers, asked_of) in [(true, ["https://musicbrainz.org/", "https://coverartarchive.org/"].as_slice()), (false, &["https://lrclib.net/"])] {
             let mem = Mem::default();
             let lib = library(&mem);
-            let s = commonty_music_store::mine::Settings { lookups: !covers, covers: Some(covers), changed: 9, ..lib.read().unwrap().settings().clone() };
+            let s = commonty_music_store::mine::Settings { lookups: !covers, changed: 9, ..lib.read().unwrap().settings().clone() };
             lib.write().unwrap().set_settings(&commonty_music_store::Mine(&mem), s).unwrap();
+            lib.write().unwrap().choose_covers(&commonty_music_store::Mine(&mem), covers, 9).unwrap();
             let fetch = Table { lyrics: true, release: true, ..Default::default() };
             run(&lib, &mem, &fetch, &mut BTreeSet::new(), &Instant::now, &|_| {}, &|_| true);
             let asked = fetch.asked.borrow();

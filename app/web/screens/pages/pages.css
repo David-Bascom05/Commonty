@@ -327,6 +327,18 @@
 .pages-screen .cmsg .cface { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel); color: var(--navy); font: 700 var(--t-xs) var(--sans); }
 .pages-screen .cmsg .cat { font-size: 12px; color: var(--ink-4); }
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pages-screen .cmsg .cadd { margin-left: auto; }
+.pages-screen .cmsg .cadd + .cmore { margin-left: 0; }
+.pages-screen .cnamed { padding: 0 2px; border-radius: 4px; background: var(--picked); font-weight: 600; }
+.pages-screen .csigns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pages-screen .csigns[hidden], .pages-screen .cnames[hidden] { display: none; }
+.pages-screen .csign { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--ink); font-size: var(--t-sm); cursor: pointer; }
+.pages-screen .csign b { font: 600 var(--t-xs) var(--sans); }
+.pages-screen .csign[aria-pressed="true"] { border-color: var(--accent); background: var(--picked); }
+.pages-screen .cfield { width: 100%; }
+.pages-screen .cnames { display: flex; flex-direction: column; margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); box-shadow: var(--shadow-card); }
+.pages-screen .cname { min-height: 32px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--ink); font: 500 var(--t-sm) var(--sans); text-align: left; cursor: pointer; }
+.pages-screen .cname[aria-selected="true"], .pages-screen .cname:hover { background: var(--picked); }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
 @media (max-width: 1100px) {
   .pages-screen > .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); height: auto; align-self: stretch; box-shadow: var(--shadow-card); }
@@ -499,7 +511,7 @@
 .pages-pop .ppicktile { padding: 0; border: 0; background: var(--panel); aspect-ratio: 1; cursor: pointer; }
 .pages-screen .ppicktile img,
 .pages-pop .ppicktile img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.pages-screen .pghead.over { background: var(--picked, var(--panel)); outline: 2px solid var(--navy); outline-offset: -2px; }
+.pages-screen .pghead.over, .pages-screen .ptrash.over { background: var(--picked, var(--panel)); outline: 2px solid var(--navy); outline-offset: -2px; }
 .pages-screen .punseen { margin: 0 0 12px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: var(--t-sm); color: var(--ink-2); white-space: pre-line; }
 .pages-screen .pformnote { margin: 0 0 12px; font-size: var(--t-sm); color: var(--ink-3); }
 .pages-screen .pformnote .plain-btn { display: inline; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; }

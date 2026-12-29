@@ -20,7 +20,7 @@ pub fn is_one() -> bool {
 }
 
 /// Where this can be a TV, which it is is known only once the app runs: the
-/// window waits for that (`window`), as its page is another
+/// window waits for that, as its page is another
 pub fn may_be_one() -> bool {
     cfg!(target_os = "android") || crate::tvtest::on()
 }
@@ -33,7 +33,9 @@ pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()> {
     if let Some(page) = page {
         config.url = tauri::WebviewUrl::App(page.into());
     }
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let policy = crate::policy::of(app.config());
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    window.on_web_resource_request(move |asked, answer| crate::policy::on_answer(&asked, answer, policy.as_ref())).build()?;
     Ok(())
 }
 

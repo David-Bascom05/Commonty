@@ -1408,3 +1408,58 @@ fn a_talk_is_saved_under_what_it_is_called_and_said_more_into_the_same_file() {
     hear_lines(&t, 1);
     assert_eq!(save("2026-12-23 16.00.00", "").0, "Translations/2026-12-23 16.00.00.txt");
 }
+
+#[test]
+fn a_translation_comes_back_to_the_one_who_typed_it_after_it_is_there_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "set", "into": "es" }));
+    ask(&t, json!({ "do": "write", "text": "Where is the station?" }));
+    soon("translated", || state(&t)["typed"]["said"] == "¿Dónde está la estación?");
+    let typed = state(&t)["typed"].clone();
+    assert_eq!((&typed["working"], &typed["checking"], &typed["back"]), (&json!(false), &json!(true), &Value::Null), "copied and shown without waiting");
+    soon("back", || state(&t)["typed"]["back"] == "Where is the station?" && state(&t)["typed"]["checking"] == false);
+    // what they answer is read by the person: it is in their language already
+    ask(&t, json!({ "do": "set", "into": "en" }));
+    assert_eq!(written(&t, "¿Dónde está la estación?")["back"], Value::Null);
+    ask(&t, json!({ "do": "clear" }));
+    // typed into a talk too
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "tell", "text": "12 Garden Road" }));
+    let line = || state(&t)["lines"].as_array().unwrap().iter().find(|l| l["typed"] == true).unwrap().clone();
+    soon("the line's", || line()["back"] == "12 Garden Road");
+    assert_eq!(line()["said"], "花园路12号");
+}
+
+#[test]
+fn two_people_type_to_each_other_in_a_language_nobody_listens_for() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let tell = |side: &str, text: &str| t.handle(&json!({ "do": "tell", "side": side, "text": text }));
+    assert!(tell("yours", "no").is_err() && t.handle(&json!({ "do": "open", "with": "en" })).is_err());
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    assert_eq!(ask(&t, json!({ "do": "open", "with": "es" }))["with"], "es");
+    tell("yours", "Where is the station?").unwrap();
+    let line = |i: usize| state(&t)["lines"][i].clone();
+    soon("theirs to read", || line(0)["back"] == "Where is the station?");
+    assert_eq!((&line(0)["side"], &line(0)["said"]), (&json!("yours"), &json!("¿Dónde está la estación?")));
+    tell("theirs", "¿Dónde está la estación?").unwrap();
+    soon("mine to read", || line(1)["said"] == "Where is the station?");
+    assert_eq!((&line(1)["side"], &line(1)["back"]), (&json!("theirs"), &Value::Null));
+    // said aloud in the language of the one who reads it
+    ask(&t, json!({ "do": "again", "line": line(0)["line"] }));
+    soon("said", || p.said.lock().unwrap().iter().any(|u| u.lang == "es" && u.text.contains("estación")));
+    // nobody listens, and no talk that is listened to begins over it
+    assert!(t.handle(&json!({ "do": "start" })).is_err() && !p.mic.load(Ordering::SeqCst));
+    assert!(t.handle(&json!({ "do": "open", "with": "fr" })).is_err());
+    assert_eq!(state(&t)["unsaved"], true);
+    let closed = ask(&t, json!({ "do": "clear" }));
+    assert_eq!((&closed["with"], &closed["lines"]), (&Value::Null, &json!([])));
+    // a talk that is listened to: the other one speaks
+    ask(&t, json!({ "do": "start" }));
+    assert!(tell("theirs", "no").is_err());
+    t.over();
+    assert!(t.handle(&json!({ "do": "open", "with": "es" })).is_err());
+}
