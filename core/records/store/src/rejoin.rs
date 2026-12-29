@@ -275,6 +275,10 @@ impl Store {
             // holds any more: that this one's are there tells nothing then
             let others = self.chain.access.cut(&log).is_some_and(|(count, last)| self.replica.own_ends_otherwise(count, &last, self.sent()))
                 || there.heads.iter().any(|head| self.replica.own_differs(head, self.sent()).is_some());
+            // nor does it where a checkpoint counted another before that: what is
+            // on the box beside is what an earlier self left there
+            let gone = there.heads.iter().any(|head| self.replica.own_differs(head, self.sent()).is_some_and(|count| count <= at));
+            let there_too = there_too && !gone;
             if there_too {
                 self.keep_local("uncounted", &[])?;
             }

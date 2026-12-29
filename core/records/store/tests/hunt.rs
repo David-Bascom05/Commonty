@@ -7432,3 +7432,69 @@ fn a_play_that_counts_after_all_is_not_made_again() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder's first two changes went up as one batch, were settled and went off
+/// the box. Put back from a copy, it left them there as they were, uncounted.
+/// Put back once more, it finds its own there: that tells nothing, as another
+/// counted. The play was in that, and counts once
+#[test]
+fn what_an_earlier_self_left_on_a_box_does_not_tell_what_counted() {
+    let mut wrong = Vec::new();
+    for way in 0..16 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let open = |who: &str, id: u8, gen: u64| open_with_keys(&home(who), id, gen);
+        let put_back = || {
+            std::fs::remove_dir_all(home("a")).unwrap();
+            copy_dir(&home("copy"), &home("a"));
+        };
+        let try_sync = |db: &mut Db, at: u64| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(at));
+            db.refresh().unwrap();
+        };
+        let (mut a, mut b, mut c) = (open("a", 11, 0), open("b", 12, 0), open("c", 13, 0));
+        add(&mut b, "of b");
+        b.checkpoint(&boxes).unwrap();
+        add(&mut a, "the note");
+        a.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        sync(&mut c, &boxes, days(0));
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open("a", 11, 0);
+        a.checkpoint(&boxes).unwrap();
+        if on(0) {
+            add(&mut a, "gone on");
+            sync(&mut a, &boxes, days(0));
+        }
+        b.checkpoint(&boxes).unwrap();
+        drop((a, c));
+        // settled under the new keys, and off the box
+        let mut c = open("c", 13, 1);
+        for _ in 0..if on(1) { 2 } else { 1 } {
+            try_sync(&mut c, 0);
+        }
+        put_back();
+        let mut a = open("a", 11, 0);
+        for _ in 0..if on(2) { 3 } else { 2 } {
+            try_sync(&mut a, 0);
+            try_sync(&mut b, 0);
+        }
+        try_sync(&mut a, 0);
+        drop((a, b));
+        put_back();
+        let (mut a, mut b) = (open("a", 11, 1), open("b", 12, 1));
+        for _ in 0..4 {
+            for db in if on(3) { [&mut a, &mut b, &mut c] } else { [&mut b, &mut c, &mut a] } {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let shown = [played(&a), played(&b), played(&c)];
+        if shown[0].0 > 1 || shown[0].1 == 0 && shown.iter().any(|x| x.0 != 1) {
+            wrong.push(format!("way {way:04b}: one play shows as {shown:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

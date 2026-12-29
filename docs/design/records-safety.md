@@ -651,6 +651,7 @@ Each was red before its mend.
 | 151 | C1 | A folder ran as two selves, put back from two copies. The one had written a line anew and not sent it; the other found the older line on a box and made it again, ranked higher as it came later. The older showed everywhere, and nobody was asked. A device writes its newer line again now where an older one of its own stands over it |
 | 152 | B1, G2 | Those without the new keys settled a checkpoint that lacks some batches of a log since closed. Its device had moved to a new log and could make them again, but the others refused that checkpoint for hiding what a removed writer wrote: the devices stayed apart for good. It is refused now only where that writer has no open log |
 | 153 | C3 | A folder was put back while the first box was away, and made a play again in a new log, as the list it knew did not name the old one. The first box did, and had the play: it counted there after all, and was made again once more on top. A play made again is told now from the one it came from too, not only from others made again |
+| 154 | C3 | A folder put back found its own first batch on a box and took it to be the one that counted. An earlier self had left it there; another, joined with more, had counted and was gone into a checkpoint. The play in that was made again. Where a checkpoint counted another, what lies on the box tells nothing now |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
