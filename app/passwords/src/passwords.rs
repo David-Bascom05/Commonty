@@ -1101,6 +1101,18 @@ mod tests {
                 Phone(c) => drop(c.lock().unwrap().sync().unwrap()),
             }
         }
+        fn reads<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, String> {
+            match self {
+                Laptop(_, d) => d.with_client(|c| Ok(f(c))),
+                Phone(c) => Ok(f(&c.lock().unwrap())),
+            }
+        }
+        fn lent(&self, f: impl FnOnce(&mut Client) -> Result<(), String>) -> Result<(), String> {
+            match self {
+                Laptop(_, d) => d.with_client_lent(f),
+                Phone(c) => f(&mut c.lock().unwrap()),
+            }
+        }
     }
 
     fn put_as_before(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<String, String> {
@@ -2040,24 +2052,32 @@ mod tests {
         }
         fn sync(&mut self) {
             let began = Instant::now();
-            let d = self.device();
-            let whole = d.with_client_mut(|c| {
-                commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
-                c.sync().map(|s| s.whole).map_err(|e| e.to_string())
-            });
-            if whole.unwrap() {
+            let whole = match self.0 {
+                Laptop(_, d) => d.with_client_mut(|c| {
+                    commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
+                    c.sync().map(|s| s.whole).map_err(|e| e.to_string())
+                }).unwrap(),
+                Phone(c) => c.lock().unwrap().sync().unwrap().whole,
+            };
+            if whole {
                 self.2 = Some(began);
             }
             self.look().unwrap();
         }
         fn look(&mut self) -> Result<(), String> {
-            let (d, heard) = (self.device().clone(), self.2);
-            let named = Vault::load(self.0)?.files_named();
-            if d.with_client(|c| Ok(!files_to_bring_back(c, &named).is_empty()))? {
-                d.with_client_lent(|c| bring_back(c, &named))?;
+            let (of, heard) = (self.0, self.2);
+            let named = Vault::load(of)?.files_named();
+            if of.reads(|c| !files_to_bring_back(c, &named).is_empty())? {
+                of.lent(|c| bring_back(c, &named))?;
             }
-            let ready = d.with_client(|c| Ok(look_for_unnamed(c, &mut self.1, heard, true) && entries_read(c)))?;
-            if ready { d.with_client_lent(|c| drop_unnamed(c, &mut self.1, heard, &|| entry_waits(&d))) } else { Ok(()) }
+            if !of.reads(|c| look_for_unnamed(c, &mut self.1, heard, true) && entries_read(c))? {
+                return Ok(());
+            }
+            // the phone here is a storage alone: nothing waits beside it
+            of.lent(|c| drop_unnamed(c, &mut self.1, heard, &|| match of {
+                Laptop(_, d) => entry_waits(d),
+                Phone(_) => Ok(false),
+            }))
         }
     }
 
