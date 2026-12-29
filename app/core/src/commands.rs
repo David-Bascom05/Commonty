@@ -598,6 +598,9 @@ pub enum Mail {
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
     LabelPut { label: String, before: Option<String> },
+    /// received messages out of the inbox until a time, or back in it. Answers
+    /// how each was (`was`), which given here again takes it back
+    Snooze { emails: Vec<MailSnooze> },
     /// what stands under a new mail (`MailSignature`)
     Signature,
     SignatureSave { text: String },
@@ -781,6 +784,8 @@ pub struct MailFilter {
     pub folder: Option<String>,
     /// the Trash instead
     pub trash: bool,
+    /// what is put off until a time instead, the soonest first
+    pub snoozed: bool,
     /// searched on the device, in the summaries and the messages themselves:
     /// everywhere but spam and the Trash, unless one of the folders above is named
     pub text: Option<String>,
@@ -824,6 +829,12 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// put off until then
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<u64>,
+    /// it was, and came back into the inbox then: where it stands
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<u64>,
 }
 
 /// Mail to people outside Commonty
@@ -854,6 +865,13 @@ pub struct OutsideMail {
     pub why: Option<String>,
     /// when one that waits is expected to go, in seconds
     pub when: Option<u64>,
+}
+
+/// Messages, and the time they are put off to (unix seconds); none: not
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MailSnooze {
+    pub ids: Vec<String>,
+    pub until: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -893,6 +911,8 @@ pub struct MailList {
     pub colours: BTreeMap<String, String>,
     /// the person's own folders, by name
     pub folders: Vec<MailFolder>,
+    /// when the next one put off comes back: to be read again then
+    pub wakes: Option<u64>,
     /// mail on the boxes that does not open here, a line each for who helps
     pub not_opened: Vec<String>,
     /// set when there is more to look at: ask again with it as `after`

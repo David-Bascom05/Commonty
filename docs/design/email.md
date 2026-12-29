@@ -132,6 +132,14 @@ appears. Replies to outside addresses are not built yet; the message says so.
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- Snooze puts received mail out of the inbox and its count until a time; under
+  Snoozed it is listed with that, the soonest first. A label, its address and a
+  search have it as before. The time is kept in `mail/later.json`, sealed and
+  synced, by message; of two devices' choices for one message the later stands.
+  The clock of whatever device looks ends it, and nothing is written then: the
+  message stands in the inbox where it came back. Archived or thrown away
+  meanwhile, it is there. The message itself does not change, so an older app,
+  which leaves the file alone, shows it in the inbox.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known

@@ -13,7 +13,12 @@
 .label-picks { display: contents; }
 .label-picks c-button { max-width: 200px; }
 .tags .label-field input { height: 32px; }
-.cmdbar .why { display: inline-flex; }
+.cmdbar .why, .cmdbar .cmd-acts { display: inline-flex; flex-shrink: 0; }
+.cmdbar .cmd-acts { gap: 4px; }
+/* the acts are icons, with their words as a tip, where all of it has no room */
+@media (max-width: 1290px) { .cmdbar .cmd-acts .cmd > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1000px) { .cmdbar .brief > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 760px) { .cmdbar { gap: 0; padding: 0 6px; } .cmdbar .cmd-acts { gap: 0; } }
 .list-head c-select { flex: none; }
 .list .nothing { flex: 1; border: 0; }
 .items .looking { padding: 24px 16px; text-align: center; color: var(--ink-2); font-size: var(--t-sm); }
@@ -118,6 +123,8 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
+.pick-time { display: flex; gap: 12px; }
+.pick-time c-field { flex: 1; min-width: 0; }
 .new-label { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .new-label c-field { width: 100%; }
 /* files held over what is written */

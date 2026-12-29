@@ -30,6 +30,7 @@ use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
 use crate::labels::{self, Labels, LABELS};
+use crate::later::{self, Later, LATER};
 use crate::signature::{self, Signature, SIGNATURE};
 use crate::{old, opened, records};
 use crate::texts::{self, Search};
@@ -227,6 +228,19 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let mut read = std::collections::BTreeMap::new();
     let folders = crate::folders::here(d).names();
     let looks = records::here::<Labels>(d, LABELS);
+    let (late, now) = (records::here::<Later>(d, LATER), records::now());
+    let elsewhere = f.spam || f.sent || f.archived || f.trash || f.folder.is_some();
+    let searched = f.text.as_deref().is_some_and(|t| !t.is_empty());
+    // the inbox itself: a label, an address and a search have what is put off too
+    let inbox = !(elsewhere || searched || f.snoozed || f.label.is_some() || f.to.is_some());
+    let awake: Vec<&Entry> = all.iter().copied().filter(|e| late.asleep(e, now).is_none()).collect();
+    // where each stands: one that came back by when it did; of those put off
+    // the soonest first
+    let at = |e: &Entry| if f.snoozed { late.asleep(e, now).map_or(0, |u| u64::MAX - u) } else if inbox { late.back(e, now).map_or(e.received, |u| u.max(e.received)) } else { e.received };
+    let mut shown: Vec<&Entry> = if inbox { awake.clone() } else if f.snoozed { all.iter().copied().filter(|e| late.asleep(e, now).is_some()).collect() } else { all.clone() };
+    if (inbox || f.snoozed) && shown.iter().any(|e| at(e) != e.received) {
+        shown.sort_by(|a, b| (at(b), &b.id).cmp(&(at(a), &a.id)));
+    }
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -237,14 +251,14 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             sent: f.sent,
             archived: f.archived,
             trash: f.trash,
-            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash || f.folder.is_some()),
+            everywhere: searched && !elsewhere,
             folder: f.folder.clone(),
             folders: folders.clone(),
             text: None,
         };
         // a search shows each message it finds
         let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all, f.trash));
-        let page = lists::page(c, &all, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
+        let page = lists::page(c, &shown, &at, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
         read = page.texts;
         if let Some(words) = &words {
             let not_known = page.entries.iter().take(LOOKED).filter(|e| !words.words.contains_key(&e.id));
@@ -257,14 +271,15 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), ..seen(d, e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
             }).collect(),
-            unread: lists::unread(c, &all),
+            unread: lists::unread(c, &awake),
             addresses: Vec::new(),
             colours: looks.colours(&labels),
             labels,
             folders: crate::folders::shown(&folders, &all),
             not_opened: d.this_sitting().and_then(|s| s.memory(|n: &mut NotOpened| n.0.clone())).unwrap_or_default(),
+            wakes: late.next(&all, now),
             next: page.next,
         };
         Ok((list, behind))
@@ -356,6 +371,8 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         attachments: e.attachments,
         conversation: Vec::new(),
         start: String::new(),
+        snoozed: None,
+        back: None,
     }
 }
 
@@ -852,7 +869,7 @@ impl MailExt for Device {
                     false
                 });
                 let looks = records::settled::<Labels>(self, LABELS);
-                let signed = records::settled::<Signature>(self, SIGNATURE);
+                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Later>(self, LATER);
                 let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
@@ -874,7 +891,8 @@ impl MailExt for Device {
                 e.read |= !quietly;
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
-                let entry = MailEntry { conversation: ids_of(whole), ..seen(self, &e) };
+                let (late, now) = (records::here::<Later>(self, LATER), records::now());
+                let entry = MailEntry { conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
                 let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
@@ -944,6 +962,7 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
+            Mail::Snooze { emails } => json!({ "was": later::snooze(self, emails)? }),
             Mail::Signature => json!(signature::shown(self)),
             Mail::SignatureSave { text } => {
                 signature::save(self, text)?;

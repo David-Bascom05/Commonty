@@ -64,12 +64,24 @@ const APP = `(() => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
       window.__listed = true;
+      // put off, and come back since
+      const clock = Date.now() / 1000, plain = !(a.filter.spam || a.filter.sent || a.filter.archived || a.filter.trash || a.filter.folder || a.filter.label || a.filter.to || a.filter.text);
+      if (plain && all.some((e) => e.snoozed)) {
+        l.entries = l.entries.map((e) => (e.snoozed && e.snoozed <= clock ? { ...e, snoozed: undefined, back: Math.floor(e.snoozed) } : e)).filter((e) => Boolean(e.snoozed) === Boolean(a.filter.snoozed)).sort((x, y) => (y.back ?? y.received) - (x.back ?? x.received));
+        l.wakes = Math.min(...all.map((e) => (e.snoozed > clock ? e.snoozed : Infinity)));
+        if (l.wakes === Infinity) l.wakes = null;
+      } else if (a.filter.snoozed) l.entries = [];
       return { ...l, ...(window.__labels ? { labels: window.__labels, colours: { ...window.__colours } } : {}), folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
     }
     if (a.do === "move") return { was: a.moves.flatMap((m) => all.filter((e) => m.ids.includes(e.id) && !e.sent).map((e) => {
       const from = filed(e) ?? (e.labels.includes(" archived") ? " archived" : "");
       e.labels = [...e.labels.filter((l) => l !== " archived" && !folders.includes(l)), ...(m.to ? [" archived"] : []), ...(folders.includes(m.to) ? [m.to] : [])];
       return { ids: [e.id], to: from };
+    })) };
+    if (a.do === "snooze") return { was: a.emails.flatMap((s) => all.filter((e) => s.ids.includes(e.id)).map((e) => {
+      const was = e.snoozed ?? null;
+      if (s.until) e.snoozed = s.until; else delete e.snoozed;
+      return { ids: [e.id], until: was };
     })) };
     if (a.do === "signature") return window.__signed ?? { text: full() ? "Ann Bell\\nGarden 4" : "", copies: full() ? [{ at: now - 3600, text: "A. Bell, who has a long signature that goes on for longer than a narrow window is wide" }] : [] };
     if (a.do === "signatureSave") { const s = answers.mail({ do: "signature" }); window.__mail.push(a); window.__signed = { text: a.text, copies: s.copies.flatMap((c) => (c.text !== a.text ? [c] : s.text ? [{ at: now, text: s.text }] : [])) }; return { ok: true }; }
@@ -200,6 +212,12 @@ await look({
         await p.resize(1280, 720);
         // and at the size the app opens at, a search's heading is whole
         await p.resize(960, 680);
+        for (const w of [960, 800, 721]) {
+          await p.resize(w, 680);
+          await see(`(() => { const b = document.querySelector(".cmdbar"); return b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('.cmd')].filter((c) => c.checkVisibility() && c.clientWidth > 30).length >= 9; })()`, `the buttons over the mail have no room at ${w}`);
+        }
+        await p.resize(960, 680);
+        if (!await p.run(`(() => { const b = [...document.querySelectorAll(".cmdbar .cmd")].find((c) => c.textContent === "Archive"); b.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); return b.dataset.tip === "Archive"; })()`)) found.push("a button that is an icon alone does not say what it does");
         await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
         await see(`(() => { const h = document.querySelector(".list-head h1"); return h.textContent === "Results" && h.scrollWidth <= h.clientWidth; })()`, "a search's heading is cut off in a window as it opens");
         // a day in a search is sent as the moment it began here; one there is not stays as typed
@@ -314,6 +332,49 @@ await look({
         await see(`!document.querySelector(".label-lines")`, "labels that are gone stay in the column");
         if (width > 720 && await p.run(`[...document.querySelectorAll(".folders .folder")].some((f) => f.offsetHeight < 34)`)) found.push("the folders are squeezed in a low window");
         await p.run("window.__labels = null");
+      }
+      // snoozed: out of the inbox until a time, listed with it, and back; by
+      // the clock too, at the top where it came back
+      {
+        const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.querySelector(".words").textContent === "${name}")?.click()`);
+        const sleeps = "window.__mail.filter((a) => a.do === 'snooze')";
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        await row("1");
+        await see(shows("About the boiler", "1"), "the first message does not open for Snooze");
+        const menu = async () => {
+          if (width > 720) await cmd("Snooze");
+          else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open for Snooze"); await picksIn("Snooze"); }
+          await see(`[...document.querySelectorAll(".c-menu .words")].some((w) => w.textContent === "Tomorrow")`, "Snooze offers no times");
+        };
+        await menu();
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/snooze-${width}.png`, await p.shot());
+        await picksIn("Pick a time");
+        await see(`document.querySelectorAll(".pick-time input").length === 2`, "a time cannot be picked");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/snooze-pick-${width}.png`, await p.shot());
+        const day = (d) => p.run(`(() => { const f = document.querySelector(".pick-time c-field"); f.value = "${d}"; [...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent.trim() === "Snooze").click(); })()`);
+        await day("2020-02-03");
+        await see(`document.querySelector(".pick-time")?.innerText.includes("That time has passed")`, "a time that has passed is taken");
+        await day("2099-02-03");
+        await see(`!${there("1")} && ${tells("Snoozed until")}`, "a snoozed message stays in the inbox");
+        if (!await p.run(`${sleeps}.at(-1).emails[0].until === new Date(2099, 1, 3, 8) / 1000`)) found.push("the time picked is not the person's own clock's");
+        if (width > 720) await press("Snoozed"); else { await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "the menu over the list does not open"); await picksIn("Snoozed"); }
+        await see(`${there("1")} && document.querySelectorAll(".items .msg").length === 1 && !document.querySelector(".items .day") && document.querySelector(".msg .time").textContent.includes("2099")`, "Snoozed does not list it with its time");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/snoozed-${width}.png`, await p.shot());
+        await row("1");
+        await see(`${shows("About the boiler", "1")} && document.querySelector(".reader").innerText.includes("Snoozed until")`, "a snoozed message does not say so");
+        await menu();
+        await picksIn("Back to the inbox now");
+        await see(`!${there("1")}`, "back in the inbox, it is still under Snoozed");
+        await mail();
+        await see(there("1"), "a message does not come back from Snoozed");
+        // by the clock: the list is read again by itself
+        await p.run(`(async () => { const { invoke } = window.__TAURI__.core; const first = document.querySelector(".items .msg:last-of-type").dataset.id; window.__late = first; await invoke("mail", { action: { do: "snooze", emails: [{ ids: [first], until: Date.now() / 1000 + 2 }] } }); })()`);
+        await mail();
+        await see(`![...document.querySelectorAll(".items .msg")].some((m) => m.dataset.id === window.__late)`, "a snoozed message is in the inbox");
+        await see(`document.querySelector(".items .msg")?.dataset.id === window.__late && document.querySelector(".items .day")?.textContent === "Today"`, "a snoozed message does not come back by itself, at the top");
+        await p.run(`window.__TAURI__.core.invoke("mail", { action: { do: "snooze", emails: [{ ids: [window.__late], until: null }] } })`);
+        await mail();
       }
       // the signature: in a new mail, which is no draft until something is written; written anew, and of two the other taken
       {

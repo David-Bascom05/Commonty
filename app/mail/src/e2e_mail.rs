@@ -52,6 +52,8 @@ mod words;
 mod labelled;
 // the signature
 mod signed;
+// mail put off until a time
+mod snoozed;
 // the person's own folders
 mod filed;
 // what is done with mail as it comes in
