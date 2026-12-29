@@ -61,3 +61,5 @@ most=60 until_ok "back on the first screen" closed
 # nothing of this left for the walk: the app as installed, the phone unlocked
 $adb shell locksettings clear --old 1111 >&2
 $adb shell pm clear $pkg >&2
+scanner_gone() { local a; a=$($adb shell dumpsys activity activities); ! grep -q 'Hist .*CaptureActivity' <<<"$a"; }
+most=30 until_ok "the scanner's screen gone" scanner_gone

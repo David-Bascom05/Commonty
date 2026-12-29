@@ -1,5 +1,6 @@
 # commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod convert
+crate: pub mod adders
 crate: pub mod ai
 crate: pub mod allowance
 crate: pub mod arbiter
@@ -11,6 +12,7 @@ crate: pub mod compute_now
 crate: pub mod config
 crate: pub mod copies
 crate: pub mod disks
+crate: pub mod drops
 crate: pub mod feed
 crate: pub mod film
 crate: pub mod front
@@ -43,6 +45,15 @@ crate: pub mod tv
 crate: pub mod tv_give
 crate: pub mod tv_watch
 crate: pub mod wire
+crate::adders: impl Adders
+crate::adders: impl Adders :: pub fn answer(&self, owner: &Key, req: &Request, now: u64) -> Answer
+crate::adders: impl Adders :: pub fn new(store: Arc<DirStore>) -> Adders
+crate::adders: impl Adders :: pub fn owners(&self, owner: &Key, inner: &str, req: &Request) -> Option<Answer>
+crate::adders: impl Adders :: pub fn stands(&self, owner: &Key, key: &Key, now: u64) -> bool
+crate::adders: impl Space
+crate::adders: pub const HELD: &[u8]
+crate::adders: pub const NO_ROOM: &str
+crate::adders: pub struct Adders
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub answer: PathBuf
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub files: PathBuf
@@ -434,9 +445,14 @@ crate::disks: pub struct Watched
 crate::disks: pub struct Watched :: pub inner: Arc<dyn PieceStore>
 crate::disks: pub struct Watched :: pub state: PathBuf
 crate::disks: pub trait Handle: Send + Sync
+crate::disks: pub trait Handle: Send + Sync :: fn adds(&self, _key: &Key) -> bool
 crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
 crate::disks: pub trait Handle: Send + Sync :: fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>)
 crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
+crate::drops: impl DropAt
+crate::drops: impl DropAt :: pub fn new(owner: &Key, key: Key, adder: Arc<dyn KeySigner>, mut routes: Vec<Route>, link: Option<Arc<Link>>) -> Option<DropAt>
+crate::drops: impl DropBox for DropAt
+crate::drops: pub struct DropAt
 crate::feed: impl BoxGate
 crate::feed: impl Gate for BoxGate
 crate::feed: impl Wake for WorkerWake
@@ -762,6 +778,7 @@ crate::relay_gate: impl GuestPass :: pub fn parse(token: &str) -> Option<GuestPa
 crate::relay_gate: impl GuestPass :: pub fn signed_for(&self, key: &Key) -> bool
 crate::relay_gate: impl GuestPass :: pub fn token(&self) -> String
 crate::relay_gate: impl RelayGate
+crate::relay_gate: impl RelayGate :: pub fn admit_adder(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_device(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn kept(boxes: Arc<Roster>, members: Option<Arc<RootGate>>, store: Option<Arc<dyn PieceStore>>, dir: Option<PathBuf>) -> Arc<RelayGate>
@@ -771,6 +788,7 @@ crate::relay_gate: impl RelayGate :: pub fn recheck(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn sweep(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate>
 crate::relay_gate: pub const MOST_PASS: u64
+crate::relay_gate: pub fn adder_token(chain: &[u8], grant: &[u8]) -> String
 crate::relay_gate: pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String
 crate::relay_gate: pub fn token(account: &[u8]) -> String
 crate::relay_gate: pub struct RelayGate
@@ -991,12 +1009,14 @@ crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart ::
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Request
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Way
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Adder
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Checker
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Peer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Stranger
 crate::server: impl Party
 crate::server: impl PieceServer
+crate::server: impl PieceServer :: pub fn adds_for_any(&self, key: &Key) -> bool
 crate::server: impl PieceServer :: pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8>
 crate::server: impl PieceServer :: pub fn answer_opened_seen(&self, req: &Request, id: &[u8; 32]) -> (Vec<u8>, Option<Key>)
 crate::server: impl PieceServer :: pub fn cached_owners(&self) -> usize
@@ -1022,6 +1042,7 @@ crate::server: impl PieceServer :: pub fn signers_now(&self, owner: &Key) -> Sig
 crate::server: impl PieceServer :: pub fn space(&self) -> std::io::Result<(u64, u64)>
 crate::server: impl PieceServer :: pub fn sweep_public(&self) -> usize
 crate::server: impl PieceServer :: pub fn sweep_public_checked(&self) -> io::Result<usize>
+crate::server: impl PieceServer :: pub fn uploads_on_a_disk_of(mut self, free: u64, total: u64) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_arbiter(mut self, key: Key) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer

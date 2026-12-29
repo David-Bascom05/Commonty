@@ -523,6 +523,12 @@ impl<'a> Content<'a> {
     pub fn every_entry(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
+    /// Names a file's bytes as they are now: another content, another
+    /// version. For a reader that keeps what it has read
+    pub fn version(&self, name: &str) -> Option<String> {
+        let f = self.manifest.logical.files.get(name)?;
+        Some(blake3::hash(&serde_json::to_vec(&(f.size, f.time, &f.chunks)).ok()?).to_hex().to_string())
+    }
     pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
         let receipt = self.receipt.as_ref().ok_or("this shared content is not admitted yet")?;
         let ciphertext = receipt.request.version.parsed().map_err(|e| e.message())?.ciphertext;

@@ -6,6 +6,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import { go } from "../../app.js";
+import { inOrg } from "../../space.js";
 
 adopt("photos-search", `
 .ph-suggest { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 28px 12px 0; }
@@ -24,8 +25,9 @@ export const viewOf = (typed) => (typed.trim() ? VIEW + typed.trim() : "timeline
 /** What is looked for in a view, or null for one that is no search */
 export const typedIn = (view) => (view.startsWith(VIEW) ? view.slice(VIEW.length) : null);
 
-/** The header's search, on every screen of Photos */
-export const searched = { placeholder: "Search photos", onSearch(q) { go("photos", { view: viewOf(q), query: q }); } };
+/** The header's search, on every screen of Photos; a space's own library is
+ * looked through with the rest of the space */
+export const searched = { placeholder: "Search photos", onSearch(q) { if (inOrg()) go("search", { query: q }); else go("photos", { view: viewOf(q), query: q }); } };
 
 const ICONS = { place: "globe", album: "photos", camera: "photos", month: "clock", kind: "search" };
 /** The suggestions as buttons; `take(search)` for the one chosen */

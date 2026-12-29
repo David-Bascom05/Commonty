@@ -163,6 +163,11 @@ async fn serve_all_budget(
             conn.close("only the private networks for this key");
             continue;
         }
+        // a locked phone's add key puts uploads down, and asks for nothing else
+        if conn.peer().kind == Kind::Adder && conn.alpn() != ALPN {
+            conn.close("uploads only for this key");
+            continue;
+        }
         // the private networks' packets (docs/design/compute.md, Networking):
         // the router refuses a key its networks do not carry
         if conn.alpn() == commonty_network::ALPN {
@@ -240,6 +245,15 @@ async fn serve_all_budget(
                 tokio::select! {
                     stream = conn.accept() => {
                         let Ok(mut s) = stream else { break; };
+                        // an add key's connection ends with its grant, or with
+                        // its device's place in the account
+                        if conn.peer().kind == Kind::Adder {
+                            let (server, key) = (server.clone(), conn.key().0);
+                            if !tokio::task::spawn_blocking(move || server.adds(&key)).await.unwrap_or(false) {
+                                conn.close("this key is no longer good here");
+                                break;
+                            }
+                        }
                         let Ok(local) = per_connection.clone().try_acquire_owned() else { continue; };
                         let server = server.clone();
                         // where another box's requests come from, for homes: only a

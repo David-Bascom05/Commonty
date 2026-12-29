@@ -270,6 +270,7 @@ function load() {
     if (!starting) status = l.player;
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
+    sugs.ready();
     if (l.import?.running) followImport();
     shown(behind);
   }, (e) => {
@@ -1292,10 +1293,10 @@ function fillOwn(body, l) {
 function typed(text) {
   query = text.trim();
   search.names = [];
-  if (!lib) return;
-  if (query && view.kind === "search") return fillSearch();
+  if (lib && query && view.kind === "search") return fillSearch();
   if (!query && view.kind !== "search") return;
   view = { kind: query ? "search" : "home" };
+  if (!lib) return; // drawn once the library is open
   drawSide(whole(lib));
   drawMain();
 }
@@ -1322,7 +1323,7 @@ function chooseName(n) {
   if (n.source) return show({ kind: "record", source: n.source, id: n.id, found: n });
   return show({ kind: n.kind, id: n.id });
 }
-const sugs = suggestions({ here: () => Boolean(page?.isConnected && lib), ask, cover, typed, ownOnly, scope, choose: chooseName, play: playName, search: searchFor,
+const sugs = suggestions({ here: () => Boolean(page?.isConnected), opened: () => Boolean(page?.isConnected && lib), ask, cover, typed, ownOnly, scope, choose: chooseName, play: playName, search: searchFor,
   names: (words, found) => {
     if (words.trim() !== query) return;
     search.names = found;

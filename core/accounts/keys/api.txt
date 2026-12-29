@@ -78,6 +78,7 @@ crate::content: impl<'a> Content<'a> :: pub fn room(&self) -> Result<usize, Stri
 crate::content: impl<'a> Content<'a> :: pub fn set_second(&mut self, note: &str)
 crate::content: impl<'a> Content<'a> :: pub fn set_store_first(&mut self)
 crate::content: impl<'a> Content<'a> :: pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String>
+crate::content: impl<'a> Content<'a> :: pub fn version(&self, name: &str) -> Option<String>
 crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key

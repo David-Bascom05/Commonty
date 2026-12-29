@@ -8,6 +8,7 @@ pub mod account;
 pub use commonty_accounts::away;
 mod again;
 pub mod accountkey;
+pub mod adding;
 pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;

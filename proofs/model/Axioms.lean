@@ -683,3 +683,11 @@ import Passwords
 #print axioms Passwords.Emergency.key_needs_both_waits
 #print axioms Passwords.Emergency.kinds_do_not_mix
 #print axioms Passwords.Emergency.boxes_window_cannot_shorten
+#print axioms Storage.Adder.add_keeps_others
+#print axioms Storage.Adder.add_keeps_parts
+#print axioms Storage.Adder.add_needs_standing
+#print axioms Storage.Adder.removed_adds_nothing
+#print axioms Storage.Adder.old_generation_adds_nothing
+#print axioms Storage.Adder.number_only_grows
+#print axioms Storage.Adder.replaced_never_stands
+#print axioms Storage.Adder.drops_within_half

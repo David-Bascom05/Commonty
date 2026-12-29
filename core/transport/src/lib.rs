@@ -183,6 +183,9 @@ pub enum Kind {
     /// A TV an owner let in: no device, and served only what its pass names
     /// (docs/design/tv.md)
     Tv,
+    /// A locked phone's add key (docs/design/add-key.md): it puts sealed
+    /// uploads down at a box, and no protocol but storage answers it
+    Adder,
 }
 
 /// What the signed records say a key is: a box (named in the storage

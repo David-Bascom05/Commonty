@@ -314,7 +314,7 @@ test("the first screen waits for one answer, and what is behind it for the windo
   const run = (frames) => {
     const asked = [], later = [], due = [];
     const code = `let lib = null, base = "", status = null, starting = 0, volume = 100, podcasts = [], servers = [], lookups = null, view = { kind: "home" };
-      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "";
+      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "", sugs = { ready() {} };
       const drawSide = () => {}, drawMain = () => {}, drawBar = () => {}, drawHome = () => {}, followLookup = () => {}, followImport = () => {}, says = () => {}, whole = (l) => l, reread = () => ask({ do: "open" });
       const ask = (a) => { asked.push(a.do); const r = Promise.resolve({ token: "t", player: null }); r.then(() => { window.__music.answered++; }); return r; };
       ${cut("function load() {")}

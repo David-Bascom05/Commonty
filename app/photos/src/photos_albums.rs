@@ -8,6 +8,8 @@
 //! once, and read again from the boxes behind it ("sharedSync"). Tiles,
 //! screen pictures and videos' opening seconds are held in memory and in
 //! Photos' recent cache, within the person's cap; one let go is read again.
+//! A family library (photos.md, Sharing) is such an album too, one for each
+//! organisation, its thing made from the record (`family`).
 //! Members are the record's grants on the album (Settings' own rules and
 //! PIN); a person added or taken out reaches the boxes through the key.
 #[allow(unused_imports)]
@@ -28,7 +30,7 @@ use commonty_photos_store::album::{self, Shared, Video, Which};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::shared::{Prefixed, RefReader};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::Arc;
 
@@ -38,10 +40,37 @@ struct Space<'c, 'a> {
     users: &'c Users,
     account: Key,
     way: &'c dyn Speaker,
+    // the entries this device has read before
+    kept: &'c Entries,
+}
+// An album's entries as last read, each with the version of its file: one
+// that has not changed is not asked of a box again
+#[derive(Default)]
+struct Entries { files: std::cell::RefCell<BTreeMap<String, (String, String)>>, read: std::cell::Cell<bool> }
+impl Entries {
+    fn load(d: &Device, album: &str) -> Entries {
+        let files = d.shared_cache_get(&format!("e/{album}")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        Entries { files: std::cell::RefCell::new(files), read: Default::default() }
+    }
+    fn save(self, d: &Device, album: &str) {
+        if !self.read.get() { return; }
+        if let Err(e) = d.shared_cache_put(&format!("e/{album}"), &json!(self.files.into_inner())) { eprintln!("photos: an album's entries not kept: {e}"); }
+    }
 }
 impl album::Space for Space<'_, '_> {
     fn names(&self) -> Vec<String> { self.c.entries().into_iter().map(|e| e.name).collect() }
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.get(name) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let Some(version) = self.c.version(name).filter(|_| name.starts_with("e/")) else { return self.c.get(name) };
+        if let Some((v, text)) = self.kept.files.borrow().get(name) {
+            if *v == version { return Ok(text.clone().into_bytes()); }
+        }
+        let bytes = self.c.get(name)?;
+        if let Ok(text) = String::from_utf8(bytes.clone()) {
+            self.kept.files.borrow_mut().insert(name.into(), (version, text));
+            self.kept.read.set(true);
+        }
+        Ok(bytes)
+    }
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.put(name, bytes, commonty_app_device::device::now()) }
     fn remove(&mut self, name: &str) -> Result<(), String> { self.c.remove(name) }
     fn author(&self, name: &str) -> Option<Key> { self.c.author(name).ok().flatten() }
@@ -60,6 +89,13 @@ fn parse(album: &str) -> Result<Namespace, String> {
     ns.parsed().map_err(|e| e.message())?;
     Ok(ns)
 }
+/// An organisation's family library: one per record, the same for everyone
+/// in it, so nobody has to list namespaces to find it.
+pub fn family(record: &str) -> Result<Namespace, String> {
+    let r = key_of(record)?;
+    Ok(Namespace { record: hex::encode(r), service: "photos".into(), thing: hex::encode(blake3::derive_key("commonty photos family library v1", &r)) })
+}
+fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
 fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
 fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
@@ -163,6 +199,7 @@ pub trait PhotosAlbumsExt {
     fn photos_shared(&self, action: &Value) -> Result<Value, String>;
     fn shared_card(&self, v: &Value) -> Value;
     fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value;
+    fn shared_family(&self, record: &str) -> Result<Value, String>;
     fn shared_refresh(&self) -> Result<Value, String>;
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
@@ -173,7 +210,6 @@ pub trait PhotosAlbumsExt {
     fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>;
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
     fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
-    #[cfg(not(target_os = "android"))]
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>;
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]);
 }
@@ -204,6 +240,12 @@ impl PhotosAlbumsExt for Device {
                 let ns = parse(&text("album"))?;
                 Ok(self.shared_cache_get(&format!("a/{}", named(&ns))).unwrap_or(Value::Null))
             }
+            // a space's family library, as last seen and as it is now
+            "sharedFamily" => {
+                let ns = family(&text("org"))?;
+                Ok(json!({ "album": named(&ns), "view": self.shared_cache_get(&format!("a/{}", named(&ns))) }))
+            }
+            "sharedFamilySync" => self.shared_family(&text("org")),
             // read again from the users service and the boxes
             "sharedRefresh" => self.shared_refresh(),
             "sharedSync" => self.shared_sync(&parse(&text("album"))?),
@@ -221,7 +263,8 @@ impl PhotosAlbumsExt for Device {
                 let ns = Namespace { record: hex::encode(record), service: "photos".into(), thing: hex::encode(thing) };
                 self.with_shared_device(ns.clone(), true, |c, device| {
                     let way = Speak(device.as_ref());
-                    let mut space = Space { c, users: &users, account, way: &way };
+                    let kept = Entries::default();
+                    let mut space = Space { c, users: &users, account, way: &way, kept: &kept };
                     album::put_name(&mut space, &name, Some(nonce))?;
                     album::Space::commit(&mut space)
                 })?;
@@ -281,7 +324,21 @@ impl PhotosAlbumsExt for Device {
     // an album as its card in the list
     fn shared_card(&self, v: &Value) -> Value {
         json!({ "album": v["album"], "name": v["name"], "org": v["org"], "orgName": v["orgName"],
-            "count": v["entries"].as_array().map_or(0, |e| e.len()), "cover": v["entries"][0]["id"], "coverTile": v["entries"][0]["tile"] })
+            "family": v["family"], "count": v["entries"].as_array().map_or(0, |e| e.len()), "cover": v["entries"][0]["id"], "coverTile": v["entries"][0]["tile"] })
+    }
+
+    // A family library as it is now. One nobody has added to yet has no
+    // namespace: it is empty, and the first photo makes it
+    fn shared_family(&self, record: &str) -> Result<Value, String> {
+        let ns = family(record)?;
+        let (access, account, whose) = self.shared_access(&ns)?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let there = self.users()?.content_namespaces(&key_of(&ns.record)?, Service::Photos, &account, &Speak(device.as_ref()))?;
+        if there.contains(&ns) { return self.shared_sync(&ns); }
+        let thing = Where::Thing(Service::Photos, key_of(&ns.thing)?);
+        let org_name = self.fresh_state()?.username(&whose).unwrap_or_default();
+        Ok(json!({ "album": named(&ns), "family": true, "name": org_name, "org": ns.record, "orgName": org_name, "entries": [],
+            "canAdd": allows(&access, &account, &thing, Rung::Write), "canManage": allows(&access, &account, &thing, Rung::Manage) }))
     }
 
     // every album of every organisation this account may read
@@ -335,10 +392,16 @@ impl PhotosAlbumsExt for Device {
         let have = |k: &str| self.shared_tile_local(&s, &album, k).is_some();
         let thing_key = key_of(&ns.thing)?;
         let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
+        let kept = Entries::load(self, &album);
         let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
             let way = Speak(device.as_ref());
-            let space = Space { c, users: &users, account, way: &way };
+            let space = Space { c, users: &users, account, way: &way, kept: &kept };
             let entries = album::entries(&space);
+            // what left the album is not kept
+            let names: std::collections::HashSet<String> = album::Space::names(&space).into_iter().collect();
+            let before = kept.files.borrow().len();
+            kept.files.borrow_mut().retain(|n, _| names.contains(n));
+            if kept.files.borrow().len() != before { kept.read.set(true); }
             for e in &entries {
                 let Some(h) = &e.tile else { continue };
                 if !have(&tile_key(&e.id, h)) {
@@ -348,6 +411,8 @@ impl PhotosAlbumsExt for Device {
             let authors = note_keys(&space, &name_of);
             Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
         })?;
+        kept.save(self, &album);
+        let name = if is_family(ns) { org_name.clone() } else { name };
         // what a locked phone names in this album's previews (notify.rs)
         #[cfg(target_os = "android")]
         {
@@ -359,7 +424,7 @@ impl PhotosAlbumsExt for Device {
         let _ = &authors;
         for (k, t) in &kept_tiles { self.shared_tile_keep(&s, &album, k, t); }
         let v = json!({
-            "album": album, "name": name, "org": ns.record, "orgName": org_name,
+            "album": album, "name": name, "org": ns.record, "orgName": org_name, "family": is_family(ns),
             "canAdd": allows(&access, &account, &thing, Rung::Write),
             "canManage": allows(&access, &account, &thing, Rung::Manage),
             "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
@@ -407,6 +472,13 @@ impl PhotosAlbumsExt for Device {
             }
         }
         drop(one);
+        let kept = Entries::load(self, &named(ns));
+        // an app from before family libraries shows one as an album: by a
+        // name that counts there, from someone who may give it
+        let name_it = adding && is_family(ns) && {
+            let (access, account, _) = self.shared_access(ns)?;
+            allows(&access, &account, &Where::Thing(Service::Photos, key_of(&ns.thing)?), Rung::Manage)
+        };
         self.with_shared_client(ns.clone(), true, |c, client, device| {
             let way = Speak(device.as_ref());
             // the readers' phones told how many were added, signed by this
@@ -415,7 +487,8 @@ impl PhotosAlbumsExt for Device {
             if let (true, Some(seed)) = (adding && !items.is_empty(), self.feed.reader(&commonty_app_device::feed::shared_prefix(ns))) {
                 note_readers(c, ns, &seed, device.as_ref(), items.len());
             }
-            let mut space = Space { c, users: &users, account, way: &way };
+            let mut space = Space { c, users: &users, account, way: &way, kept: &kept };
+            if name_it && !album::Space::names(&space).iter().any(|n| n == "name") { album::put_name(&mut space, "Family library", None)?; }
             let mut shared_of = |n: &str| client.shared_file(n).map_err(|e| e.to_string());
             if adding {
                 let refs: Vec<&Item> = items.iter().collect();
@@ -550,7 +623,6 @@ impl PhotosAlbumsExt for Device {
 
     /// A shared album's original, as its adder took it (a video this window
     /// cannot play, saved where the person picks): its name and bytes.
-    #[cfg(not(target_os = "android"))]
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let ns = parse(album)?;
@@ -569,7 +641,6 @@ impl PhotosAlbumsExt for Device {
 }
 
 // a saved original's extension, from its first bytes
-#[cfg(not(target_os = "android"))]
 fn extension(b: &[u8]) -> &'static str {
     use commonty_photos_core::kept::{sniff, Kind};
     match sniff(b) {

@@ -222,3 +222,55 @@ fn tiles_from_a_slow_box_come_while_a_sync_runs() {
     sync.join().unwrap();
     assert!(beside < alone * 3 + Duration::from_secs(2), "{beside:?} while a sync runs, {alone:?} without");
 }
+
+// What a person changes of a photo whose entry only the boxes have, while no
+// box answers: taken at once, as with the entry here, and there after a restart
+#[test]
+fn a_photo_is_changed_with_its_entry_on_boxes_that_do_not_answer() {
+    let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&img).unwrap();
+    let album = "0123456789abcdef0123456789abcdef";
+    let ways = [("favourite", json!({ "on": true })), ("caption", json!({ "text": "At sea" })), ("hide", json!({ "on": true })), ("trash", json!({})),
+        ("albumAdd", json!({ "album": album })), ("edit", json!({ "recipe": { "turns": 1 } }))];
+    let mut wrong = Vec::new();
+    for (here, (what, with)) in [true, false].into_iter().flat_map(|here| ways.iter().map(move |w| (here, w))) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let id = d.photos_add(vec![("beach.jpg".into(), jpeg.clone(), 1_700_000_000)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+        d.photos(&json!({ "do": "albumNew", "album": album, "name": "Summer" })).unwrap();
+        commonty_app_device::testing::until_whole(&d);
+        d.photos(&json!({ "do": "albums" })).unwrap();
+        if !here { assert!(commonty_app_device::testing::let_go(tmp.path()) > 0, "nothing was here to let go"); }
+        slow.hold();
+        let mut ask = with.clone();
+        ask["do"] = json!(*what);
+        ask["id"] = json!(id);
+        if *what == "albumAdd" { ask["ids"] = json!([id]); }
+        let (tell, told) = std::sync::mpsc::channel();
+        let (at, began) = (d.clone(), Instant::now());
+        let acts = std::thread::spawn(move || { let _ = tell.send(at.photos(&ask).map(|_| ())); });
+        match told.recv_timeout(Duration::from_millis(500)) {
+            Ok(Ok(())) => eprintln!("{what}, its entry here {here}: {:?}", began.elapsed()),
+            Ok(Err(e)) => wrong.push(format!("{what}, its entry here {here}: refused: {e}")),
+            Err(_) => wrong.push(format!("{what}, its entry here {here}: still waiting after 500 ms, {} calls at the box", slow.waiting())),
+        }
+        slow.release();
+        acts.join().unwrap();
+        drop(d);
+        let d = again(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        d.photos_open_hidden(&commonty_app_device::testing::pin()).unwrap();
+        let i = d.photos(&json!({ "do": "details", "id": id })).unwrap();
+        let there = match *what {
+            "favourite" => i["favourite"] == true,
+            "caption" => i["caption"] == "At sea",
+            "hide" => i["hidden"] == true,
+            "trash" => i["trashed"].is_i64(),
+            "edit" => i["edits"]["turns"] == 1,
+            _ => d.photos(&json!({ "do": "albums" })).unwrap()[0]["items"][0] == id.as_str(),
+        };
+        if !there { wrong.push(format!("{what}, its entry here {here}: gone after a restart: {i}")); }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

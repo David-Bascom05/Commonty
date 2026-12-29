@@ -11,7 +11,7 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -81,6 +81,9 @@ export function playIn(stage, url, id, opened, download) {
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
+// an album's photos as its page has them, for the way on and back in it
+const albumPhotos = async (album) => noted((await invoke("photos", { action: { do: "album", album } })).entries);
+
 export const photo = {
   frame: "app",
   service: "Photos",
@@ -96,11 +99,15 @@ export const photo = {
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
+    // opened from an album: the ways on and back are that album's (from Files,
+    // `close` below)
+    const from = p.readOnly ? undefined : p.from;
+    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
     let list = [], at = 0;
     // the stop of the video playing now, if one is
     let stopVideo = null;
     let looked = null; // waits for the details to be looked at
-    nowIn(view === "hidden");
+    nowIn(hiddenView(view));
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
@@ -110,10 +117,9 @@ export const photo = {
       forgetMonths();
     }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
     const favourite = () => press(list[at], Boolean(list[at].flags & 1));
-    const close = p.readOnly ? () => go("files", { ...p.from, sel: list[at]?.id ?? p.id }) : () => go("photos", { view, at: photos.lastScroll });
+    const close = p.readOnly ? () => go("files", { ...p.from, sel: list[at]?.id ?? p.id }) : () => back({ view, at: photos.lastScroll });
     this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
-    const phone = /Android/.test(navigator.userAgent); // no place to save to there yet
     const save = (button) => {
       const id = list[at].id;
       const get = (what) => invoke("photos", { action: { do: "download", id, what } }).then((r) => r?.saved && toast("Saved"), fail);
@@ -141,12 +147,12 @@ export const photo = {
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", favourite),
-        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
-        ...(view === "hidden" || view === "trash" ? [] : [keeper]),
-        ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
-        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
+        ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
+        act("Download", "download", (e) => save(e.currentTarget)),
+        act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
+        view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => back({ view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
@@ -222,7 +228,7 @@ export const photo = {
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another; so does one
     // opened from another app, which knows no month
-    ready().then(() => p.among ?? (p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
+    ready().then(() => p.among ?? (from ? albumPhotos(from.album) : p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

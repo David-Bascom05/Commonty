@@ -1707,6 +1707,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
 
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
+#[derive(Clone, Copy)]
 struct Step {
     name: &'static str,
     act: &'static str,
@@ -2209,6 +2210,8 @@ fn desktop() -> Vec<Step> {
         s("MusicArchiveFree", "import('./app.js').then((m) => m.go('music', { view: { kind: 'archiveitem', id: 'r2' } }))", "=document.querySelector('.mu-record .mu-hero h1')?.textContent === 'Mango Season' && document.querySelectorAll('.mu-table tbody tr').length === 4 && document.querySelector('.mu-actions c-iconbutton, .mu-actions [aria-label=\"Add Mango Season to a playlist\"]')"),
         // search: names from this device at each letter, over the results; Enter takes the one lit, arrows move it, Esc closes
         s("MusicSuggest", "window.__typed = (t) => { const f = document.querySelector('c-header').searchField; f.focus(); f.value = t; f.dispatchEvent(new Event('input', { bubbles: true })); }; window.__key = (k) => document.querySelector('c-header').searchField.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));  import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => window.__typed('night'), 400)", "=[...document.querySelectorAll('.mu-sug .what b')].map((b) => b.textContent)[0] === 'Night Ferry' && document.querySelector('.mu-sug.on .what b').textContent === 'Night Ferry' && document.querySelector('.mu-results .own .mu-open > b')?.textContent === 'Night Ferry' && document.querySelector('c-header').searchField.getAttribute('aria-expanded') === 'true'"),
+        // typed while the library still opens, over the grey places: the words count once it is open
+        s("MusicSearchEarly", "window.__early = null; const seen = new MutationObserver(() => { if (!document.querySelector('.mu-home .mu-card')) return; seen.disconnect(); window.__early = !document.querySelector('.mu-home .mu-card button, button.mu-card'); window.__typed('mango'); }); import('./screens/music/music.js').then((m) => { m.forgetSession(); seen.observe(document.body, { childList: true, subtree: true }); return import('./app.js'); }).then((m) => m.go('music', { view: { kind: 'home' } }))", "=(() => { const sug = document.querySelector('.mu-sug.on .what b')?.textContent, found = document.querySelector('.mu-results')?.textContent.includes('Mango Season'); window.__note = `typed before the library: ${window.__early}, home still there: ${Boolean(document.querySelector('.mu-home'))}, found: ${found}, suggested: ${sug}`; return window.__early === true && !document.querySelector('.mu-home') && found && sug === 'Mango Season'; })()"),
         s("MusicSuggestEsc", "window.__open = false; window.__typed('night'); setTimeout(() => { window.__open = Boolean(document.querySelector('.mu-sugs')); window.__key('Escape'); }, 500)", "=window.__open === true && !document.querySelector('.mu-sugs') && document.querySelector('.mu-results') && document.querySelector('c-header').searchField.value === 'night'"),
         s("MusicSuggestArrows", "window.__typed('la'); setTimeout(() => { window.__key('ArrowDown'); window.__lit = document.querySelector('.mu-sug.on')?.id; window.__key('ArrowUp'); }, 500)", "=window.__lit === 'mu-sug-1' && document.querySelector('.mu-sug.on')?.id === 'mu-sug-0'"),
         // Enter at once after the last letter: the list for those letters is the one taken from
@@ -2882,6 +2885,9 @@ fn desktop() -> Vec<Step> {
         s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
         s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
+        // the person's own album: its page, and back
+        s("PhotoAlbumPage", "__w.click('.ph-album[data-own]')", "=document.querySelector('.ph-album-page c-inline-field input')?.value === 'Grandma 90' && document.querySelectorAll('.ph-album-page .ph-sq img').length >= 12"),
+        s("PhotoAlbumBack", "__w.click('.ph-album-bar .ph-act')", "=document.querySelector('.ph-album[data-own]') && document.querySelector('.ph-album[data-album]')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
         s("SharedAlbums", "", "=(window.__note = `shared covers ${Math.round(window.__albums.first)} ms`) && document.querySelector('.ph-album[data-album] .ph-cover img') && window.__albums.first >= 0 && window.__albums.first < 100"),
@@ -2893,15 +2899,26 @@ fn desktop() -> Vec<Step> {
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
         s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-sq'); window.__squares = [document.querySelectorAll('.ph-sq').length, document.querySelectorAll('.ph-sq img').length, (await import('./screens/photos/photos.js')).tileStats.thumbsMost]; document.querySelectorAll('.ph-sq')[1].click(); await tool('Add 2 photos'); await __w.press('.ph-whole'); window.__whole = document.querySelector('.ph-whole').textContent; await tool('Add without the blur'); })()", "=(window.__note = `to pick from ${window.__squares[0]}, drawn ${window.__squares[1]}, ${window.__squares[2]} at once`) && window.__squares[0] > 300 && window.__squares[1] < window.__squares[0] / 2 && window.__squares[2] <= 6 && window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-pick'); window.__squares = [document.querySelectorAll('.ph-pick').length, document.querySelectorAll('.ph-pick img').length, (await import('./screens/photos/photos.js')).tileStats.thumbsMost]; document.querySelectorAll('.ph-pick')[1].click(); await __w.press('.ph-pick-bar c-button button', 'Add'); while (!document.querySelector('.c-popup')) await new Promise((r) => setTimeout(r, 20)); window.__whole = document.querySelector('.c-popup').textContent; await __w.press('.c-popup button', 'Add without the blur'); })()", "=(window.__note = `to pick from ${window.__squares[0]}, drawn ${window.__squares[1]}, ${window.__squares[2]} at once`) && window.__squares[2] > 0 && window.__squares[2] <= 6 && window.__whole.includes('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
         s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove'); setTimeout(() => { if (document.querySelector('c-pin#album-pin-remove')) { __w.type('#album-pin-remove input', '123456'); __w.click('.ph-person .ph-btn', 'Confirm'); } }, 300)", "=document.querySelectorAll('.ph-person').length === 2"),
+        // the family's space: its library, everyone's photos by month, one
+        // of one's own added and taken out, and its albums alone
+        s("FamilySpace", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelector('.ph-count')?.textContent === '60 photos' && document.querySelectorAll('.ph-family-month').length === 6 && document.querySelectorAll('.ph-sq img').length >= 6 && [...document.querySelectorAll('.ph-nav button')].map((b) => b.querySelector('.label').textContent).join() === 'Photos,Albums'"),
+        s("FamilyPhoto", "__w.click('.ph-sq[data-id]')", "=document.querySelector('.ph-shared-stage :is(img, video)') && document.querySelector('.ph-tools-row .ph-count')?.textContent.includes('added by You')"),
+        s("FamilyAdd", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Back to photos'); await __w.press('.ph-tools-row .ph-btn', 'Add photos'); await __w.press('.ph-pick'); await __w.press('.ph-pick-bar c-button button', 'Add'); await __w.press('.c-popup button', 'Add without the blur'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '61 photos' && !document.querySelector('.ph-pick')"),
+        s("FamilyRemove", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Select'); await __w.press('.ph-sq'); await __w.press('.ph-tools-row .ph-btn', 'Remove 1'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '60 photos' && !document.querySelector('.ph-sq.picked')"),
+        s("FamilyAlbums", "__w.click('.ph-nav button', 'Albums')", "=[...document.querySelectorAll('.ph-album .name')].map((n) => n.textContent).join() === 'Lake house 2025' && !document.querySelector('.ph-main c-tabs')?.getClientRects().length"),
+        s("FamilyBack", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-tile :is(canvas, img)') && [...document.querySelectorAll('.ph-nav button')].length === 8"),
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
         s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
         s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile :is(canvas, img)') && !document.querySelector('c-pin#hidden-pin')"),
+        // a hidden photo in Trash: seen from Hidden, and restored there
+        s("HiddenTrash", "__w.click('.ph-head c-button button', 'Trash')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden photos in Trash' && document.querySelector('.ph-count').textContent === '1 photo' && document.querySelector('.ph-tile :is(canvas, img)')"),
+        s("HiddenRestore", "document.querySelector('.ph-tile').click(); setTimeout(() => document.querySelector('.ph-act[aria-label=Restore]').click(), 800)", "=document.querySelector('.ph-scroll .empty')?.textContent === 'Trash is empty' && window.__hiddenClosed === false"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // Trash is emptied only once the question is answered
@@ -2911,8 +2928,11 @@ fn desktop() -> Vec<Step> {
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
+        // all a first look draws has been drawn once, out of sight, while
+        // the person did nothing: the numbers and the names too
+        s("PhotoMapReady", "", "=(window.__note = JSON.stringify(window.__mapPhases)) && ['photos', 'numbers', 'names'].every((k) => window.__mapPhases[`warm ${k}`])"),
         // the pointer comes to its button, then clicks
-        s("PhotoMap", "(() => { window.__mapErrors = window.__errors.length; [...document.querySelectorAll('.ph-nav button')].find((b) => b.textContent.trim() === 'Map').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })()", "=(window.__note = `map on screen ${Math.round(window.__map?.first)} ms after the click (${JSON.stringify(window.__mapPhases)}), drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && window.__map.first >= 0 && window.__map.first < 300 && window.__mapPhases.photos >= window.__mapPhases.drawn && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
+        s("PhotoMap", "(() => { window.__mapErrors = window.__errors.length; [...document.querySelectorAll('.ph-nav button')].find((b) => b.textContent.trim() === 'Map').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })()", "=(window.__note = `map on screen ${Math.round(window.__map?.first)} ms after the click (${JSON.stringify(window.__mapPhases)}), drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && window.__map.first >= 0 && window.__map.first < 300 && window.__mapPhases.photos >= window.__mapPhases.drawn && window.__mapPhases.grouping <= window.__mapPhases.drawn && window.__mapPhases.shown > window.__mapPhases.photos && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
@@ -2930,6 +2950,8 @@ fn desktop() -> Vec<Step> {
         s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Backup and Trash'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
         s("PhotosKeepAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'kept,none'"),
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
+        // a phone's own card: its switches, folders and what is up already; and the computer's again after it
+        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('c-settings[data-app=files] c-toggle') && document.querySelector('c-settings[data-app=files] c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('c-settings .to button', 'Files')", ".fs-list .fs-row"),
@@ -3581,7 +3603,7 @@ fn desktop() -> Vec<Step> {
         // acme's owner hides Git in acme's space (its signed settings): gone
         // from acme's Home and screens, still in the person's own; shown again
         s("AppsSpaceAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search in acme for everyone in it.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept')"),
-        s("AppsSpaceOff", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); setTimeout(() => import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home')), 600)", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Movies,Pages'"),
+        s("AppsSpaceOff", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); setTimeout(() => import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home')), 600)", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Photos,Movies,Pages'"),
         still("AppsSpaceScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home')", "an app that is off has no screen: Home stays"),
         s("AppsSpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout()"),
         s("AppsSpaceOn", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button')?.ariaChecked === 'true' && document.querySelector('.c-toast:last-child').textContent === 'Git is on in acme'"),
@@ -4257,7 +4279,7 @@ fn desktop() -> Vec<Step> {
         // again: what is typed before that goes to the `cat` it was pasted at
         s("ComputerTerminalCopied", "(() => { __t.say(\"clear; echo 'mark-me/中文.txt beside'\\n\"); setTimeout(() => { const v = document.querySelector('.cp-terminal .c-term .view'), l = [...v.querySelectorAll('.line')].find((x) => x.textContent === 'mark-me/中文.txt beside').getBoundingClientRect(); const at = { button: 0, pointerId: 1, clientX: l.left + 20, clientY: l.top + 5, bubbles: true, cancelable: true }; v.setPointerCapture = () => {}; for (const what of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(what, at)); delete v.setPointerCapture; const i = document.querySelector('.cp-terminal .c-term textarea'); const held = new DataTransfer(); i.dispatchEvent(new ClipboardEvent('copy', { clipboardData: held, bubbles: true, cancelable: true })); window.__copied = held.getData('text/plain'); __t.say('cat\\n'); setTimeout(() => { const from = new DataTransfer(); from.setData('text/plain', `one ${window.__copied}\\ntwo\\n`); i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: from, bubbles: true, cancelable: true })); setTimeout(() => __t.say('\\u0004'), 500); }, 400); }, 1200); })()", "=(window.__note = JSON.stringify([window.__copied, __t.lines().filter(Boolean)])) && __t.lines().filter(Boolean).at(-1) !== 'two' && window.__copied === 'mark-me/中文.txt' && __t.lines().filter((x) => x === 'one mark-me/中文.txt').length === 2 && __t.lines().filter((x) => x === 'two').length === 2"),
         s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood, l = __t.lines(), over = l.includes('flood is over'); if (over) f.done ??= performance.now(); window.__note = `${over ? '5 MB in' : 'not over after'} ${Math.round((f.done ?? performance.now()) - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms${over ? '' : `; at the end: ${JSON.stringify(l.filter(Boolean).slice(-4))}`}`; return over && l.length < 120; })()"),
-        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__left = false; m.go('computers'); setTimeout(() => { window.__left = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__left && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
+        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__termLeft = false; m.go('computers'); setTimeout(() => { window.__termLeft = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__termLeft && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
         // a lock: what was on it is gone, and opened again it is a new one
         s("ComputerTerminalLocked", "(() => { window.dispatchEvent(new CustomEvent('commonty-locked')); window.__termGone = !document.querySelector('.cp-term').childElementCount; import('./app.js').then((m) => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' })); })()", "=window.__termGone && document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$') && !document.querySelector('.cp-terminal .c-term').textContent.includes('flood is over')"),
         s("ComputerTerminalOver", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = 'exit\\n'; i.dispatchEvent(new Event('input')); })()", "=document.querySelector('.cp-term-over:not([hidden])')?.textContent === 'The connection was closed'"),
@@ -5263,8 +5285,8 @@ fn phone() -> Vec<Step> {
         s("PhoneGit", "__w.home('Git')", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-home .member-row') && !document.querySelector('c-header').classList.contains('sub')"),
-        // Music's search on a phone: the field opens, its list as wide as the window under it
-        s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => { document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 500)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
+        // Music's search on a phone, once its page is there: the field opens, its list as wide as the window under it
+        s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); const there = setInterval(() => { if (!document.querySelector('.mu-home .mu-card')) return; clearInterval(there); document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 50)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
         s("PhoneMusicSearched", "document.querySelector('.mu-sug').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Mango Season' && !document.querySelector('.mu-sugs') && !document.querySelector('c-header').classList.contains('searching')"),
         // the player over the page, from the bar: its cover large, the order, the queue over it
         s("PhoneMusicPlay", "document.querySelector('.mu-table .mu-pc').click(); document.querySelector('.mu-up').click()", "=document.querySelector('.mu-bar.open') && document.querySelector('.mu-hub .mu-hubcover').getBoundingClientRect().width >= 200 && document.querySelector('.mu-hub').scrollWidth <= innerWidth && document.querySelector('.mu-hubfrom').textContent.startsWith('Playing from ') && document.querySelector('.mu-right').getBoundingClientRect().right <= innerWidth && document.querySelector('.mu-right').getBoundingClientRect().bottom <= innerHeight && document.activeElement.closest('.mu-down')?.getBoundingClientRect().height >= 44 && [...document.querySelectorAll('.mu-ctls button')].every((b) => b.getBoundingClientRect().height >= 44)"),
@@ -5412,9 +5434,11 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoPercent", "window.__h = null; window.__hands.percent().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEditShown", "window.__h = null; __w.world({ photosEdited: true }).then(() => window.__hands.edited()).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEditShownDone", "window.__h = null; __w.world({ photosEdited: false }).then(async () => { (await import('./screens/photos/photos.js')).forgetMonths(); (await import('./app.js')).go('photos'); window.__h = []; })", HELD),
+    ("PhotoAlbumByHand", "window.__h = null; window.__hands.album().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoByHand", "window.__h = null; window.__hands.list().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
@@ -5552,12 +5576,12 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
     let mut section = "shell";
     steps
         .into_iter()
-        .filter_map(|st| {
+        .filter(|st| {
             if let Some((_, s)) = table.iter().find(|(n, _)| *n == st.name) {
                 section = s;
             }
             let here = if orgs.iter().any(|(n, _, _)| *n == st.name) { "org" } else { section };
-            chosen.as_ref().is_none_or(|c| c.contains(&here)).then_some(st)
+            chosen.as_ref().is_none_or(|c| c.contains(&here))
         })
         .collect()
 }
@@ -5967,6 +5991,7 @@ fn photos(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
+        "addedLater" => Ok(json!([])),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
             Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
@@ -5986,11 +6011,14 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
-        // the account's colours, as photos-store answers them, none kept
-        "colours" => Ok(json!({ "recent": [], "saved": [] })),
-        "colourUsed" => Ok(json!({ "recent": [action["color"]], "saved": [] })),
-        "colourForget" => Ok(json!({ "recent": [], "saved": [] })),
-        "colourSave" => Ok(json!({ "recent": [], "saved": [{ "name": action["name"], "color": action["color"] }] })),
+        // the account's colours, as photos-store answers them: the saved ones
+        // are kept, so they are there in an editor opened again
+        c if c.starts_with("colour") => {
+            let mut saved = COLOURS.lock().unwrap_or_else(|e| e.into_inner());
+            if c != "colours" && c != "colourUsed" { saved.retain(|s| s["color"] != action["color"]); }
+            if c == "colourSave" { saved.push(json!({ "name": action["name"], "color": action["color"] })); }
+            Ok(json!({ "recent": if c == "colourUsed" { vec![&action["color"]] } else { vec![] }, "saved": *saved }))
+        }
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
@@ -6008,11 +6036,24 @@ fn photos(action: &Value) -> Result<Value, String> {
         }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
-        "download" => { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); Ok(json!({ "saved": true })) }
+        // in the system's own dialog, as save.rs asks
+        "download" => {
+            let r = crate::walk_save::save("lake.jpg", b"a photo", "PhotosSaveDialog")?;
+            if r["saved"] == true { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); }
+            Ok(r)
+        }
         // what each Download asked for, since it was last looked at
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
+        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "open" | "month" if action["view"] == "hiddenTrash" => {
+            let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
+            if action["do"] == "month" { return Ok(there); }
+            let one = there[0].is_object();
+            Ok(json!({ "token": walk_token(), "summary": if one { json!([{ "month": 202512, "count": 1 }]) } else { json!([]) },
+                "first": if one { json!({ "month": 202512, "entries": there }) } else { Value::Null } }))
+        }
         "summary" => Ok(walk_summary(month_of)),
         // a search: "december" finds the newest month's, "acadia" twelve of the one before
         "open" | "month" if action["view"].as_str().is_some_and(|v| v.starts_with("search/")) => {
@@ -6046,10 +6087,27 @@ fn photos(action: &Value) -> Result<Value, String> {
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "bytes": 27_400_000, "place": { "lat": 40.71, "lon": -74.0 }, "near": commonty_app_photos::map::near(40.71, -74.0), "from": "a program", "caption": null })),
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),
+        // this computer's watched folders; on the page as a phone shows it, the phone's
+        "backupView" if PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()).is_null() => Ok(json!({ "folders": [{ "at": 0, "name": "Camera" }], "last": 1_764_000_000, "lastSent": 12, "running": false, "done": 0, "total": 0, "failed": [] })),
+        "backupView" => Ok(PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        "walkPhoneBackup" => { *PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()) = action["view"].clone(); Ok(json!({ "ok": true })) }
+        "backupSet" => {
+            let mut b = PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner());
+            for k in ["on", "wifi", "charging"] { if let Some(v) = action[k].as_bool() { b[k] = json!(v); } }
+            if let (Some(at), Some(chosen)) = (action["at"].as_u64(), action["chosen"].as_bool()) {
+                for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
+            }
+            Ok(b.clone())
+        }
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
-        "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
-            { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
+        "albums" => {
+            let made = WALK_ALBUMS.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(json!(made.0.iter().map(|a| json!({ "id": a.id, "name": a.name, "count": a.ids.len(), "cover": a.ids.first(), "from": 1_764_000_000, "to": 1_764_000_000, "items": a.ids }))
+                .chain([json!({ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] }),
+                    json!({ "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] })]).collect::<Vec<_>>()))
+        }
+        d @ ("album" | "albumNew" | "albumEdit" | "albumAdd" | "albumRemove" | "albumDelete" | "albumRestore" | "albumDiscard") => walk_album(d, action),
         d if d.starts_with("shared") => shared_album(action),
         // the map: five photos in Boston, close enough to cluster, and one in London
         "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),
@@ -6064,6 +6122,7 @@ fn photos(action: &Value) -> Result<Value, String> {
     }
 }
 
+static COLOURS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
 // with the world's `photosEdited`, the photo saved last shows with its edits,
 // drawn as the device draws them (photos.rs, with_edits): its id, which edit
@@ -6091,9 +6150,49 @@ static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world
 static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
+static HIDDEN_IN_TRASH: AtomicBool = AtomicBool::new(true);
 // the newest month's first photos and videos with no grid picture (videos,
 // HEIC): what David's library opened on
 static PHOTOS_NO_TILES: AtomicBool = AtomicBool::new(false);
+// the albums a walk makes, and those it deleted
+struct WalkAlbum { id: String, name: String, about: String, ids: Vec<String> }
+static WALK_ALBUMS: Mutex<(Vec<WalkAlbum>, Vec<WalkAlbum>)> = Mutex::new((Vec::new(), Vec::new()));
+fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
+    let mut all = WALK_ALBUMS.lock().unwrap_or_else(|e| e.into_inner());
+    let (made, gone) = &mut *all;
+    let id = action["album"].as_str().unwrap_or("").to_string();
+    let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let done = Ok(json!({ "ok": true }));
+    if what == "albumNew" {
+        made.push(WalkAlbum { id, name: action["name"].as_str().unwrap_or("").into(), about: String::new(), ids });
+        return done;
+    }
+    if what == "albumRestore" {
+        let at = gone.iter().position(|a| a.id == id).ok_or("that album is gone")?;
+        made.push(gone.remove(at));
+        return done;
+    }
+    let Some(at) = made.iter().position(|a| a.id == id) else {
+        return if what == "album" { Ok(json!({ "id": id, "name": "Grandma 90", "about": "", "cover": photo_id(202512, 3), "manual": false, "entries": walk_month(walk_month_of(0)) })) } else { done };
+    };
+    let a = &mut made[at];
+    match what {
+        "album" => {
+            let entries: Vec<Value> = walk_month(walk_month_of(0)).as_array().into_iter().flatten().filter(|e| a.ids.iter().any(|i| e["id"] == i.as_str())).cloned().collect();
+            return Ok(json!({ "id": a.id, "name": a.name, "about": a.about, "cover": a.ids.first(), "manual": false, "entries": entries }));
+        }
+        "albumEdit" => {
+            if let Some(n) = action["name"].as_str() { a.name = n.into(); }
+            if let Some(t) = action["about"].as_str() { a.about = t.into(); }
+        }
+        "albumAdd" => for i in ids { if !a.ids.contains(&i) { a.ids.push(i); } },
+        "albumRemove" => a.ids.retain(|i| !ids.contains(i)),
+        _ => { let a = made.remove(at); if what == "albumDelete" { gone.push(a); } }
+    }
+    done
+}
+// the phone's backup as the page is given it, null for a computer
+static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded
@@ -6227,17 +6326,22 @@ fn text_export(action: &Value) -> Result<Value, String> {
 // The walk's shared album (photos_albums.rs, made up): the family's, with
 // photos Lingyun and David added; Ravi may be asked in
 struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str> }
-static SHARED_WALK: Mutex<Option<SharedWalk>> = Mutex::new(None);
+// the album, and the family's library
+static SHARED_WALK: Mutex<Option<[SharedWalk; 2]>> = Mutex::new(None);
+const WALK_FAMILY: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 const WALK_ALBUM: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 fn shared_album(action: &Value) -> Result<Value, String> {
     let mut g = SHARED_WALK.lock().unwrap_or_else(|e| e.into_inner());
-    let w = g.get_or_insert_with(|| SharedWalk {
-        entries: (0..60).map(|i| (photo_id(202507, 900 + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
+    let family = action["album"] == WALK_FAMILY || action["do"].as_str().is_some_and(|d| d.starts_with("sharedFamily"));
+    let [album, library] = g.get_or_insert_with(|| [900, 960].map(|from| SharedWalk {
+        entries: (0..60).map(|i| (photo_id(202507, from + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
-    });
-    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
+    }));
+    let w = if family { library } else { album };
+    let (name, every) = if family { ("ourfamily", 60 * 3600) } else { ("Lake house 2025", 3600) };
+    let view = |w: &SharedWalk| json!({ "album": if family { WALK_FAMILY } else { WALK_ALBUM }, "name": name, "family": family, "org": "f0".repeat(32), "orgName": "Our family",
         "canAdd": true, "canManage": true,
-        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600,
+        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * every,
             // the second a phone's video (WALK_VIDEO), as a shared one plays
             "media": u8::from(i == 1), "duration": if i == 1 { 12_000 } else { 0 }, "width": 4000, "height": 3000, "by": by })).collect::<Vec<_>>() });
     let ids = || action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
@@ -6251,9 +6355,10 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         json!({ "members": m, "others": others, "canManage": true })
     };
     match action["do"].as_str().unwrap_or_default() {
-        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
+        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "b2".repeat(32), "orgName": "Our family",
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
-        "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
+        "sharedFamily" => Ok(json!({ "album": WALK_FAMILY, "view": view(w) })),
+        "sharedOpen" | "sharedSync" | "sharedNew" | "sharedFamilySync" => Ok(view(w)),
         "sharedAdd" => {
             // one of them has a blur: asked first, as the device does
             if action["whole"] != true { return Ok(json!({ "blurred": 1 })); }

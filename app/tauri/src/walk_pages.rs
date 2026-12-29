@@ -137,7 +137,7 @@ pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
     // (nobody presses anything in another system's dialog here)
     #[cfg(not(target_os = "linux"))]
     let picked = { let _ = app; vec![file] };
-    Ok(crate::commands::page_files_read(picked, |name, f| {
+    Ok(crate::commands::page_files_read(picked.into_iter().map(commonty_shared_take::picked::Picked::at).collect(), |name, f| {
         let (name, mut had) = (file_path(page, name)?, vec![]);
         std::io::Read::read_to_end(f, &mut had).map_err(|e| e.to_string())?;
         let size = had.len();

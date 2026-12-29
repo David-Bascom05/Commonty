@@ -60,6 +60,22 @@ pub fn table(pack: &[u8]) -> Result<Table, String> {
     }).collect()
 }
 
+/// Pictures, each with its entry id.
+pub type Tiles = Vec<([u8; 32], Vec<u8>)>;
+
+/// The pictures a pack holds.
+pub fn tiles(pack: &[u8]) -> Result<Tiles, String> {
+    Ok(table(pack)?.into_iter().map(|(id, r)| (id, pack[r].to_vec())).collect())
+}
+
+/// How many of `new` go into a pack that holds `have`, from the first on:
+/// up to the size's budget, and always one into an empty pack.
+pub fn room(size: Size, have: &[([u8; 32], Vec<u8>)], new: &[([u8; 32], Vec<u8>)]) -> usize {
+    let mut used: usize = have.iter().map(|t| t.1.len()).sum();
+    let fit = new.iter().take_while(|t| { used = used.saturating_add(t.1.len()); used <= size.budget() }).count();
+    if have.is_empty() { fit.max(new.len().min(1)) } else { fit }
+}
+
 /// How many bytes a pack's table takes, from its first 8: what is read of
 /// a pack to know which pictures it holds, without its pictures.
 pub fn table_len(first: &[u8]) -> Result<usize, String> {

@@ -103,6 +103,13 @@ record names is closed with code 403 before it is handed on.
   A revoked device can still be served by a relay that has not seen the
   newer chain yet: that costs relay bandwidth only (everything on it is
   encrypted and checked end to end), and each key is rate-limited.
+- A locked phone's add key (add-key.md) shows its account's chain and its
+  grant. The relay serves it by the same rule as a box (`adder::stands`),
+  under the newest chain it knows and the highest grant number it has seen
+  of that device, shown to it or held by its box. So the key is closed with
+  its device, its account's generation, its owner's membership, the device's
+  next grant and the grant's end. What it may do at a box is the box's to
+  say: put sealed parts in its own drop, and nothing else.
 - Guests (games.md, Guests) show a pass instead of a chain: their
   inviter's chain, the invite one of the inviter's devices signed (the
   thing, the link's public key, the box hosting it, until when, at most a

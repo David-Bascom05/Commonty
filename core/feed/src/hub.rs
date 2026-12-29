@@ -707,6 +707,8 @@ impl Hub {
             }
             // it follows nothing
             Kind::Tv => conn.close("no feed for a TV"),
+            // it follows nothing
+            Kind::Adder => conn.close("no feed for this key"),
         }
     }
 

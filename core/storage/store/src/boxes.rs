@@ -556,6 +556,11 @@ pub fn exclusive_file_lock(file: File) -> io::Result<File> {
     Ok(file)
 }
 
+/// The same without a wait: None while another has it
+pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>> {
+    Ok(crate::folder::try_lock(&file)?.then_some(file))
+}
+
 // A box as a directory on disk (one disk of one box).
 pub struct DirStore {
     root: PathBuf,
@@ -671,6 +676,26 @@ impl DirStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The names under a prefix, or the one name, each with how many bytes it
+    /// has. An authority behind a socket says no lengths, so there each value
+    /// is read for it.
+    pub fn sizes(&self, prefix: &str) -> io::Result<Vec<(String, u64)>> {
+        let names = if prefix.ends_with('/') { self.list(prefix)? } else { vec![prefix.to_string()] };
+        let mut out = Vec::with_capacity(names.len());
+        for n in names {
+            let len = match &self.remote {
+                Some(_) => self.get(&n).map(|b| b.len() as u64),
+                None => self.checked_name(&n).and_then(|_| fs::symlink_metadata(self.root.join(&n))).map(|m| m.len()),
+            };
+            match len {
+                Ok(len) => out.push((n, len)),
+                Err(e) if says_absent(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
     }
 
     /// Socket-backed authority. `state` contains only ordinary service state;

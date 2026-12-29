@@ -652,7 +652,7 @@ struct Transport {
 
 /// The transport first, through our relays besides the addresses a box
 /// named: every box is reachable on it when any relay is
-fn with_relays(routes: &mut Vec<Route>, key: &Key, via: &[String]) {
+pub(crate) fn with_relays(routes: &mut Vec<Route>, key: &Key, via: &[String]) {
     if via.is_empty() {
         return;
     }
@@ -867,6 +867,13 @@ impl Net {
             .now
             .as_ref()
             .map(|t| t.via.iter().cloned().chain(pinned).collect())
+    }
+
+    // the same, the pinned ones whole (adding.rs)
+    pub(crate) fn relays_now(&self) -> (Vec<String>, Vec<commonty_transport::RelaySpec>) {
+        let pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let via = self.transport.lock().unwrap_or_else(|e| e.into_inner()).now.as_ref().map(|t| t.via.clone());
+        (via.unwrap_or_default(), pinned)
     }
 
     // the relays the list says passed, taken by the running transport too

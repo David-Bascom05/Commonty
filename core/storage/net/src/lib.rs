@@ -5,6 +5,8 @@
 //! leases and spot-checks boxes.
 
 pub mod ai;
+pub mod adders;
+pub mod drops;
 pub mod allowance;
 pub mod arbiter;
 pub mod backoff;

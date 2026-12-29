@@ -233,6 +233,24 @@ function hear(screen, services, focus = null) {
   return { ...did, at: view.scrollTop };
 }
 
+// Android's WebView knows popovers from 114 on: before, the cover lay over the
+// whole app and took every tap, and each status threw
+test("nothing shows for a lock only while it is covered, and no popover is asked for", () => {
+  const css = readFileSync(new URL("../../app/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /^body\.covered \* \{ visibility: hidden !important; \}$/m);
+  assert.doesNotMatch(css, /^#cover/m);
+  const code = text.slice(text.indexOf("const cover = "), text.indexOf('window.addEventListener("commonty-locked"'));
+  const on = new Set();
+  const document = { body: { classList: { toggle: (n, is) => (is ? on.add(n) : on.delete(n)) } } };
+  const cover = new Function("document", `${code}; return cover;`)(document);
+  cover(false);
+  assert.equal(on.has("covered"), false);
+  cover(true); cover(true);
+  assert.equal(on.has("covered"), true);
+  cover(false);
+  assert.equal(on.has("covered"), false);
+});
+
 test("another device's change redraws the screen that shows it, where it was, and no other", () => {
   assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
   assert.equal(hear({ service: "Commonty" }, ["home"]).drawn, 1);

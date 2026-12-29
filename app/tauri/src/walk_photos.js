@@ -21,7 +21,7 @@ window.__hands = (() => {
     off = [700 - at[0], 500 - at[1]];
   };
   const on = (x, y) => [Math.round(x + off[0]), Math.round(y + off[1])];
-  const middle = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const middle = (e) => { if (!e) throw new Error("nothing there to point at"); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
   const to = (x, y) => hand("mousemove", ...on(x, y), "sleep", 0.05);
   const click = async (e) => { await to(...middle(e)); await hand("click", 1); };
   const key = (k) => hand("key", k);
@@ -172,11 +172,13 @@ window.__hands = (() => {
       if (await colour(was) < 20) wrong.push("the photo has no colour to begin with");
       // Download gives one without edits at once, one with them as picked
       const downloads = () => window.__TAURI__.core.invoke("photos", { action: { do: "walkDownloads" } }).then(String);
+      // what was saved once the system's dialog is answered and gone
+      const saved = async () => { for (let i = 0; i < 80; i++) { const got = await downloads(); if (got) { await wait(300); return got; } await wait(100); } return "nothing"; };
       const choices = () => [...document.querySelectorAll(".c-menu [role=menuitem]")];
       const down = async () => { await click($('.ph-viewer [aria-label="Download"]')); await wait(300); };
       await downloads();
       await down();
-      if (choices().length || await downloads() !== "edited") wrong.push("one without edits is not saved at once");
+      if (choices().length || await saved() !== "edited") wrong.push("one without edits is not saved at once");
       const edit = $('.ph-viewer [aria-label="Edit"]');
       await click(edit);
       if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor");
@@ -194,8 +196,8 @@ window.__hands = (() => {
         const said = choices().map((c) => c.textContent).join("|");
         if (said !== "With your edits|Original, without them") { wrong.push(`Download offers ${said || "nothing"}`); break; }
         if (await downloads() !== "") wrong.push("saved before anything was picked");
-        await click(choices()[n]); await wait(200);
-        const got = await downloads();
+        await click(choices()[n]);
+        const got = await saved();
         if (got !== what) wrong.push(`the choice ${n + 1} of Download saved ${got}`);
       }
       const r = $(".ph-pic").getBoundingClientRect(), st = $(".ph-stage").getBoundingClientRect();
@@ -213,6 +215,115 @@ window.__hands = (() => {
       const tile = $(`.ph-tile[data-id="${which}"] :is(canvas, img)`);
       if (await colour(tile) > 8) wrong.push(`the grid shows its colours: ${await colour(tile)}`);
       return wrong;
+    },
+    // What David looks for in a photo and its editor, one after the other:
+    // the arrows, the details, the tabs and their symbols, every shape, the
+    // dial, the filters, the eyedropper, a colour saved and there again
+    async list() {
+      await place();
+      const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
+      // (one part that cannot be played says so, and what went wrong before it)
+      try { await this.listed(wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
+      return wrong;
+    },
+    async listed(wrong, must) {
+      if (!viewer()) await opened();
+      const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0], named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
+      // the arrows between photos, by press and by key, each pointing its way
+      await to(...middle($(".ph-stage")));
+      const first = id();
+      for (const [there, back, what] of [[() => click(named("Next", ".ph-viewer")), () => click(named("Previous", ".ph-viewer")), "the arrows"], [() => key("Right"), () => key("Left"), "the arrow keys"]]) {
+        await there(); must(await until(() => id() && id() !== first), `${what}: no next photo`); await wait(300);
+        await back(); must(await until(() => id() === first), `${what}: not back at the first`); await wait(300);
+      }
+      const points = (n) => new DOMMatrix(getComputedStyle(named(n, ".ph-viewer")).transform).a * new DOMMatrix(getComputedStyle(named(n, ".ph-viewer").querySelector(".icon")).transform).a;
+      must(points("Next") === -points("Previous"), "both arrows point one way");
+      // the details below, by the wheel
+      await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 4, "--delay", 40, 5);
+      if (await until(() => viewer().scrollTop > 8 && $(".ph-facts")?.children.length > 6, 3000)) {
+        const facts = $(".ph-facts").textContent;
+        for (const [k, v] of [["Camera", "NIKON Z 50"], ["Lens", "NIKKOR"], ["Exposure", "1/125 s, f/6.3, ISO 400"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", "Near "], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
+        must(!/program|from:/i.test(facts), "the details say where it came from");
+      } else wrong.push(`no details: ${$(".ph-facts")?.textContent}`);
+      await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
+      await key("0"); await until(() => !zoomed());
+
+      const enter = async () => { await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
+      const tab = async (n) => { await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
+      const leave = async () => { await click([...document.querySelectorAll(".ph-edit button")].find((b) => [b.textContent.trim(), b.ariaLabel].includes("Cancel"))); if (await until(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Discard"), 1000)) await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Discard")); if (!await until(() => viewer() && picture())) throw new Error("not back at the photo"); await wait(300); };
+      await enter();
+      const tabs = [...document.querySelectorAll(".ph-ed-parts button")];
+      must(tabs.map((b) => b.textContent.trim()).join() === "Crop,Adjust,Filters,Markup" && tabs.every((b) => b.querySelector(".icon") && top(b)), "the tabs and their symbols");
+      for (const n of ["Crop", "Adjust", "Markup"]) {
+        await tab(n);
+        for (const b of document.querySelectorAll(".ph-ed-strip .ph-act")) must(b.title && b.querySelector(".icon, .ph-shape") && b.getBoundingClientRect().width >= 24, `${n}: ${b.ariaLabel} has no symbol or name`);
+      }
+      // each shape, seen in the frame as in the pixels it says
+      await tab("Crop");
+      const says = () => $(".ph-pixels").textContent.split(" × ").map(Number), frame = () => { const r = $(".ph-ed-cut").getBoundingClientRect(); return r.width / r.height; };
+      const [w0, h0] = says();
+      for (const [n, v] of [["Square", 1], ["4:3", 4 / 3], ["3:2", 3 / 2], ["16:9", 16 / 9], ["Original", w0 / h0]]) {
+        await click(named(n, ".ph-shapes")); await wait(500);
+        const [w, h] = says(), is = w / h, on = h0 > w0 && n !== "Original" ? 1 / v : v;
+        must(Math.abs(is / on - 1) < 0.01 && Math.abs(frame() / on - 1) < 0.02, `${n}: ${w} by ${h}, the frame ${frame().toFixed(2)}`);
+      }
+      await click(named("16:9", ".ph-shapes")); await wait(400); const lying = frame();
+      await click(named("Turn the frame on its side", ".ph-shapes")); await wait(500);
+      must(Math.abs(frame() * lying - 1) < 0.03, "the frame did not turn on its side");
+      await click(named("Free", ".ph-shapes")); await wait(300);
+      const r = $(".ph-ed-cut").getBoundingClientRect(), was = says();
+      await hand("mousemove", ...on(r.right - 2, r.bottom - 2), "mousedown", 1, "sleep", 0.05, "mousemove", ...on(r.right - 40, r.bottom - 50), "sleep", 0.05, "mousemove", ...on(r.right - 80, r.bottom - 100), "sleep", 0.05, "mouseup", 1); await wait(500);
+      must(says()[0] < was[0] && says()[1] < was[1], "a corner dragged: not smaller");
+      // the dial: named, dragged, with its lines meanwhile
+      const dial = named("Straighten", ".ph-ed-strip");
+      must(dial && $(".ph-angle").textContent.includes("Straighten") && $(".ph-angle > span").offsetWidth > 0, "the dial is not named Straighten");
+      if (dial) {
+        const [x, y] = middle(dial);
+        await hand("mousemove", ...on(x, y), "mousedown", 1, "sleep", 0.05, "mousemove", ...on(x - 50, y), "sleep", 0.05, "mousemove", ...on(x - 100, y)); await wait(150);
+        must($(".ph-ed-stage").classList.contains("turning") && Math.abs(Number(dial.ariaValueNow) - 5) < 0.2, `the dial dragged says ${dial.ariaValueNow}`);
+        await hand("mouseup", 1); await wait(300);
+        must($(".ph-ed-src > img, .ph-ed-src").closest(".ph-ed-stage") && Number($(".ph-angle input").value) === Number(dial.ariaValueNow), "the degrees beside it");
+        await key("ctrl+z"); await wait(300); must(Number(named("Straighten", ".ph-ed-strip").ariaValueNow) === 0, "the dial is not undone");
+      }
+      // a filter and how strong
+      await tab("Filters"); const looks = document.querySelectorAll(".ph-looks button");
+      must(looks.length > 5, `${looks.length} filters`);
+      await click([...looks].find((b) => (b.ariaLabel ?? b.textContent).trim() === "Mono")); await wait(250);
+      const strong = $(".ph-ed-src").style.filter, slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
+      must(strong, "a filter picked shows nothing");
+      await to(slide.left + slide.width / 2, slide.top + slide.height / 2); await hand("click", 1); await wait(250);
+      must($(".ph-ed-src").style.filter !== strong, "its strength shows nothing");
+      // the eyedropper, beside the colour without opening it
+      await tab("Markup");
+      const drop = named("Pick a colour from the photo", ".ph-mk"), chip = $(".ph-chip"), a = chip.getBoundingClientRect(), b = drop.getBoundingClientRect();
+      must(top(drop) && b.left - a.right < 24 && Math.abs(a.top + a.height / 2 - b.top - b.height / 2) < 4, "the eyedropper is not beside the colour");
+      await click(drop); const f = $(".ph-ed-frame").getBoundingClientRect();
+      await to(f.left + f.width * 0.4, f.top + f.height * 0.4);
+      await until(() => /^#/.test($(".ph-lens span")?.textContent ?? ""));
+      const seen = $(".ph-lens span")?.textContent;
+      await hand("click", 1); must(await until(() => !$(".ph-lens")), "the eyedropper took nothing");
+      await wait(300);
+      must(seen && chip.style.background.includes(seen), `the colour is not ${seen}: ${chip.style.background}`);
+      // a colour saved by a name, there again in an editor opened anew
+      await click(chip); await until(() => $(".c-col-add")); $(".c-col-add").scrollIntoView(); await wait(150);
+      await click($(".c-col-add")); await hand("type", "Wall"); await key("Return"); await wait(200);
+      await click(chip); await wait(200); must(!$(".c-colour"), "the colour menu stays");
+      await leave(); await enter(); await tab("Markup"); await click($(".ph-chip")); await until(() => $(".c-colour"));
+      const kept = named("Wall", ".c-col-saved");
+      must(kept, "the colour saved is gone");
+      if (kept) {
+        kept.scrollIntoView(); await wait(150); await click(kept); await wait(200);
+        must($(".ph-chip").style.background.includes(seen), "the colour saved is not the one it was");
+        await click(named("Remove Wall", ".c-col-saved"));
+      }
+      await click($(".ph-chip")); await leave();
+      // and the one it took was copied
+      await key("i"); await until(() => viewer().scrollTop > 8 && $(".ph-caption textarea")); await wait(400);
+      const words = $(".ph-caption textarea"); await click(words); await key("ctrl+v"); await wait(300);
+      must(words.value.trim() === seen, `pasted "${words.value}", not ${seen}`);
+      words.value = "";
+      await key("Escape"); must(await until(() => !viewer() && $(".ph-timeline"), 2000), "Escape did not leave the photo");
+      await opened();
     },
     // Escape leaves the photo for the grid it was opened from
     async escape(part) {
@@ -248,6 +359,62 @@ window.__hands = (() => {
         await leaves("a video", async () => {}, true);
         await leaves("a click on a video", async () => { await click($(".ph-stage")); }, true);
       }
+      return wrong;
+    },
+    // An album as a person makes one: the plus, a name, photos picked and
+    // added, one taken out, named again, deleted and had back
+    async album() {
+      await place();
+      const wrong = [], see = (what, ok) => { if (!ok) wrong.push(what); };
+      const titled = () => $(".ph-album-page c-inline-field input"), shown = () => document.querySelectorAll(".ph-album-page .ph-sq-grid .ph-sq").length;
+      const called = (label, within = "") => [...document.querySelectorAll(`${within} button`)].find((b) => (b.ariaLabel || b.textContent.trim()) === label && b.getClientRects().length);
+      const press = async (label, within) => { if (!await until(() => called(label, within) && !called(label, within).disabled)) throw new Error(`no ${label} to press`); await click(called(label, within)); };
+      const type = (text) => hand("type", "--delay", 15, text);
+      const cards = () => [...document.querySelectorAll(".ph-album[data-own] .name")].map((n) => n.textContent);
+      (await import(new URL("./app.js", location.href).href)).go("photoAlbums");
+      await until(() => $(".ph-album[data-own]"));
+      const plus = called("New album", ".ph-main");
+      let ms = -1;
+      plus.addEventListener("click", () => { const t0 = performance.now(); until(titled).then(() => { ms = Math.round(performance.now() - t0); }); }, { once: true, capture: true });
+      await click(plus);
+      see("the plus opens the album's page", await until(titled) && titled().value === "New album");
+      await until(() => ms >= 0);
+      see(`the page opens at once (${ms} ms)`, ms >= 0 && ms < 100);
+      see("its name is ready to be typed", document.activeElement === titled());
+      await type("Maine"); await key("Return"); await wait(100);
+      await press("Add photos", ".ph-main");
+      if (!await until(() => document.querySelectorAll(".ph-pick").length > 5)) throw new Error("no photos to pick");
+      for (const i of [0, 1, 2]) await click(document.querySelectorAll(".ph-pick")[i]);
+      see("three are picked", $(".ph-pick-bar h2").textContent === "3 selected");
+      await press("Add", ".ph-pick-bar");
+      see("three are in it", await until(() => shown() === 3) && titled().value === "Maine");
+      await press("Select", ".ph-album-bar");
+      await until(() => $(".ph-pick"));
+      await click($(".ph-pick"));
+      await press("Remove", ".ph-pick-bar");
+      see("one is out", await until(() => titled() && shown() === 2));
+      // one of its photos, and Esc back to it
+      await click($(".ph-album-page .ph-sq"));
+      see("a photo of it opens", await until(viewer));
+      await wait(300); await key("Escape");
+      see("Esc goes back to the album", await until(() => titled()?.value === "Maine" && shown() === 2));
+      await click(titled()); await key("ctrl+a"); await type("Acadia"); await key("Return"); await wait(100);
+      await press("Albums", ".ph-album-bar");
+      see(`it is named again (${cards()})`, await until(() => cards().includes("Acadia") && !cards().includes("Maine")));
+      const drop = async () => {
+        await click([...document.querySelectorAll(".ph-album[data-own]")].find((c) => c.querySelector(".name").textContent === "Acadia"));
+        await until(titled);
+        await press("More", ".ph-album-bar");
+        const item = () => [...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent.trim() === "Delete album");
+        if (!await until(item)) throw new Error("no Delete album in the menu");
+        await click(item());
+        return until(() => $(".ph-albums") && !titled() && cards().length && !cards().includes("Acadia"));
+      };
+      see("deleted, it is gone", await drop());
+      await press("Undo");
+      see("Undo brings it back", await until(() => cards().includes("Acadia")));
+      see("and deleted again", await drop());
+      window.__note = `the album's page ${ms} ms after the plus`;
       return wrong;
     },
     // the library read again, at the size the walk's world gives it now

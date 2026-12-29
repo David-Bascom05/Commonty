@@ -298,10 +298,12 @@ function spaceBar(screen) {
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git", "movies", "pages"];
+const scoped = ["home", "search", "files", "file", "git", "movies", "pages", "photos", "photoAlbums"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);
+  // one photo or album is of the space it was opened in
+  else if (current.screen.service === "Photos") go("photos", {});
   else header.update({ spaces: spaceBar(current.screen) });
 });
 
@@ -617,9 +619,9 @@ async function askLeaving(what, go) {
 const still = (on) => { document.body.inert = on; };
 const cover = (on) => document.body.classList.toggle("covered", on);
 window.addEventListener("commonty-locked", () => { still(false); cover(false); });
-const sent = async (covered = false) => {
+const sent = async (hide = false) => {
   still(true);
-  if (covered) cover(true);
+  if (hide) cover(true);
   else setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
   const more = [];
   window.dispatchEvent(new CustomEvent("commonty-finish", { detail: more }));

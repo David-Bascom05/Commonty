@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
-import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, leftHidden } from "./photos.js";
+import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
@@ -47,7 +47,7 @@ export const photoEdit = {
     return true;
   },
   render(p) {
-    nowIn(p.view === "hidden");
+    nowIn(hiddenView(p.view));
     let recipe = plain(), saved = plain(), history = steps(recipe);
     let src = null; // the original upright, its size
     let part = "Crop", sharp = null, asked = false, over = false;
@@ -205,9 +205,9 @@ export const photoEdit = {
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
-      const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.1, value: String(recipe.straighten), label: "Angle in degrees",
+      const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.1, value: String(recipe.straighten), label: "Straighten, in degrees",
         onchange: () => { stepped(); const straighten = Math.min(45, Math.max(-45, Math.round((Number(number.value) || 0) * 10) / 10)); turnTo({ straighten, crop: kept(src, recipe, { ...recipe, straighten }) }); ed.done(); } });
-      const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Angle", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
+      const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Straighten", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
       const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
       const set = (v, from) => {
         const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 10) / 10)) };
@@ -235,7 +235,7 @@ export const photoEdit = {
         resting = setTimeout(turning, 500);
       });
       show();
-      return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, number, el("span", { className: "ph-degrees", text: "°" }));
+      return el("div", { className: "ph-angle" }, el("span", { text: "Straighten" }), dial, number, el("span", { className: "ph-degrees", text: "°" }));
     }
     // one adjustment at a time: its symbol, then its slider beside them all. A
     // dot under a symbol says it is not at 0
@@ -305,7 +305,7 @@ export const photoEdit = {
       inDraft = now;
       drafts = drafts.then(() => invoke("photos", { action: { do: "draft", id: p.id, recipe: null, ...JSON.parse(now) } })).catch((e) => { if (!over && String(e) !== "locked") fail(e); });
     }
-    const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
+    const back = () => go("photo", { id: p.id, view: p.view, month: p.month, from: p.from });
     // a phone's back arrow
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was

@@ -77,6 +77,9 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
+    // what a later version keeps here
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,23 @@ pub struct Album {
     pub items: Vec<[u8; 32]>,
     #[serde(default)]
     pub created: i64,
+    // what a later version keeps here
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What an album has besides its name and photos, in a file of its own: a
+/// version that does not know these writes the album and leaves them be
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    #[serde(default)]
+    pub about: String,
+    /// the entry chosen as the cover, in hex
+    #[serde(default)]
+    pub cover: Option<String>,
+    /// shown in the order the person put them, not by date
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,12 +114,14 @@ pub struct Library {
     pub items: BTreeMap<String, Item>,
     #[serde(default)]
     pub albums: BTreeMap<String, Album>,
+    #[serde(default)]
+    pub details: BTreeMap<String, Details>,
     #[serde(default = "default_trash_days")]
     pub trash_days: u32,
 }
 fn default_trash_days() -> u32 { DEFAULT_TRASH_DAYS }
 impl Default for Library {
-    fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
+    fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), details: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
 }
 
 /// Where a new upload's original goes.
@@ -117,6 +139,8 @@ pub enum View {
     Timeline,
     Favourites,
     Hidden,
+    /// Hidden photos in Trash.
+    HiddenTrash,
     Trash,
 }
 
@@ -175,6 +199,11 @@ impl Library {
     pub fn identical_to(&self, id: &[u8; 32]) -> Vec<[u8; 32]> {
         let Some(me) = self.get(id) else { return Vec::new() };
         self.items.values().filter(|i| i.id != *id && i.content == me.content).map(|i| i.id).collect()
+    }
+
+    /// An entry whose original is stored under this key, one in Trash too.
+    pub fn holding(&self, content: &str) -> Option<[u8; 32]> {
+        self.items.values().find(|i| i.content == content).map(|i| i.id)
     }
 
     fn with(&mut self, id: &[u8; 32], f: impl FnOnce(&mut Item)) -> Result<(), String> {
@@ -257,7 +286,23 @@ impl Library {
     pub fn album_new(&mut self, id: &str, name: &str, now: i64) -> Result<(), String> {
         if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
         if self.albums.contains_key(id) { return Err("that album is there already".into()); }
-        self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now });
+        self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now, other: Default::default() });
+        Ok(())
+    }
+    pub fn album_rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
+        self.albums.get_mut(id).ok_or("no such album")?.name = name.trim().into();
+        Ok(())
+    }
+    /// The photos named come first, as they are named; any other keeps its
+    /// place after them.
+    pub fn album_order(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
+        let a = self.albums.get_mut(id).ok_or("no such album")?;
+        let mut order: Vec<[u8; 32]> = Vec::with_capacity(a.items.len());
+        for e in entries.iter().filter(|e| a.items.contains(e)) { if !order.contains(e) { order.push(*e); } }
+        let rest: Vec<[u8; 32]> = a.items.iter().filter(|e| !order.contains(e)).copied().collect();
+        order.extend(rest);
+        a.items = order;
         Ok(())
     }
     pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
@@ -277,6 +322,7 @@ impl Library {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
+            View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
         }
     }
@@ -321,7 +367,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, other: Default::default() }
 }
 
 #[cfg(test)]

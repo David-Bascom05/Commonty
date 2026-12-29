@@ -138,7 +138,9 @@ MAY = {
         CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
+    "app/photos/src/photos_locked.rs": {OWN: "done_with"},
+    "app/photos/src/photos_filing.rs": {OWN: "done_with"},
+    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
@@ -312,6 +314,7 @@ MAY = {
         ASKED: "turn",
         "the AI switch an earlier owner left on, never the model: both spaces read just now; one that cannot be read stays": "is_on",
     },
+    "core/storage/net/src/adders.rs": {CARRIES: "owners_now"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
         OWN: "bootstrap_root_index migrate_commitments serve",
@@ -369,6 +372,9 @@ MAY = {
         "a person ran it; nothing uses the bundle, and every device still in use has seen it marked": "gc",
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
+    "core/storage/store/src/filing.rs": {
+        "the item is on the account's list, all of it read, and the list is whole on the boxes now: put there once its file was found whole there, or once its phone gave it up": "clear",
+    },
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
     "core/storage/store/src/here.rs": {
         # copies of what the boxes hold; what was not sent yet is in cache/
