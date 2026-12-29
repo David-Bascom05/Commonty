@@ -86,6 +86,9 @@ THREADS = {
     "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
     "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),
+    "core/voice/typewin/src/selected.rs": (1, "no: whoever asks for the selected text, or whether it can be written over, waits for its end, and it has a time limit"),
+    "core/voice/portal/src/clipboard.rs": (1, "yes: what the person had on their clipboard before a text was pasted, handed out again until they copy something else; a lock that ended it would empty their clipboard"),
+    "core/voice/typex/src/clipboard.rs": (1, "yes: what the person had on their clipboard before a text was pasted, handed out again until they copy something else; a lock that ended it would empty their clipboard"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
@@ -113,7 +116,7 @@ THREADS = {
 KEEPS = {
     # none of a person's things is in them
     "app/files/src/mount.rs": (["HERE", "TURN"], "TURN no: a turn; HERE no: the folder's mount, and the numbers of the files read, for the system to forget them at the lock"),
-    "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
+    "app/dictation/src/lib.rs": (["DECODER", "FRONT", "LAYOUT"], "no: the app's own functions that decode a recording's sound, bring the window forward and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
@@ -145,6 +148,7 @@ KEEPS = {
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
     "core/voice/typewin/src/imp.rs": (["HOOKED"], "no: the chord's key code, a flag and a sender: Windows calls the hook with nothing of ours"),
+    "core/voice/typex/src/clipboard.rs": (["ANSWERS", "BEFORE", "BEFORE_END"], "no: which connections to the X server answer other programs, and what Xlib did at an error before"),
     "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),

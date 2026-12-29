@@ -483,7 +483,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
@@ -503,6 +503,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, r#"{"do":"open"}"#, r#"{"do":"stop"}"#, r#"{"do":"who"}"#, r#"{"do":"did","ask_id":1,"ok":true}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
+    let rewrite = [r#"{"do":"who"}"#, r#"{"do":"change","text":"it are late","say":"grammar","by":"own"}"#, r#"{"do":"stop"}"#];
+    all.extend(rewrite.iter().map(|a| ("rewrite", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,
     // grouped by shape, every value one the window's edge takes
     let repo = |d: &str, more: &str| format!(r#"{{"do":"{d}","repo":"x"{more}}}"#);
