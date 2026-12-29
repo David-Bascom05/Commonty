@@ -27,6 +27,12 @@ pub fn issue_id(creator: &str, nonce: &str) -> String {
     made_id("commonty projects issue v1", &[creator, nonce])
 }
 
+/// A shared team's id, made as an issue's is: only the account it is made
+/// from is its founder
+pub fn team_id(founder: &str, nonce: &str) -> String {
+    made_id("commonty projects team v1", &[founder, nonce])
+}
+
 pub fn template_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects template v1", &[author, nonce])
 }
@@ -35,9 +41,15 @@ pub fn comment_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects comment v1", &[author, nonce])
 }
 
-/// An account's emoji on a comment, in the field `react:<account>`
+/// A project update's, so that nobody else's says who posted it. One posted by
+/// an app before this has an id of nobody's
+pub fn update_id(author: &str, nonce: &str) -> String {
+    made_id("commonty projects update v1", &[author, nonce])
+}
+
+/// An account's emoji on a comment or a project update, in the field `react:<account>`
 pub const REACT: &str = "react:";
-/// How many one account gives one comment
+/// How many one account gives one of them
 pub const MOST_REACTIONS: usize = 20;
 
 /// One emoji, whatever it is made of: short, and no words
@@ -115,15 +127,23 @@ pub fn shown_cycle(team: &Team, cycles: &[Cycle], issue: &Issue, today: Date) ->
 }
 
 /// Issues closed longer ago than the team keeps them out: marked archived
-/// with the quarter they closed in. The mark is the same from any device
+/// with the quarter they closed in. The mark is the same from any device.
+/// Once the team keeps them longer, those it would still have out come back:
+/// only a mark older than the setting is taken off, so two devices whose days
+/// differ do not go on answering each other
 pub fn to_archive(team: &Team, today: Date) -> Vec<(Key, Value)> {
     let months = team.settings().archive_months as i32;
+    let set = team.reg(&Key::new(Entity::Team, "", "archiveMonths")).map(|r| r.at);
     team.issues()
         .into_iter()
-        .filter(|i| i.archived.is_none())
         .filter_map(|i| {
             let closed = Date::from_unix(i.closed?);
-            (closed.add_months(months) < today).then(|| (Key::new(Entity::Issue, &i.id, "archived"), json!(closed.quarter())))
+            let key = Key::new(Entity::Issue, &i.id, "archived");
+            let over = closed.add_months(months) < today;
+            match i.archived {
+                None => over.then(|| (key, json!(closed.quarter()))),
+                Some(_) => (!over && team.reg(&key).map(|r| r.at) < set).then_some((key, Value::Null)),
+            }
         })
         .collect()
 }

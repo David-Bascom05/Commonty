@@ -32,6 +32,11 @@ export function hub(music) {
       const of = known;
       ask({ do: "lyrics", track: s.track }).then((l) => { if (known === of) { known.lyrics = l; draw(); } }, () => {}); // the same
     }
+    const e = s.podcast?.feed ? s.podcast : null;
+    if (e) {
+      const of = known;
+      ask({ do: "podcastChapters", url: e.feed, episode: e.episode }).then((c) => { if (known === of) { known.chapters = c.chapters; draw(); } }, () => {}); // the same
+    }
     if (!r) return;
     // the next song of the same record: what is known of it stays
     if (was?.found?.id === r.id && was.found.source === r.source) Object.assign(known, { found: was.found, tracks: was.tracks });
@@ -61,23 +66,33 @@ export function hub(music) {
       const own = all.get(id), q = queued[id];
       return (own || q) && row(`${n} ${id}`, own ? { title: own.title, by: own.artist, art: own.art } : { title: q.title, by: q.show, art: q.art }, () => music.jump(i));
     }).filter(Boolean);
-    return rows.length > 0 && part("next", "Next", rows);
+    return rows;
   }
   function lyrics() {
     const l = known.lyrics;
     const lines = l?.synced?.length ? l.synced : l?.plain ? [[null, l.plain]] : [];
     return lines.length > 0 && { ...part("lyrics", "Lyrics", lines.map(([ms, text], i) => ({ name: `${i}`, of: [text], draw: () => { const p = el("p", { text }); p.__ms = ms; return p; } })), "mu-hublyrics") };
   }
-  // the rest of the album the song is on
-  function album() {
+  // an episode's chapters: each leads to where it begins
+  function chapters() {
+    const all = known.chapters ?? [];
+    return all.length > 0 && part("chapters", "Chapters", all.map((c, i) => ({ name: `${i}`, of: [c.ms, c.title], draw: () => {
+      const n = el("button", { type: "button", className: "mu-q", onclick: () => music.seek(c.ms) }, el("span", { className: "mu-chaptime", text: music.clock(c.ms) }), el("b", { text: c.title })); // a row, as in the queue
+      n.__ms = c.ms;
+      return n;
+    } })), "mu-chapters");
+  }
+  // the rest of the album the song is on, without the songs that stand under Next
+  function album(after) {
+    const there = new Set(after.map((x) => x.of.slice(0, 2).join("\n"))), rests = (all) => all.filter((x) => !there.has(x.of.slice(0, 2).join("\n"))).slice(0, NEXT);
     const s = status(), r = s.podcast?.record;
     if (r) {
-      const rest = (known.tracks ?? []).filter((x) => x.id !== r.song).slice(0, NEXT);
-      return rest.length > 0 && part("album", { name: `More from ${known.found.title}`, to: now.of?.to }, rest.map((x) => row(x.id, { title: x.title, by: x.by || known.found.by, art: known.found.art }, () => music.playRecord(known.found, x))));
+      const rest = rests((known.tracks ?? []).filter((x) => x.id !== r.song).map((x) => row(x.id, { title: x.title, by: x.by || known.found.by, art: known.found.art }, () => music.playRecord(known.found, x))));
+      return rest.length > 0 && part("album", { name: `More from ${known.found.title}`, to: now.of?.to }, rest);
     }
     const a = now.of?.to.kind === "album" && library().albums.find((x) => x.id === now.of.to.id);
-    const all = songs(), rest = a ? a.tracks.filter((id) => id !== s.track && all.has(id)).slice(0, NEXT) : [];
-    return rest.length > 0 && part("album", { name: `More from ${a.title}`, to: now.of.to }, rest.map((id) => { const x = all.get(id); return row(id, { title: x.title, by: x.artist, art: x.art }, () => music.play(a.tracks, a.tracks.indexOf(id), now.of)); }));
+    const all = songs(), rest = a ? rests(a.tracks.filter((id) => id !== s.track && all.has(id)).map((id) => { const x = all.get(id); return row(id, { title: x.title, by: x.artist, art: x.art }, () => music.play(a.tracks, a.tracks.indexOf(id), now.of)); })) : [];
+    return rest.length > 0 && part("album", { name: `More from ${a.title}`, to: now.of.to }, rest);
   }
   // more by who made it: other albums of the library, other records of the catalogue
   function maker() {
@@ -92,14 +107,15 @@ export function hub(music) {
   function draw() {
     if (!box || box.hidden || !now || !status()) return;
     const { cur, by, of, from, at } = now, s = status();
-    const more = [next(), lyrics(), album(), maker()].filter(Boolean);
+    const named = (s.podcast?.feed ? by : of)?.name ?? cur?.title ?? ""; // the initials of a song without a picture, as in the bar
+    const after = next(), more = [after.length > 0 && part("next", "Next", after), chapters(), lyrics(), album(after), maker()].filter(Boolean);
     fill(box, [
       { name: "top", draw: () => el("div", { className: "mu-hubtop" }, round("Close the player", "down", music.close, "mu-down"), el("span", { className: "mu-hubfrom" })),
         again: (n) => fill(n.lastChild, [from && { name: "from", of: from, draw: () => el("span", {}, "Playing from ", lead(from, "from")) }]) },
       { name: "all", draw: () => el("div", { className: "mu-hubin" }, el("div", { className: "mu-hubwhat" }), el("div", { className: "mu-hubmore" })), again: (n) => {
         n.classList.toggle("alone", !more.length);
         fill(n.firstChild, [
-          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : cur?.title, at], draw: () => { const pic = cover(cur?.title ?? "", cur?.art ?? null); return at
+          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : named, at], draw: () => { const pic = cover(named, cur?.art ?? null); return at
             ? el("button", { type: "button", className: "mu-hubcover", ariaLabel: `Open ${at.name}`, onclick: () => music.open(at.to) }, pic) // the picture itself, not a button's look
             : el("div", { className: "mu-hubcover" }, pic); } },
           { name: "names", of: [cur?.title, cur?.artist, by, of, at, s.track], draw: () => el("div", { className: "mu-hubnames" },
@@ -114,6 +130,8 @@ export function hub(music) {
 
   // the line that is sung now, kept in sight unless the person scrolls there
   function tick(first) {
+    const parts = box?.querySelector(".mu-chapters")?.lastChild;
+    if (parts && !box.hidden) { const all = [...parts.children], in_ = all.findLast((n) => n.__ms <= Number(status()?.ms ?? 0)); for (const n of all) n.classList.toggle("now", n === in_); }
     const list = box?.querySelector(".mu-hublyrics")?.lastChild;
     if (!list || box.hidden) return;
     const ms = Number(status()?.ms ?? 0), lines = [...list.children], at = lines.findLastIndex((p) => p.__ms !== null && p.__ms <= ms);

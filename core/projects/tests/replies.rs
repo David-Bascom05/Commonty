@@ -128,3 +128,24 @@ fn the_version_before_keeps_answers_and_reactions() {
     assert_eq!(of("reply")["to"], v["comment"]);
     assert_eq!(of("comment")["reactions"], json!([{ "emoji": "🎉", "names": ["ann"], "mine": true }, { "emoji": "👍", "names": ["ann", "bob"], "mine": true }]));
 }
+
+// whoever may answer settles a thread, on every device; an answer opens it again
+#[test]
+fn a_thread_is_settled_and_an_answer_opens_it() {
+    let (mut ann, mut bob, i, c) = two();
+    let by = |w: &mut Workspace| comments(w, &i).iter().find(|x| x["id"] == json!(c)).unwrap()["resolved"].clone();
+    assert_eq!(by(&mut bob), Value::Null);
+    ask(&mut bob, json!({ "do": "resolve", "issue": i, "id": c, "on": true }));
+    pass(&bob, &mut ann);
+    assert_eq!((by(&mut ann), by(&mut bob)), (json!("bob"), json!("bob")));
+    let answer = ask(&mut ann, json!({ "do": "comment", "id": i, "to": c, "text": "One more thing" }))["id"].clone();
+    pass(&ann, &mut bob);
+    assert_eq!((by(&mut ann), by(&mut bob)), (Value::Null, Value::Null));
+    // an answer is settled with its thread, not by itself
+    assert!(ann.handle(&json!({ "do": "resolve", "issue": i, "id": answer, "on": true }), NOW).is_err());
+    // undone in one step
+    ask(&mut ann, json!({ "do": "resolve", "issue": i, "id": c, "on": true }));
+    assert_eq!(by(&mut ann), "ann");
+    ask(&mut ann, json!({ "do": "undo" }));
+    assert_eq!(by(&mut ann), Value::Null);
+}
