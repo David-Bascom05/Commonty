@@ -22,6 +22,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// Its name in the device's folder
@@ -113,6 +114,9 @@ impl Device {
                 if f.to_str().is_none() {
                     return Err(format!("{}: a name this app cannot read", called(f)));
                 }
+                if f.file_name().is_none() {
+                    return Err("Pick a folder, not a whole disk".into());
+                }
                 if own.iter().any(|o| real(f).starts_with(o)) {
                     return Err(format!("{} is Commonty's own folder", called(f)));
                 }
@@ -168,8 +172,10 @@ fn pass(sitting: &Sitting, never: &[PathBuf], now: i64) -> Result<(), String> {
         unread: RefCell::default(),
         full: Cell::new(false),
         new: Cell::new(false),
+        noted: Cell::new((Instant::now(), Duration::ZERO)),
     };
     watched.pass(now, &taking);
+    taking.note(&watched);
     sitting.memory(|p: &mut Pass| p.going = false);
     if taking.new.get() && sitting.now() {
         device.tell_page("files");
@@ -189,6 +195,8 @@ struct Taking<'a> {
     // no room: the rest would fail one by one
     full: Cell<bool>,
     new: Cell<bool>,
+    // when it was noted last, and how long that took
+    noted: Cell<(Instant, Duration)>,
 }
 
 impl Take for Taking<'_> {
@@ -209,11 +217,11 @@ impl Take for Taking<'_> {
     fn take(&self, new: New) -> Result<(), String> {
         self.file(&new).map_err(|e| format!("{}: {e}", new.name))
     }
+    // written whole each time: with very many files it is done less often. What
+    // a crash leaves out is found again by its bytes (`file`)
     fn keep(&self, known: &Watched) {
-        let (got, dirs) = (self.got.borrow(), self.dirs.borrow());
-        if let Err(e) = change(self.sitting, |k| { k.learn(known, &got, &dirs); Ok(()) }) {
-            eprintln!("files: what came from the watched folders is not noted yet: {e}");
-        }
+        let (last, took) = self.noted.get();
+        if last.elapsed() > Duration::from_secs(1).max(20 * took) { self.note(known); }
     }
     fn progress(&self, now: &Progress) {
         let mut now = now.clone();
@@ -223,6 +231,14 @@ impl Take for Taking<'_> {
 }
 
 impl Taking<'_> {
+    fn note(&self, known: &Watched) {
+        let (began, got, dirs) = (Instant::now(), self.got.borrow(), self.dirs.borrow());
+        if let Err(e) = change(self.sitting, |k| { k.learn(known, &got, &dirs); Ok(()) }) {
+            eprintln!("files: what came from the watched folders is not noted yet: {e}");
+        }
+        self.noted.set((Instant::now(), began.elapsed()));
+    }
+
     fn file(&self, new: &New) -> Result<(), String> {
         let d = self.sitting.device();
         let mut got = self.got.borrow().get(&new.path).cloned();

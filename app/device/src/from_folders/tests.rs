@@ -160,6 +160,7 @@ fn files_never_comes_into_itself_and_no_file_is_in_two_folders() {
     let (home, mount) = (src.path().join("home"), src.path().join("home/Commonty"));
     for (n, t) in [("notes.txt", "notes"), ("Commonty/Files/loop.txt", "loop"), ("Work/plan.txt", "plan")] { write(&home.join(n), t); }
     let never = [mount.clone()];
+    assert!(d.folders_add(vec!["/".into()], &never).unwrap_err().contains("whole disk"));
     let refused = |p: &Path| d.folders_add(vec![p.into()], &never).unwrap_err();
     assert!(refused(&mount.join("Files")).contains("own folder") && refused(&tmp.path().join("app")).contains("own folder"));
     std::os::unix::fs::symlink(&mount, src.path().join("other way")).unwrap();
@@ -201,9 +202,27 @@ fn one_that_changes_while_it_is_read_does_not_go_in() {
     write(&f, "half and the rest");
     assert!(whole.read_to_end(&mut Vec::new()).is_err());
     let taken = Taking { sitting: &s, folders: vec![src.path().into()], never: vec![], got: RefCell::default(), dirs: RefCell::default(),
-        taken: RefCell::default(), unread: RefCell::default(), full: Cell::new(false), new: Cell::new(false) };
+        taken: RefCell::default(), unread: RefCell::default(), full: Cell::new(false), new: Cell::new(false), noted: Cell::new((Instant::now(), Duration::ZERO)) };
     assert!(taken.take(new).unwrap_err().contains("changed while it was read"));
     assert!(names(&d).is_empty());
+}
+
+// how long a large folder takes, and a look that finds nothing new:
+// cargo test --release -p commonty-app-device many_files_come_in -- --ignored --nocapture
+#[test]
+#[ignore]
+fn many_files_come_in() {
+    let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let f = src.path().join("Scans");
+    for i in 0..5000 { write(&f.join(format!("{}/{i}.txt", i % 100)), &format!("file {i}")); }
+    let d = device(tmp.path());
+    watch(&d, &f);
+    for what in ["all new", "nothing new"] {
+        let began = Instant::now();
+        look(&d);
+        println!("{what}: {:?}", began.elapsed());
+    }
+    assert_eq!(names(&d).len(), 5000);
 }
 
 #[test]
