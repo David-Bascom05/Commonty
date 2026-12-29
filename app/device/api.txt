@@ -134,6 +134,7 @@ crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
 crate::android: pub fn note(note: &Value)
 crate::android: pub fn note_pressed() -> Option<String>
+crate::android: pub fn note_taken(note: &commonty_app_core::commands::Noted) -> bool
 crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(said: Value)

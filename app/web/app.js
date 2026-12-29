@@ -816,12 +816,16 @@ async function openedByCode() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
 
-// a mail's notice pressed on the phone: the message, and what was asked
+// a mail's notice pressed on the phone: the message, and what was asked. The
+// phone gives it once: locked as it comes, it is kept until the unlock
+let pressed = null;
 async function openedByNote() {
   if (!status?.unlocked) return;
-  let note = null;
-  try { note = await invoke("opened_note"); } catch { return; } // locked meanwhile: asked again once it is not
-  if (note && status?.unlocked) go("mail", { open: note.id, act: note.act });
+  try { pressed = await invoke("opened_note") ?? pressed; } catch { return; } // locked meanwhile: asked again once it is not
+  if (!pressed || !status?.unlocked) return;
+  const { id, act } = pressed;
+  pressed = null;
+  go("mail", { open: id, act });
 }
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

@@ -5,7 +5,7 @@ use crate::services::prelude::*;
 use commonty_app_device::buckets;
 use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
-use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
+use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, Noted, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::{Manager, State};
@@ -490,15 +490,22 @@ pub fn opened_code() -> Option<String> {
 /// What a mail's notice was pressed for, once: the page opens the message,
 /// and archives or answers it. Refused while locked, and kept until then
 #[tauri::command(async)]
-pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+pub fn opened_note(device: State<'_, Device>) -> Result<Option<Noted>, String> {
     #[cfg(target_os = "android")]
     {
-        commonty_app_device::android::opened_note()
+        note_for_the_window(&device, commonty_app_device::android::opened_note, commonty_app_device::android::note_taken)
     }
     #[cfg(not(target_os = "android"))]
     {
-        None
+        note_for_the_window(&device, || None, |_| false)
     }
+}
+
+// taken only once a lock can take the answer away no more: a lock while it is
+// asked for leaves the notice for the next sitting
+fn note_for_the_window(device: &Device, look: impl FnOnce() -> Option<Noted>, take: impl FnOnce(&Noted) -> bool) -> Result<Option<Noted>, String> {
+    let note = device.in_one_sitting(|| Ok(look()))?;
+    Ok(note.filter(|n| take(n)))
 }
 
 /// Settings, an organisation (docs/design/accounts.md, Organisations): the
@@ -1585,6 +1592,32 @@ mod sitting_tests {
             let body = &body[..end.unwrap_or(body.len())];
             assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
         }
+    }
+
+    // a mail's notice pressed on the phone, and the app locked as the window asks for it
+    #[cfg(unix)]
+    #[test]
+    fn a_mails_notice_waits_while_the_app_is_locked() {
+        use super::{note_for_the_window, Noted, Why};
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        let pressed = Noted { id: "ab".repeat(16), act: "reply".into() };
+        let phone = std::cell::RefCell::new(Some(pressed.clone()));
+        let ask = |meanwhile: &dyn Fn()| {
+            let look = || {
+                meanwhile();
+                phone.borrow().clone()
+            };
+            note_for_the_window(&d, look, |n| phone.borrow_mut().take_if(|p| p == n).is_some())
+        };
+        assert_eq!(ask(&|| ()), Err("locked".into()));
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(ask(&|| d.lock(Why::Asked)), Err("locked".into()));
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(ask(&|| ()), Ok(Some(pressed)));
+        assert_eq!(ask(&|| ()), Ok(None), "once");
+        d.lock(Why::Asked);
     }
 }
 
