@@ -48,25 +48,27 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     chat(&ann, &c, &says);
 
     // said first: who, and what; nothing is there yet, and a word that came since is not shared unseen
-    // while the copy is on its way it can't be read, and is not taken for unchanged
-    let see = || ai(&ann, json!({ "do": "shareSee", "chat": c, "space": space })).inspect_err(|e| assert!(e.ends_with("Look at it again"), "{e}"));
-    let share = |seen: &Value| ai(&ann, json!({ "do": "share", "chat": c, "space": space, "seen": seen }));
+    let see = || ai(&ann, json!({ "do": "shareSee", "chat": c, "space": space })).unwrap();
+    let share = |seen: &Value| ai(&ann, json!({ "do": "share", "chat": c, "space": space, "seen": seen })).unwrap();
     // somebody asked who has not said yes can't read it, and is not named; once in, they are, and a look from before counts no more
-    let alone = see().unwrap();
+    let alone = see();
     assert_eq!(alone["readers"], json!(["ann"]), "{alone}");
     agrees(&ben);
     until("ben said yes and is not in", || {
         let _ = ann.shared_maintenance();
         org(&ann, json!({ "do": "read", "id": space }))["people"].as_array().unwrap().len() == 2
     });
-    assert!(share(&alone["seen"]).unwrap_err().contains("Look at it again"));
-    let first = see().unwrap();
+    until("ben is not among who can read it", || see()["readers"] == json!(["ann", "ben"]));
+    assert_eq!(share(&alone["seen"]), json!({ "again": true }));
+    let first = see();
     assert_eq!((&first["readers"], &first["name"], &first["state"]), (&json!(["ann", "ben"]), &json!("Trip to Lisbon 2.md"), &json!("new")), "{first}");
     assert_eq!(first["holds"], json!({ "messages": 2, "files": [], "pictures": 0, "from": ["mail"], "projects": [] }));
     says.push(("user", "And back?"));
     chat(&ann, &c, &says);
-    assert!(share(&first["seen"]).unwrap_err().contains("Look at it again"));
-    share(&see().unwrap()["seen"]).unwrap();
+    assert_eq!(share(&first["seen"]), json!({ "again": true }));
+    share(&see()["seen"]);
+    // it counts as shared from the press on: nobody waits for a box
+    assert_eq!((&see()["state"], &see()["same"]), (&json!("update"), &json!(true)));
 
     // ben reads it
     let files = |d: &Device| d.shared_things(&space).unwrap_or_default();
@@ -77,44 +79,60 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     };
     let copy = "Trip to Lisbon 2.md";
     assert_eq!(spaces(&ben).len(), 1);
-    until("it never came", || see().is_ok());
     until("ben never saw it", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("42 euros") && t.contains("And back?") && t.starts_with("# Trip to Lisbon\n") && !t.contains("TAKEN-BACK")) });
     assert_eq!(read(&ben, "Trip to Lisbon.md").as_deref(), Some("not a chat"));
 
-    // later words are not there until it is updated, and then it is the same file
+    // later words are not there until it is updated, and then it is the same file; pressed twice in a row, the last words stay
     says.push(("assistant", "50 euros"));
     chat(&ann, &c, &says);
+    assert_eq!((&see()["state"], &see()["same"]), (&json!("update"), &json!(false)));
     assert!(!read(&ben, copy).unwrap().contains("50 euros"));
-    until("it is not known to be sent", || see().is_ok_and(|s| s["state"] == "update"));
-    share(&see().unwrap()["seen"]).unwrap();
-    until("ben never saw the update", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("50 euros")) });
+    share(&see()["seen"]);
+    says.push(("user", "By train?"));
+    chat(&ann, &c, &says);
+    share(&see()["seen"]);
+    until("ben never saw the update", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("50 euros") && t.contains("By train?")) });
     assert_eq!(files(&ben).len(), 2);
-    until("it is not known to be sent", || see().is_ok_and(|s| s["state"] == "update" && s["same"] == true));
 
-    // ben changed it: his stays, also between ann's look at it and her save, and the next is a copy of its own
-    let last: commonty_ai::share::Copy = serde_json::from_value(ai(&ann, json!({ "do": "open", "chat": c })).unwrap()["meta"]["shared"][0].clone()).unwrap();
-    let place = commonty_accounts_worker::content::Namespace { record: space.clone(), service: "files".into(), thing: files(&ann).into_iter().find(|f| f.name == copy).unwrap().namespace.unwrap() };
+    // ben changed it: his stays, and the next goes beside it, unasked, also where ann's device has not heard of his yet
     ben.shared_save_file(&space, copy, b"ben's words").unwrap();
     until("ben's words were not kept", || read(&ben, copy).as_deref() == Some("ben's words"));
-    assert!(commonty_app_ai::share::over(&ann, &place, &last, "ann's newer words").is_err_and(|e| e.ends_with("Look at it again")));
+    says.push(("assistant", "60 euros"));
+    chat(&ann, &c, &says);
+    share(&see()["seen"]);
+    let beside = || files(&ben).into_iter().map(|f| f.name).find(|n| n != copy && n.starts_with("Trip to Lisbon 2"));
+    until("ann's newer words never came", || { let _ = ann.shared_maintenance(); beside().is_some_and(|n| read(&ben, &n).is_some_and(|t| t.contains("60 euros"))) });
     assert_eq!(read(&ben, copy).as_deref(), Some("ben's words"));
-    until("ann never saw ben's", || see().is_ok_and(|s| s["state"] == "changed"));
-    // nor over a file ben makes under the name of a new copy after ann looked: both are there, under two names
-    ben.shared_save_file(&space, "Packing.md", b"ben's list").unwrap();
-    until("ben's list was not kept", || read(&ben, "Packing.md").as_deref() == Some("ben's list"));
-    let made = commonty_app_ai::share::beside(&ann, &space, "Packing.md", "ann's list").map(|(_, name)| name);
-    until("ben's list is gone", || read(&ben, "Packing.md").as_deref() == Some("ben's list"));
-    let made = made.unwrap();
-    assert_ne!(made, "Packing.md");
-    until("ann's list never came", || read(&ben, &made).as_deref() == Some("ann's list"));
+    // from then on that one is the chat's, and it is the one that is written again
+    until("the chat does not know its copy", || see()["name"].as_str() == beside().as_deref());
+    says.push(("user", "Good."));
+    chat(&ann, &c, &says);
+    share(&see()["seen"]);
+    until("the copy was not written again", || { let _ = ann.shared_maintenance(); beside().is_some_and(|n| read(&ben, &n).is_some_and(|t| t.contains("Good."))) });
+    assert_eq!(files(&ben).len(), 3);
     // named by hand: that name, whatever the first question is
     assert!(ai(&ann, json!({ "do": "rename", "chat": c, "title": " " })).is_err());
     ai(&ann, json!({ "do": "rename", "chat": c, "title": "Lisbon,  by hand" })).unwrap();
-    let third = see().unwrap();
-    assert_eq!(third["name"], "Lisbon, by hand.md");
-    share(&third["seen"]).unwrap();
-    until("the new copy never came", || read(&ben, "Lisbon, by hand.md").is_some_and(|t| t.starts_with("# Lisbon, by hand\n") && t.contains("50 euros")));
-    assert_eq!(read(&ben, copy).as_deref(), Some("ben's words"));
+    share(&see()["seen"]);
+    until("its heading is not the name", || { let _ = ann.shared_maintenance(); beside().is_some_and(|n| read(&ben, &n).is_some_and(|t| t.starts_with("# Lisbon, by hand\n"))) });
+
+    // ben is taken off the space as his chat waits here: his page is told, once, and his chat is as it was
+    let b = "b".repeat(32);
+    chat(&ben, &b, &[("user", "Ben's own"), ("assistant", "Yes")]);
+    let of_ben = |what: &str, seen: &Value| ai(&ben, json!({ "do": what, "chat": b, "space": space, "seen": seen })).unwrap();
+    let seen = of_ben("shareSee", &Value::Null)["seen"].clone();
+    let sync = commonty_app_device::testing::hold_client(&ben);
+    assert_eq!(of_ben("share", &seen)["name"], "Ben's own.md");
+    assert_eq!(of_ben("shares", &Value::Null), json!({ "refused": [] }));
+    let key = org(&ann, json!({ "do": "read", "id": space }))["people"].as_array().unwrap().iter().find(|p| p["username"] == "ben").unwrap()["key"].clone();
+    org(&ann, json!({ "do": "remove", "id": space, "person": key, "pin": PIN }));
+    drop(sync);
+    until("ben is not told", || { let _ = ben.shared_maintenance(); of_ben("shares", &Value::Null) == json!({ "refused": [{ "space": space, "why": "You cannot add files there" }] }) });
+    assert_eq!(of_ben("shareDrop", &Value::Null)["meta"].get("shared"), None);
+    assert_eq!(of_ben("shares", &Value::Null), json!({ "refused": [] }));
+    assert_eq!(ben.uploads().unwrap()["items"], json!([]), "nor does Files say it again");
+    assert_eq!(ai(&ben, json!({ "do": "open", "chat": b })).unwrap()["records"].as_array().unwrap().len(), 2);
+    assert!(!files(&ann).iter().any(|f| f.name.starts_with("Ben's own")));
     for d in [&ann, &ben] { sent(d); d.lock(Why::Asked); }
     stands.rt.shutdown_background();
 }

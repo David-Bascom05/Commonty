@@ -11,14 +11,14 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { LANGUAGES, languageOf, colour } from "../../shared/editor/code.js";
-import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, newTo, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadShares, loadState, modelName, newTo, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { hush, pieces, read, reads, voices } from "../../shared/aloud/aloud.js";
 import { systemVoice } from "./voice.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
 import { remembered, writeLine } from "./memory.js";
-import { canShare, shareChat } from "./share.js";
+import { canShare, refusedShares, shareChat } from "./share.js";
 import { givenOf, nameOf, nameProject, projectPage } from "./project.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -591,6 +591,7 @@ const aiScreen = {
             el("c-iconbutton", { icon: "pen", label: "Rename this chat", onclick: () => renameChat(chatId, c) }),
             canShare() && c.leaf ? el("c-iconbutton", { icon: "team", label: "Share a copy", onclick: () => shareChat(chatId, path(c).at(-1).id).catch(fail) }) : null,
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
+          ...refusedShares(chatId, c.refused ?? [], ({ meta }) => { c.meta = meta; c.refused = []; ai.draw?.(); }),
           ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
         if (typing) edit.now?.focus();
@@ -609,11 +610,11 @@ const aiScreen = {
       .then(() => { if (ai.draw === redraw) redraw(); }).catch(fail);
     return page;
   },
-  // another device's chats came: read again, and what is typed stays
+  // another device's chats came, or a space answered: read again, and what is typed stays
   changed() {
     const { draw } = ai;
     const shown = [...ai.project.keys()].at(-1);
-    Promise.all([loadState(), loadChats().then(() => (shown && nameOf(shown) ? loadProject(shown) : null))]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
+    Promise.all([loadState(), loadChats().then(() => (shown && nameOf(shown) ? loadProject(shown) : null)), ...[...ai.opened.keys()].map(loadShares)]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
   leave() { hush(); ai.told?.save(); ai.left?.(); ai.left = ai.draw = ai.drop = null; sendNow(); },
 };
