@@ -58,7 +58,7 @@ public class Net extends VpnService {
         Files.write(told(c), with.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static Path told(Context c) {
+    static Path told(Context c) {
         return c.getFilesDir().toPath().resolve("told");
     }
 
@@ -190,12 +190,12 @@ public class Net extends VpnService {
         int i = 12;
         for (; q[i] != 0; i += 1 + q[i]) name.append(new String(q, i + 1, q[i], StandardCharsets.UTF_8)).append('.');
         int end = i + 5, type = at(q, i + 1);
-        boolean ours = name.toString().endsWith("internal.");
+        boolean ours = name.toString().endsWith("internal."), known = name.toString().equals("desk.internal.");
         if (ours || is("names=ours")) {
-            boolean here = ours && type == 1;
+            boolean here = known && type == 1;
             byte[] a = Arrays.copyOf(Arrays.copyOf(q, end), end + (here ? 16 : 0));
             a[2] = (byte) (0x84 | (q[2] & 1));
-            a[3] = (byte) (0x80 | (ours ? 0 : 5));
+            a[3] = (byte) (0x80 | (known ? 0 : ours ? 3 : 5));
             Arrays.fill(a, 6, 12, (byte) 0);
             if (here) {
                 a[7] = 1;

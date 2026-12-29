@@ -96,8 +96,30 @@ root "settings put global private_dns_mode off; settings put global captive_port
 root "settings put global captive_portal_http_url http://check.site.test/generate_204; settings put global captive_portal_fallback_url http://check.site.test/generate_204"
 settle
 install "$apk"
-phone "appops set $own ACTIVATE_VPN allow" >&2
+allowed() { phone "appops set $own ACTIVATE_VPN allow" >&2; }
+allowed
 say "the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
+
+hotel() {
+  touch "$at/portal"
+  root "settings put global captive_portal_mode 1"
+  phone "svc data disable; svc wifi disable" > /dev/null; sleep 3
+  phone "svc wifi enable" > /dev/null; sleep 20
+  answer "$1: Android finds the page" "$(phone "dumpsys connectivity" | grep -c 'CAPTIVE_PORTAL') times named, asked: $(count '^direct http check')"
+  phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
+  local spot
+  spot=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -iE 'text="sign in to' | head -1 |
+    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
+  # shellcheck disable=SC2086
+  if [ -n "$spot" ]; then $adb shell input tap $spot; sleep 15; fi
+  answer "$1: its notice, and the page seen" "${spot:+a notice}, $(count '^direct http hotel') times"
+  say "in front: $(phone "dumpsys activity activities" | grep -m1 -E 'mResumedActivity|topResumedActivity'); asked for: $(grep '^direct http' "$at/heard" | sort | uniq -c | tr -s ' \n' ' ')"
+  phone "input keyevent KEYCODE_HOME; cmd statusbar collapse" > /dev/null
+  rm "$at/portal"
+  sed -i 's/^direct http/before http/' "$at/heard"
+  phone "svc wifi disable" > /dev/null; sleep 2; phone "svc wifi enable; svc data enable" > /dev/null; sleep 10
+  root "settings put global captive_portal_mode 0"
+}
 
 # without a VPN all of it must work, or nothing below says anything
 is() { local r; r=$(tell "$1" "$2" "$3"); say "$1 $2 $3: ${r:-nothing}"; [ "$r" = "$4" ]; }
@@ -110,6 +132,8 @@ most=90 until_ok "the made-up world" reached || {
   exit 1
 }
 names "names without a VPN"
+# what a sign-in page is like with no VPN at all
+hotel "no VPN"
 
 say "1. names while the own network is on"
 make "names=ours"
@@ -130,7 +154,8 @@ ways "everything through home, the service bound to the phone's network"
 answer "the same" "$(tell Net state)"
 
 say "3. everything through home"
-answer "a ping by IPv4, by IPv6" "$(pings 93.184.215.14), $(pings 2606:2800::14)"
+answer "a ping by IPv4" "$(pings 93.184.215.14)"
+answer "a ping by IPv6" "$(phone "ping6 -c2 -W3 2606:2800::14" | tr '\n' ' '); at home $(count "^home ping 2606")"
 names "names through home"
 root "timeout 40 tcpdump -i any -nn -q -l not port 5555 > /data/local/tmp/seen 2>&1 &"
 $adb shell am start -a android.intent.action.VIEW -d http://n0.site.test/ > /dev/null 2>&1 || true
@@ -149,12 +174,15 @@ sleep 15
 ways "Wi-Fi back"
 
 say "5. one interface in the place of another"
+gapless() {
+  tell App stream "93.184.215.14:9009:$2:20" > /dev/null & streams=$!
+  sleep 2
+  remade
+  wait $streams || true
+  answer "$1: five new interfaces" "through home $(count "^home udp .* $2-"), beside it $(count "^direct udp $2-")"
+}
 remade() { for i in 1 2 3 4 5; do make "names=pass all=1 bound=1 n=$i"; done; }
-tell App stream 93.184.215.14:9009:gapless:20 > "$at/sent" & streams=$!
-sleep 2
-remade
-wait $streams
-answer "five new interfaces" "$(cat "$at/sent"), through home $(count '^home udp .* gapless-'), beside it $(count '^direct udp gapless-')"
+gapless "not blocking" gapless
 
 say "6. the box is off"
 touch "$at/off"
@@ -168,6 +196,9 @@ back() {
   local t
   for t in $(seq 60); do if up && [ "$(pings 93.184.215.14)" = yes ]; then echo "after ${t}s or more"; return; fi; sleep 1; done
   echo "not within 60 tries"
+  say "what the system says of it:"
+  phone "logcat -d -v time -s trial:* ActivityManager:* AndroidRuntime:* ActivityTaskManager:*" | grep -E "trial|FATAL|Exception" | tail -n 40 >&2
+  phone "ip -o -4 addr; pidof $own:network; dumpsys activity services $own | head -40" >&2
 }
 updated() { install "$apk"; }
 say "7. the service killed, and the app updated"
@@ -186,37 +217,14 @@ answer "killed" "$(during blockkilled kills)"
 answer "back by itself" "$(back)"
 answer "updated" "$(during blockupdated updated)"
 answer "back by itself" "$(back)"
+gapless "blocking" blockgap
 make "names=pass bound=1"
 ways "blocking, the own networks alone"
 names "blocking, the own networks alone: names"
 
-say "9. a Wi-Fi with a sign-in page"
-hotel() {
-  touch "$at/portal"
-  root "settings put global captive_portal_mode 1"
-  phone "svc data disable; svc wifi disable" > /dev/null; sleep 3
-  phone "svc wifi enable" > /dev/null; sleep 20
-  answer "$1: Android finds the page" "$(phone "dumpsys connectivity" | grep -c 'CAPTIVE_PORTAL') times named, asked: $(count '^direct http check')"
-  phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
-  local spot
-  spot=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -iE 'text="sign in to' | head -1 |
-    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
-  # shellcheck disable=SC2086
-  if [ -n "$spot" ]; then $adb shell input tap $spot; sleep 15; fi
-  answer "$1: its notice, and the page seen" "${spot:+a notice}, $(count '^direct http hotel') times"
-  phone "input keyevent KEYCODE_HOME; cmd statusbar collapse" > /dev/null
-  rm "$at/portal"
-  sed -i 's/^direct http/before http/' "$at/heard"
-  phone "svc wifi disable" > /dev/null; sleep 2; phone "svc wifi enable; svc data enable" > /dev/null; sleep 10
-}
-make "names=pass all=1 bound=1"
-hotel "blocking"
 answer "set back" "$(tell App always off)"
-make "names=pass all=1 bound=1"
-hotel "not blocking"
-root "settings put global captive_portal_mode 0"
-
-say "10. the phone restarted"
+allowed
+say "9. the phone restarted"
 restarts() {
   $adb reboot
   sleep 10
@@ -230,5 +238,13 @@ make "names=pass all=1 bound=1"
 restarts "not blocking"
 answer "set" "$(tell App always block)"
 restarts "blocking"
+say "10. a Wi-Fi with a sign-in page"
+make "names=pass all=1 bound=1"
+hotel "blocking"
+answer "set back" "$(tell App always off)"
+allowed
+make "names=pass all=1 bound=1"
+hotel "not blocking"
+
 grep '^wrong' "$at/heard" | sort | uniq -c >&2 || true
 say "all was asked"
