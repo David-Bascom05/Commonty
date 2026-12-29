@@ -1,0 +1,92 @@
+# One-click apps on a computer
+
+A design, nothing of it is built (2026-12-29). A computer's page gets **Apps**:
+ten programs, each installed with one click, opened with one, updated and
+backed up without being asked. For computers of today, over their owner's own
+login, as the desktop is ([compute.md](compute.md)): no box release.
+
+## The ten
+
+| App | For | Licence | Images | Download |
+|---|---|---|---|---|
+| PostgreSQL 18 | database | PostgreSQL | postgres | 169 MB |
+| MariaDB LTS | database | GPL-2.0 | mariadb | 106 MB |
+| Valkey 9 | cache, queues | BSD-3-Clause | valkey | 47 MB |
+| JupyterLab | notebooks | BSD-3-Clause | jupyter/base-notebook | about 310 MB |
+| Node-RED | automations | Apache-2.0 | node-red | 239 MB |
+| WordPress | a website | GPL-2.0-or-later | wordpress, mariadb | 388 MB |
+| Uptime Kuma | tells when a site is down | MIT | uptime-kuma | 619 MB |
+| Paperless-ngx | scanned papers, searchable | GPL-3.0 | paperless-ngx, valkey | 1011 MB |
+| Actual Budget | a household's money | MIT | actual | 122 MB |
+| FreshRSS | news feeds | AGPL-3.0 | freshrss | 88 MB |
+
+Chosen for: a free licence, the project's own image for both processors, one
+page or one port, and nothing Commonty does itself (so no Nextcloud, Immich,
+Jellyfin, Gitea or Vaultwarden). Left out for their licence: n8n, Open WebUI.
+The app ships none of them, only their names, addresses and hashes: the
+computer fetches each from its maker, unchanged.
+
+## How one is installed
+
+- With **Podman**, as the owner and not as root, from the computer's own
+  packages. Each app is a unit of the owner's systemd (Quadlet), so it starts
+  with the computer and its log is in the journal.
+- A **recipe** is one entry of a file in this repository: the images by
+  SHA-256, the port, the folders it keeps, the memory it needs, how to tell
+  that it is up, and which first password it wants. It holds no script: the
+  one program that installs reads them all, and a test holds each to the form.
+- Images come from the registry with the fewest limits that has the same
+  hash (GitHub's for six of them): Docker Hub counts 100 downloads in 6 hours
+  for an address, which every computer of a box shares.
+- Data is in `/home`, in `apps/<name>`: in the daily backup, and kept by
+  Reset. The images are on the system's disk, and are fetched again.
+- It listens at `127.0.0.1` alone. **Open** is the present Open website or
+  program; making one public is Sites' part, not this one's.
+- Too little memory or disk is said before anything is fetched, in numbers.
+
+## No accounts of ours
+
+Nothing signs in to Commonty, to a registry or to the app's maker. Where an
+app has a first page that makes its owner, that page opens. Where it wants a
+password before it starts (the databases, WordPress's own database, Jupyter),
+the computer makes one, keeps it there readable by its owner alone, and the
+page has **Copy password**. The makers see a download from the box's address.
+What an app sends its maker by itself (a look for updates, usage counts) is
+switched off by the recipe where the app allows it, and named where not.
+
+## How it is kept up to date
+
+1. A weekly job here looks for each app's newest release in its series and
+   proposes the new hashes as a PR, once the app came up with the data of the
+   one before in a test. A person merges it; a release of the app carries it.
+2. The owner's app sees at its daily look that a computer has an older hash.
+   It stops that app, copies its folder, starts the new image, and waits until
+   it is up. If it is not, the copy and the old image are put back, and the
+   page says so. The copy goes after a day.
+3. A new major version of a database is never taken by itself: its files do
+   not carry over. It is offered, with a dump and a load.
+4. **Remove** stops it and asks whether its data goes too.
+
+Podman's own updates (`AutoUpdate=registry`) are not used: whoever holds a
+maker's registry account could then run a program on every computer the same
+night. The price is honest: a fix comes with our next release, not the hour it
+is out, and a computer whose owner's app stays closed is not updated.
+
+## Built in this order
+
+1. The recipes, the installer and Valkey, on Ubuntu, Debian and Fedora; then
+   the other nine.
+2. Updates with the way back; the weekly job.
+3. NixOS, once it is shown that Podman runs there without the owner's
+   configuration being changed. Until then the page says it is not there yet.
+
+Tests: each recipe installed on a real guest of each system, opened, written
+to, updated, broken on purpose and put back, restored from a backup, removed;
+no port open beyond the computer; two apps side by side; no room.
+
+## To decide
+
+- Podman from the system's packages: 4.9 on Ubuntu 24.04, 5.4 on Debian 13.
+  Recommended: yes, rather than Docker, whose service is root's.
+- The hashes in the app's release, or in a signed file of their own that is
+  read daily. Recommended: the release first; the file if fixes come too late.
