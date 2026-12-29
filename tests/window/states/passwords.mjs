@@ -43,7 +43,7 @@ const APP = `(() => {
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
     if (name !== "passwords") return Promise.resolve(null);
-    if (!["status", "items", "sends", "emergency", "draftRead", "madeRead", "checks"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
+    if (!["status", "items", "sends", "emergency", "draftRead", "sharedPlaces", "madeRead", "checks"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
     return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null));
   } } };
 })();`;
