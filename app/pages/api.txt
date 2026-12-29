@@ -140,6 +140,7 @@ crate::pages::sync_: pub trait Objects :: fn own(&self) -> Vec<DeviceKey>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
+crate::pages::synced: impl Pages
 crate::pages::table: pub const MAX_CELLS: usize
 crate::pages::table: pub const NOTE: &str
 crate::pages::whole: impl Pages
