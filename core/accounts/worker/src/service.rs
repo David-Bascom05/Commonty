@@ -2546,6 +2546,7 @@ impl Service {
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),
+            "guests/box" if post => self.guests_box(body, now),
             "git/visibility/read" if post => self.git_visibility_read(body, now),
             "git/visibility/migrated" if post => self.git_visibility_migrated(body, now),
             "access" if post && crate::orgs::ROUTES => {

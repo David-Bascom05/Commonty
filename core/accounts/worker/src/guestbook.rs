@@ -8,7 +8,8 @@
 // server. A guest is answered with the records of the servers its step was
 // about and never with the whole. Guests' names and grants never go out
 // unasked: only a member's device reads it, with a signed request
-// (`POST /v1/guests/read`); the device that took a step, and members'
+// (`POST /v1/guests/read`), and a box of the storage Worker's signed list
+// (`POST /v1/guests/box`), for what it missed while it was cut off; the device that took a step, and members'
 // devices every READ_EVERY seconds, offer it to their box on the live change
 // feed, which passes it on; every box and device checks the names
 // key's signature and keeps only a newer version (commonty-network's
@@ -57,6 +58,11 @@ pub const STEP_DOMAIN: &[u8] = b"commonty guests step v1\0";
 pub const READ_DOMAIN: &[u8] = b"commonty guests read v1\0";
 /// how often a member's device reads the ledger to offer it (the budget's row)
 pub const READ_EVERY: u64 = 21600;
+/// what a box signs to read it
+pub const BOX_DOMAIN: &[u8] = b"commonty guests read by a box v1\0";
+/// reads one box may make an hour: it asks at its start, once it is back
+/// online and every few hours (commonty-storage-net's network.rs)
+pub const BOX_READS: u32 = 12;
 // how far a step's time may be from the Worker's
 pub const SKEW: u64 = 300;
 // steps one account may take an hour
@@ -154,6 +160,8 @@ pub struct Book {
     // None: not read yet; Some(None): nothing stored
     held: Option<Option<Held>>,
     rate: BTreeMap<Key, (u64, u32)>,
+    // reads by each box this hour
+    boxes: BTreeMap<Key, (u64, u32)>,
     // while reading: KEY's value, and the rows with their values
     base: Option<Option<Held>>,
     rows: Option<Vec<(String, String)>>,
@@ -382,6 +390,24 @@ pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8> {
     m
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoxAsk {
+    #[serde(rename = "box")]
+    by: crate::allowance::BoxEntry,
+    time: u64,
+    signature: String,
+}
+
+/// What a box signs to read the ledger, with its key of the boxes list.
+pub fn box_bytes(fleet: &Key, box_key: &Key, time: u64) -> Vec<u8> {
+    let mut m = BOX_DOMAIN.to_vec();
+    m.extend_from_slice(fleet);
+    m.extend_from_slice(box_key);
+    m.extend_from_slice(&time.to_be_bytes());
+    m
+}
+
 fn sig64(s: &str) -> Result<[u8; 64], Failure> {
     let mut sig = [0u8; 64];
     hex::decode_to_slice(s, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
@@ -594,6 +620,50 @@ impl Service {
             Err(f) => return Reply::error(f.status(), &f.message()),
             Ok(Ok(servers)) => servers,
         };
+        self.guests_all(servers, now)
+    }
+
+    // whether a read of the ledger is a box's of the fleet (Err: refused)
+    fn guests_box_reader(&self, body: &[u8], now: u64) -> Result<Result<Key, Reply>, Failure> {
+        let q: BoxAsk = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let sig = sig64(&q.signature)?;
+        if q.time.abs_diff(now) > SKEW {
+            return Ok(Err(Reply::error(400, "the box's clock is more than five minutes from the Worker's")));
+        }
+        let key = match self.listed_box(&q.by, now)? {
+            Ok(k) => k,
+            Err(r) => return Ok(Err(r)),
+        };
+        if !crate::wire::ed_ok(&key, &box_bytes(&self.owner(), &key, q.time), &sig) {
+            return Err(Failure::BadSignature);
+        }
+        let used = self.guestbook.boxes.get(&key).filter(|(h, _)| *h == now / 3600).map_or(0, |(_, n)| *n);
+        Ok(if used < BOX_READS { Ok(key) } else { Err(Reply::error(429, "too many reads this hour")) })
+    }
+
+    // POST /v1/guests/box {box: {name, key, at, sig}, time, signature}: the
+    // whole ledger and every server's record, for a box of the storage
+    // Worker's signed list. A box holds all of it as it is: the feed brings
+    // it (games.md, Taking it back). Counted once it is answered, for one
+    // read may be asked again while rows are read in
+    pub fn guests_box(&mut self, body: &[u8], now: u64) -> Reply {
+        let key = match self.guests_box_reader(body, now) {
+            Ok(Ok(k)) => k,
+            Ok(Err(r)) => return r,
+            Err(f) => return Reply::error(f.status(), &f.message()),
+        };
+        let r = self.guests_all(true, now);
+        if r.status == 200 {
+            let hour = now / 3600;
+            self.guestbook.boxes.retain(|_, (h, _)| *h == hour);
+            self.guestbook.boxes.entry(key).or_insert((hour, 0)).1 += 1;
+        }
+        r
+    }
+
+    // the ledger as signed now, tidied first; with `servers`, every server's
+    // record after it
+    fn guests_all(&mut self, servers: bool, now: u64) -> Reply {
         let (version, g, record) = match self.guests_held() {
             Ok(h) => h.unwrap_or((0, Guests::default(), String::new())),
             Err(r) => return *r,

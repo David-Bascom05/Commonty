@@ -173,6 +173,7 @@ controller: box reconnects                         960     the agent's socket ba
 controller: box job-take                        28,800     REPORT_SECONDS, on a hint when slow       scheduling.rs
 controller: box network placements                 160     ASK_EVERY                                 budget test
 users: guests ledger read by members' devices      400     READ_EVERY                                budget test
+users: guests ledger read by boxes                 160     GUESTS_EVERY; BOX_READS an hour a box     accounts tests/service.rs
 users: stamps for asking to be friends              33     STAMP; a check a minute while an ask waits accounts tests/service.rs
 controller: box owner refresh                      960     owner_checked                             budget test
 app: CI scan with a sync (controller, names log) 1,680     with a sync only; QUIET_EVERY quiet       app sync tests

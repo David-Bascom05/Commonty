@@ -825,7 +825,14 @@ fn run(cli: Cli) -> Result<(), Error> {
                         let stores: Vec<Arc<dyn PieceStore>> = disk_servers.iter().map(|s| s.store.clone() as Arc<dyn PieceStore>).collect();
                         let (hub, k, data) = (feed.clone(), k.clone(), cfg.data.clone());
                         let every = Duration::from_secs(cfg.users_every.clamp(30, 3600));
-                        std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every));
+                        // as the users Worker knows this box: its entry in the storage Worker's signed list
+                        let (signing, dir) = (key.clone(), cfg.key_file.parent().map(PathBuf::from));
+                        let owner = cfg.users_owner.as_deref().and_then(commonty_storage_net::wire::unhex32);
+                        let mine: commonty_storage_net::network::Mine = Box::new(move || {
+                            let text = String::from_utf8(commonty_storage::kept::read(&dir.as_ref()?.join(commonty_storage_net::listed::FILE)).ok()??).ok()?;
+                            Some((signing.clone(), commonty_storage_net::allowance::own_entry(text.split_once('\n')?.1, &signing.verifying_key().to_bytes())?))
+                        });
+                        std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every, owner, mine));
                     }
                     // a packet for an asleep game server here wakes it
                     #[cfg(unix)]

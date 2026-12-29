@@ -3986,6 +3986,56 @@ fn a_guest_is_answered_with_their_own_servers_and_nothing_else() {
     assert!(moved.keys().eq([&mine]) && moved[&mine]["version"].as_u64() > was && moved[&mine]["grants"] == all[&mine]["grants"]);
 }
 
+// a box of the storage Worker's current list reads all of it, by its own
+// signature, a few times an hour; nobody else does by that road
+#[test]
+fn a_box_of_the_fleet_reads_the_ledger() {
+    use commonty_accounts_worker::allowance::box_message;
+    use commonty_accounts_worker::guestbook::{box_bytes, BOX_READS};
+    let (mut w, _) = guests_world();
+    w.now = 7200;
+    let now = w.now;
+    let game = commonty_accounts_guests::game_thing(&public(OWNER), "craft");
+    guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
+    accepted(&mut w, now);
+    let (storage, home, other) = (SigningKey::from_bytes(&[93; 32]), SigningKey::from_bytes(&[94; 32]), SigningKey::from_bytes(&[96; 32]));
+    let entry = |n: &str, k: &SigningKey| {
+        let key = k.verifying_key().to_bytes();
+        json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(box_message(n, &key, 7).as_bytes()).to_bytes()) })
+    };
+    let ask = |by: Value, k: &SigningKey, time: u64| {
+        let key: [u8; 32] = hex::decode(by["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+        json!({ "box": by, "time": time, "signature": hex::encode(k.sign(&box_bytes(&fleet(), &key, time)).to_bytes()) })
+    };
+    let good = ask(entry("home1", &home), &home, now);
+    let path = "/v1/guests/box";
+    // no storage Worker's key, then no list at hand: no answer
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 503);
+    w.s.set_allowance(None, Some(storage.verifying_key().to_bytes()));
+    w.s.set_allowance_storage(Some("http://storage.invalid".into()));
+    assert!(w.s.allowance_boxes_due(path, now).is_some());
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 503);
+    let list = |e: Vec<Value>| json!({ "boxes": e }).to_string();
+    w.s.set_allowance_boxes(&list(vec![entry("home2", &other)]), now);
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 409, "a box taken off the list");
+    w.s.set_allowance_boxes(&list(vec![entry("home1", &home), entry("home2", &other)]), now);
+    // another box's entry, a stale time, an entry the storage Worker did not sign
+    assert_eq!(asked(&mut w, path, &ask(entry("home1", &home), &other, now)).unwrap_err().0, 403);
+    assert_eq!(asked(&mut w, path, &ask(entry("home1", &home), &home, now - 1000)).unwrap_err().0, 400);
+    let mut forged = entry("home1", &home);
+    forged["at"] = json!(8);
+    assert_eq!(asked(&mut w, path, &ask(forged, &home, now)).unwrap_err().0, 403);
+    for _ in 0..BOX_READS {
+        let (servers, whole) = servers_of(&asked(&mut w, path, &good).unwrap());
+        assert!(whole && servers.len() == 1);
+    }
+    assert_eq!(asked(&mut w, path, &good).unwrap_err().0, 429);
+    assert!(asked(&mut w, path, &ask(entry("home2", &other), &other, now)).is_ok(), "each box its own count");
+    w.now += 3600;
+    let later = w.now;
+    assert!(asked(&mut w, path, &ask(entry("home1", &home), &home, later)).is_ok());
+}
+
 #[test]
 fn guest_steps_are_counted_by_the_hour() {
     use commonty_accounts_worker::guestbook::RATE;

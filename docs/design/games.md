@@ -363,9 +363,12 @@ Taking it back:
   server's box has answered that it holds the record; until then it says
   that the box has not heard yet.
 - A box that missed it learns it from any box it links to, and reads the
-  ledger itself when it starts, when it is back on the internet and every
-  six hours. It asks the storage Worker, which knows the fleet's boxes and
-  asks the users Worker; the names key's signature is checked at the box.
+  ledger itself when it starts, when the users service answers again after
+  it did not, and every six hours (`network.rs`, `feed_own`). It asks the
+  users Worker (`POST /v1/guests/box`), signing with its key and showing its
+  entry in the storage Worker's signed boxes list, which must be in the list
+  as it is now: a box taken out of the fleet reads nothing. The names key's
+  signature is checked at the box, as of every record.
   A box that is cut off from everything keeps a guest who is on its own
   home network until then.
 - The names a guest once saw and the address of a server stay known to
