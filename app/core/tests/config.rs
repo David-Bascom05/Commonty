@@ -127,7 +127,8 @@ fn secret_fields_are_only_taken() {
     }
     // the lock card takes the PIN in the call to its caller's unlock itself,
     // and the lock screen sends what it is given
-    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("const asks = needsPin() && label !== null;"));
+    assert!(text.contains("const call = unlock(asks ? take(id) : null);"));
     assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
