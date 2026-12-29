@@ -13,6 +13,8 @@ struct Said {
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
+    // the next stop goes wrong
+    stuck: bool,
     /// one that failed waits for another try
     kept: bool,
     history: Vec<Value>,
@@ -22,6 +24,8 @@ struct Said {
     vocabulary: Value,
     /// the shortcut of the person's own, on a desktop that lets no app set one
     own: Value,
+    /// what the command shortcut took from another app
+    taken: Value,
 }
 
 static STATE: Mutex<Option<Said>> = Mutex::new(None);
@@ -36,6 +40,7 @@ fn begin() -> Said {
         faster: false,
         left: true,
         recording: None,
+        stuck: false,
         kept: false,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
@@ -51,6 +56,7 @@ fn begin() -> Said {
             "modes": [{ "app": "KeePassXC", "mode": "raw", "never": true }, { "app": "Konsole", "mode": "code", "never": false }] }),
         vocabulary: json!({ "words": [{ "text": "Commonty", "edited": 1, "deleted": false }], "corrections": [] }),
         own: Value::Null,
+        taken: Value::Null,
     }
 }
 
@@ -84,7 +90,22 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": "on" })),
+        // what the command shortcut took from another app, and what became of it there
+        "walk_take" => {
+            s.taken = action["taken"].clone();
+            Ok(json!({}))
+        }
+        "taken" => Ok(s.taken.clone()),
+        "leaveTaken" => {
+            s.taken = Value::Null;
+            Ok(json!({}))
+        }
+        "writeTaken" if s.taken["app"] == "Gone" => Err("The window the text came from did not come back".into()),
+        "writeTaken" | "writeBack" => {
+            s.taken["written"] = json!(asked("do") == "writeTaken");
+            Ok(json!({ "lines": true }))
+        }
         // a GNOME that lets no app set a shortcut, or a KDE that does not know the app, for the settings page
         "gnome" | "setShortcut" | "dropShortcut" => {
             if action["file"] == true || s.own["file"].is_string() {
@@ -118,8 +139,15 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.recording = Some(asked("mode"));
             Ok(json!({ "recording": true }))
         }
+        "stuck" => {
+            s.stuck = true;
+            Ok(json!({ "ok": true }))
+        }
         "stop" => {
             let mode = s.recording.take().ok_or("Not recording")?;
+            if std::mem::take(&mut s.stuck) {
+                return Err("The speech engine stopped".into());
+            }
             if mode == "meeting" {
                 s.texts.push(text("m2", "meeting", "", "Good morning", "Good morning."));
             } else {
@@ -175,4 +203,32 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
         }
         _ => Err("not something Dictation does".into()),
     }
+}
+
+/// The real command (rewrite.rs), and a made-up model that knows one sentence: this device's, or a company's once `walk_company` says so
+pub fn rewrite(action: &Value) -> Result<Value, String> {
+    use commonty_monty::backend::{Generate, GenerateError, GenerateRequest, Generation};
+    static COMPANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if action["do"] == "walk_company" {
+        COMPANY.store(action["on"] == true, std::sync::atomic::Ordering::SeqCst);
+        return Ok(json!({}));
+    }
+    struct Made;
+    impl crate::monty::Answers for Made {
+        fn who(&self) -> commonty_app_ai::by::By {
+            use commonty_app_ai::by::By;
+            match COMPANY.load(std::sync::atomic::Ordering::SeqCst) {
+                true => By::Provider(serde_json::from_value(json!({ "provider": "k1", "model": "m" })).unwrap_or_default(), "Work key".into()),
+                false => By::Device(None),
+            }
+        }
+    }
+    impl Generate for Made {
+        fn generate(&self, r: &GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+            let text = if r.prompt.ends_with("<text>it are late.</text>") { "It is late." } else { "" };
+            Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })
+        }
+    }
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    crate::rewrite::command(&TURN, &Made, action)
 }

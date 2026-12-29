@@ -6,7 +6,7 @@ use commonty_voice::dictator::{Host, Said, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::settings::Account;
 use std::sync::atomic::AtomicUsize;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 
 /// What a system supplies.
 pub(crate) trait Platform {
@@ -20,6 +20,11 @@ pub(crate) trait Platform {
     /// never cleaned up by a model
     fn as_heard(&self) -> bool {
         false
+    }
+    /// As `Host::typed` and `Host::before`; no answer where the system cannot say what was pressed since
+    fn typed(&mut self, _text: &str) {}
+    fn before(&mut self) -> Option<String> {
+        None
     }
     /// A dictation has begun whose text will be typed (`Typist::begun`), or none is left to type
     fn ready(&mut self, _soon: bool) {}
@@ -87,7 +92,15 @@ impl Typist {
 impl Queue {
     pub fn type_all(self, sitting: &Sitting, platform: &mut impl Platform) {
         let mut begun = 0usize;
-        for work in &self.from {
+        loop {
+            let work = match self.from.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(w) => w,
+                Err(RecvTimeoutError::Timeout) => {
+                    platform.before();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
             match work {
                 #[cfg(target_os = "linux")]
                 Work::Begun => {
@@ -176,6 +189,14 @@ impl<P: Platform> Host for Hosted<'_, P> {
             Ok(spoken) => typist.said(said, spoken),
             Err(e) => self.note(&e),
         }
+    }
+
+    fn typed(&mut self, text: &str) {
+        self.platform.typed(text);
+    }
+
+    fn before(&mut self) -> Option<String> {
+        self.platform.before()
     }
 
     fn talking(&self) -> bool {

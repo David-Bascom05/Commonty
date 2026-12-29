@@ -11,7 +11,9 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod across;
 mod names;
+pub(crate) mod opened;
 mod placed;
 mod waiting;
 pub use names::Rename;
@@ -359,9 +361,7 @@ pub type Readers = (String, Vec<(String, bool)>);
 
 /// Whether a person may put files into a shared space, or take them out again:
 /// the window offers it only then, and every way in asks `space_writes`, the
-/// drive and the terminal too. On once large spaces keep their lists in parts,
-/// and once a space's file says who first added it: until then a person who
-/// only changed another's file could take it back (`Device::take_back`)
+/// drive and the terminal too. On once large spaces keep their lists in parts
 pub(crate) const SPACE_WRITES: bool = false;
 
 impl Device {
@@ -482,15 +482,15 @@ impl Device {
     }
     /// One turn of sending what is kept; true: there is more
     pub(crate) fn shared_give(&self)->Result<bool,String>{
-        self.backs_left();
         // a rename waits for what was saved before it, and may free a name
         if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
         self.shared_outbox()?;
         self.names_left()?;
+        self.across_left()?;
         self.shared_left()
     }
     pub(crate) fn shared_left(&self)->Result<bool,String>{
-        if self.names_wait()?{return Ok(true);}
+        if self.names_wait()? || self.across_waits()?{return Ok(true);}
         match std::fs::read_dir(self.dir.join("shared/outbox")){
             // one refused waits for the person
             Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
@@ -521,10 +521,8 @@ impl Device {
     /// namespace is its own durable CAS checkpoint; retries reopen its current
     /// head and cannot overwrite a concurrent edit.
     pub fn shared_maintenance(&self) -> Result<(), String> {
-        // these wait for no turn of the pass, nor for what stops it
-        self.backs_left();
         let result=self.shared_maintenance_pass();
-        let renames=self.names_wait().unwrap_or(false);
+        let renames=self.names_wait().unwrap_or(false) || self.across_waits().unwrap_or(false);
         match self.names_left(){
             Err(e)=>eprintln!("shared: renamed here, sent later: {e}"),
             // what a rename held up goes now, not with the next round
@@ -602,7 +600,7 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
@@ -722,7 +720,7 @@ impl Device {
                 let thing = namespace.thing.clone();
                 let label = self.with_shared(namespace, false, |content| {
                     let entries = content.entries();
-                    // all of it was taken back: there is nothing to give anybody
+                    // all of it is gone from there: there is nothing to give anybody
                     if service == Service::Files && entries.is_empty() { return Ok(None); }
                     let name = match service {
                         Service::Git => entries.iter().find(|e| e.name.contains("/meta/")).and_then(|e| e.name.split('/').nth(1)),
@@ -809,11 +807,15 @@ impl Device {
         self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None,None).map(|_|())
     }
     fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
+        self.queue_shared_as(None,record,name,input,edit,after)
+    }
+    // under an id that is known before it is kept, if one is given
+    fn queue_shared_as(&self,id:Option<Key>,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
         commonty_accounts::users::hex32(record)?;
         let checked=commonty_accounts_keys::content::FileEdit::new(Namespace{record:record.into(),service:"files".into(),thing:hex::encode([1;32])},name,&[],now())?;
         let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
         if account!=self.account_key()?{return Err("shared inbox belongs to another account".into());}
-        let id=edit.as_ref().map_or(checked.id,|edit|edit.id);let time=edit.as_ref().map_or(checked.time,|edit|edit.time);
+        let id=edit.as_ref().map_or(id.unwrap_or(checked.id),|edit|edit.id);let time=edit.as_ref().map_or(checked.time,|edit|edit.time);
         let staged=commonty_storage::outbox::stage(&self.dir.join("shared/outbox-data"),id,&public,input).map_err(|e|e.to_string())?;
         let filename=format!("{}.stream",hex::encode(id));
         let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
@@ -863,7 +865,7 @@ impl Device {
         })?;
         if let Some(lost)=lost{return self.space_lost(filename,lost);}
         if complete {
-            if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;}
+            if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;self.across_sent(filename,&namespace.thing,&name)?;}
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
             self.beside_done(filename);
         }

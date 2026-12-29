@@ -333,6 +333,38 @@ impl Client {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
     }
 
+    /// The files these versions are of as they are now, each by the version of
+    /// it that is current: a file written again, moved or renamed since is the
+    /// same file, and so is one put back after it was deleted. One that is
+    /// deleted, or never was here, is left out
+    pub fn now_of(&self, ids: &BTreeSet<VersionId>) -> BTreeMap<VersionId, VersionId> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return out;
+        }
+        let by_id: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        // the file that kept its name before a conflicting copy of it
+        let mut now = self.list();
+        now.sort_by_key(|l| l.conflict);
+        // where it went before what is at its old name since: that one comes
+        // after a deletion
+        for past_deletion in [false, true] {
+            for l in &now {
+                let (mut at, mut seen) = (Some(l.version), BTreeSet::new());
+                while let Some(v) = at.filter(|v| seen.insert(*v)).and_then(|v| by_id.get(&v)) {
+                    if v.deleted && !past_deletion {
+                        break;
+                    }
+                    if ids.contains(&v.id) {
+                        out.entry(v.id).or_insert(l.version);
+                    }
+                    at = v.parent;
+                }
+            }
+        }
+        out
+    }
+
     /// What became of the version `id`, stored at `path`. One whose newer
     /// version is still on its way is here until that can be read
     pub fn since(&self, path: &str, id: VersionId) -> Since {
@@ -356,6 +388,36 @@ impl Client {
             }
         }
         Since::Gone
+    }
+
+    /// Where the file is now that was opened as version `id` at `path`, and
+    /// the version a save of it is based on there (`put_on`): the one that was
+    /// opened, as it came along through every rename. None where the file was
+    /// changed and then renamed: the save goes beside that
+    pub fn followed(&self, path: &str, id: VersionId) -> (String, Option<VersionId>) {
+        let (mut at, mut now, mut base) = (path.to_string(), id, Some(id));
+        let mut seen = BTreeSet::new();
+        while seen.insert(now) {
+            // its rename first: `since` takes another file saved under the old
+            // name since for this one
+            if let Some((path, id)) = self.renamed_to(&at, now) {
+                base = (base == Some(now)).then_some(id);
+                (at, now) = (path, id);
+            } else if let Since::Changed(id) = self.since(&at, now) {
+                now = id;
+            }
+        }
+        (at, base)
+    }
+
+    // where the version `id` at `path` was renamed to, unless it was changed there
+    fn renamed_to(&self, path: &str, id: VersionId) -> Option<(String, VersionId)> {
+        let next: Vec<&Version> = self.cat.index.versions.of_path(path.as_bytes()).into_iter().filter(|n| n.parent == Some(id)).collect();
+        if next.iter().any(|n| !n.deleted) {
+            return None;
+        }
+        let by_id = |id: VersionId| self.cat.index.versions.iter().find(|v| v.id == id);
+        next.iter().find_map(|gone| arrival::moved_to(gone, &by_id)).map(|to| (String::from_utf8_lossy(&to.path).into_owned(), to.id))
     }
 
     /// The versions the device `by` moved from under `from` to under `to`,

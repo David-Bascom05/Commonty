@@ -19,6 +19,12 @@ use zeroize::Zeroizing;
 const CHUNK: usize = 1024 * 1024;
 const MANIFEST_MAX: usize = 16 * 1024 * 1024;
 const MAX_FILES: usize = 100_000;
+// what a small file takes in the list, its signature the most of it
+const FILE_TAKES: usize = 4_600;
+fn room(files: usize, bytes: usize) -> usize {
+    let each = bytes.checked_div(files).unwrap_or(0).max(FILE_TAKES);
+    (MANIFEST_MAX.saturating_sub(bytes) / each).min(MAX_FILES.saturating_sub(files))
+}
 
 #[derive(Clone)]
 pub struct BoxStore {
@@ -491,6 +497,11 @@ impl<'a> Content<'a> {
     /// file from before entries, whose author nothing says. Another name does
     /// not make it another's: what its author signed goes with it.
     pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
+        Ok(self.signed(name)?.map(|(account, _)| account))
+    }
+    /// The same, with the length of the access record it was judged at: what
+    /// the author might do then is read from the record up to there.
+    pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
         let (name, entry) = match self.manifest.renamed.get(name) {
             Some(r) => (r.name.as_str(), r.entry.as_ref()),
@@ -498,7 +509,11 @@ impl<'a> Content<'a> {
         };
         let Some(entry) = entry else { return Ok(None) };
         self.check_author(name, file, entry)?;
-        Ok(Some(entry.author.account))
+        Ok(Some((entry.author.account, entry.author.access)))
+    }
+    /// About how many more small files its list has room for
+    pub fn room(&self) -> Result<usize, String> {
+        Ok(room(self.manifest.logical.files.len(), serde_json::to_vec(&self.manifest).map_err(err)?.len()))
     }
     /// The item's files, without what is in its Trash
     pub fn entries(&self) -> Vec<Entry> {
@@ -1220,6 +1235,14 @@ mod tests {
 
     // A wrap moved to another file, another namespace, another epoch or
     // another purpose does not open: a server cannot substitute keys.
+    #[test]
+    fn a_list_says_how_many_files_it_still_takes() {
+        assert_eq!(room(0, 100), MANIFEST_MAX / FILE_TAKES);
+        // large files have large entries
+        assert_eq!(room(10, 100_000), (MANIFEST_MAX - 100_000) / 10_000);
+        assert_eq!((room(3_647, MANIFEST_MAX), room(MAX_FILES, 1)), (0, 0));
+    }
+
     #[test]
     fn a_file_key_opens_only_in_its_own_context() {
         let (space, file_key) = ([5u8; 32], [6u8; 32]);

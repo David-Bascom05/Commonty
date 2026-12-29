@@ -23,6 +23,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod command;
 #[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
@@ -106,6 +108,15 @@ struct Live {
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,
+    /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
+    asks: Option<u64>,
+    /// that shortcut: "on", or why it is not; None where there is none
+    command_state: Option<String>,
+    /// what was taken last from another app, and how often one was
+    #[cfg(any(windows, target_os = "linux"))]
+    taken: Option<command::Taken>,
+    #[cfg(any(windows, target_os = "linux"))]
+    takes: u64,
 }
 
 impl OfSitting for Live {
@@ -362,6 +373,12 @@ fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
 }
 
+/// The same of the command shortcut
+#[cfg(any(windows, target_os = "linux"))]
+fn command_state(device: &Device, state: Option<String>) {
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.command_state = state));
+}
+
 /// Whether the person has Dictation on (Settings, Apps): nothing of it runs by itself, and it answers nobody, while it is off
 fn on(device: &Device) -> bool {
     device.app_on(APP)
@@ -406,7 +423,18 @@ fn can_hear(device: &Device) -> Result<(), String> {
     if models::hears(&store, &[]).is_some() {
         return Ok(());
     }
-    Err("Dictation needs its speech model first: download it on the Record page".into())
+    Err(NO_MODEL.into())
+}
+
+const NO_MODEL: &str = "Dictation needs its speech model first: download it on the Record page";
+
+/// The model came: that it was missing is said no more
+fn model_came(sitting: &Sitting) {
+    let _ = sitting.memory(|l: &mut Live| {
+        if l.notice.as_ref().is_some_and(|(_, said)| said == NO_MODEL) {
+            l.notice = None;
+        }
+    });
 }
 
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
@@ -530,11 +558,11 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
             }
             models::choose(&store, role).map_err(|e| e.to_string())
         });
-        if let Err(e) = result {
+        match result {
+            Ok(_) if can_hear(sitting.device()).is_ok() => model_came(sitting),
             // a pause is not a failure
-            if !paused.load(Ordering::Relaxed) {
-                notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there."));
-            }
+            Err(e) if !paused.load(Ordering::Relaxed) => notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there.")),
+            _ => {}
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
     });
@@ -620,28 +648,37 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     // what to expect, for the words shown while the person speaks
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
+    // never the recorder itself: a lock drops it, and the microphone with it
+    let watched = Watched(Arc::downgrade(&rec), run);
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
     let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.with) = (meeting, None, Some(with)));
-    // never the recorder itself: a lock drops it, and the microphone with it
-    let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
-    device.behind(APP, move |sitting| {
+    let begun = device.behind(APP, move |sitting| {
         while working(sitting) {
-            match watched.upgrade() {
+            match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
-                Some(r) if left_alone(sitting, run) || (r.is_full(run) && is_talk(sitting, run)) => return r.cancel_run(run),
+                Some(r) if left_alone(sitting, run) || (r.is_full(run) && (is_talk(sitting, run) || is_command(sitting, run))) => return r.cancel_run(run),
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
                 Some(r) if r.goes_on(run) => {}
                 _ => return,
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        // locked: an earlier recording that is still worked out may hold the recorder, and the microphone with it
-        if let Some(r) = watched.upgrade() {
-            r.cancel_run(run);
-        }
     });
-    Ok(run)
+    // no watch, and so closed again
+    if begun { Ok(run) } else { Err("The recording could not begin".into()) }
+}
+
+/// The watch over a recording: no recording goes on without it. An earlier one that is still worked out may hold the recorder over a
+/// lock, and the microphone with it; and a lock that comes at once leaves the watch no time to begin
+struct Watched(std::sync::Weak<Recorder>, u64);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(r) = self.0.upgrade() {
+            r.cancel_run(self.1);
+        }
+    }
 }
 
 /// How long the page of a recording spoken into a message may be silent about it: it asks twice a second
@@ -649,6 +686,10 @@ const LEFT_ALONE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn is_talk(sitting: &Sitting, run: u64) -> bool {
     sitting.memory(|l: &mut Live| l.talk.is_some_and(|t| t.0 == run)).unwrap_or(false)
+}
+
+fn is_command(sitting: &Sitting, run: u64) -> bool {
+    sitting.memory(|l: &mut Live| l.asks == Some(run)).unwrap_or(false)
 }
 
 fn left_alone(sitting: &Sitting, run: u64) -> bool {
@@ -1069,6 +1110,15 @@ pub fn decode_with(decode: Decode) {
     let _ = DECODER.set(decode);
 }
 
+/// Brings the window forward; true: on the page that shows a text just taken from another app
+type Front = Box<dyn Fn(bool) + Send + Sync>;
+static FRONT: std::sync::OnceLock<Front> = std::sync::OnceLock::new();
+
+/// The window hands this over, before the services are registered.
+pub fn front_with(front: Front) {
+    let _ = FRONT.set(front);
+}
+
 /// Dictation, told what the device does (commonty_app_device::hooks).
 pub fn register() {
     hooks::register(APP, &Dictation);
@@ -1121,6 +1171,11 @@ impl DictationExt for Device {
                 }
                 finish_recording(self, &api, &id, None, false, Take::Talk(run))
             }
+            // its words were for another app's text, not for this window
+            Some("stop") if recorder(self)?.run().is_some_and(|r| sitting(self).is_ok_and(|s| is_command(&s, r))) => {
+                recorder(self)?.cancel();
+                Ok(json!({ "text": "" }))
+            }
             Some("stop") => finish_recording(self, &api, &id, None, false, Take::Any),
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
@@ -1168,9 +1223,37 @@ impl DictationExt for Device {
             Some("dropShortcut") => set_shortcut(self, false, None),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said, own_key) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l))).unwrap_or_default();
+                let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command }))
+            }
+            // no shortcut takes one there
+            #[cfg(not(any(windows, target_os = "linux")))]
+            Some("taken") => Ok(Value::Null),
+            #[cfg(any(windows, target_os = "linux"))]
+            Some(what @ ("taken" | "leaveTaken" | "writeTaken" | "writeBack")) => {
+                let s = sitting(self)?;
+                let of = action["id"].as_u64().unwrap_or(0);
+                match what {
+                    "taken" => return Ok(command::taken(&s)),
+                    "leaveTaken" => {
+                        command::leave(&s, of);
+                        return Ok(json!({}));
+                    }
+                    _ => {}
+                }
+                #[cfg(windows)]
+                let there = windows::there(&s);
+                #[cfg(not(windows))]
+                let there = x11::there(&s);
+                let mut there = there.ok_or("Nothing can be written into other apps here")?;
+                let account = api.current()?.0;
+                let done = if what == "writeBack" { command::write_back(&s, there.as_mut(), &account, of) } else { command::write(&s, there.as_mut(), &account, of, action["text"].as_str().unwrap_or("")) };
+                // the page says why not, and the other app is in front by now
+                if let (Err(_), Some(front)) = (&done, FRONT.get()) {
+                    front(false);
+                }
+                done
             }
             Some("level") => {
                 let r = recorder(self)?;

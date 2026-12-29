@@ -58,8 +58,8 @@ RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
            "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
-# what Windows and the Macs test
-DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
+# what Windows and the Macs test (typewin reads a field of a real Windows in its test)
+DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords", "commonty-voice-typewin"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
@@ -101,7 +101,7 @@ VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
-    "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
+    "core/backup": ["backup"], "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
     "core/git": ["git"], "os/services/git": ["git"], "core/mail": ["mail"], "os/services/mail": ["mail"], "workers/mail": ["mail"],
     "core/movies": ["movies"], "os/services/movies": ["movies"], "core/games": ["games"],
     # every service's sign-in; what it changes for one shows in that one's promises

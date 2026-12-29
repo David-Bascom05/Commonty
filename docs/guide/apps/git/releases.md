@@ -13,12 +13,16 @@ git push origin v1.0.0
 ```
 
 2. Open the repository, then **Releases**.
-3. Make a new release from the tag, with a **Name** and **Notes**, and click **Publish release**.
+3. Click **New release**, pick the tag, write a **Name** and **Notes**, and click **Publish**. **Save draft** keeps it for you until you publish it.
+4. Click **Add files** on the release and pick them.
 
-To attach files, or publish a package, use a terminal:
+If the repository is public, the menu beside a file has **Copy link**. **Copy link to the newest** always gives the newest release's file of that name.
+
+## Publish a package
+
+In a terminal:
 
 ```
-commonty git release <repo> v1.0.0 app.zip --name "First"
 commonty git package-publish <repo> npm <file>
 ```
 

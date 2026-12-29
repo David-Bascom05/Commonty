@@ -52,6 +52,11 @@ fn all_mail_is_read_with_the_box_away_and_spam_is_not_kept() {
     until("the new one too", || whole(&ann, 6));
     ann.mail(&Mail::Mark { id: all[1].id.clone(), read: None, spam: Some(true) }).unwrap();
     until("no spam", || whole(&ann, 5));
+    let trash = |on| ann.mail(&Mail::MarkAll { ids: vec![all[2].id.clone()], read: None, spam: None, archived: None, trashed: Some(on) }).unwrap();
+    trash(true);
+    until("nothing from the Trash", || whole(&ann, 4));
+    trash(false);
+    until("and what was put back", || whole(&ann, 5));
     let_go(&ann);
     assert!(!is_here(&ann, &all[1]), "spam is let go of");
     std::fs::rename(&ann_box, ann_box.with_extension("away")).unwrap();

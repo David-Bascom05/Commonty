@@ -48,10 +48,15 @@ Edit text read. The person is told so after the save, and that Redact takes thin
 down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
 its size), and a page seen whole again is seen so only after the save.
 
+White edges (`seen_part` in `blank.rs`) crops to what is seen, with 10 points of white left around it. The page is drawn and its
+dots looked at, and the fields of a form count, also empty ones. On a scan, grey paper and dust are edges and any text over it is
+not; a dark edge a scanner left is seen, so such a page keeps it. With Every page, pages of one size are cropped alike, by the
+least any of them can lose. It is a frame like a drawn one until the person saves.
+
 ## Numbers and a watermark (`running.rs`)
 
 `app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
-digits, or after words of the person's), or large pale words across every page. They are drawn after the page's own content, as artifacts,
+digits, or after words of the person's), the same words at the top or the bottom of each page, or large pale words across every page. They are drawn after the page's own content, as artifacts,
 which no reader reads aloud. The mark in the artifact and a font by our name say they are ours, so they are changed and taken off again,
 also after the page's text was changed. Taken off, the file is written anew without them.
 
@@ -61,7 +66,15 @@ also after the page's text was changed. Taken off, the file is written anew with
 - Numbers of another program are part of the page to us: Edit text or Redact takes them off.
 - A watermark is words from corner to corner, or one picture (JPEG or PNG) for all pages, as wide or high as three fifths of the page, upright and pale.
   A PDF has one of the two. Edit pictures does not offer it: it is taken off where it was put on.
+- Numbers over several PDFs (Bates): PDFs picked in Files, in the order of the list, each a copy beside its original ("lease (numbered).pdf").
+  The shell opens one at a time, by a name it looks up among the person's own files, and says which number the next begins with. All are
+  looked at before the first is written; one that is signed, damaged or wants a password is named, and none is numbered.
 - A signed PDF is refused.
+
+## Split by size (`parted.rs`)
+
+Under More, Split into several PDFs, beside so many pages each and the contents list. Pages share fonts and pictures, so what some of them weigh is
+not the sum of each: every part is measured as it would be saved, with as many pages as fit. A page that is larger alone becomes a part of its own, and that is said.
 
 ## The contents list (`contents.rs`)
 
@@ -73,6 +86,18 @@ there is named by its place in the list as it was.
 - What a removed or renamed line said leaves the file: it is written anew. A signed file only gets an update, and keeps the old words.
 - A list of over 5,000 lines or 16 deep was not read whole, and is refused rather than cut. The window takes 1,000.
 - The list is read back, and each line must have its title, its depth and its goal.
+
+## Links (`linked.rs`)
+
+`link` puts links on a page, moves them, sends them elsewhere and takes them off; the window's half is `app/web/shared/pdf/linked.js`, opened with
+Add or change links. Tests: `tests/linked.rs`.
+
+- A link goes where the viewer would follow it: a page of the same file, or an address `links.rs` accepts. The core checks the address again, so
+  the window cannot write another. `addressOf` (`parts.js`) turns what a person types into one.
+- A link is named by its place in the list the viewer reads. One that starts a program or a script, or opens another file, is not in it, and stays as it is.
+- One changed keeps its colour and frame, and where it is not given a new place, its place. A link that stands on several pages is changed on one alone.
+- An address changed or taken off goes out of the file, as a note's words do; a signed file is not changed.
+- Read back: the links of each page touched must be the ones asked for, in their places.
 
 ## Two PDFs compared (`app/shared/pdf/src/compare.rs`)
 
@@ -242,18 +267,22 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   (sum, product, average, least, most), as is the one for how a number is written (`totals.rs`). The shell works those out while
   the person types and again at the save, in the form's own order; no one types over them. A form that works something out
   in any other way says so on the screen.
+- The letters of a field the PDF has are changed by `make` too: each of its places is drawn anew with the answer it has, in one of the four fonts,
+  and read back by page and place, as a file written anew has other numbers. An answer with a letter those fonts lack is refused.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
 - **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, round buttons, a list, and a total
   of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
-  as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
+  as a form asks. Fields have a thin grey edge. Taking off one with an answer writes the file anew without it.
   A signed PDF is refused.
 - `flat.rs` makes a form part of its pages, in a copy (Save with the form fixed, under More): what each field shows is drawn into the page, in its own
   look or, where the file has none, in ours. Fields, their scripts, signatures and hidden answers go, and the file is written anew without them. A button
   meant for the screen alone is left out. Comments stay as they are. An answer that cannot be drawn is refused, with its page, and never dropped.
 - Round buttons of which one can be on are one field: each is put on with its answer, those with the same question belong together, and one
   alone is not saved. The question, and whether it must be answered, is the same for all of them. An answer can be taken back in Commonty.
-- Other fonts and colours for a field are not built.
+- A new field's answer is written in Helvetica or Times, plain or bold, in a size (or as large as fits) and a colour that are chosen with its name
+  (`Letters`). Every PDF reader has these fonts, so none goes into the file; their widths are in `lines.rs`, and a test holds them against what the
+  viewer draws. Fields of other programs are written in whichever of the four looks most like theirs, by its name. Theirs cannot be changed.
 
 ## A password (`lock.rs`)
 
@@ -266,7 +295,16 @@ Under More: Save with a password, and, for a PDF opened with one, Save without t
   the other program to keep, so they are not offered.
 - The key, the salts and what each string starts from come from the system's random numbers. The password goes to the shell once,
   is in no error, and is wiped after use, there and in the window's fields.
-- A PDF with a password still cannot be changed itself; the refusal says how to go on.
+- A PDF with a password is changed as any other and keeps its lock, whichever of the kinds we read it has (`held.rs` runs every
+  tool on each). Only two places write a PDF, an update and a file written anew, and both lock what they write with the
+  file's own key; what was made is read back with that key, so the password is not asked for again and not kept.
+  At no moment is there an open file. A pages view, a redaction or a smaller copy made of a locked PDF is locked too.
+- What each string and stream starts from is a hash of the key, the place and the text, so no random numbers are wanted.
+  The oldest kind (RC4) has the same key stream for every version of an object: whoever has two versions of such a file
+  learns something of what differs. It is so in every program; a new password here makes it AES-256.
+- Refused: a file whose attached files are locked otherwise than the rest, and the pages of a locked PDF put into another one,
+  where they would be open.
+- Whether a PDF says that it may not be changed is not asked, as before: whoever can open it can also free it.
 
 ## A smaller copy (`lighter.rs`)
 
@@ -278,6 +316,22 @@ Under More: Save a smaller copy, beside the original, for screen and paper (150 
   in black and white, drawings, text and fonts are left, and so is a photo that would not lose a fifth.
 - What was not packed is packed, small objects go together, and what nothing uses is left out.
 - A copy that would save less than a twentieth, or less than 10 KB, is not made, and the person is told.
+
+## A damaged PDF mended (`mended.rs`)
+
+Under More, only in a damaged PDF: Save a mended copy, beside the original ("lease (mended).pdf"). The original is never written to.
+
+- The reader (`core/pdf`) finds more than the file leads to. Without cross-reference data it scans for objects, and takes the later of
+  two with one number. Where a node of the page tree cannot be read, the pages that say they hung in it stand where it stood, in the
+  order of the file. A page whose node was read and no longer lists it was taken out, and does not come back. A lost catalog is made anew.
+- The copy has the objects these lead to, numbered from 1, as `rewrite` writes them. A stream that breaks off is written with what
+  could be unpacked of it. It is read back, object by object, before anyone gets it, and keeps its lock and password.
+- Told, never guessed: pages missing by the file's own count, pages on which something they draw with is not there or not whole, pages
+  whose place was not sure, and what of the contents list, the form and the attached files is lost. Where what leads to them is gone
+  too, the words are "If it had". A picture's own data is not looked through: one that is damaged inside is not told.
+- Not mended: a file with no page left, or with a lock that new parts could not have.
+- `tests/mended.rs` makes its damaged files from ours: cut off, bytes changed or taken out, each part of the tree lost. qpdf finds
+  no fault with the copies.
 
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
@@ -295,7 +349,7 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 - Words nobody sees go, but not those over a scan and outside the boxes. Layers that are off go.
 - Looks of annotations and form answers become part of the page; web links outside the boxes stay unless the address
   holds a removed word. A black box is painted last.
-- Refused, never guessed: damaged or encrypted files, fonts whose letters cannot be placed for sure.
+- Refused, never guessed: damaged files, fonts whose letters cannot be placed for sure.
 - A photo that stays loses its place, date, comment and small picture, and whatever stands after its end.
 - Read back: pages and sizes the same, no letter left in a box, pages drawn and compared outside the boxes. Removed
   words still found elsewhere are told to the person, with their pages, before anything is written.
@@ -312,7 +366,7 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 | A damaged file is made worse | refused when anything had to be guessed: repaired cross-reference, a revision loop, bytes before the header, an object not closed |
 | A page our reader skipped is lost for good | refused when the page tree has a hole |
 | A hostile file costs time or memory | the parser's `Limits` and `Cancel`; object numbers past 8,388,607 refused; each object stream decoded once |
-| New parts of an encrypted file are left in the clear | refused until they can be encrypted |
+| New parts of an encrypted file are left in the clear | every writer locks them; the test looks for them in the bytes |
 | A wrong file is handed on | read back: each object is what was asked, or where it was; the pages are right |
 | Words of a deleted page stay in the file | written anew from what is still used; a test looks for them in every place they can be |
 | Words of a deleted or changed note stay in the file | written anew as well; a test looks for them. A signed file keeps them, and the guide says so |
@@ -340,9 +394,10 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pages turned, moved, taken out | yes | yes | same |
 | PDFs joined | yes | yes | same |
 | Pages taken into a PDF of their own | yes | yes | same |
-| Split into many files, by pages, size or bookmarks | yes | yes | same, not by size |
-| Crop | yes | yes, white edges by itself | different: by hand |
+| Split into many files, by pages, size or bookmarks | yes | yes | same |
+| Crop | yes | yes, white edges by itself | same |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
+| Numbers that run on over many files (Bates) | yes | ? | same |
 | Watermark | words or a picture | words or a picture | same: words across the page or a picture in its middle |
 | Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
 | Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
@@ -351,7 +406,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
-| Form fields made | yes | ? | same, but for the fonts and colours of a field |
+| Form fields made | yes | ? | same, in four fonts |
 | Form made part of the page | yes | yes | same, in a copy (`flat.rs`) |
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
@@ -365,6 +420,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Print | yes | ? | same, not on Android |
 | Several pages on a sheet, booklet | in Print | yes | same, as a copy to print (`sheets.rs`) |
 | Attachments seen, put in, taken out | yes | yes | same, up to 50 MB each (`attached.rs`) |
+| Links put on, changed, taken off | ? | ? | to a page or an address (`linked.rs`) |
 | Pages as pictures, pictures as a PDF | yes | yes | same, PNG and JPEG (`album.rs`) |
 | Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
 | A page put in twice, a blank page put in | yes | yes | same |
@@ -384,21 +440,11 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Word, Excel and PowerPoint made from a PDF, or a PDF from those | both, PowerPoint ? | not built here: belongs to the documents app | large |
 | Signing with a certificate | both | built, not in the app: waits for the owner | small |
 | Asking others to sign, in an order, and seeing who has | Acrobat | not built | large: mail, or a service of ours |
-| Changing a PDF that has a password | ? | not built: a copy without the password can be changed | middle |
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Small pages at the side while reading | ? | partly built: they are in the Pages view, which takes the place of the page | small |
-| Fonts and colours of a form field | ? | not built: one font, one look | small |
-| Links put on a page, changed or taken off | ? | not built: links are followed | middle |
-| Any words at the top or bottom of each page | Acrobat | partly built: words before a page number | small |
-| Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
-| Split by size | both | not built: by pages or by the contents list | small |
-| A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
-| Layers turned on and off | Acrobat ? | not built: shown as the file says | small |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
 | Tags for screen readers made and checked | Acrobat | not built | large |

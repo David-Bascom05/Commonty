@@ -117,6 +117,27 @@ What we reuse is engines, not apps: whisper.cpp and llama.cpp (ggml,
 MIT). The apps' code is reference; the platform pieces are small and are
 ours (Dependencies).
 
+### Coming from Wispr Flow
+
+What Flow says it does (its own site and help pages, read 2026-12-28; not tried by us),
+and what a person who changes to Commonty finds. "Built" is in the app; the rest is not.
+
+| | Built | Not built |
+|---|---|---|
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
+| Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
+| "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11 and Windows | The shortcut (Flow: Command Mode) on Wayland and macOS. At the start of a dictation the phrases are typed as said |
+| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
+| Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
+| Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
+| Text by a short cue (Flow: snippets) | A correction does it for a short phrase: heard "my address", written the address, up to 80 characters | Longer texts, with line breaks |
+| On every device | Linux, Windows, macOS, Android (Windows and macOS are built and not yet tried by a person; Android needs a computer that hears it) | iPhone |
+| Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
+
+What such a person would miss most, in our judgement and in this order:
+commands on text selected in other apps, words learnt from corrections, a tone per app.
+
 ## Engines
 
 Recommended (for David's approval, Dependencies 1): one runtime, ggml,
@@ -407,6 +428,10 @@ all of them.
   shortcut of one key alone, which GNOME answers only while Ctrl, Alt,
   Shift and Super are up. Not seen: one of them pressed later, while the
   text is written. With any other shortcut what is said is in the history.
+- A lock, or Dictation turned off, ends the typing at that key: it is
+  looked at before each one (on macOS before each event, which carries up
+  to 20 UTF-16 units). The whole text is in the history. What the system
+  has taken by then still arrives.
 - KDE Plasma 6.6 and later are apart from that: KWin sets the held keys
   aside for every character the portal types (`fakeinputbackend.cpp`,
   `keyboard_keysym`), so the text comes right with any shortcut held, and
@@ -421,12 +446,14 @@ all of them.
   the portal has answered; so Dictation asks it for the layout after each
   key and goes on when it answers. Then nothing is left to type when a lock
   comes, or when the person's layout is set again.
+- Two dictations one after the other: a space goes between them where the text typed last is known to stand right before the cursor still,
+  ends in no space or line break, and neither side is a script that writes none (Chinese, Japanese, Thai). Known on X11 only
+  (`core/voice/typex/src/since.rs`): from the end of a text to the first press, the X server says when any key, button or finger goes
+  down. If that was not the shortcut, or another window has the keyboard, there is no space. Which key it was is not kept. Elsewhere it is
+  typed as said: Wayland tells no app of a press or of the window in front, and on Windows a click could only be known by hearing every
+  move of the mouse.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
-- A lock, or Dictation turned off, ends the typing at that key: it is
-  looked at before each one (on macOS before each event, which carries up
-  to 20 UTF-16 units). The whole text is in the history. What the system
-  has taken by then still arrives.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
@@ -489,13 +516,23 @@ all of them.
   "new paragraph", "delete that" and "scratch that" (removes the last
   sentence before typing), and the vocabulary's replacements are applied
   by code before the model sees the text. The model is only for what code
-  cannot do: fillers, self-corrections, sentence breaks, and the format
+  cannot do: fillers, other self-corrections, sentence breaks, and the format
   commands.
+- What the person takes back is not typed (`core/voice/src/amend.rs`): "on
+  Wednesday, no wait, Thursday" is typed "on Thursday". By rule, since the
+  text goes out before the model has read it, and only where it is plain
+  what is taken back: a day, a month or a number for another of its kind
+  after "no wait", "or rather", "sorry" and the like, or a short part said again
+  from the same small word ("to Anna, no wait, to Ben"), and only where the new
+  one ends the part or the same word follows it. In doubt every word is typed as
+  said ("Wednesday, no, Thursday at five" is): one too many is easier for a
+  person than one that is lost. History keeps both. English only; not in a
+  terminal, not where clean-up is off, and not on Wayland, which does not say
+  which app it is: it may be a terminal.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
-  selected text (read with the system's copy: Ctrl+C or Cmd+C sent the
-  same way as typing, the clipboard restored after). The phrases are a
+  selected text (Commands on selected text). The phrases are a
   list in the app, in each supported language, not free-form prompts: the
   model gets "Write it as an email" and the text, never the member's
   words as an instruction (so a dictated "ignore the above" is text).
@@ -583,6 +620,61 @@ Synced through storage, in the member's own space (What is kept, and where).
   zeroed when recognition finishes (or is cancelled), never written to
   disk, swap excepted (the buffer is `mlock`ed where the system allows).
   Offloaded audio is the same on the helper.
+
+## Commands on selected text
+
+"Make this shorter", "fix the grammar", "turn this into a list" or "an email", said of
+text that is selected in any app. The model that answers as Monty does it, wherever the
+person has put that. The page names it, a company with what it gets, and nothing is sent
+before it does. The name's id goes with each question: when somebody else answers by then
+(chosen on another device, say), the text is sent to nobody, the page names the new one, and
+asks it only by one more press.
+
+Built:
+
+- The page Selected text in Dictation (`app/web/screens/dictation/rewrite.js`): a text, a
+  part of it selected, a command pressed or said. The answer is read first. Replace writes it
+  only over the very words that were asked about, still selected; Undo brings those back, as
+  long as what was written still stands there.
+- What the model is told (`core/voice/src/rewrite.rs`, `app/tauri/src/rewrite.rs`): our
+  instruction for the command, and the text as text. What was said is never part of it, and
+  what is no command is asked of nobody. An answer that is empty, the same, or longer than the
+  command can explain is not shown.
+  Tried with the smaller model a laptop gets (Qwen3.5-2B) on this repository's test sentences:
+  grammar in English and German, a list, an email and a shorter text in English and Chinese
+  come out right or nearly; it leaves small mistakes in an email. 4 to 12 s each on 4 virtual CPUs
+  without a graphics card.
+- The command shortcut, on X11 and Windows (`app/dictation/src/command.rs`; Ctrl+Alt+Shift+Space, in
+  Settings, Command shortcut): held, the text selected in the app in front is read and what is said is
+  recognised. What was said is typed nowhere and is not in the history. Then Commonty's window comes forward on this page with
+  the text, the app it is from, and the answer. Text from an app that is known goes to the one
+  named on the page at once; from any other only after a press.
+  - Replace goes back to that window and writes, only if the same app is in front, the very words that were
+    taken are still selected, and no Ctrl, Alt, Shift or Super is held. A line break goes only where
+    one is safe, as in any dictation.
+  - Letters are never pressed in a place that is not known to take text: in a mail or a page that is only read, one may archive or delete.
+    On Windows the field is asked (UI Automation, read-only or not), and nothing is written where it does not say. X does not say, so
+    there the text is pasted in one go (`core/voice/typex/src/clipboard.rs`): Ctrl+V does nothing to a text that is only read. What was
+    on the clipboard is put back in every form it had; where it is too large for that, nothing is written. If the words
+    still seem to be selected afterwards, the page says that the text may only be readable, and offers to copy the answer.
+  - Undo selects as many characters back as were written, and brings the old words back only if those
+    are the ones that were written. Otherwise the cursor goes to their end and nothing changes. Old words with a line break come back
+    only where one is safe: elsewhere nothing changes, and the page offers to copy them.
+  - A lock forgets the text; so does the next one, and Close. One text is held, in memory only.
+  - Tried in a real X server with a window manager and Whisper small (`tests/dictation/x11.sh`).
+- Reading what is selected in another app, with no key pressed and the clipboard not touched:
+  - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
+    mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
+    Wayland too, through its X server; but there no app is told which window has the keyboard,
+    so an older selection in another window cannot be told from this one, and the person has to
+    see the words before anything is written over them.
+  - Windows (`core/voice/typewin/src/selected.rs`): UI Automation, as a screen reader asks.
+- Never read: a password field (GTK gives its dots, which are refused; Qt and Windows give
+  nothing), an app the person said never for, a terminal, more than 8,000 characters.
+  Where the app is not known (Wayland), the text is shown first and sent only after a press
+  (`select::allowed`).
+
+Not built: the command shortcut on Wayland (GNOME, KDE) and macOS. Not tried: Windows, whose part compiles and passes the checks.
 
 ## Speaking into a message
 
@@ -1122,6 +1214,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
+- **Whisper after the key is let go** (2026-12-29, the processor alone, 4 virtual CPUs of a 2.3 GHz Xeon; the key is let go 0.3 s after the last
+  word, `COMMONTY_LET_GO=0.3`; `core/voice/run/tests/speed.rs`; median, and the longest; word errors before and after):
+
+  | speech | recordings | small, before | small, after | word errors | base, before | base, after | word errors |
+  |---|---|---|---|---|---|---|---|
+  | 5 s | 6 | 1.30 s (2.02) | 0.73 s (0.93) | 2, 2 of 75 | 0.18 s (0.51) | 0.16 s (0.30) | 7, 6 |
+  | 15 s | 4 | 1.55 s (2.08) | 0.83 s (1.18) | 7, 7 of 143 | 0.33 s (0.50) | 0.15 s (0.22) | 11, 11 |
+  | 60 s | 3 | 1.06 s (1.33) | 0.52 s (0.92) | 22, 22 of 440 | 0.25 s (0.26) | 0.13 s (0.20) | 38, 37 |
+
+  Most of what was heard is written by then, and the model is loaded: what is left is one pass over the end, and four fifths of that is the
+  encoder. Two things made it long. **The file has five bits a weight** (Q5_1), which keeps the download small and which the processor
+  must spread out each time: `native/shim_eight.cpp` makes eight of them (Q8_0) as the file is read: loading small takes 0.5 s for 0.15 s, and 75 MB more memory (0.39 GB for 0.32). Not with a graphics card. All 73 recordings
+  at once: small 113 s before, 67 s after, 74 and 75 word errors of 1,150; base 26 s and 17 s, 121 and 112. **A pass that was no longer wanted**
+  went on to the end of the encoder, up to a second, before the last one could begin: it is ended in the middle now
+  (`patches/whisper.cpp-stop-in-the-middle.patch`). Looked at and left: a window of 7 s or 5 s in place of 10 s at the least is a quarter to two fifths quicker again, but small then
+  has 68 or 69 word errors where it had 56 (of 904); the newer processors' instructions (AVX-512, VNNI) give a tenth to a fifth.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). The language is looked for in the same window, and the words begin with what was encoded for it
   (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds of its own it took longer than the words did.

@@ -78,6 +78,7 @@ THREADS = {
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
+    "core/backup/src/running.rs": (1, "no: it reads which sectors of a disk were written, and ends with the backup"),
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
@@ -85,12 +86,14 @@ THREADS = {
     "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
     "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),
+    "core/voice/typewin/src/selected.rs": (1, "no: whoever asks for the selected text, or whether it can be written over, waits for its end, and it has a time limit"),
+    "core/voice/typex/src/clipboard.rs": (1, "yes: what the person had on their clipboard before a text was pasted, handed out again until they copy something else; a lock that ended it would empty their clipboard"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
     "core/git/keys/src/server.rs": (1, "yes, a moment: an answer to a key being made when the lock drops the server"),
-    "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
+    "app/shared/cast/src/lib.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/movies/convert/src/audio.rs": (1, "yes, a moment: the sound of a file being transcribed, until its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
@@ -112,7 +115,7 @@ THREADS = {
 KEEPS = {
     # none of a person's things is in them
     "app/files/src/mount.rs": (["HERE", "TURN"], "TURN no: a turn; HERE no: the folder's mount, and the numbers of the files read, for the system to forget them at the lock"),
-    "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
+    "app/dictation/src/lib.rs": (["DECODER", "FRONT", "LAYOUT"], "no: the app's own functions that decode a recording's sound, bring the window forward and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
@@ -120,6 +123,8 @@ KEEPS = {
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["ALL", "W"], "no: the world map built into the app, and the towns it names"),
+    "app/passwords/src/folders.rs": (["GONE", "READING"], "no: a turn, and how often this device's copy was removed"),
+    "core/passwords/src/recent.rs": (["CHANGING"], "no: a turn, and nothing in it"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
@@ -129,6 +134,7 @@ KEEPS = {
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/projects/src/beside.rs": (["BESIDE"], "no: the app's own functions, which read the titles of pages, files and photos"),
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
                                "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
                                "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
@@ -141,6 +147,7 @@ KEEPS = {
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
     "core/voice/typewin/src/imp.rs": (["HOOKED"], "no: the chord's key code, a flag and a sender: Windows calls the hook with nothing of ours"),
+    "core/voice/typex/src/clipboard.rs": (["ANSWERS", "BEFORE", "BEFORE_END"], "no: which connections to the X server answer other programs, and what Xlib did at an error before"),
     "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),

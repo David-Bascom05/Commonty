@@ -79,14 +79,35 @@ fn with<A: Shelved, R>(d: &Device, f: impl FnOnce(&mut Shelf) -> R) -> Option<R>
     d.this_sitting()?.memory(|o: &mut Opened<A>| {
         o.0.get_or_insert_with(|| {
             let dir = d.dir.join(format!("{}-{}", A::FOLDER, hex::encode(account)));
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|()| key_in(&dir, key.as_ref()).map_err(|e| e.to_string()))
+            let key = || {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                key_in(&dir, key.as_ref()).map_err(|e| e.to_string())
+            };
+            // signed in again, this device has another key and never opens
+            // what is under the one before
+            key()
+                .or_else(|_| std::fs::remove_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| key()))
                 .and_then(|k| Shelf::open(dir.join("texts"), A::SEALED, k).map_err(|e| e.to_string()))
                 .inspect_err(|e| eprintln!("{}: no texts for the search: {e}", A::APP))
                 .ok()
         }).as_mut().map(f)
     })?
+}
+
+/// This device is no longer the account's: an app's texts go, and their key
+pub fn remove<A: Shelved>(d: &Device) {
+    let all = || -> std::io::Result<()> {
+        for e in std::fs::read_dir(&d.dir)? {
+            let e = e?;
+            if e.file_name().to_string_lossy().starts_with(&format!("{}-", A::FOLDER)) {
+                std::fs::remove_dir_all(e.path())?;
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = all() {
+        eprintln!("{}: the search's texts not removed: {e}", A::APP);
+    }
 }
 
 /// An app's texts as they are now; None while locked, or where they can't be kept

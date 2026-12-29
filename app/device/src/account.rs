@@ -6,6 +6,7 @@
 //! files at the boxes; revoking one cuts it off at both.
 mod add;
 pub use add::Offering;
+use crate::away;
 use crate::device::{now, Again, Device};
 use crate::devkey::HeldKey;
 use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
@@ -147,14 +148,19 @@ fn hex_key(s: &str) -> Result<Key, String> {
 /// a box the device was told of: over the network when its name is a
 /// network address, else a folder (tests, boxes in a folder)
 fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
-    if let Some((key, routes)) = parse_spec(&b.path) {
-        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, access.signer.clone(), routes));
-        return Some(match access.owner {
+    reach_at(&b.path, access.signer.clone(), access.owner)
+}
+
+/// The same, for `signer` in the space of `owner` (none: the box's own)
+pub(crate) fn reach_at(path: &str, signer: Arc<dyn KeySigner>, owner: Option<Key>) -> Option<Arc<dyn PieceStore>> {
+    if let Some((key, routes)) = parse_spec(path) {
+        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, signer, routes));
+        return Some(match owner {
             Some(owner) => Arc::new(Scoped::new(remote, &owner)),
             None => remote,
         });
     }
-    DirStore::open(Path::new(&b.path))
+    DirStore::open(Path::new(path))
         .ok()
         .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
 }
@@ -1132,6 +1138,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.keep_always = crate::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
         client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
@@ -1161,11 +1168,11 @@ impl Device {
             .filter_map(|b| parse_spec(&b.path).map(|(key, routes)| Arc::new(RemoteStore::new(key, access.signer.clone(), routes))))
             .collect();
         if boxes.is_empty() {
-            return Err("the users service cannot be reached, and no box is known".into());
+            return Err(away::no_answer("the users service cannot be reached, and no box is known"));
         }
         let users = self.users()?;
         let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
-            .unwrap_or_else(|| Err("no box answered in time".into()))?;
+            .unwrap_or_else(|| Err(away::no_answer("no box answered in time")))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
     }
@@ -1187,7 +1194,7 @@ impl Device {
     // boxes' copy, read as `signer` (a device not in any account yet)
     fn state_for_sign_in(&self, signer: Arc<dyn KeySigner>) -> Result<State, String> {
         match self.fresh_state() {
-            Err(e) if e.contains("cannot be reached") => self.read_boxes_log(signer).map_err(|b| format!("{e}; {b}")),
+            Err(e) if e.contains("cannot be reached") => self.read_boxes_log(signer).map_err(|b| format!("{}; {b}", away::words(&e))),
             r => r,
         }
     }
@@ -1286,7 +1293,7 @@ impl Device {
                 return e;
             }
             eprintln!("sign-in: {e}");
-            NO_ANSWER.into()
+            away::no_answer(NO_ANSWER)
         })
     }
 
@@ -1771,6 +1778,19 @@ impl Device {
             Manage::Watch => self.watch(&users, &me)?,
             Manage::Allow => self.allow(&users, &account, &me)?,
             Manage::Deny => self.deny(&users, &me),
+            Manage::Tvs => Step { tvs: Some(self.tv_views()?), ..Step::default() },
+            Manage::RemoveTv { key } => {
+                self.remove_tv(&hex_key(key)?)?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPin { key, pin } => {
+                self.tv_pin(&hex_key(key)?, pin.as_ref().map(|p| p.as_str()))?;
+                Step { done: true, ..Step::default() }
+            }
+            Manage::TvPhotos { key, albums } => {
+                self.tv_albums(&hex_key(key)?, albums)?;
+                Step { done: true, ..Step::default() }
+            }
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -1790,13 +1810,13 @@ impl Device {
                         Some(n) => c.revoke(&n).map(Some).map_err(|e| e.to_string()),
                         None => Ok(None),
                     }
-                })?;
-                // the generation moved: the account's mail key with it
-                let _ = self.with_client(|c| {
-                    self.publish_mail_key(c);
-                    Ok(())
                 });
-                if let Some(r) = report {
+                // The users service dropped the mail key if that device had
+                // published it, and the generation moved if the boxes took the
+                // removal: published whether they did or not, or nobody could
+                // write to this member until an unlock
+                self.mail_key_moved();
+                if let Some(r) = report? {
                     if !r.pending.is_empty() {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
                     }
@@ -1976,6 +1996,7 @@ impl Device {
                         return Err("no removal of that way waits any more".into());
                     }
                     raced(|| users.remove_way(&account, &Speak(root.signer()), &key))?;
+                    self.mail_key_moved();
                 } else {
                     raced(|| users.cancel_removal(&account, &Speak(root.signer()), &key))?;
                 }
@@ -2144,6 +2165,11 @@ impl Device {
             c.save().map_err(|e| e.to_string())?;
             c.sync().map(|_| ()).map_err(|e| e.to_string())
         })
+    }
+
+    /// as if the last sync that took everything in was at `at`
+    pub fn test_view_from(&self, at: u64) {
+        self.inner().heard = at;
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

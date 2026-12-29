@@ -1,5 +1,5 @@
 // Dictation (docs/design/dictation.md, The app): an app of its own with a
-// left sidebar: Record, Meetings and Notes. Record is the main page (record
+// left sidebar: Record, Meetings, Notes and Selected text (rewrite.js). Record is the main page (record
 // first, then what was said); Meetings and Notes are the library, a small file
 // system of saved texts, sorted and searched at once. Its settings are its own
 // page (settings.js), opened from the person menu. Everything is text: no audio
@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { rewritePage } from "./rewrite.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -27,6 +28,7 @@ const SIDE = [
   ["dictation", "Record", "mic"],
   ["dictationMeetings", "Meetings", "film"],
   ["dictationNotes", "Notes", "note"],
+  ["dictationSelected", "Selected text", "pen"],
 ];
 const newId = () => crypto.randomUUID();
 
@@ -53,10 +55,17 @@ const watchers = new Set();
 const changed = () => { for (const f of watchers) f(); };
 const since = () => clock((Date.now() - recording.at) / 1000);
 
+// why nothing was recorded stays up only until something is, or the speech model that was missing is here; what went wrong with a
+// recording that ended is told as any other error, for the next one does not mend it
+let refused = null;
+export function refuse(e) { allowed(); refused = toast(e, "error"); }
+export function allowed() { refused?.then((close) => close?.()); refused = null; }
+
 export async function startRecording(modeKey) {
   const m = modes.find((x) => x.key === modeKey) ?? modes[0];
   if (m.start) await m.start();
   else await ask({ do: "start", mode: m.key });
+  allowed();
   recording = { at: Date.now(), mode: m.key };
   changed();
 }
@@ -94,10 +103,11 @@ function recordBar(redraw, more) {
   };
   button.onclick = async () => {
     button.disabled = true;
+    const tell = recording ? fail : refuse;
     try {
       if (!recording) await startRecording(mode);
       else { await stopRecording(); redraw(); }
-    } catch (e) { fail(e); }
+    } catch (e) { tell(e); }
     button.disabled = false;
     paint();
   };
@@ -159,7 +169,8 @@ function floatingBar() {
   const mode = el("c-select", { label: "Mode", bare: true, size: "small", value: modes[0].key, options: modes.map((m) => ({ value: m.key, label: m.label })) });
   const act = el("c-button", { label: "Record", size: "small", onclick: async () => {
     act.disabled = true;
-    try { if (!recording) await startRecording(mode.value); else await stopRecording(); } catch (e) { fail(e); }
+    const tell = recording ? fail : refuse;
+    try { if (!recording) await startRecording(mode.value); else await stopRecording(); } catch (e) { tell(e); }
     act.disabled = false;
     paint();
   } });
@@ -202,7 +213,7 @@ const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFi
 function modelsCard() {
   const card = el("div", { className: "dic-models" });
   // what is drawn: built again only when a model starts, stops or is there, not as its bytes come in
-  let drawn = "", rows = new Map(), asking = false;
+  let drawn = "", rows = new Map(), asking = false, deaf = false;
   const row = (m, going) => {
     const active = m.got !== null && m.got !== undefined;
     const fill = el("span", { className: "dic-fill" });
@@ -229,6 +240,9 @@ function modelsCard() {
     asking = true;
     try {
       const need = (await ask({ do: "models" })).models.filter((m) => !m.ready && (!m.instead || m.got != null || m.paused)).sort((a, b) => Number(b.required) - Number(a.required));
+      const hears = !need.some((m) => m.required);
+      if (deaf && hears) allowed();
+      deaf = !hears;
       const going = need.some((m) => m.got !== null && m.got !== undefined);
       const is = JSON.stringify(need.map((m) => [m.role, m.got !== null && m.got !== undefined, !!m.paused]));
       if (is !== drawn) {
@@ -381,4 +395,12 @@ function library(here, title, kinds, empty) {
 export const dictationMeetings = library("dictationMeetings", "Meetings", ["meeting"], "Meetings you record show up here");
 export const dictationNotes = library("dictationNotes", "Notes", ["dictation", "transcript"], "Texts you save show up here");
 
-export const screens = { dictation, dictationMeetings, dictationNotes };
+export const dictationSelected = {
+  frame: "app",
+  service: "Dictation",
+  settings: "dictationSettings",
+  search: false,
+  render: () => el("div", { className: "dic-page" }, sidebar("dictationSelected"), el("main", { className: "dic-main" }, rewritePage())),
+};
+
+export const screens = { dictation, dictationMeetings, dictationNotes, dictationSelected };

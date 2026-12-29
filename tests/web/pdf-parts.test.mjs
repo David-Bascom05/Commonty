@@ -1,7 +1,7 @@
 // Printing a PDF in parts (app/web/shared/pdf/parts.js)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byHeadings, byPages, parts, scale } from "../../app/web/shared/pdf/parts.js";
+import { addressOf, byHeadings, byPages, parts, scale } from "../../app/web/shared/pdf/parts.js";
 
 const of = (n, w = 595, h = 842) => Array.from({ length: n }, () => ({ w, h }));
 const pixels = (sizes, [a, b]) => sizes.slice(a, b).reduce((sum, s) => sum + s.w * s.h, 0) * scale(sizes.slice(a, b)) ** 2;
@@ -40,4 +40,10 @@ test("a PDF is split so that every page is in one part, named after its line of 
   // one that begins on the first page names the first part, and lines out of order are put in order
   assert.deepEqual(byHeadings([h("B", 4), h("A", 0)], 5), [{ from: 0, called: "A", to: 4 }, { from: 4, called: "B", to: 5 }]);
   assert.deepEqual(byHeadings([], 3), [{ from: 0, to: 3 }]);
+});
+
+test("a link's address is one of the web or of mail, however it is written", () => {
+  for (const [said, is] of [[" example.org ", "https://example.org/"], ["http://example.org/a?b=c#d", "http://example.org/a?b=c#d"], ["example.org:8080/a", "https://example.org:8080/a"],
+    ["HTTPS://Example.org", "https://example.org/"], ["sam@example.org", "mailto:sam@example.org"], ["mailto:sam@example.org", "mailto:sam@example.org"], ["exämple.org/ä", "https://xn--exmple-cua.org/%C3%A4"]]) assert.equal(addressOf(said), is, said);
+  for (const bad of ["", "  ", "lease", "two words.org", "javascript:alert(1)", "file:///etc/passwd", "ftp://example.org", "data:text/html,x", "https://", "säm@example.org", "mailto:sam@example.org?attach=x", `example.org/${"a".repeat(3000)}`]) assert.equal(addressOf(bad), null, bad);
 });

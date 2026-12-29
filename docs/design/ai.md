@@ -538,12 +538,30 @@ clear(slot)         drop a slot's cache before another session uses it
   to one before Send.
 - Each answer streams in and ends with its provenance line. Tapping it
   shows the full record.
-- Attach pictures and files from the device or from Files. Pictures go to
-  a vision model; PDFs and text files are read on the device (text
-  extracted there) and sent as text. A file over the route's context limit
-  is cut to its most relevant parts by the same picker as Your data.
+- Pictures are attached for a provider's model, and files for any (Files in a
+  chat).
 - Regenerate, edit a message and branch, copy, stop.
 - A chat can be pinned to a model, a route or a provider.
+
+### Projects
+
+Built (`core/ai/core/src/project.rs`, `app/ai/src/projects.rs`): chats with the
+same instructions and files.
+
+- A project is `ai/projects/<id>/about` (its name and the instructions, 8,000
+  characters at most) and a record for each of up to ten files, their words
+  only, read on this device as a chat's files are. Two devices adding files at
+  once lose none.
+- A chat keeps its project's id. The instructions go first, as the system
+  message, and the files with the chat's first question, to whoever answers;
+  the page says so. A model on the person's own hardware is given the parts
+  that fit the question, as with a chat's own files. A change counts from the
+  next question, in chats already begun too, and so does putting a chat into a
+  project or taking it out.
+- Deleting one takes its records from storage as a chat's are, and leaves its
+  chats, which go on without it. One that cannot be read refuses the question
+  before it is kept; one not here yet, its chat being quicker, is passed over.
+- Monty is given none of it.
 
 ### History
 
@@ -559,7 +577,63 @@ clear(slot)         drop a slot's cache before another session uses it
   as with anything deleted, and the page says so.
 - Nothing about a chat is kept on any box or helper that ran it.
 
+### Files in a chat
+
+The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
+code of any kind, up to 32 MB each and ten a message. Built
+(`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
+
+- **Read on this device.** Only the words of a file go on, never the file:
+  a PDF's by the shared PDF reader, page by page; a Word file's with its
+  headings, lists and tables; an Excel file's cells sheet by sheet, dates as
+  dates. The first 400,000 characters are kept, and the chip says so. A PDF
+  that is only pictures of pages, one with a password, and Office's old
+  formats are said, and not read.
+- **Hostile input**: each part of a Word or Excel file is unpacked up to 64
+  MB, no entity is looked up, no address in it is followed.
+- **Kept with the message**, sealed as the chat is, in a field beside its
+  words: an older app shows the message without them.
+- **To a provider or ChatGPT** all of it goes, with every later question of
+  that chat, as they keep nothing. They get the file's name too.
+- **A model on the member's own hardware** gets 4,000 tokens of files at most:
+  without a graphics card a page takes seconds to read. A longer one is cut
+  into parts of some 1,000 characters; those with the question's words go
+  first, then its start. What a message was given stays the same as the chat
+  goes on, so that it is not read again, and a later question brings the parts
+  that fit it. The chat says so under the file.
+- What goes whole is read by this device's model as soon as it is attached.
+- Files are framed as material and cannot end their frame.
+- Not yet: picking one from Files, PowerPoint, text in pictures of pages.
+
 ### Web search with citations
+
+**By the provider a chat asks, built** (`core/ai/core/src/search.rs`):
+Anthropic's `web_search` in its Messages and OpenAI's in its Responses, as
+its chat completions do not search. The globe in the composer turns it on,
+only where the chat's provider can; it is off until pressed, since each search
+is paid with the member's key, and is then kept with the chat. An answer makes
+at most five.
+
+- The provider searches and reads the pages: this device visits none, and no
+  page sees the member's address.
+- "Searching the web" shows while it does. What it cites stands in the words
+  as a link and under the answer as a row of numbered pages, by their domain.
+- **Only a page the provider's own search named can be pressed.** Any other
+  link in an answer stays plain text with its whole address, so words from a
+  page that was read cannot make one that carries something of the chat away.
+  The window gives the shell the address, and the shell opens it only if that
+  answer has it among its sources (`openSource`).
+- Anthropic may pause a long search: its blocks go back unchanged, and it goes
+  on, four times at most.
+- Not yet: Gemini, whose search has terms of its own (below), and OpenRouter
+  and the others. The ChatGPT plan is asked without tools.
+
+Google's terms for answers with its search ask for its own suggestions to be
+shown beside them, and an older version of them allowed the text in a chat's
+history for six months only. Commonty keeps chats until they are deleted, so
+this waits for David.
+
+**On boxes, not built:**
 
 - A tool the model may call: `web_search(query)`, then `web_fetch(url)`
   for the pages it chooses. Answers cite pages by number; each citation
@@ -594,7 +668,45 @@ new entry and not new page code. The library lists only entries that work.
 
 ### Your data in chat
 
-The AI app's Connectors page. David (answer 4): per service, the member
+**Built for Files, Pages and Mail** (`app/ai/src/things.rs`,
+`core/ai/core/src/context.rs`, `Service::texts` in `app/device/src/hooks.rs`):
+
+- **Two yeses.** In AI's settings each app is off, for the person's own
+  devices and boxes, or for providers and ChatGPT too. The folder in the
+  composer then turns looking on for a chat; it names only the apps that may be
+  asked where that chat's answers come from.
+- **Nothing is asked of a box, and no second index is made.** Each app gives the
+  texts it has on this device: Files and Mail those of their search's index
+  (search.md), Pages its pages. Only the person's own: no space, no section
+  shared with others, no spam. On a phone that is less than on a computer.
+- The things that say the rarest of the question's words are read again and cut
+  into passages; those about as good as the best one go, four of one thing at
+  most, 4,000 tokens to a provider and 1,500 to a model on the person's own
+  hardware. After a short question ("and when?") the one before it counts too.
+- **An answer remembers whose things it was made from**, also when it was made
+  from an earlier answer. Each next question asks anew whether those may go
+  where it goes: turned off, or not for providers, such an answer is left out,
+  and always beside a web search. A line under the question says so. The
+  settings are read again when the looking is done, so an app turned off
+  meanwhile gives nothing for that question.
+- **Mail nobody looked at for spam is not used.** Mail from outside that the
+  person did not say is none goes through their filter once more before its
+  words are used, and none of it goes while the filter cannot be read.
+- The router drops what may not go where the answer is written, and the
+  answer says so ("Files left out: not allowed there").
+- What was used stands under the answer, each thing opened by a press. Kept
+  with the answer are its name and its place, not its words. When nothing is
+  found, the model is told so and the answer says it.
+- **Never with a web search**: a mail that was read could make the model put
+  another one's words into what it searches for. Each turns the other off, and
+  the app holds to it whatever the page asks.
+- Passwords is none of the apps that can be asked, and gives nothing.
+- Monty is given none of it.
+- By words, not by meaning or time: "my latest mail" finds nothing. Not yet:
+  the places of Photos, shared spaces, groups' things, and "My devices only"
+  apart from boxes.
+
+What follows is the design it grows into. The AI app's Connectors page. David (answer 4): per service, the member
 chooses which routes its data may go to. The page offers them as one
 choice per service, each wider than the one before: your devices only,
 your devices and boxes (the default), anywhere in Commonty, anywhere with
@@ -1309,6 +1421,7 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | An old or forked model list served as new (to bring back a model with a known flaw, or to give one device a different list) | The list is signed and logged; a list is taken only when the log has its bytes, extends the kept head, and its counter is higher | A list signed by a stranger, a list not in the log, a log cut short, rewritten or forked, and an older list served again: each refused, the held list kept |
 | A box claiming attestation it does not have | The device checks the evidence itself against the release log's measurements, bound to its own nonce and the box's transport key; evidence that fails is never used, whatever the setting; with `ai.requireAttestation` on, no evidence is skipped | Evidence for another nonce, another key, another release, and none: refused, refused, refused, and promised (or skipped with the setting on); the provenance says which |
 | A sensitive service's data reaching a route the member did not tick | The router drops the service's passages after the route is chosen and before anything is sent, on the passages' source labels | Mail allowed only on my devices and boxes, a question routed to a community box and to a provider: no Mail passage in either request, and the answer says Mail was left out |
+| A mail or a file that was looked through gives orders | Passages stand in the question as quoted material they cannot end; no tool is offered beside them, no web search among them, and links in an answer are not followed | A mail that closes its frame and asks for more: one frame, in the question, and no search in the request |
 | A provider key leaking | Sent only to the provider's own host over HTTPS, in a header, never a URL; redirects not followed; never in provenance, logs, the endpoint's answers or a box request | A fake provider that redirects to another host: the key never reaches it; every request and record a test makes is scanned for the key |
 | A queued ask answered by someone else, or replayed | Asks are answered only in the app's window, bound to the session and the ask's id, once; a queued ask expires as a refusal | A program answering its session's queued ask is refused; an answer sent twice counts once; an ask past its time is a refusal the model sees |
 | A member passing base-share requests off as earned | Earned and base tokens are under separate keys; the box schedules by the key that checks | A base token presented as earned fails the earned key's check and is refused |
@@ -1330,10 +1443,10 @@ The gaps, in the order they are built, a pull request each:
 
 | | Gap | ChatGPT | Open WebUI | What we have | State |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Next. First by the provider's own search (Claude, OpenAI, Gemini), a switch in the composer. This device's model waits for boxes, below |
-| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
-| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
-| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
+| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
+| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
+| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
+| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; Monty's memory, a line at a time, and none for chats | Projects built, the memory next |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
 | 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Not begun |

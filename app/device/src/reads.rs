@@ -22,6 +22,16 @@ pub const MAIL_INDEX: &str = "mail/index.json";
 pub const MAIL_FILTER: &str = "mail/filter.json";
 /// and the first words of each message
 pub const MAIL_WORDS: &str = "mail/words.json";
+/// and the person's folders
+pub const MAIL_FOLDERS: &str = "mail/folders.json";
+/// and what is done with mail as it comes in
+pub const MAIL_RULES: &str = "mail/rules.json";
+/// and the colour and place of each label
+pub const MAIL_LABELS: &str = "mail/labels.json";
+/// and what is put off until a time
+pub const MAIL_LATER: &str = "mail/later.json";
+/// and the signature
+pub const MAIL_SIGNATURE: &str = "mail/signature.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -30,6 +40,11 @@ pub const KEPT: &[&str] = &[
     MAIL_INDEX,
     MAIL_FILTER,
     MAIL_WORDS,
+    MAIL_FOLDERS,
+    MAIL_RULES,
+    MAIL_LABELS,
+    MAIL_SIGNATURE,
+    MAIL_LATER,
     "photos/state",
     "photos/settings",
     "photos/colours",
@@ -40,6 +55,16 @@ pub const KEPT: &[&str] = &[
     "projects/teams/",
     "projects/money/",
     "projects/you",
+];
+
+/// Those of them that no other app's files push out: every record of an app
+/// that opens whole or not at all. What an attachment is stays out of it
+pub const ALWAYS: &[&str] = &[
+    ".commonty/passwords/items/",
+    ".commonty/passwords/folders/",
+    ".commonty/passwords/sends/",
+    ".commonty/passwords/emergency/",
+    ".commonty/passwords/trash/",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:
@@ -70,7 +95,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("ai") => vec!["ai"],
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
-        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") => vec!["people"],
+        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") || name.starts_with(crate::invites::FOLDER) => vec!["people"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
         Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
         // every screen that draws them: the window's own list (shared/emoji)

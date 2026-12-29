@@ -162,7 +162,7 @@ export async function read(bySent) {
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
     token = r.token ?? token;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, bins: r.bins === true, takesBack: r.takesBack === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, bins: r.bins === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
     for (const a of asked) if ((a.space ?? "") === key) l = after(l, a);
     seen.set(key, l);
     for (const t of l.things) if (t.label) labels.set(t.name, t.label);
@@ -244,6 +244,7 @@ let readAt = 0;
 function sent(u) {
   // somebody took the right away before it was sent
   for (const n of u.unnamed ?? []) fail(`${base(n)} keeps its name: you may not change it there`);
+  for (const said of u.stays ?? []) fail(said);
   const active = u.active || u.giving || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
@@ -260,13 +261,9 @@ export const add = (action) => upload({ ...action, space: spaceKey() || null });
 export function upload(action) { return ask(action).then(sent, fail); }
 
 export const readers = (list, space) => ask({ do: "readers", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
+const itemsOf = (list) => parts(list).map(({ thing, t }) => ({ thing, name: wired(t) }));
+export const acrossReaders = (list, to, into) => ask({ do: "acrossReaders", space: spaceKey(), items: itemsOf(list), to, into });
 export const who = (list, space) => ask({ do: "who", items: list.flatMap((t) => (t.folder ? [...t.of].map((thing) => ({ thing, name: `${t.name}/` })) : [{ thing: t.namespace, name: t.name }])), space });
-// what one gave to a space is gone from it, and from what is shown at once
-export function takeBack(files, space) {
-  const gone = new Set(files.map((f) => `${f.thing} ${f.name}`)), l = seen.get(space);
-  if (l) { seen.set(space, { ...l, things: l.things.filter((t) => !gone.has(`${t.namespace} ${t.name}`)) }); tell(); }
-  return ask({ do: "takeBack", files, space }).then(() => read(), (e) => { fail(e); read(); });
-}
 export const share = (list, space) => upload({ do: "share", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
@@ -342,6 +339,13 @@ export function undo() {
   if (!u) return;
   undone = null;
   change(u.back, u.wire ?? u.answer.then((r) => r.undo));
+}
+// out of the open space, into another; or into a folder `into` of it
+export function across(list, to, into) {
+  const space = spaceKey(), l = seen.get(space), items = itemsOf(list);
+  const stays = new Set(after(l, { do: "bin", items }).things);
+  undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back: { do: "unbin", space, was: l.things.filter((t) => !stays.has(t)) } },
+    change({ do: "bin", space, items }, { do: "across", space, items, to, into }));
 }
 export function putBack(list) {
   const back = new Set(list);

@@ -95,6 +95,16 @@ pub fn lock_settings() -> Result<(), String> {
     call("lockSettings", "").map(|_| ())
 }
 
+/// Whether this is a TV, as the system says (Android TV, Google TV)
+pub fn is_tv() -> bool {
+    with_phone(|env, _, context| {
+        let packages = env.call_method(context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let leanback = env.new_string("android.software.leanback")?;
+        env.call_method(&packages, "hasSystemFeature", "(Ljava/lang/String;)Z", &[JValue::Object(&leanback)])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// What the phone calls itself ("Pixel 9")
 pub fn model() -> Result<String, String> {
     call("model", "")?["text"].as_str().map(str::to_string).ok_or_else(|| "no model name".into())
@@ -204,12 +214,35 @@ pub fn unlocked(now: bool) {
     }
 }
 
+/// What mails' notices were pressed for since the last look (Notify.kt), to
+/// wait in `presses` until each is done
+pub fn gather_presses() {
+    for (method, to) in [("openedNotes", &crate::presses::OPENED), ("archivedNotes", &crate::presses::ARCHIVED)] {
+        let said = match call(method, "") {
+            Ok(said) => said,
+            Err(e) => {
+                eprintln!("the notices pressed: {e}");
+                continue;
+            }
+        };
+        for n in said["notes"].as_array().into_iter().flatten() {
+            if let Some(note) = commonty_app_core::commands::noted(n) {
+                to.add(note, std::time::Duration::from_millis(n["ago"].as_u64().unwrap_or(0)));
+            }
+        }
+    }
+}
+
 /// Mail taken in after a sync (`take_in`, how many), said in a notification
-/// when the app is not in front
-pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>) {
+/// when the app is not in front: one alone by who wrote and its subject,
+/// where `one` gives it, so that it can be archived or answered from there
+pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>) {
     match take_in() {
         Ok(0) => {}
-        Ok(n) if !in_front() => notify_mail(n),
+        Ok(n) if !in_front() => {
+            let one = if n == 1 { one() } else { None };
+            notify_mail(one.unwrap_or_else(|| serde_json::json!({ "count": n })));
+        }
         Ok(_) => {}
         Err(e) => eprintln!("mail, not taken in: {e}"),
     }
@@ -271,9 +304,11 @@ pub fn note_pressed() -> Option<String> {
     call("notePressed", "").ok()?["key"].as_str().map(str::to_string)
 }
 
-/// "N new messages", nothing more: the lock screen may show it
-pub fn notify_mail(count: usize) {
-    if let Err(e) = call("notifyMail", &count.to_string()) {
+/// `count`: "N new messages", nothing more, which the lock screen may show;
+/// or one message, {id, who, subject}, whose words it shows as the person
+/// asked the phone to
+pub fn notify_mail(said: Value) {
+    if let Err(e) = call("notifyMail", &said.to_string()) {
         eprintln!("new mail: not shown: {e}");
     }
 }
@@ -376,6 +411,11 @@ pub fn voice_state() -> Result<Value, String> {
 /// {"id", "text", "lang", "out"}: said on the earbuds or the speaker
 pub fn voice_say(utterance: &Value) -> Result<(), String> {
     call("voiceSay", &utterance.to_string()).map(|_| ())
+}
+
+/// Utterance `id`, being said now, goes on at `speed`, in hundredths
+pub fn voice_pace(id: u64, speed: u32) {
+    let _ = call("voicePace", &serde_json::json!({ "id": id, "speed": speed }).to_string());
 }
 
 pub fn voice_hush() {
@@ -581,7 +621,7 @@ pub fn background_test() {
             unlocked(lock.is_unlocked());
             let front = in_front();
             if !said && !front {
-                new_mail(|| Ok(2));
+                new_mail(|| Ok(2), || None);
                 said = true;
                 eprintln!("background test: away, mail said");
             }

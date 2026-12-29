@@ -21,7 +21,9 @@ function question(v) {
   const [nameRow, name] = field("Name", v.host);
   const save = (words, m) => el("button", { className: "go", textContent: words, onclick: press(m) });
   if (v.ok.state === "new") {
-    return [head("Save this login?"), nameRow, userRow, el("footer", {}, never(), no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value })))];
+    const folder = el("select", { ariaLabel: "Folder" }, el("option", { value: "", textContent: "None" }), ...(v.ok.folders ?? []).map((f) => el("option", { value: f.id, textContent: f.name })));
+    const folderRow = v.ok.folders?.length ? el("label", {}, el("span", { textContent: "Folder" }), folder) : "";
+    return [head("Save this login?"), nameRow, userRow, folderRow, el("footer", {}, never(), no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value, folder: folder.value })))];
   }
   const pick = el("select", { ariaLabel: "Login" }, ...v.ok.logins.map((l) => el("option", { value: l.id, textContent: l.user ? `${l.name}, ${l.user}` : l.name })));
   const one = v.ok.logins[0];

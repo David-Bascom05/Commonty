@@ -6,6 +6,7 @@
 use crate::audio::RATE;
 use crate::engine::{Models, Translator};
 use crate::listen::Recogniser;
+use crate::tongues::Tongue;
 use crate::{text, Engine, Error, Lang};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,12 @@ pub const SCRIPT: [(&str, &str); 5] = [
     ),
     ("Ten minutes, you have enough time.", "十分钟，你的时间够。"),
     ("太好了，谢谢你！", "Great, thank you!"),
+];
+
+/// Written text in the languages a talk does not have
+pub const WRITTEN: [(&str, &str, &str); 2] = [
+    ("es", "Where is the station?", "¿Dónde está la estación?"),
+    ("en", "¿Dónde está la estación?", "Where is the station?"),
 ];
 
 impl Engine {
@@ -134,5 +141,17 @@ impl Translator for Phrasebook {
         let out = if out.starts_with(committed) { out } else { committed.to_string() };
         made(&out);
         Ok(out)
+    }
+
+    fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        match WRITTEN.iter().find(|(code, said, _)| *code == to.code && *said == source) {
+            Some((_, _, translation)) => {
+                if !made(translation) {
+                    return Err(Error::Broke { detail: "stopped".into() });
+                }
+                Ok((*translation).into())
+            }
+            None => self.translate(text::detect(source), text::detect(to.name), source, "", true, made),
+        }
     }
 }

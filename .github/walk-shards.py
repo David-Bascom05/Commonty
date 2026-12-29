@@ -2,7 +2,7 @@
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS) over up to SHARDS
 # machines walking side by side (docs/design/ci.md, The walk side by side).
 # Every section asked for is walked on exactly one of them; "shell" (signing
-# up, Home, locking) is walked on each, as WALK_SECTIONS always walks it.
+# up to Home; offline, a lock and an unlock at the end) is walked on each, as WALK_SECTIONS always walks it.
 #   walk-shards.py "<sections, comma separated; empty: the whole walk>"
 # prints the walk job's matrix: [{"shard": 1, "sections": "...", "agent": true}]
 # Tests: .github/tests/test_walk_shards.py
@@ -12,15 +12,17 @@ import sys
 SHARDS = 3
 # seconds each section took in one whole walk (app.yml run 51147653520), to
 # share them out evenly; only the balance depends on these
-SECONDS = {"mail": 22, "photos": 119, "movies": 177, "files": 10, "git": 192,
+SECONDS = {"home": 83, "mail": 22, "photos": 119, "movies": 177, "files": 10, "git": 192,
            "settings": 213, "games": 40, "computers": 59, "org": 92,
-           "passwords": 15, "pages": 60, "projects": 90, "music": 30, "dictation": 30, "ai": 78, "translate": 65}
-# passwords, pages, projects, music and dictation: guesses from their steps (9, 37, 47, 15 and 17, about 1.7 s each as
-# Passwords' were), not measured yet; ai: its 21 steps at 3.7 s, each photographed;
+           "passwords": 15, "pages": 60, "projects": 90, "music": 30, "dictation": 30, "ai": 78, "backups": 15, "translate": 65}
+# passwords, pages, projects, music, dictation and backups: guesses from their
+# steps (9, 37, 47, 15, 17 and 9, about 1.7 s each as Passwords' were), not
+# measured yet; ai: its 21 steps at 3.7 s, each photographed;
 # translate measured on a cloud machine
 # walked together, on one machine: organisations' steps start from Settings
-# and expect Home as Settings' steps arranged it (walk.rs, NEEDS)
-TOGETHER = {"org": "settings"}
+# and expect Home as Settings' steps arranged it, and home's friend,
+# as Games' do (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings", "games": "settings"}
 
 
 def shards(sections, n=SHARDS):

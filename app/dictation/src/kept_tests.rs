@@ -152,6 +152,23 @@ fn with_no_speech_model_here_nothing_is_recorded() {
     d.lock(commonty_app_core::lock::Why::Asked);
 }
 
+#[test]
+fn a_model_that_came_takes_back_that_it_was_missing_and_nothing_else() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let told = || ask(&d, json!({ "do": "status" })).unwrap()["notice"].clone();
+    // by the shortcut
+    notice(&d, can_hear(&d).unwrap_err());
+    assert!(told().as_str().unwrap().contains("speech model"));
+    model_came(&sitting(&d).unwrap());
+    assert_eq!(told(), Value::Null);
+    notice(&d, "What you said was not kept in your history: full.".into());
+    model_came(&sitting(&d).unwrap());
+    assert!(told().as_str().unwrap().contains("not kept"));
+}
+
 // an engine that hears "Good morning." and, while it is at it, does `meanwhile`
 struct Hears<F>(F);
 impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Hears<F> {
@@ -237,8 +254,9 @@ fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_w
     assert!(given_to_type(&d, move || locks.lock(commonty_app_core::lock::Why::Asked)).is_err(), "locked meanwhile");
 }
 
-// a microphone that gives so many seconds at once, a second of speech and then quiet, and says whether it is open
-struct Gives(usize, Arc<std::sync::atomic::AtomicBool>);
+// a microphone that gives so many seconds at once, a second of speech and then quiet, and says whether it is open.
+// Each time it opens the speech is louder by as much again, which tells the recordings apart (`Slow`)
+struct Gives(usize, Arc<std::sync::atomic::AtomicBool>, AtomicU64);
 struct Closes(Arc<std::sync::atomic::AtomicBool>);
 impl commonty_voice_run::Capture for Closes {
     fn level(&self) -> f32 {
@@ -253,7 +271,7 @@ impl Drop for Closes {
 impl commonty_voice_run::Source for Gives {
     fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
         let mut pcm = vec![0.0; self.0 * 16_000];
-        pcm[..16_000].fill(0.1);
+        pcm[..16_000].fill(0.1 * (self.2.fetch_add(1, Ordering::SeqCst) + 1) as f32);
         sink(&pcm);
         self.1.store(true, Ordering::SeqCst);
         Ok(Box::new(Closes(self.1.clone())))
@@ -271,7 +289,7 @@ fn hearing(dir: &std::path::Path, seconds: usize, ears: Arc<dyn commonty_ai_runt
 
 fn hears(d: &Device, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend::Backend>) -> Arc<std::sync::atomic::AtomicBool> {
     let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None, anew: None });
+    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone(), Default::default())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None, anew: None });
     sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     open
 }
@@ -448,7 +466,7 @@ fn a_recording_the_engine_fails_is_kept_with_its_notes_and_the_person_is_told() 
     let tmp = tempfile::tempdir().unwrap();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
     // no model and no engine: as where it cannot be loaded
-    let rec = Recorder::new(Arc::new(Gives(1, Default::default())));
+    let rec = Recorder::new(Arc::new(Gives(1, Default::default(), Default::default())));
     sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     begin_as(&d, Kind::Meeting);
     ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
@@ -806,8 +824,9 @@ fn a_dictation_that_cannot_be_read_now_is_not_said_to_be_deleted() {
     d.lock(commonty_app_core::lock::Why::Asked);
 }
 
-// Counts the samples it is given, and answers once `free` says so
-struct Slow(Arc<std::sync::atomic::AtomicBool>, Arc<AtomicU64>);
+// Answers once `free` says so, with the number of the recording: not in what order it was asked, as the words shown of one may be
+// asked for before the end of the one before
+struct Slow(Arc<std::sync::atomic::AtomicBool>);
 impl commonty_ai_runtime::backend::Backend for Slow {
     fn describe(&self) -> commonty_ai_runtime::backend::Described {
         commonty_ai_runtime::backend::Described { engine: "slow".into(), version: String::new(), model: None, slots: 1, context: 0 }
@@ -816,13 +835,14 @@ impl commonty_ai_runtime::backend::Backend for Slow {
         Ok(())
     }
     fn unload(&self) {}
-    fn run(&self, _: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
-        use commonty_ai_runtime::backend::{Done, Event, Finish};
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish, Job};
+        let Job::Transcribe { pcm, .. } = job else { panic!("not a recording") };
+        let n = (pcm.iter().copied().fold(0.0, f32::max) * 10.0).round();
         let began = std::time::Instant::now();
         while !self.0.load(Ordering::SeqCst) && began.elapsed().as_secs() < 30 {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let n = self.1.fetch_add(1, Ordering::SeqCst) + 1;
         out(Event::Segment { start: 0.0, end: 1.0, text: format!("Number {n}."), lang: Some("en".into()) });
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
@@ -855,7 +875,7 @@ fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_
     let tmp = tempfile::tempdir().unwrap();
     let (free, typed, held) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(vec![])), Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
-    let open = hears(&d, 1, Arc::new(Slow(free.clone(), Default::default())));
+    let open = hears(&d, 1, Arc::new(Slow(free.clone())));
     let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
     let (to, keys) = (typed.clone(), held.clone());
     let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, keys)));
@@ -890,13 +910,35 @@ fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_
     assert_eq!(typed, order, "in the order they were said");
 }
 
+// A watch that never came to run, as at a lock that comes at once, ends as one that did: its own recording is closed and nothing of
+// it is kept. A later recording goes on
+#[test]
+fn a_watch_that_goes_closes_its_own_recording_and_no_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, 1, Arc::new(Hears(|| {})));
+    let r = recorder(&d).unwrap();
+    let watch = |run| Watched(Arc::downgrade(&r), run);
+    let first = r.start(Kind::Dictation, None).unwrap();
+    let old = watch(first);
+    r.end_run(first).unwrap();
+    let second = r.start(Kind::Dictation, None).unwrap();
+    drop(old);
+    assert!(r.goes_on(second) && open.load(Ordering::SeqCst));
+    drop(watch(second));
+    assert!(!r.goes_on(second) && !open.load(Ordering::SeqCst) && !r.has_kept());
+    drop(watch(second));
+    let third = r.start(Kind::Dictation, None).unwrap();
+    assert!(r.goes_on(third));
+}
+
 #[test]
 fn a_lock_closes_the_microphone_while_an_earlier_recording_is_still_worked_out() {
     use commonty_voice::dictator::{Dictator, Edge};
     let tmp = tempfile::tempdir().unwrap();
     let (free, typed) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(vec![])));
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
-    let open = hears(&d, 1, Arc::new(Slow(free.clone(), Default::default())));
+    let open = hears(&d, 1, Arc::new(Slow(free.clone())));
     let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
     let to = typed.clone();
     let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, Default::default())));
@@ -918,7 +960,7 @@ fn a_dictation_begun_while_a_meeting_is_worked_out_takes_neither_its_notes_nor_i
     let tmp = tempfile::tempdir().unwrap();
     let free = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
-    hears(&d, 1, Arc::new(Slow(free.clone(), Default::default())));
+    hears(&d, 1, Arc::new(Slow(free.clone())));
     begin_as(&d, Kind::Meeting);
     ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
     std::thread::scope(|t| {

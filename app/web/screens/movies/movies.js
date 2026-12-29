@@ -518,7 +518,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // a TV on the home network (movies.md, Casting): the film plays there and
   // this window is its remote, until casting stops and it goes on here
   let cast = null;
-  const order = (what, at) => ask({ do: "castControl", what, at }).catch(fail);
+  const order = (what, more) => ask({ do: "castControl", what, ...more }).catch(fail);
   const start = () => { if (want === "play" && !cast && playing?.video === video) video.play().catch(refused); };
   // a play the window refuses (not a pause that came first) leaves it paused
   const refused = (e) => { if (e?.name !== "AbortError" && video.paused) { want = "pause"; paint(); } };
@@ -550,7 +550,7 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   const skip = (d) => {
     mark(d);
-    if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
+    if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", { at: cast.at }); return; }
     seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
   };
   const castOff = async () => {
@@ -560,7 +560,11 @@ function play(t, v, resume, convert = false, burn = null) {
     castBtn.ariaPressed = "false";
     say("");
     await ask({ do: "castStop" }).catch(() => {});
-    if (playing?.video === video) { video.currentTime = c.at; start(); }
+    if (playing?.video !== video) return;
+    video.currentTime = c.at;
+    start();
+    // subtitles chosen meanwhile were the TV's: they go on here too
+    if (c.subs) showSubs(chosen, false); else showCues();
   };
   // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
   // screen, typed once, then the key's fingerprint approved before it is kept
@@ -586,19 +590,21 @@ function play(t, v, resume, convert = false, burn = null) {
       try { await ask({ do: "castForget", receiver: tv.id }); } catch (e) { fail(e); return; }
       say(`Forgotten. Choose ${tv.name} again to pair it.`, 6000);
     } })));
+  const subsForTv = () => ({ sub: choices[chosen]?.n, burn: choices[chosen]?.burn });
   const castOn = async (tv, pairing) => {
     // the TV plays it now: nothing is converted ahead for here
     playing?.stop?.unprepare?.();
     say(`Starting on ${tv.name}…`);
     let r;
-    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...(pairing || {}) }); } catch (e) { say(""); fail(e); return; }
+    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...subsForTv(), ...(pairing || {}) }); } catch (e) { say(""); fail(e); return; }
     if (r?.pin) { askPin(tv, r.device); return; }
     if (r?.fingerprint) { askApprove(tv, r.fingerprint); return; }
     if (r?.changed) { keyChanged(tv); return; }
     video.pause();
     castBtn.ariaPressed = "true";
     say(`Playing on ${tv.name}`);
-    cast = { at: video.currentTime || 0, paused: false, timer: setInterval(async () => {
+    // (`playing` is what the TV last said of itself: a change is its own remote's too)
+    cast = { at: video.currentTime || 0, paused: false, playing: false, subs: false, timer: setInterval(async () => {
       // the player closed: the TV plays on, this window no longer follows it
       if (!video.isConnected) { clearInterval(cast?.timer); return; }
       const st = await ask({ do: "castState" }).catch(() => null);
@@ -606,8 +612,15 @@ function play(t, v, resume, convert = false, burn = null) {
       if (!st.on) { castOff(); return; }
       cast.at = st.at;
       time.textContent = time.title = clock(st.at);
+      if (st.playing !== cast.playing) {
+        cast.playing = st.playing;
+        cast.paused = !st.playing;
+        want = st.playing ? "play" : "pause";
+        paint();
+      }
       if (st.error) say(st.error);
     }, 2000) };
+    showCues();
   };
   // the TV button is there only while a TV answers on this network
   let tvs = [];
@@ -633,7 +646,8 @@ function play(t, v, resume, convert = false, burn = null) {
   let cues = [];
   const showCues = () => {
     const at = video.currentTime;
-    const on = cues.filter((c) => c.from <= at && at < c.to).map((c) => c.text);
+    // (on a TV, the TV shows them)
+    const on = cast ? [] : cues.filter((c) => c.from <= at && at < c.to).map((c) => c.text);
     const text = on.join("\n");
     if (subsLine.dataset.text === text) return;
     subsLine.dataset.text = text;
@@ -643,6 +657,14 @@ function play(t, v, resume, convert = false, burn = null) {
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
+    if (cast) {
+      chosen = i;
+      cast.subs = true;
+      subsBtn.ariaPressed = String(i > 0);
+      if (remember) keepSubs(c.lang ?? "");
+      order("subtitles", subsForTv());
+      return;
+    }
     const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
     if (c.burn === undefined && burn !== null) { if (remember) keepSubs(c.lang ?? ""); again(null); return; }
@@ -899,7 +921,7 @@ function play(t, v, resume, convert = false, burn = null) {
     hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 400);
   });
   seek.addEventListener("pointerleave", () => { hover.classList.remove("on"); clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
-  seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
+  seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", { at: cast.at }); } else seekTo(Number(seek.value)); });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();

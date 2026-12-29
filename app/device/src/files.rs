@@ -50,8 +50,6 @@ pub enum Action {
     Readers { names: Vec<String>, space: String },
     /// who has what stands in a shared space, and what they may do
     Who { items: Vec<crate::given::Item>, space: String },
-    /// what one gave to it, gone from there
-    TakeBack { files: Vec<crate::given::Given>, space: String },
     /// a copy given to a shared space
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
@@ -63,6 +61,13 @@ pub enum Action {
     Bin { space: String, items: Vec<crate::given::Binned> },
     /// and come back from there, by the names they have in it
     Unbin { space: String, items: Vec<crate::given::Binned> },
+    /// who could read files of a shared space once they are in another
+    AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> },
+    /// files or folders of a shared space go to another, or into another
+    /// shared folder of it: the folder `into`, "" the top
+    Across { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> },
+    /// and back, by what `Across` gave
+    AcrossBack { ids: Vec<String> },
     /// a save whose file in a shared space is gone, and where it goes
     Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
@@ -131,9 +136,8 @@ fn version_of(s: &str) -> Option<VersionId> {
 
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
-/// file under the very name it is shown by, and a deletion. Off until a file
-/// changed and moved is still there while its new contents are on their way
-pub(crate) const ARRANGES: bool = false;
+/// file under the very name it is shown by, and a deletion.
+pub(crate) const ARRANGES: bool = true;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -534,11 +538,13 @@ impl Device {
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),
             Action::Who { items, space } => return self.space_who(items, space),
-            Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Name { space, names } => return self.space_rename(space, names),
             Action::Bin { space, items } => return self.space_bin(space, items),
             Action::Unbin { space, items } => return self.space_unbin(space, items),
+            Action::AcrossReaders { space, items, to, into } => return self.across_readers(space, items, to, into.as_deref()),
+            Action::Across { space, items, to, into } => return self.space_across(space, items, to, into.as_deref()),
+            Action::AcrossBack { ids } => return self.space_across_back(ids),
             Action::Place { id, to } => {
                 self.space_place(id, *to)?;
                 return self.uploads();
@@ -555,7 +561,7 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
                 Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
@@ -692,7 +698,7 @@ mod tests {
     fn what_friends_keeps_is_no_file_of_the_persons() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
-        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab", ".commonty/people-lists/ab"];
         put(&d, &kept);
         put(&d, &["mine.txt"]);
         assert_eq!(all(&d), ["mine.txt"]);
@@ -849,8 +855,8 @@ mod tests {
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // as the app starts, for now
-        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
+        // the app starts with it on
+        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);

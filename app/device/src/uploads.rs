@@ -680,6 +680,11 @@ impl Taken {
     }
 }
 
+/// Who reads what, as the page is told it
+pub(crate) fn readers_said(to: Vec<crate::shared::Readers>) -> Value {
+    json!({ "to": to.into_iter().map(|(name, who)| json!({ "name": name, "readers": who.iter().map(|w| &w.0).collect::<Vec<_>>(), "change": who.iter().filter(|w| w.1).map(|w| &w.0).collect::<Vec<_>>() })).collect::<Vec<_>>() })
+}
+
 impl Device {
     /// What is kept for the shared spaces goes on being sent
     pub(crate) fn shared_send(&self) {
@@ -984,6 +989,8 @@ impl Device {
         // said once
         let refused = self.names_refused();
         if !refused.is_empty() { u["unnamed"] = json!(refused); }
+        let stays = self.across_said();
+        if !stays.is_empty() { u["stays"] = json!(stays); }
         u["down"] = self.downloads()?;
         Ok(u)
     }
@@ -1050,8 +1057,7 @@ impl Device {
         let there: BTreeSet<String> = self.space_things(space)?.into_iter().map(|t| t.name).collect();
         let asked: BTreeSet<String> = self.going(names)?.iter().map(|(to, ..)| if to.contains('/') { top(to).to_string() } else { free(to, &there) }).collect();
         let asked: Vec<String> = asked.into_iter().collect();
-        let to = self.shared_readers(space, &asked)?;
-        Ok(json!({ "to": to.into_iter().map(|(name, who)| json!({ "name": name, "readers": who.iter().map(|w| &w.0).collect::<Vec<_>>(), "change": who.iter().filter(|w| w.1).map(|w| &w.0).collect::<Vec<_>>() })).collect::<Vec<_>>() }))
+        Ok(readers_said(self.shared_readers(space, &asked)?))
     }
 
     /// Files and folders of the person's own, given to a shared space: a copy
@@ -1478,14 +1484,12 @@ mod tests {
         d.set_setting("space", &json!(one)).unwrap();
         d.upload_dropped(vec![file.clone()]);
         let names = ["a.txt".to_string()];
-        let given = [crate::given::Given { thing: one.clone(), name: "a.txt".into(), size: 1, time: 1 }];
         let ways = [
             d.upload(vec![file.clone()], "", Some(&one)).map(drop),
             d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", Some(&one)).map(drop),
             d.upload_take_dropped("", Some(&one)).map(drop),
             d.share_readers(&names, &one).map(drop),
             d.share(&names, &one).map(drop),
-            d.take_back(&given, &one).map(drop),
             d.shared_save_file(&one, "b.txt", b"b"),
             d.queue_shared_file(&one, "b.txt", b"b"),
             d.save_locked("b.txt", b"b"),
@@ -1497,7 +1501,7 @@ mod tests {
             assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");
         }
         assert_eq!(quiet(&d)["items"], json!([]));
-        for kept in ["shared/outbox", "shared/outbox-data", "shared/taken"] {
+        for kept in ["shared/outbox", "shared/outbox-data"] {
             assert!(!tmp.path().join(kept).exists(), "{kept}");
         }
         // one's own files are as ever

@@ -145,10 +145,10 @@ so anyone can compare them.
   the message; a sandboxed frame has no site, and one inside another frame is
   not looked at: both get nothing. Such a frame is often as low as its one
   field, so the menu is drawn in the window's page. The frame says a word made
-  for this once to that page, and the browser says which frame it came from; a
-  frame that is hidden or covered there gets nothing. After one yes each frame
-  of that very site on the page gets what its own fields show, and no other
-  frame gets anything.
+  for this once to that page, and the browser says which frame it came from (a
+  message the page made itself is not heard); a frame that is hidden or
+  covered there gets nothing. After one yes each frame of that very site on
+  the page gets what its own fields show, and no other frame gets anything.
 - **What that sight is worth**: it keeps a card out of a frame that is hidden
   by chance or forgotten, not out of one the shop means to hide. The shop's
   page hears the word too, can keep it from us and have a frame in sight say
@@ -195,9 +195,11 @@ page, every no alike, the site by the browser's word.
 - **The question** names the site and the user name the site gives, and says
   where it is kept: that person's login for this very site, or a new one.
 - **Kept first**, then the site hears of it. If it cannot be saved, there is none.
-- **For the exact site only**, until there is a public list of domain endings:
-  `www.shop.example` cannot have one for `shop.example`. The browser's own
-  window comes up there, as it does for a security key.
+- **For the site's name or one it is under**, as browsers have it:
+  `www.shop.example` may have one for `shop.example`. Never for a name under
+  which others get theirs, as `github.io`: the app holds it against the public
+  suffix list. The question and the PIN's name the one it is for, and the
+  question who asks. For a security key the browser's own window comes up.
 - The site gets the public half, and no word of what made it. "The person is
   proven" is said as above, after the PIN for that one request: the PIN to make
   one is not good to sign in, nor the other way round.
@@ -257,7 +259,10 @@ nothing came up over the menu after it (a popover, a dialog, a part gone to
 full screen, also one that was there before), the page has not faded, clipped or turned
 it, and five points of it are it. Something raised since puts ours up again, and
 no press counts for a quarter of a second. A frame cannot tell what lies over
-itself: no menu comes up in one, and the popup fills it.
+itself: the menu for a field in one is drawn and watched by the script in the
+window's page, as a payment company's is, and before the form is filled that
+script says that the frame is still in sight. A frame within a frame has no
+menu there: the popup's parts can be copied.
 
 ## Parts
 
@@ -271,6 +276,9 @@ In `app/extension/`:
 - **Sent** (`sent.js`; the same frames): reads the user name and password as
   a person sends them, never while they are typed, and gives them to the
   worker.
+- **The question to save** has the names of the person's own folders for a new
+  login, so that one can be picked. The site's page never has them; the
+  browser's extension does, and so would a program that poses as the browser.
 - **Worker** (background): the one part that speaks to the app; adds the site
   as the browser knows it. Ends when idle.
 - **Menu, save question, popup, options, first start**: the extension's own
@@ -280,8 +288,8 @@ In `app/extension/`:
 **Shared with the app**, one Rust part under `core/passwords/`: which items
 fit a site, the generator, codes, passkey signing, later the report on weak
 ones. The Passwords screen is to use the same. Built: which items fit
-(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). Without the public list of domain endings (Mozilla's, a new file
-to agree on) "another host of the same site" means one name inside the other.
+(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). For
+logins "another host of the same site" means one name inside the other.
 
 **Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields
 ≤ 10 ms the first time and ≤ 1 MB; press to menu ≤ 100 ms; popup ≤ 150 ms;
@@ -322,7 +330,10 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   the page cuts off to nothing is a trap, and left alone.
 - In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
   menu, the keyboard, a login filled and saved, a one-time code, another site
-  refused, a page that covers the menu, and locked.
+  refused, a page that covers the menu, and locked; a passkey made and
+  signed in with; a card and an address;
+  the browser's own right-click menu; the popup by its button and by its key
+  (Ctrl+Shift+L on Linux, where Firefox has Ctrl+Shift+Y for its downloads).
 - Windows' own start of the command, without a browser (`app/agent/tests/browser_start.rs`):
   a program named as a browser starts it through the system's shell, itself, and
   as Firefox does, from a folder with a space in its name. Each is answered; a
@@ -333,5 +344,5 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 
 Not tried: the running app itself with a real login (its part is compiled,
 and its reads are tested in `core/passwords`); Edge, Brave, Safari, Mac, Snap, Flatpak;
-in Firefox a passkey, the right-click menu and the popup. On Windows CI runs a new login
-saved, one filled and another site refused; no person has used it there.
+a payment company's frames in Firefox. On Windows CI runs
+`firefox.mjs` and a small part of `fill.mjs`; no person has used it there.
