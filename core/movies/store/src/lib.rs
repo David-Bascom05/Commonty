@@ -32,7 +32,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod here;
 mod record;
+pub mod tv;
+pub use here::Kept;
 
 /// How much of a video plays from this device before the network is
 /// needed, from its start or from where it stopped.
@@ -176,6 +179,12 @@ pub struct Download {
     pub size: u64,
     /// every part is here
     pub done: bool,
+    /// kept as every app's things are now, under this id (`here.rs`): these
+    /// parts go once all of it is there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kept_as: String,
 }
 
 /// Sends files to the library's storage with the library not held.
@@ -978,6 +987,7 @@ impl Movies {
 
     /// The downloads on this device.
     pub fn downloads(&self) -> &BTreeMap<String, Download> { &self.local.downloads }
+    fn downloads_mut(&mut self) -> &mut BTreeMap<String, Download> { &mut self.local.downloads }
 
     /// Begin keeping a video here (its parts come with `download_part`).
     /// `copy`: the phone-friendly copy, when there is one, rather than the
@@ -985,8 +995,8 @@ impl Movies {
     pub fn download_start(&mut self, video: &str, copy: bool, now: i64) -> Result<Download, String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let content = match (&v.copy, copy) { (Some(c), true) => c.clone(), _ => v.content.clone() };
-        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, done: false });
-        if d.content != content { *d = Download { at: now, content, size: v.size, done: false }; }
+        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, ..Default::default() });
+        if d.content != content { *d = Download { at: now, content, size: v.size, ..Default::default() }; }
         let d = d.clone();
         self.save()?;
         Ok(d)

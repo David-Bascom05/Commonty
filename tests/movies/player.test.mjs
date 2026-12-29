@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { endsBy, NEAR } from "../../app/web/screens/photos/pieces.js";
+import { endsBy, NEAR } from "../../app/web/shared/video/pieces.js";
 
 const text = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
 const from = text.indexOf("function convertedStream(");

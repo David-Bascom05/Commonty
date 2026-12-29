@@ -13,7 +13,7 @@ use commonty_storage::client::Client;
 use commonty_storage::VersionId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One thing asked of Files
 #[derive(Deserialize)]
@@ -31,19 +31,76 @@ pub enum Action {
     /// a move taken back: each `[now, before]`, whole names
     MoveBack { names: Vec<(String, String)> },
     Delete { names: Vec<String> },
+    /// kept at hand, or no longer
+    Star { names: Vec<String>, on: bool },
+    /// into the folder `to`, beside what is there
+    Copy { names: Vec<String>, to: String },
+    /// a file's versions, the newest first
+    Versions { name: String },
+    /// an earlier one made the file's newest
+    Restore { name: String, version: String },
     PutBack { items: Vec<Gone>, #[serde(default)] folders: Vec<String> },
     /// what is on its way in (uploads.rs)
     Uploads {},
     /// files or folders the person picks in the system's dialog, into `to`
-    Pick { to: String, folders: bool },
+    Pick { to: String, folders: bool, space: Option<String> },
     /// what the person dropped on the window, into `to`
-    Dropped { to: String },
+    Dropped { to: String, space: Option<String> },
+    /// who could read them once given to a shared space
+    Readers { names: Vec<String>, space: String },
+    /// who has what stands in a shared space, and what they may do
+    Who { items: Vec<crate::given::Item>, space: String },
+    /// a copy given to a shared space
+    Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
+    /// files or folders of a shared space get other names, in the same folder
+    /// of it or, within one shared folder, in another
+    Name { space: String, names: Vec<crate::shared::Rename> },
+    /// files or folders of a shared space go to its Trash, by the names shown
+    Bin { space: String, items: Vec<crate::given::Binned> },
+    /// and come back from there, by the names they have in it
+    Unbin { space: String, items: Vec<crate::given::Binned> },
+    /// a save whose file in a shared space is gone, and where it goes
+    Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
     Pause { on: bool },
     /// one, or none for all not in yet
     Stop { id: Option<u64> },
+    /// what stayed out of an upload was seen
+    Seen {},
+    /// saved to this computer, where the person says in the system's dialog
+    Download { names: Vec<String> },
+    DownloadRetry {},
+    DownloadStop {},
+    /// the files that say every word of `query`, each with the line found
+    /// (commonty-app-files, search.rs)
+    Search { query: String },
+    /// an Excel file of the person's own, changed (commonty-app-files, sheets.rs)
+    Sheet { ask: Sheet },
+}
+
+/// What a spreadsheet open is asked. Only `Open` names a file: a save goes to
+/// the one that was opened. `sheet` is a name of the file's; `order` how the
+/// region writes a day ("mdy", "dmy", "ymd"), `now` this moment here, in days
+/// from 1900 as Excel counts them; `area` is top, left, bottom and right
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Sheet {
+    /// `sum`: of the bytes the page shows, which must be the ones changed
+    Open { name: String, sum: u32 },
+    /// what stands in a cell as it is typed
+    Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 },
+    Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 },
+    /// cells held, to be put elsewhere in the same file with their formulas
+    Copy { session: u64, sheet: String, area: [u32; 4], cut: bool },
+    Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
+    /// the first row of an area into its others, or its first column
+    Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    Undo { session: u64 },
+    Redo { session: u64 },
+    Save { session: u64 },
+    Close { session: u64 },
 }
 
 impl Action {
@@ -73,7 +130,7 @@ fn version_of(s: &str) -> Option<VersionId> {
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
 /// file under the very name it is shown by, and a deletion.
-pub(crate) const ARRANGES: bool = false;
+pub(crate) const ARRANGES: bool = true;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -83,6 +140,8 @@ struct Entry {
     plain: String,
     size: u64,
     time: u64,
+    /// what a second version is shown as (second.rs)
+    label: Option<String>,
 }
 
 fn is_folder(name: &str) -> bool {
@@ -97,21 +156,47 @@ fn parent(name: &str) -> &str {
 fn entries(c: &Client) -> Vec<Entry> {
     let files = c.list();
     let shown: Vec<_> = names::persons(files.iter().map(|l| (l.name.as_str(), l.path.as_str()))).collect();
+    let labels = if files.iter().any(|l| l.conflict) {
+        crate::second::own(files.iter().map(|l| (l.name.as_str(), l.path.as_str(), l.conflict, l.version.seq, l.time)))
+    } else {
+        vec![None; files.len()]
+    };
     let mut out: Vec<Entry> = files
         .into_iter()
         .zip(shown)
-        .filter_map(|(l, shown)| {
+        .zip(labels)
+        .filter_map(|((l, shown), label)| {
             let shown = shown?;
             let plain = if l.conflict { names::shown(&l.path) } else { shown.clone() };
-            Some(Entry { shown, stored: l.name, plain, size: l.size, time: l.time })
+            Some(Entry { shown, stored: l.name, plain, size: l.size, time: l.time, label: label.map(|l| names::shown(&l)) })
         })
         .collect();
     out.extend(c.folders().into_iter().map(|f| format!("{f}/")).filter(|f| names::keeper(f).is_none()).map(|f| {
         let shown = names::shown(&f);
-        Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0 }
+        Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0, label: None }
     }));
     out.sort_by(|a, b| a.shown.cmp(&b.shown));
     out
+}
+
+/// One of the person's own files as it is now, for what reads them all
+/// behind the window (the search inside files)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    /// the name storage has it under
+    pub stored: String,
+    /// what is in it: two files with the same bytes have the same
+    pub content: [u8; 32],
+    pub size: u64,
+    pub time: u64,
+}
+
+pub fn shown(c: &Client) -> Vec<Shown> {
+    entries(c).into_iter().filter(|e| !is_folder(&e.shown)).filter_map(|e| {
+        let content = c.resolve(&e.stored).ok()?.content;
+        Some(Shown { name: e.shown, stored: e.stored, content, size: e.size, time: e.time })
+    }).collect()
 }
 
 // every name taken: the files, and each folder there is, with its slash
@@ -152,6 +237,14 @@ fn of<'a>(all: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
     all[all.partition_point(|e| e.shown.as_str() < name)..].iter().take_while(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
 }
 
+/// The stored names of the person's file `name`, or of all in the folder; None
+/// when there is none of that name
+pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
+    let all = entries(&*d.read_copy()?);
+    let mut found = of(&all, name).peekable();
+    Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
+}
+
 fn none(name: &str) -> String {
     format!("{}: no such file", name.trim_end_matches('/'))
 }
@@ -181,9 +274,10 @@ fn new_folder(c: &mut Client, name: &str) -> Result<Value, String> {
 }
 
 // each `(from, to)` moved, `to` a whole name; the names they got
-fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
+pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
     let all = entries(c);
     let mut taken = taken(&all);
+    let starred = stars(c, &taken);
     let (mut moves, mut got, mut going) = (Vec::new(), Vec::new(), BTreeSet::new());
     for (from, to) in wanted {
         if is_folder(from) && to.starts_with(from.as_str()) && to != from {
@@ -210,7 +304,123 @@ fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<V
         keep_folders(c, &all, &picked, &going)?;
     }
     c.rename_all(&moves).map_err(|e| e.to_string())?;
+    let moved: Vec<(String, String)> = wanted.iter().zip(&got).map(|((from, _), to)| (from.clone(), to.clone())).collect();
+    stars_follow(c, &starred, &moved)?;
     Ok(json!({ "names": got }))
+}
+
+// a star is a small file of its own, so two devices star and unstar without
+// writing over each other's. Its name is made of the name shown, which alone
+// says what has one: none is read for it
+const STARS: &str = ".commonty/files/stars/";
+
+fn star_at(name: &str) -> String {
+    use sha2::Digest;
+    format!("{STARS}{}", hex::encode(&sha2::Sha256::digest(name.as_bytes())[..16]))
+}
+
+// those of `names` with a star
+fn stars(c: &Client, names: &BTreeSet<String>) -> BTreeSet<String> {
+    let there: BTreeSet<String> = c.list().into_iter().filter(|l| l.path.starts_with(STARS)).map(|l| l.path).collect();
+    if there.is_empty() {
+        return BTreeSet::new();
+    }
+    names.iter().filter(|n| there.contains(&star_at(n))).cloned().collect()
+}
+
+fn star(c: &mut Client, names: &[String], on: bool) -> Result<Value, String> {
+    let all = taken(&entries(c));
+    let had = stars(c, &names.iter().cloned().collect());
+    if on {
+        if let Some(n) = names.iter().find(|n| !all.contains(*n)) {
+            return Err(none(n));
+        }
+        for n in names.iter().filter(|n| !had.contains(*n)) {
+            c.put(&star_at(n), n.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    } else if !had.is_empty() {
+        c.delete_all(&had.iter().map(|n| star_at(n)).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "names": names }))
+}
+
+// the stars of what moved go with it: `had` those there were, `moved` is
+// (from, to), as shown
+fn stars_follow(c: &mut Client, had: &BTreeSet<String>, moved: &[(String, String)]) -> Result<(), String> {
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for s in had {
+        let to = moved.iter().find_map(|(from, to)| if is_folder(from) { s.strip_prefix(from.as_str()).map(|r| format!("{to}{r}")) } else { (s == from).then(|| to.clone()) });
+        if let Some(to) = to.filter(|to| to != s) {
+            old.push(star_at(s));
+            new.push(to);
+        }
+    }
+    for n in &new {
+        c.put(&star_at(n), n.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    // a name another moved into keeps its star
+    old.retain(|o| !new.iter().any(|n| star_at(n) == *o));
+    if !old.is_empty() {
+        c.delete_all(&old).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn copy(c: &mut Client, names: &[String], to: &str, arranges: bool) -> Result<Value, String> {
+    let all = entries(c);
+    let mut taken = taken(&all);
+    let folder = if to.is_empty() { String::new() } else { format!("{}/", to.trim_end_matches('/')) };
+    let (mut copies, mut folders, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    for name in names {
+        if of(&all, name).next().is_none() {
+            return Err(none(name));
+        }
+        if is_folder(name) && folder.starts_with(name.as_str()) {
+            return Err("A folder cannot go into itself".into());
+        }
+        let to = free(&format!("{folder}{}", last(name)), &taken);
+        for e in of(&all, name) {
+            let new = if is_folder(name) { format!("{to}{}", &e.shown[name.len()..]) } else { to.clone() };
+            let at = names::place(&new);
+            // a folder that holds nothing, and a reserved name, are the new form's
+            if is_folder(&e.shown) {
+                folders.extend(arranges.then_some(new));
+            } else if arranges || at == new {
+                copies.push((e.stored.clone(), at));
+            } else {
+                return Err(format!("{new}: Commonty keeps files of its own under that name"));
+            }
+        }
+        taken.insert(to.clone());
+        got.push(to);
+    }
+    if copies.is_empty() && folders.is_empty() {
+        return Err("There is no file in it to copy".into());
+    }
+    c.copy_all(&copies).map_err(|e| e.to_string())?;
+    for f in &folders { make(c, f)?; }
+    Ok(json!({ "names": got }))
+}
+
+// what a person sees of a file's past: its versions, and those from before it
+// was renamed; never a deletion, nor what an app kept under its own name
+fn versions(c: &Client, name: &str) -> Result<Vec<commonty_storage::client::HistoryEntry>, String> {
+    let at = crate::device::persons_file(c, name)?;
+    let of = c.history(&at).map_err(|e| e.to_string())?;
+    Ok(of.into_iter().filter(|h| !h.deleted && names::keeper(&h.path).is_none()).collect())
+}
+
+fn restore(c: &mut Client, name: &str, version: &str, arranges: bool) -> Result<Value, String> {
+    let id = version_of(version).ok_or("which version?")?;
+    if !versions(c, name)?.iter().any(|h| h.version == id) {
+        return Err(none(name));
+    }
+    let at = crate::device::persons_file(c, name)?;
+    if !arranges && at != name {
+        return Err(format!("{name}: made by a newer Commonty, and changed there"));
+    }
+    c.restore_all(&[(at, id)]).map_err(|e| e.to_string())?;
+    Ok(json!({ "names": [name] }))
 }
 
 fn delete(c: &mut Client, names: &[String], arranges: bool) -> Result<Value, String> {
@@ -260,7 +470,8 @@ fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
 
 fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) -> Result<Value, String> {
     let mut taken = taken(&entries(c));
-    let (mut back, mut beside, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    let in_trash: BTreeSet<VersionId> = c.deleted().iter().map(|l| l.version).collect();
+    let (mut back, mut beside, mut again, mut got) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for g in items {
         let id = version_of(&g.version).ok_or("which file?")?;
         // only what the person deleted: never an app's file, nor another's name
@@ -270,6 +481,14 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
         let shown = names::shown(&stored);
         if !arranges && stored != shown {
             return Err(format!("{shown}: made by a newer Commonty, and put back there"));
+        }
+        // out of Trash it is the file it was, beside another of its name a
+        // conflict copy; only where a folder has the name it gets one of its own
+        if in_trash.contains(&id) && !(arranges && taken.contains(&format!("{shown}/"))) {
+            again.push(id);
+            taken.insert(shown.clone());
+            got.push(shown);
+            continue;
         }
         let to = free(&shown, &taken);
         // at its own place again, if nothing took the name
@@ -289,7 +508,16 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
             make(c, &format!("{bare}/"))?;
         }
     }
-    c.restore_beside(&back, &beside).map_err(|e| e.to_string())?;
+    c.restore_beside(&back, &beside, &again).map_err(|e| e.to_string())?;
+    // storage names the copies among them
+    let there = c.list();
+    let called: BTreeMap<VersionId, String> = names::persons(there.iter().map(|l| (l.name.as_str(), l.path.as_str()))).zip(&there)
+        .filter_map(|(shown, l)| Some((c.version(l.version)?.parent?, shown?))).collect();
+    for (name, g) in got.iter_mut().zip(items) {
+        if let Some(n) = version_of(&g.version).filter(|v| again.contains(v)).and_then(|v| called.get(&v)) {
+            name.clone_from(n);
+        }
+    }
     Ok(json!({ "names": got }))
 }
 
@@ -298,50 +526,94 @@ impl Device {
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
             Action::Uploads {} => return self.uploads(),
-            Action::Dropped { to } => return self.upload_take_dropped(to),
+            Action::Seen {} => return self.upload_seen(),
+            Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
+            Action::Readers { names, space } => return self.share_readers(names, space),
+            Action::Share { names, space } => return self.share(names, space),
+            Action::Who { items, space } => return self.space_who(items, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
+            Action::Name { space, names } => return self.space_rename(space, names),
+            Action::Bin { space, items } => return self.space_bin(space, items),
+            Action::Unbin { space, items } => return self.space_unbin(space, items),
+            Action::Place { id, to } => {
+                self.space_place(id, *to)?;
+                return self.uploads();
+            }
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
             Action::Stop { id } => return self.upload_stop(*id),
+            Action::DownloadRetry {} => return self.downloads_retry(),
+            Action::DownloadStop {} => return self.downloads_stop(),
             // the dialog is the window's to show (commands.rs)
-            Action::Pick { .. } => return Err("picked in the system's dialog".into()),
+            Action::Pick { .. } | Action::Download { .. } => return Err("picked in the system's dialog".into()),
             _ => {}
         }
         let settings = self.settings();
-        if settings.space.is_some() {
+        if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [] })),
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
+                Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
         }
+        let done = self.own_files(action, settings.files_apps);
+        if done.is_ok() && !matches!(action, Action::List {} | Action::Trash {} | Action::Versions { .. } | Action::Star { .. }) {
+            self.uploads_follow();
+        }
+        done
+    }
+
+    fn own_files(&self, action: &Action, with_apps: bool) -> Result<Value, String> {
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
+        // what is kept on this device stays so under its new name
+        let carried = |from: &mut dyn Iterator<Item = &String>, done: Result<Value, String>| {
+            if let Ok(done) = &done {
+                let to = done["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                self.here_moved("files", &from.cloned().zip(to.map(str::to_string)).collect::<Vec<_>>());
+            }
+            done
+        };
         match action {
             Action::List {} => {
                 let c = self.read_copy()?;
-                let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
-                let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
+                let all = entries(&c);
+                let starred = stars(&c, &taken(&all));
+                let (folders, files): (Vec<Entry>, Vec<Entry>) = all.into_iter().partition(|e| is_folder(&e.shown));
+                let things: Vec<Value> = files.iter().map(|e| {
+                    let mut t = json!({ "name": e.shown, "size": e.size, "time": e.time });
+                    if let Some(l) = &e.label { t["label"] = json!(l); }
+                    t
+                }).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "stars": starred, "token": self.files_token()?, "arranges": self.arranges(), "apps": if with_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
                 Ok(json!(gone(&c).into_iter().map(|(name, l)| json!({ "name": name, "version": version_said(l.version), "size": l.size, "time": l.time })).collect::<Vec<_>>()))
             }
             Action::NewFolder { .. } | Action::Rename { .. } | Action::Move { .. } | Action::MoveBack { .. } if !self.arranges() => Err("not in this version".into()),
+            Action::Star { names, on } => change(&|c| star(c, names, *on)),
+            Action::Versions { name } => {
+                let c = self.read_copy()?;
+                let of = versions(&c, name)?;
+                Ok(json!(of.iter().map(|h| json!({ "version": version_said(h.version), "size": h.size, "time": h.time, "device": h.device })).collect::<Vec<_>>()))
+            }
+            Action::Copy { names, to } => change(&|c| copy(c, names, to, self.arranges())),
+            Action::Restore { name, version } => change(&|c| restore(c, name, version, self.arranges())),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
-            Action::Rename { name, to } => change(&|c| {
+            Action::Rename { name, to } => carried(&mut [name].into_iter(), change(&|c| {
                 let to = if is_folder(name) { format!("{}/", to.trim_end_matches('/')) } else { to.clone() };
                 relocate(c, &[(name.clone(), to)], false)
-            }),
-            Action::Move { names, to } => change(&|c| {
+            })),
+            Action::Move { names, to } => carried(&mut names.iter(), change(&|c| {
                 let to = if to.is_empty() || is_folder(to) { to.clone() } else { format!("{to}/") };
                 let mut done = relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)?;
                 // what takes it back: Undo hands it to MoveBack as it is
                 let back: Vec<_> = done["names"].as_array().into_iter().flatten().zip(names).map(|(now, before)| json!([now, before])).collect();
                 done["undo"] = json!({ "do": "moveBack", "names": back });
                 Ok(done)
-            }),
-            Action::MoveBack { names } => change(&|c| relocate(c, names, true)),
+            })),
+            Action::MoveBack { names } => carried(&mut names.iter().map(|(from, _)| from), change(&|c| relocate(c, names, true))),
             Action::Delete { names } => change(&|c| delete(c, names, self.arranges())),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders, self.arranges())),
             _ => Err("no such action".into()),
@@ -411,8 +683,22 @@ mod tests {
         assert_eq!(all(&d), before);
     }
 
-    // as people have it until the new form is agreed on: what is stored holds
-    // only what earlier versions store too
+    // switched off, what is stored holds only what earlier versions store too
+    #[test]
+    fn what_friends_keeps_is_no_file_of_the_persons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        put(&d, &kept);
+        put(&d, &["mine.txt"]);
+        assert_eq!(all(&d), ["mine.txt"]);
+        for n in kept {
+            assert!(ask(&d, json!({ "do": "rename", "name": n, "to": "x" })).is_err(), "{n}");
+            assert!(ask(&d, json!({ "do": "delete", "names": [n] })).is_err(), "{n}");
+            assert_eq!(d.get_file(n).unwrap(), n.as_bytes());
+        }
+    }
+
     #[test]
     fn without_arranging_only_files_and_deletions_are_stored() {
         let tmp = tempfile::tempdir().unwrap();
@@ -445,17 +731,26 @@ mod tests {
         assert!(d.place(&c, "mail/a.txt").is_err() && d.place(&c, "photos/state").is_err());
         assert_eq!(d.place(&c, "photos/cat.jpg").unwrap(), "photos/cat.jpg");
         assert!(c.list().iter().all(|l| !l.path.starts_with('~')));
+        drop(c);
+        // a copy is a file as any other, and an earlier version comes back
+        assert_eq!(ask(&d, json!({ "do": "copy", "names": ["In/", "b.txt"], "to": "" })).unwrap()["names"], json!(["In (2)/", "b (3).txt"]));
+        assert_eq!(all(&d), ["In (2)/a.txt", "In/a.txt", "b (2).txt", "b (3).txt", "b.txt"]);
+        let past = ask(&d, json!({ "do": "versions", "name": "b.txt" })).unwrap();
+        ask(&d, json!({ "do": "restore", "name": "b.txt", "version": past.as_array().unwrap().last().unwrap()["version"] })).unwrap();
+        assert_eq!(d.get_file("b.txt").unwrap(), b"b.txt");
+        assert!(ask(&d, json!({ "do": "copy", "names": ["b.txt"], "to": "mail" })).is_err());
     }
 
     // put back with its name free or taken since the Trash was drawn, its bytes
     // here or on a box that says nothing: at once, whole after a restart, and
-    // stored as a file saved there
+    // where Files arranges nothing, stored as a file saved there
     #[test]
     fn a_file_is_put_back_beside_a_box_that_says_nothing() {
         use crate::testing::{again, let_go, until_whole, with_slow_box};
-        for (here, taken) in [(true, false), (true, true), (false, false), (false, true)] {
+        for (arranges, here, taken) in [false, true].into_iter().flat_map(|a| [(a, true, false), (a, true, true), (a, false, false), (a, false, true)]) {
             let tmp = tempfile::tempdir().unwrap();
             let (d, slow) = with_slow_box(tmp.path());
+            d.arranges.store(arranges, std::sync::atomic::Ordering::Relaxed);
             let was = [b'a'; 5000];
             d.save_file("a.txt", &was).unwrap();
             ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
@@ -470,8 +765,8 @@ mod tests {
             let done = told.recv_timeout(std::time::Duration::from_millis(500));
             slow.release();
             let name = if taken { "a (2).txt" } else { "a.txt" };
-            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}");
-            assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]);
+            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}, arranges {arranges}");
+            if !arranges { assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]); }
             until_whole(&d);
             drop(d);
             let d = again(tmp.path());
@@ -511,7 +806,7 @@ mod tests {
         for f in ["mail/a.txt", "In/up.txt", "state"] { std::fs::write(from.join(f), "up").unwrap(); }
         for to in ["", "In", "photos", "mail"] {
             for how in [crate::uploads::How::Both, crate::uploads::How::Version, crate::uploads::How::Skip] {
-                d.upload(["mail", "In", "state"].map(|n| from.join(n)).to_vec(), to).unwrap();
+                d.upload(["mail", "In", "state"].map(|n| from.join(n)).to_vec(), to, None).unwrap();
                 quiet();
                 d.upload_answer(None, how).unwrap();
                 quiet();
@@ -533,6 +828,11 @@ mod tests {
                     ask(d, gone["undo"].clone()).unwrap();
                 }
             }
+            for on in [true, true, false, true] { let _ = ask(d, json!({ "do": "star", "names": [n], "on": on })); }
+            for to in ["", "In", "photos", "mail"] { let _ = ask(d, json!({ "do": "copy", "names": [n], "to": to })); }
+            if let Ok(past) = ask(d, json!({ "do": "versions", "name": n })) {
+                for v in past.as_array().unwrap() { let _ = ask(d, json!({ "do": "restore", "name": n, "version": v["version"] })); }
+            }
             if !folder {
                 let _ = d.with_client_mut(|c| { let at = d.place(c, n)?; c.put(&at, b"saved").map(drop).map_err(|e| e.to_string()) });
                 let _ = d.with_client_mut(|c| { let at = d.to_change(c, n)?; c.delete(&at).map(drop).map_err(|e| e.to_string()) });
@@ -541,13 +841,12 @@ mod tests {
         for t in trash(d).as_array().unwrap() { let _ = ask(d, json!({ "do": "putBack", "items": [{ "name": t["name"], "version": t["version"] }], "folders": ["Gone/"] })); }
     }
 
-    // David has not agreed to the new stored form yet: until then nothing of
-    // it is written, whatever is asked
+    // switched off, nothing of the new stored form is written, whatever is asked
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // as the app starts: turned on only with David's yes
-        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
+        // the app starts with it on
+        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);
@@ -594,6 +893,9 @@ mod tests {
         for (n, t) in [("Work/is.txt", "moved"), ("New/deep/x.txt", "x"), ("mail/a.txt", "kept apart")] { assert_eq!(d.view(n).unwrap().text.as_deref(), Some(t), "{n}"); }
         assert!(ask(&d, json!({ "do": "delete", "names": ["Empty/"] })).unwrap_err().contains("newer Commonty"));
         assert!(ask(&d, json!({ "do": "delete", "names": ["mail/a.txt"] })).is_err());
+        let past = ask(&d, json!({ "do": "versions", "name": "mail/a.txt" })).unwrap();
+        assert!(ask(&d, json!({ "do": "restore", "name": "mail/a.txt", "version": past[0]["version"] })).unwrap_err().contains("newer Commonty"));
+        assert!(ask(&d, json!({ "do": "copy", "names": ["Empty/"], "to": "" })).is_err());
         everything(&d, &tmp.path().join("from"), &["Empty/", "Work/", "mail/a.txt", "In/up.txt"]);
         sync(&mut b);
         for (who, now, at) in [("here", d.with_client(|c| Ok(new_form(c))).unwrap(), d.with_client(|c| Ok(heads(c))).unwrap()), ("there", new_form(&b), heads(&b))] {
@@ -676,6 +978,77 @@ mod tests {
         }
     }
 
+    // seen on every device, gone with neither a move nor a rename, and none
+    // for what is not the person's
+    #[test]
+    fn a_star_stays_with_what_it_is_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["f/a.txt", "f/b.txt", "c.txt", "photos/state"]);
+        let of = || ask(&d, json!({ "do": "list" })).unwrap()["stars"].clone();
+        let star = |names: Value, on: bool| ask(&d, json!({ "do": "star", "names": names, "on": on }));
+        star(json!(["f/a.txt", "f/", "c.txt"]), true).unwrap();
+        star(json!(["c.txt"]), true).unwrap();
+        assert_eq!(of(), json!(["c.txt", "f/", "f/a.txt"]));
+        ask(&d, json!({ "do": "rename", "name": "f/", "to": "g" })).unwrap();
+        ask(&d, json!({ "do": "move", "names": ["c.txt"], "to": "g" })).unwrap();
+        assert_eq!(of(), json!(["g/", "g/a.txt", "g/c.txt"]));
+        star(json!(["g/", "never.txt"]), false).unwrap();
+        assert_eq!(of(), json!(["g/a.txt", "g/c.txt"]));
+        // deleted and put back, it has its star again
+        let undo = ask(&d, json!({ "do": "delete", "names": ["g/a.txt"] })).unwrap()["undo"].clone();
+        ask(&d, undo).unwrap();
+        assert_eq!(of(), json!(["g/a.txt", "g/c.txt"]));
+        for bad in [json!(["photos/state"]), json!(["none"])] { assert!(star(bad, true).is_err()); }
+        assert!(all(&d).iter().all(|n| !n.contains("stars")), "{:?}", all(&d));
+    }
+
+    // beside what is there, a folder with its empty ones, never into itself
+    #[test]
+    fn a_copy_is_a_file_of_its_own_beside_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["a.txt", "f/x", "photos/state"]);
+        ask(&d, json!({ "do": "newFolder", "name": "f/empty" })).unwrap();
+        assert_eq!(ask(&d, json!({ "do": "copy", "names": ["a.txt", "f/"], "to": "" })).unwrap()["names"], json!(["a (2).txt", "f (2)/"]));
+        ask(&d, json!({ "do": "copy", "names": ["f/"], "to": "f (2)" })).unwrap();
+        assert_eq!(all(&d), ["a (2).txt", "a.txt", "f (2)/empty/", "f (2)/f/empty/", "f (2)/f/x", "f (2)/x", "f/empty/", "f/x"]);
+        ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
+        assert_eq!(d.view("a (2).txt").unwrap().text.as_deref(), Some("a.txt"));
+        for bad in [json!({ "do": "copy", "names": ["f/"], "to": "f/empty" }), json!({ "do": "copy", "names": ["photos/state"], "to": "" }), json!({ "do": "copy", "names": ["f/x", "none"], "to": "" })] {
+            let before = all(&d);
+            assert!(ask(&d, bad.clone()).is_err(), "{bad}");
+            assert_eq!(all(&d), before);
+        }
+    }
+
+    // every version, also from before a rename; one put back is the newest,
+    // and those between stay
+    #[test]
+    fn an_earlier_version_comes_back_and_none_is_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let save = |n: &str, b: &str| d.with_client_mut(|c| c.put(n, b.as_bytes()).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        save("a.txt", "one");
+        save("a.txt", "three");
+        ask(&d, json!({ "do": "rename", "name": "a.txt", "to": "b.txt" })).unwrap();
+        save("b.txt", "fourth");
+        save("other.txt", "x");
+        save("photos/state", "app");
+        let of = |n: &str| ask(&d, json!({ "do": "versions", "name": n }));
+        let sizes = |v: &Value| v.as_array().unwrap().iter().map(|v| v["size"].as_u64().unwrap()).collect::<Vec<_>>();
+        let v = of("b.txt").unwrap();
+        assert_eq!((sizes(&v).first(), sizes(&v).last()), (Some(&6), Some(&3)), "{v}");
+        let first = v.as_array().unwrap().last().unwrap()["version"].clone();
+        ask(&d, json!({ "do": "restore", "name": "b.txt", "version": first })).unwrap();
+        assert_eq!(d.view("b.txt").unwrap().text.as_deref(), Some("one"));
+        assert_eq!(of("b.txt").unwrap().as_array().unwrap().len(), v.as_array().unwrap().len() + 1);
+        // another file's version, or an app's file: refused
+        let others = of("other.txt").unwrap()[0]["version"].clone();
+        assert!(ask(&d, json!({ "do": "restore", "name": "b.txt", "version": others })).is_err());
+        assert!(of("photos/state").is_err());
+    }
+
     #[test]
     fn what_was_deleted_is_in_trash_and_comes_back() {
         let tmp = tempfile::tempdir().unwrap();
@@ -705,6 +1078,34 @@ mod tests {
         ask(&d, json!({ "do": "newFolder", "name": "trip/b.txt" })).unwrap();
         assert_eq!(ask(&d, json!({ "do": "putBack", "items": [{ "name": t[0]["name"], "version": t[0]["version"] }] })).unwrap()["names"], json!(["trip/b (2).txt"]));
         assert_eq!(d.view("trip/b (2).txt").unwrap().text.as_deref(), Some("trip/b.txt"));
+    }
+
+    // a file and a copy another device made of it: each by itself in Trash, and
+    // back as what it was, one by one or both by Undo, renaming on or off
+    #[test]
+    fn a_deleted_copy_is_in_trash_by_itself_and_comes_back_as_it_was() {
+        for arranges in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = opened(tmp.path());
+            crate::testing::arranging(&d, arranges);
+            put(&d, &["plan.txt"]);
+            crate::testing::typed_elsewhere(&d, "plan.txt", b"another's");
+            let both = || all(&d).into_iter().map(|n| (d.view(&n).unwrap().text.unwrap(), n)).collect::<Vec<_>>();
+            let before = both();
+            let names: Vec<String> = before.iter().map(|b| b.1.clone()).collect();
+            assert_eq!(names.len(), 2);
+            for gone in &names {
+                ask(&d, json!({ "do": "delete", "names": [gone] })).unwrap();
+                let t = trash(&d);
+                assert_eq!((t.as_array().unwrap().len(), &t[0]["name"], all(&d).len()), (1, &json!("plan.txt"), 1), "{gone}");
+                let back = ask(&d, json!({ "do": "putBack", "items": [{ "name": t[0]["name"], "version": t[0]["version"] }] })).unwrap();
+                assert_eq!((back["names"].clone(), both(), trash(&d)), (json!([gone]), before.clone(), json!([])), "{gone}");
+            }
+            let undo = ask(&d, json!({ "do": "delete", "names": names })).unwrap()["undo"].clone();
+            assert_eq!((trash(&d).as_array().unwrap().len(), all(&d).len()), (2, 0));
+            assert_eq!(ask(&d, undo).unwrap()["names"], json!(names));
+            assert_eq!((both(), trash(&d)), (before, json!([])));
+        }
     }
 
     // a folder called like an app's, part of it where an earlier version put
@@ -810,6 +1211,30 @@ mod tests {
         syncing.join().unwrap().unwrap();
         crate::testing::until_whole(&d);
         assert_eq!(all(&d), ["In/", "In/c.txt", "b.txt"]);
+    }
+
+    // both versions are listed, the second by whose it is and when, and it is
+    // opened, read and deleted by the name it has
+    #[test]
+    fn a_file_changed_on_two_devices_is_listed_twice_by_names_a_person_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+        d.save_file("a/plan.txt", b"ours").unwrap();
+        b.put("a/plan.txt", b"theirs, longer").unwrap();
+        for _ in 0..3 {
+            d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            b.sync().unwrap();
+        }
+        let list = ask(&d, json!({ "do": "list" })).unwrap();
+        let there = |l: &serde_json::Value| l["things"].as_array().unwrap().iter().filter(|t| t["name"].as_str().unwrap().starts_with("a/")).cloned().collect::<Vec<_>>();
+        let of = |k: &str| there(&list).iter().filter_map(|t| t[k].as_str().map(String::from)).collect::<Vec<_>>();
+        assert_eq!((of("name").len(), of("label").len()), (2, 1), "{list}");
+        let label = &of("label")[0];
+        assert!(label.starts_with("a/plan (") && label.contains("'s version, ") && label.ends_with(").txt") && !label.contains("conflict"), "{label}");
+        let second = of("name").into_iter().find(|n| n != "a/plan.txt").unwrap();
+        ask(&d, json!({ "do": "delete", "names": [second] })).unwrap();
+        let left = ask(&d, json!({ "do": "list" })).unwrap();
+        assert_eq!(there(&left).iter().map(|t| (t["name"].as_str().unwrap(), t["label"].is_null())).collect::<Vec<_>>(), [("a/plan.txt", true)]);
     }
 
     // One device changes folder d, not knowing yet that another has just made

@@ -248,6 +248,12 @@ Decided with David 2026-12-06; not implemented yet.
   signs in to every service.
 - It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
+- Before any of these locks the window saves what was typed last, for at most
+  2 s (1.5 on Windows); then it locks, whatever the window holds or answers.
+  Before the idle lock it does so a round ahead. A lock the person asks for
+  waits for a change in Files that is not done yet, 2.5 s at most, and then
+  asks. Nothing is written while locked. A draft is saved
+  within a second of a pause anyway (`app/tauri/src/leaving.rs`).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by the Commonty app (app.md).
@@ -363,10 +369,22 @@ The 0.12 app, for one release:
   the recovery key. A new device key under a new PIN and new storage are
   made beside the old ones and take their place only once that sign-in
   succeeds; what was saved while locked comes along (it is sealed to the
-  account, not the device), and the old key is cut off at the boxes and its
-  removal asked as any device's. Nothing resets or wipes a device without a
+  account, not the device), and the old entry stays in Devices, where the
+  person removes it as any device's. The app may stop at any point: the next
+  start goes on, and what was replaced stays in `again/old` until every save
+  in it is in the new storage (`app/device/src/again.rs`); setting up once
+  more carries it along. Files saved while unlocked and not yet uploaded open
+  with the old key alone and are lost: the screen says how many before the
+  person signs in, from a number storage keeps beside its catalog
+  (`core/storage/store/src/unsent.rs`). Nothing resets or wipes a device without a
   sign-in. Tested end to end with real boxes, the Worker's code and a
   software TPM (`app/tauri/src/e2e_recovery.rs`).
+- A new PIN (Settings, This device): every key kept under the PIN goes under
+  the new one, the device's own last, and the spare ones a setting up again
+  left go. Stopped before that, the PIN it had still opens the device; the
+  next unlock takes away what is under any other (`app/device/src/devkey.rs`).
+  Passwords' keys stay while an unfinished entry or a password made lately is
+  sealed with them
 - Passkeys all lost: a device already signed in can register new ones.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
@@ -784,6 +802,15 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
+- An organisation is joined by the person's own yes: until then their devices
+  take no part in its private network, and its game servers are asked about as
+  anybody's (games.md). Everything else of it is theirs as before. Home says
+  that it waits, and Settings, Organisations asks once: Accept, or Leave. Its
+  founder is not asked, nor is someone with grants to parts of it only, who is
+  on no network of it. The yes is in the person's sealed Friends file
+  (`agreed`, people.md), for all their devices, and ends when they leave or a
+  device of theirs sees them out of it: added again, they are asked again.
+  Test: `an_organisation_is_joined_by_the_persons_own_yes`.
 - Settings has one Organisations tab: every organisation the person
   belongs to (its name, its icon, their role), in two groups, Family and
   Organisations (work), each with its own heading and its own New; a group

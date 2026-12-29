@@ -13,9 +13,9 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
     # the release the boxes run, whose code the mixed-release tests run beside
     # this tree's (docs/design/addresses.md, Mixed releases); nothing that
-    # ships reads it. Moved with tests/storage/released-package.nix after each
-    # box release
-    released.url = "github:David-Bascom05/Commonty/v0.47";
+    # ships reads it. After each box release .github/release/released.py moves
+    # it, the lock and tests/storage/released-package.nix
+    released.url = "github:David-Bascom05/Commonty/v0.48";
     released.flake = false;
     # box release 0.48, the oldest whose game servers a test rebuilds
     # (tests/games/games-rebuild-vm.nix): stays while such servers are about
@@ -105,6 +105,8 @@
         {
           # the app for Android, unsigned (app/android.nix)
           android-apk = android.release;
+          # the same for a TV whose Android is 32-bit
+          android-tv-apk = android.tv;
           # after changing app/android's dependencies (app/android.nix)
           android-deps-update = android.depsUpdate;
         }

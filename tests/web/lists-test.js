@@ -22,9 +22,30 @@ const mail = {
   open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
+// one draft as the app keeps it: a save on another text than the newest is
+// told so. A read holds what there was when it was asked, for as long as
+// `slow`; a save is on the disk at once, and says so after `held`
+const kept = { drafts: new Map(), n: 0, slow: null, out: 0, held: null, saving: 0 };
+Object.assign(mail, {
+  draftOpen: async ({ id }) => {
+    const d = kept.drafts.get(id), answer = d ? { id, ...d, others: [], maybeSent: false } : null;
+    kept.out++;
+    await kept.slow;
+    kept.out--;
+    return answer;
+  },
+  draftSave: async ({ id, text, on }) => {
+    const d = kept.drafts.get(id), stamp = `s${++kept.n}`, changed = Boolean(d) && d.stamp !== on;
+    if (!changed) kept.drafts.set(id, { ...text, stamp });
+    kept.saving++;
+    await kept.held;
+    kept.saving--;
+    return changed ? { changed } : { stamp };
+  },
+});
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  files: () => ({ things: files, folders: [], apps: [] }),
+  files: ({ action }) => (action.do === "search" ? { hits: [], more: false, left: 0 } : { things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
@@ -90,6 +111,21 @@ async function list(name, { row, scroller, count, open, last, change }) {
   await frame(); await frame();
   check(`${name}: a far row does not take the focus`, document.activeElement === far && inView(far, box));
   check(`${name}: rows out of the keyboard's order`, rows.every((r) => r.tabIndex === 0 && !r.closest("[hidden], [inert], [aria-hidden=true]")));
+
+  // the scroll bar dragged: each frame is somewhere else, and none is painted
+  // empty. Looked at after the scroll is told, before its frame is painted
+  const empty = [];
+  for (let i = 1; i <= 12; i++) {
+    box.scrollTop = (box.scrollHeight * ((i * 5) % 13)) / 13;
+    await new Promise((d) => requestAnimationFrame(d));
+    if (!all(row).some((r) => drawnNow(r) && inView(r, box))) empty.push(i);
+  }
+  check(`${name}: ${empty.length} of 12 frames empty while the scroll bar is dragged`, !empty.length);
+  far.focus({ preventScroll: true });
+  far.scrollIntoView({ block: "center" });
+  await frame(); await frame();
+  const still = all(row).filter(drawnNow).length;
+  check(`${name}: ${still} rows laid out after the drag`, still < 1000);
 
   // changed elsewhere: drawn again where it was, the focus kept
   const at = box.scrollTop, focused = far.dataset.id;
@@ -158,12 +194,89 @@ async function run() {
     await until("Mail on a phone: drawn again once shown", made);
     check(`Mail on a phone: ${made()} rows made at once when shown`, made() <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
+    // Drafts asked for while the inbox waits to be shown: the drafts alone stay
+    document.querySelector(".msg").click();
+    await until("Mail on a phone: a message open again", () => document.querySelector(".mail.reading .reader-in"));
+    changed("mail");
+    for (let i = 0; i < 10; i++) await frame();
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Drafts").closest("button").click();
+    await until("Mail on a phone: the drafts", () => document.querySelector(".msg.draft"));
+    for (let i = 0; i < 30; i++) await frame();
+    check("Mail on a phone: the inbox was drawn over the drafts", all(".msg").length === 1 && document.querySelector(".msg.draft"));
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Inbox").closest("button").click();
+    await until("Mail on a phone: the inbox again", () => document.querySelector(".msg:not(.draft)"));
     return;
   }
   changed("mail");
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
+// a draft read again, slowly, while someone types: what was typed stands, on
+// the screen and in what is saved
+async function typedWhileRead() {
+  const { go } = await import("/app.js");
+  const body = () => document.getElementById("compose-body");
+  const type = (text) => { body().value = text; body().dispatchEvent(new Event("input", { bubbles: true })); };
+  const bodies = () => [...kept.drafts.values()].map((d) => d.body);
+  const old = { to: "ann", subject: "Half a letter", files: [] };
+  const id = "d".repeat(32);
+  const slowly = async (run) => {
+    let answer;
+    kept.slow = new Promise((done) => { answer = done; });
+    await run();
+    kept.slow = null;
+    answer();
+    await until("Mail: the slow answer", () => !kept.out);
+    for (let i = 0; i < 10; i++) await frame();
+  };
+  const reading = (n) => until("Mail: a draft being read", () => kept.out === n);
+  const saved = (text) => until(`Mail: "${text}" saved`, () => bodies().includes(text));
+
+  // another device's change makes the open draft be read again
+  kept.drafts.set(id, { ...old, body: "Dear Ann", stamp: "s0" });
+  go("compose", { draft: id });
+  await until("Mail: the draft open", () => body()?.value === "Dear Ann");
+  await slowly(async () => {
+    changed("mail");
+    await reading(1);
+    type("Dear Ann, hello");
+    await saved("Dear Ann, hello");
+  });
+  check(`Mail: a slow read put "${body().value}" over what was typed`, body().value === "Dear Ann, hello");
+  type(`${body().value}!`);
+  await saved("Dear Ann, hello!");
+
+  // removed elsewhere as it is asked, and typed on meanwhile: the text stays
+  await slowly(async () => {
+    const was = kept.drafts.get(id);
+    kept.drafts.delete(id);
+    changed("mail");
+    await reading(1);
+    kept.drafts.set(id, was);
+    type("Dear Ann, one more thing");
+    await saved("Dear Ann, one more thing");
+  });
+  check("Mail: a slow read closed a draft being typed", body()?.value === "Dear Ann, one more thing");
+
+  // opened slowly, typed in before its text came: both texts are kept
+  let release;
+  go("mail");
+  await until("Mail: the list again", () => document.querySelector(".items"));
+  await slowly(async () => {
+    go("compose", { draft: id });
+    await until("Mail: the draft's screen", () => body() && kept.out === 1);
+    // the answer comes while the first save is under way
+    kept.held = new Promise((done) => { release = done; });
+    type("New words");
+    await until("Mail: a save under way", () => kept.saving === 1);
+  });
+  kept.held = null;
+  release();
+  await saved("New words");
+  check(`Mail: opening put "${body().value}" over what was typed`, body().value === "New words");
+  check("Mail: the draft's own text is gone", bodies().includes("Dear Ann, one more thing"));
+}
+
 // the app answers a page at a time: the next goes under the rows there are,
 // which stay as they are, and a change draws as many as were there
 async function pages() {
@@ -224,32 +337,48 @@ async function pages() {
 }
 
 // a list drawn before its screen's styles came (a slow start): its rows are
-// measured too low, then grow. A far row focused and the list changed: the
-// focused row and every row in view are there in the frame the change is
-// drawn in, whatever the first guess was
+// measured too low, then grow under someone who scrolled down. The row at the
+// top of the view stays, whatever sees the new heights first: a frame, a
+// scroll or the next rows being made; and with every row made, or few rows
+const LATE = {
+  "a frame first": {},
+  "a scroll first": { meanwhile: (box) => { box.getBoundingClientRect(); box.dispatchEvent(new Event("scroll")); } },
+  "a scroll some frames on": { meanwhile: async (box) => { await frame(); box.dispatchEvent(new Event("scroll")); } },
+  "less than a pixel of a row above": { sliver: .5 },
+  "every row made": { count: 1000, all: true },
+  "one part of rows": { count: 80, all: true },
+};
 async function lateStyles() {
   const { go } = await import("/app.js");
-  go("files", { folder: "Work" });
-  await until("away from Mail", () => !document.querySelector(".items"));
-  const late = Object.assign(document.createElement("style"), {
-    textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
-  document.head.append(late);
-  go("mail");
-  await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
-  const box = document.querySelector(".items");
-  const short = all(".msg")[1].getBoundingClientRect().height;
-  // someone scrolled down when the styles come: the row at the top of the view stays
-  box.scrollTop = box.scrollHeight / 3;
-  await frame(); await frame();
-  const pinned = all(".msg").find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 1);
-  const stood = pinned.getBoundingClientRect().top;
-  late.remove();
-  await frame(); await frame();
-  check(`Mail: the row at the top of the view moved by ${Math.round(pinned.getBoundingClientRect().top - stood)} when the styles came`,
-    pinned.isConnected && Math.abs(pinned.getBoundingClientRect().top - stood) < 2);
-  const tall = all(".msg")[1].getBoundingClientRect().height;
-  said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
-  check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  const every = mails;
+  const place = (r) => r.getBoundingClientRect().top;
+  let box;
+  for (const [order, { meanwhile, sliver, count = MAILS, all: whole }] of Object.entries({ ...LATE, "a frame first, again": {} })) {
+    go("files", { folder: "Work" });
+    await until("away from Mail", () => !document.querySelector(".items"));
+    const late = Object.assign(document.createElement("style"), {
+      textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
+    document.head.append(late);
+    mails = every.slice(0, count);
+    go("mail");
+    await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
+    if (whole) { await until(`Mail: every row, ${order}`, () => all(".msg").length === count); await frame(); await frame(); }
+    box = document.querySelector(".items");
+    const short = all(".msg")[1].getBoundingClientRect().height;
+    box.scrollTop = box.scrollHeight / 3;
+    await frame(); await frame();
+    const topmost = () => all(".msg").find((r) => r.getBoundingClientRect().bottom > place(box) + 1);
+    if (sliver) { box.scrollTop += topmost().getBoundingClientRect().bottom - place(box) - sliver; await frame(); await frame(); }
+    const pinned = topmost(), stood = place(pinned);
+    late.remove();
+    await meanwhile?.(box);
+    await frame(); await frame();
+    const moved = place(pinned) - stood;
+    check(`Mail: the row at the top of the view moved by ${Math.round(moved)} when the styles came, ${order}`, pinned.isConnected && Math.abs(moved) < 2);
+    const tall = all(".msg")[1].getBoundingClientRect().height;
+    said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
+    check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  }
   await until("Mail: every row after the styles came", () => all(".msg").length >= MAILS);
   const far = all(".msg")[Math.floor(MAILS / 2)];
   far.focus();
@@ -263,4 +392,4 @@ async function lateStyles() {
   check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
   check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
 }
-addEventListener("load", () => run().then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+addEventListener("load", () => run().then(typedWhileRead).then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

@@ -240,6 +240,12 @@
 .mv-btn.white:hover { background: #E6ECF3; }
 .mv-btn.outline { height: 44px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font-weight: 500; font-size: 15px; }
 .mv-btn.outline:hover { background: rgba(255, 255, 255, .16); }
+/* the kit's Download button, on a title's dark picture */
+.mv-t-actions c-keep > button { height: 44px; border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font-size: 15px; }
+.mv-t-actions c-keep > button:hover { background: rgba(255, 255, 255, .16); }
+.mv-t-actions c-keep .size { opacity: .75; }
+.mv-t-actions c-keep .size, .mv-t-actions c-keep.kept .icon { color: inherit; }
+.mv-t-actions c-keep .ring { --paper: var(--navy-deep); --green: #fff; --line: rgba(255, 255, 255, .3); }
 .mv-title .mv-btn.link { color: #C9D7E6; }
 .mv-t-left { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #C9D7E6; }
 .mv-t-left .mv-progress { width: 240px; background: rgba(255, 255, 255, .2); }

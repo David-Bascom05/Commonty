@@ -92,7 +92,7 @@ pub(crate) fn moov(f: &dyn At) -> Option<Vec<u8>> {
     let size = f.size();
     let mut at = 0u64;
     for _ in 0..1024 {
-        if at + 8 > size { return None; }
+        if at.checked_add(16)? > size && at + 8 > size { return None; }
         let h = f.read_at(at, 16)?;
         let small = u64::from(be32(&h, 0)?);
         let kind = h.get(4..8)?;
@@ -242,7 +242,7 @@ fn esds(b: &[u8]) -> Option<String> {
 
 
 // an element id (its marker bits kept) and where its body starts
-fn ebml_id(b: &[u8], at: usize) -> Option<(u32, usize)> {
+pub(crate) fn ebml_id(b: &[u8], at: usize) -> Option<(u32, usize)> {
     let first = *b.get(at)?;
     let n = first.leading_zeros() as usize + 1;
     if n > 4 { return None; }
@@ -252,7 +252,7 @@ fn ebml_id(b: &[u8], at: usize) -> Option<(u32, usize)> {
 }
 
 // a size, or None for "unknown"; and where it ends
-fn ebml_size(b: &[u8], at: usize) -> Option<(Option<u64>, usize)> {
+pub(crate) fn ebml_size(b: &[u8], at: usize) -> Option<(Option<u64>, usize)> {
     let first = *b.get(at)?;
     let n = first.leading_zeros() as usize + 1;
     if n > 8 { return None; }
@@ -267,7 +267,7 @@ fn ebml_size(b: &[u8], at: usize) -> Option<(Option<u64>, usize)> {
 }
 
 // the elements inside `b`: id and body; an unknown size runs to the end
-fn elements(b: &[u8]) -> Vec<(u32, &[u8])> {
+pub(crate) fn elements(b: &[u8]) -> Vec<(u32, &[u8])> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < b.len() && out.len() < 4096 {
@@ -283,7 +283,7 @@ fn elements(b: &[u8]) -> Vec<(u32, &[u8])> {
     out
 }
 
-fn uint(b: &[u8]) -> u64 { b.iter().take(8).fold(0, |v, x| (v << 8) | u64::from(*x)) }
+pub(crate) fn uint(b: &[u8]) -> u64 { b.iter().take(8).fold(0, |v, x| (v << 8) | u64::from(*x)) }
 
 fn float(b: &[u8]) -> f64 {
     match b.len() {

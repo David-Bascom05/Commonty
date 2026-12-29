@@ -7,10 +7,13 @@ const allowed = new Set([
   "open_thing",
   "open_pdf",
   "open_mail_pdf",
+  "open_git_pdf",
+  "file_token",
   "unlock",
   "lock",
   "leave",
   "activity",
+  "notices",
   "sign_in",
   "manage",
   "mail",
@@ -46,14 +49,22 @@ const allowed = new Set([
   "git_keys",
   "git_save",
   "projects",
+  "dictation",
   "passwords",
+  "people",
   "explain",
   "emoji",
   "files",
+  "tv",
+  "translate",
+  "here",
 ]);
+// Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the
+// app, and Tauri's script in the page fetches it by this call
+const largeAnswer = "plugin:__TAURI_CHANNEL__|fetch";
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
-  if (!payload || !allowed.has(payload.cmd)) {
-    throw new Error("not a command of this app");
+  if (!payload || !(allowed.has(payload.cmd) || payload.cmd === largeAnswer)) {
+    throw new Error(`not a command of this app: ${payload?.cmd}`);
   }
   return payload;
 };

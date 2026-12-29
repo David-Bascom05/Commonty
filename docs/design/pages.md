@@ -363,9 +363,13 @@ Risks, and what meets them:
   device: document, device, sequence number, the version range the update
   covers (read from the engine's blob header) and the access position it
   was written at.
-- A device flushes after 2 seconds without typing, at most every 10
-  seconds while typing, and when the page closes or the app goes to the
-  background. Each flush is a storage write and a feed signal (feed.md).
+- An edit is in the device's saves (layers-saving.md, `grow`) before the
+  window's call returns, whatever a sync is doing. The device sends the
+  object, the flush, after 2 seconds without typing, at most 10 seconds
+  after its first edit; the next edit begins the next object. Each flush is
+  a storage write and a feed signal (feed.md). The journal and the documents
+  kept in the app's folder are a second copy, to open from with no box to be
+  had; they say of an object storage lacks only that it is still to be sent.
 - Live co-editing goes faster than storage. A new feed frame, `live`,
   carries a sealed update or a cursor (at most 16 KB) from a device to its
   box, which passes it to the followers of that space it already lets read
@@ -934,9 +938,24 @@ the document model in JavaScript).
 
 ## On each device
 
-- Computers keep every page of the spaces they follow. Phones keep the
-  sidebars, the database documents and the pages opened recently or marked
-  "available offline". Both seal them at rest as the catalog is.
+- Every device keeps the words of every page, sealed at rest as the catalog
+  is: they open, are written and are searched with no connection.
+- The files put into pages (pictures, films, sounds, any file) come when they
+  are opened. "Keep on this device" in a page's menu brings those of the page
+  and of every page inside it, rows of a database too; Pages' settings have the
+  same for all pages. It is the shared piece (storage.md, Kept on this device);
+  Pages says which files they are (`app/pages/src/pages_here.rs`). One added
+  later, on any device, comes by itself after a sync. A deleted page is let go
+  of. Ids: the page's own, `all`.
+- Looking which files they are holds the documents for one page at a time:
+  typing gets in between, however many pages are kept.
+- Only the person's own pages. A photo that a page shows from Photos is
+  Photos' to keep.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Pages not read yet look gone, and what is kept is thrown out | an error, on which nothing goes | `pages_not_read_yet_let_go_of_nothing` |
+  | A block names a file of another app, and it is brought and listed | only names of a page's files count | `a_block_that_names_another_apps_file_keeps_nothing` |
 
 ## What a box sees
 

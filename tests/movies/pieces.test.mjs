@@ -1,10 +1,10 @@
 // The pieces of a film as the window is given them: no key picture falls on
 // a time already taken, and the first after a jump holds nothing made from
-// pictures the decoder was not given (app/web/screens/photos/pieces.js):
+// pictures the decoder was not given (app/web/shared/video/pieces.js):
 //   node --test tests/movies/pieces.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeAt, hasLeading, joined, ready, sooner, timesOf, tracksOf, withoutLeading, endsBy } from "../../app/web/screens/photos/pieces.js";
+import { edgeAt, hasLeading, joined, ready, sooner, timesOf, tracksOf, withoutLeading, endsBy } from "../../app/web/shared/video/pieces.js";
 
 const LATE = { later: 0.5, early: 0 };
 

@@ -42,15 +42,29 @@ pub const KEPT: &[&str] = &[
     "projects/you",
 ];
 
+/// Those of them that no other app's files push out: every record of an app
+/// that opens whole or not at all. What an attachment is stays out of it
+pub const ALWAYS: &[&str] = &[
+    ".commonty/passwords/items/",
+    ".commonty/passwords/folders/",
+    ".commonty/passwords/sends/",
+    ".commonty/passwords/emergency/",
+    ".commonty/passwords/trash/",
+];
+
 /// The files a save may leave in the inbox while a sync has the client:
 /// plain state a screen keeps (what is shown, preferences), whose loss in a
 /// crash costs nothing but the change itself. Never keys, counters, grants
 /// or records of who may do what: those go into the catalog before they
-/// count (`Device::save_file`)
+/// count (`Device::save_file`). A saved talk of the translator's
+/// (`TRANSLATIONS`) is one too: a new file of the person's own, whole
 pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
 
+/// Where the translator's saved talks go (app/translate)
+pub const TRANSLATIONS: &str = "Translations/";
+
 pub fn deferrable(name: &str) -> bool {
-    DEFERRABLE.contains(&name)
+    DEFERRABLE.contains(&name) || name.strip_prefix(TRANSLATIONS).is_some_and(|n| !n.is_empty() && !n.contains('/'))
 }
 
 /// The window's names for the services a changed file belongs to (app.js,
@@ -66,7 +80,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("ai") => vec!["ai"],
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
+        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") => vec!["people"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
         // every screen that draws them: the window's own list (shared/emoji)
         Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
         Some(_) => vec!["home", "settings"],
@@ -76,10 +92,11 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
 }
 
 // the app registered under the first folder of `name`. A folder named projects,
-// music or ai may be the person's own: only the app's own files there are its
+// music or ai may be the person's own: only the app's own files there are its. One
+// named dictation always is: Dictation keeps nothing outside `.commonty/`
 fn own(name: &str) -> Option<&'static str> {
     let (folder, _) = name.split_once('/')?;
-    if ["projects", "music", "ai"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
+    if folder == "dictation" || ["projects", "music", "ai"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
         return None;
     }
     crate::hooks::registered(folder)
@@ -213,6 +230,8 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (".commonty/dictation/history/2026-12/a.json", &["dictation"]),
+            ("dictation/letter.txt", &["files", "home"]),
             (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),

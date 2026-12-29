@@ -1,4 +1,4 @@
-// The reader of films played as they are (app/web/screens/photos/video.js) on
+// The reader of films played as they are (app/web/shared/video/video.js) on
 // a stand-in for the window's buffer and for the file's index, so the order of
 // the window's steps is chosen here and not by a machine's speed:
 //   node --test tests/movies/direct.test.mjs
@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const text = readFileSync(new URL("../../app/web/screens/photos/video.js", import.meta.url), "utf8");
+const text = readFileSync(new URL("../../app/web/shared/video/video.js", import.meta.url), "utf8");
 const from = text.indexOf("function player(");
 const code = text.slice(from, text.indexOf("\n}\n", from) + 2);
 assert.ok(from > 0 && code.includes("const seeking = ()"), "the reader is where this test looks");

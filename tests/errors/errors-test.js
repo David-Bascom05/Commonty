@@ -78,6 +78,17 @@ async function run() {
     if (shown === before) bad.add(`${at}: not shown`);
   }
   files.look({ grid: false });
+  // a download that was not saved, under the list and where the file is open
+  window.engine.answers["files uploads"] = { active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [],
+    down: { active: false, count: 1, done: 0, sent: 0, total: 9, missing: 1, failed: [{ name: `${MARK}.blend`, why: SAYS }] } };
+  for (const [screen, where] of [[["files"], ".fs-line .bad"], [["file", { name: `${MARK}.blend`, size: 9 }], ".fv-save .bad"]]) {
+    at = `${screen[0]}, a download that was not saved`;
+    const before = shown;
+    await open(screen);
+    for (let i = 0; i < 50 && !document.querySelector(where); i++) await settle();
+    await look();
+    if (shown === before) bad.add(`${at}: not shown`);
+  }
   window.engine.answers = {};
   at = "";
   await settle();
@@ -118,6 +129,8 @@ async function run() {
     await settle();
     late();
     await slow;
+    // and one asked by what goes on behind the page, a draft saved again
+    await invoke("mail", { action: { do: "list" } }).catch(() => 0);
     // what a screen that is gone still says: an error it had before, one in
     // more words, a word after something done, and a dialog
     await toast(before, "error");

@@ -5,18 +5,20 @@ use crate::append::{may_append, Clean};
 use crate::arrange::whole_tree;
 use crate::lines::{code, lines, width, PITCH, RISE};
 use crate::marks::{annotations, dressed, finish, form, helvetica, key, numbers, reals, said, text, to_view, Bounds, Out, MOST, MOST_TEXT, UPRIGHT};
+use crate::totals::{digits, total, worked, Digits, Total};
 use crate::Refused;
 use commonty_pdf::layers::Layers;
 use commonty_pdf::{Cancel, Dict, Document, Name, Object, Page, Stream};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 // Ff, the bits counted from 0 (tables 221, 226, 228, 230)
-const LOCKED: i64 = 1;
-const LINES: i64 = 1 << 12;
+pub(crate) const LOCKED: i64 = 1;
+pub(crate) const NEEDED: i64 = 1 << 1;
+pub(crate) const LINES: i64 = 1 << 12;
 const PASSWORD: i64 = 1 << 13;
-const RADIO: i64 = 1 << 15;
-const PUSH: i64 = 1 << 16;
-const COMBO: i64 = 1 << 17;
+pub(crate) const RADIO: i64 = 1 << 15;
+pub(crate) const PUSH: i64 = 1 << 16;
+pub(crate) const COMBO: i64 = 1 << 17;
 const TYPED: i64 = 1 << 18;
 const FILE: i64 = 1 << 20;
 const COMB: i64 = 1 << 24;
@@ -41,6 +43,8 @@ pub struct Field {
     pub size: f64,
     /// 0 left, 1 middle, 2 right
     pub align: u8,
+    /// what it works out by itself from others
+    pub total: Option<Total>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,10 +59,10 @@ pub enum Kind {
 }
 
 // a widget and the fields above it, nearest first
-struct Chain(Vec<(u32, Dict)>);
+pub(crate) struct Chain(pub(crate) Vec<(u32, Dict)>);
 
 impl Chain {
-    fn of(doc: &Document, widget: &Object) -> Option<Chain> {
+    pub(crate) fn of(doc: &Document, widget: &Object) -> Option<Chain> {
         let mut out = vec![];
         let mut next = widget.as_ref();
         while let Some(id) = next {
@@ -72,10 +76,25 @@ impl Chain {
         }
         (!out.is_empty()).then_some(Chain(out))
     }
-    fn get(&self, doc: &Document, k: &str) -> Option<Object> {
+    pub(crate) fn get(&self, doc: &Document, k: &str) -> Option<Object> {
         self.0.iter().find_map(|(_, d)| doc.dict_get(d, k)).map(|o| (*o).clone())
     }
-    fn int(&self, doc: &Document, k: &str) -> i64 {
+    /// its whole name (12.7.3.2), by which a script calls it
+    pub(crate) fn full(&self, doc: &Document) -> String {
+        let parts: Vec<String> = self.0.iter().rev().map(|(_, d)| text(doc, d, "T")).filter(|t| !t.is_empty()).collect();
+        parts.join(".")
+    }
+    // the script for `k`: "C" what it works out, "F" how it is written
+    fn script(&self, doc: &Document, k: &str) -> Option<String> {
+        let aa = self.get(doc, "AA")?;
+        let action = doc.dict_get(aa.as_dict()?, k)?;
+        let js = doc.dict_get(action.as_dict()?, "JS")?;
+        match &*js {
+            Object::Stream(_) => doc.stream_data(&js, &Cancel::new()).ok().filter(|d| d.len() <= MOST_TEXT * 4).map(|d| commonty_pdf::text_string(&d)),
+            _ => Some(text(doc, action.as_dict()?, "JS")),
+        }
+    }
+    pub(crate) fn int(&self, doc: &Document, k: &str) -> i64 {
         self.get(doc, k).and_then(|o| o.as_i64()).unwrap_or(0)
     }
     fn text(&self, doc: &Document, k: &str) -> String {
@@ -83,11 +102,11 @@ impl Chain {
     }
 }
 
-fn acro(doc: &Document) -> Option<Dict> {
+pub(crate) fn acro(doc: &Document) -> Option<Dict> {
     doc.dict_get(doc.get(doc.root()?).ok()?.as_dict()?, "AcroForm")?.as_dict().cloned()
 }
 
-fn read(doc: &Document, layers: &Layers, form: &Dict, page: &Page, widget: &Object) -> Option<(Chain, Field)> {
+pub(crate) fn read(doc: &Document, layers: &Layers, form: &Dict, page: &Page, widget: &Object) -> Option<(Chain, Field)> {
     let chain = Chain::of(doc, widget)?;
     let own = &chain.0[0].1;
     let is = |d: &Dict, k: &str, v: &str| doc.dict_get(d, k).is_some_and(|s| s.as_name().is_some_and(|s| s == v));
@@ -148,7 +167,8 @@ fn read(doc: &Document, layers: &Layers, form: &Dict, page: &Page, widget: &Obje
     let said = ["TU", "T"].map(|k| text(doc, node, k)).into_iter().find(|s| !s.trim().is_empty()).unwrap_or_default();
     let da = Some(chain.text(doc, "DA")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(doc, form, "DA"));
     let align = chain.get(doc, "Q").or_else(|| form.get(&key("Q")).cloned()).and_then(|q| q.as_i64()).unwrap_or(0);
-    let field = Field { of: *of, name: said, bounds, kind, drawn: doc.dict_get(own, "AP").is_some() || value.is_empty(), value, locked: ff & LOCKED != 0, required: ff & 2 != 0, size: dressed(&da).0, align: align.clamp(0, 2) as u8 };
+    let total = matches!(kind, Kind::Text { .. }).then(|| chain.script(doc, "C")).flatten().and_then(|s| total(&s));
+    let field = Field { total, of: *of, name: said, bounds, kind, drawn: doc.dict_get(own, "AP").is_some() || value.is_empty(), value, locked: ff & LOCKED != 0, required: ff & NEEDED != 0, size: dressed(&da).0, align: align.clamp(0, 2) as u8 };
     Some((chain, field))
 }
 
@@ -177,9 +197,60 @@ pub fn has_form(doc: &Document) -> bool {
     acro(doc).is_some_and(|f| doc.dict_get(&f, "Fields").is_some_and(|c| c.as_array().is_some_and(|c| !c.is_empty())))
 }
 
-/// Whether the form has scripts that work out or check what is filled in
+/// Whether the form would work something out in a way that is not known here
 pub fn has_sums(doc: &Document) -> bool {
-    acro(doc).is_some_and(|f| doc.dict_get(&f, "CO").is_some_and(|c| c.as_array().is_some_and(|c| !c.is_empty())))
+    order(doc).iter().any(|w| Chain::of(doc, w).and_then(|c| c.script(doc, "C")).is_none_or(|s| total(&s).is_none()))
+}
+
+// the fields that work something out, in the order they do
+fn order(doc: &Document) -> Vec<Object> {
+    acro(doc).and_then(|f| doc.dict_get(&f, "CO")?.as_array().map(<[Object]>::to_vec)).unwrap_or_default().into_iter().take(MOST).collect()
+}
+
+type Places = BTreeMap<u32, Vec<(Chain, Field)>>;
+
+// every field of the form with its places
+fn places(doc: &Document, form: &Dict, pages: &[Page], cancel: &Cancel) -> Result<Places, Refused> {
+    let layers = Layers::of(doc);
+    let mut out = Places::new();
+    for page in pages {
+        cancel.check()?;
+        for w in annotations(doc, page).iter().take(MOST) {
+            if let Some((chain, f)) = read(doc, &layers, form, page, w) {
+                out.entry(f.of).or_default().push((chain, f));
+            }
+        }
+    }
+    Ok(out)
+}
+
+// what the totals come to with `to` filled in; one's total may count in the next
+fn work_out(doc: &Document, places: &Places, to: &mut BTreeMap<u32, String>) {
+    let co: Vec<u32> = order(doc).iter().filter_map(Object::as_ref).map(|r| r.num).collect();
+    let mut all: Vec<(u32, &Total, Option<Digits>)> = places.iter().filter_map(|(of, p)| Some((*of, p[0].1.total.as_ref()?, p[0].0.script(doc, "F").and_then(|s| digits(&s))))).collect();
+    if all.is_empty() {
+        return;
+    }
+    all.sort_by_key(|(of, ..)| co.iter().position(|c| c == of).unwrap_or(usize::MAX));
+    let names: Vec<(u32, String)> = places.iter().map(|(of, p)| (*of, p[0].0.full(doc))).collect();
+    for (of, t, digits) in all {
+        let counts = |name: &str| t.of.iter().any(|n| name.strip_prefix(n.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.')));
+        let values: Vec<String> = names.iter().filter(|(n, name)| *n != of && counts(name)).map(|(n, _)| to.get(n).cloned().unwrap_or_else(|| places[n][0].1.value.clone())).collect();
+        let is = worked(t, &values, digits);
+        let first = &places[&of][0].1;
+        // one longer than its box takes stays as it was
+        let fits = !matches!(first.kind, Kind::Text { most: Some(most), .. } if is.chars().count() > most);
+        if is != first.value && fits { to.insert(of, is); } else { to.remove(&of); }
+    }
+}
+
+/// What the form's totals come to once `values` are filled in, where that is not what they say: (`Field::of`, value)
+pub fn totals(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Vec<(u32, String)>, Refused> {
+    let Some(form) = acro(doc) else { return Ok(vec![]) };
+    let places = places(doc, &form, &doc.pages(cancel)?, cancel)?;
+    let mut to: BTreeMap<u32, String> = values.iter().cloned().collect();
+    work_out(doc, &places, &mut to);
+    Ok(to.into_iter().filter(|(of, _)| places.get(of).is_some_and(|p| p[0].1.total.is_some())).collect())
 }
 
 /// `doc` with values put into fields, by their object (`Field::of`), read back.
@@ -194,17 +265,9 @@ pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result
         return Err(Refused::TooMuch);
     }
     let form = acro(doc).ok_or(Refused::OtherFile)?;
-    let layers = Layers::of(doc);
-    let to: BTreeMap<u32, &str> = values.iter().map(|(of, v)| (*of, v.as_str())).collect();
-    let mut places: BTreeMap<u32, Vec<(Chain, Field)>> = BTreeMap::new();
-    for page in &pages {
-        cancel.check()?;
-        for w in annotations(doc, page).iter().take(MOST) {
-            if let Some((chain, f)) = read(doc, &layers, &form, page, w).filter(|(_, f)| to.contains_key(&f.of)) {
-                places.entry(f.of).or_default().push((chain, f));
-            }
-        }
-    }
+    let places = places(doc, &form, &pages, cancel)?;
+    let mut to: BTreeMap<u32, String> = values.iter().cloned().collect();
+    work_out(doc, &places, &mut to);
     let mut words_went = false;
     let mut edits: BTreeMap<u32, Dict> = BTreeMap::new();
     let mut out = Out { changed: BTreeMap::new(), next: doc.size() };
@@ -230,7 +293,7 @@ pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result
                 }
                 own.insert(key("AS"), Object::Name(if state == value { named } else { key("Off") }));
             } else {
-                let look = look(doc, &form, chain, f, value);
+                let look = look(doc, &form, chain, &f.kind, f.size, f.align, value);
                 own.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
             }
         }
@@ -267,7 +330,8 @@ pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result
 }
 
 fn may_be(places: &[(Chain, Field)], value: &str) -> Result<(), Refused> {
-    if places.iter().any(|(_, f)| f.locked) {
+    // a total is locked for the person alone
+    if places.iter().any(|(_, f)| f.locked && f.total.is_none()) {
         return Err(Refused::OtherFile);
     }
     let written = |lines: bool| match value.chars().find(|c| code(*c).is_none() && !(lines && *c == '\n')) {
@@ -329,7 +393,7 @@ fn boxed(doc: &Document, widget: &Dict) -> (f64, f64, [f64; 6], f64, String) {
 }
 
 // a tick box whose file does not say how it looks: a cross, or nothing
-fn ticked(doc: &Document, widget: &Dict, on: bool) -> Stream {
+pub(crate) fn ticked(doc: &Document, widget: &Dict, on: bool) -> Stream {
     let (w, h, turn, edge, mut look) = boxed(doc, widget);
     if on {
         let (x, y) = (edge + w * 0.2, edge + h * 0.2);
@@ -338,17 +402,33 @@ fn ticked(doc: &Document, widget: &Dict, on: bool) -> Stream {
     form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
 }
 
+// a round button, of which one of several is on: with a dot, or without
+pub(crate) fn rounded(doc: &Document, widget: &Dict, on: bool) -> Stream {
+    let (w, h, turn, ..) = boxed(doc, widget);
+    let circle = |r: f64| {
+        let (x, y, k) = (w / 2.0, h / 2.0, r * 0.5523);
+        let part = |[a, b, c, d, e, f]: [f64; 6]| format!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c ", x + a, y + b, x + c, y + d, x + e, y + f);
+        format!("{:.2} {y:.2} m ", x + r) + &[[r, k, k, r, 0.0, r], [-k, r, -r, k, -r, 0.0], [-r, -k, -k, -r, 0.0, -r], [k, -r, r, -k, r, 0.0]].map(part).concat()
+    };
+    let r = w.min(h) / 2.0;
+    let mut look = format!("0.55 G 1 w {}h S\n", circle(r - 0.5));
+    if on {
+        look += &format!("0 g {}h f\n", circle(r * 0.5));
+    }
+    form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
+}
+
 // how a field looks with this value
-fn look(doc: &Document, acro: &Dict, chain: &Chain, f: &Field, value: &str) -> Stream {
+pub(crate) fn look(doc: &Document, acro: &Dict, chain: &Chain, kind: &Kind, given: f64, align: u8, value: &str) -> Stream {
     let (w, h, turn, edge, mut look) = boxed(doc, &chain.0[0].1);
     let da = Some(chain.text(doc, "DA")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(doc, acro, "DA"));
     let rgb = dressed(&da).1.map(|c| f64::from(c) / 255.0);
     let pad = edge + 2.0;
     let room = (w - 2.0 * pad).max(1.0);
-    let (many, list) = (matches!(f.kind, Kind::Text { lines: true, .. }), matches!(f.kind, Kind::Choice { list: true, .. }));
-    let mut size = if f.size > 0.0 { f.size } else if many || list { 12.0 } else { ((h - 2.0 * edge) / 1.35).clamp(4.0, 24.0) };
+    let (many, list) = (matches!(kind, Kind::Text { lines: true, .. }), matches!(kind, Kind::Choice { list: true, .. }));
+    let mut size = if given > 0.0 { given } else if many || list { 12.0 } else { ((h - 2.0 * edge) / 1.35).clamp(4.0, 24.0) };
     // the lines, each with whether it is the one picked
-    let mut rows: Vec<(String, bool)> = match &f.kind {
+    let mut rows: Vec<(String, bool)> = match kind {
         Kind::Choice { options, list: true, .. } => {
             let fit = ((h - 2.0 * edge) / (size * PITCH)).max(1.0) as usize;
             let at = options.iter().position(|o| !value.is_empty() && o.0 == value);
@@ -360,8 +440,8 @@ fn look(doc: &Document, acro: &Dict, chain: &Chain, f: &Field, value: &str) -> S
         Kind::Text { lines: true, .. } => lines(value, size, room).into_iter().map(|l| (l, false)).collect(),
         _ => vec![(value.to_string(), false)],
     };
-    let comb = match f.kind { Kind::Text { comb: true, most: Some(most), .. } => Some(w / most as f64), _ => None };
-    if f.size <= 0.0 && !list {
+    let comb = match kind { Kind::Text { comb: true, most: Some(most), .. } => Some(w / *most as f64), _ => None };
+    if given <= 0.0 && !list {
         // as large as fits, down to 4
         while size > 4.0 && if many { rows.len() as f64 * size * PITCH > h - 2.0 * pad } else { comb.map_or(width(value, size) > room, |c| size > c * 1.3) } {
             size = (size - 0.5).max(4.0);
@@ -389,7 +469,7 @@ fn look(doc: &Document, acro: &Dict, chain: &Chain, f: &Field, value: &str) -> S
             continue;
         }
         let left = room - width(row, size);
-        put(pad + [0.0, left / 2.0, left][usize::from(f.align)], foot(i), row);
+        put(pad + [0.0, left / 2.0, left][usize::from(align)], foot(i), row);
     }
     look += "ET Q EMC\n";
     form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn)), (key("Resources"), helvetica())]))

@@ -4,8 +4,9 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
-import { drawQr } from "../signin/signin.js";
+import { drawQr } from "../../kit/qr.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
@@ -13,6 +14,7 @@ import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
+import { keptHere } from "./here.js";
 import { mineOn, catalog } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
@@ -68,12 +70,43 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
+    tvs(),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
-    section("Recovery key", rows(recoveryRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
+    section("Recovery key", rows(recoveryRow(), testRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
     section("Close account", rows(closeRow())));
+}
+
+// the TVs let in (docs/design/tv.md): there once this device has read them,
+// and only when there are any
+function tvs() {
+  const list = rows();
+  const sect = section("TVs", list);
+  sect.hidden = true;
+  const draw = async () => {
+    const all = (await invoke("manage", { action: { do: "tvs" } })).tvs ?? [];
+    sect.hidden = !all.length;
+    list.replaceChildren(...all.map((t) => {
+      const row = el("c-row", {
+        icon: "cast", title: t.name, meta: ["Plays your films and series", t.albums.length ? "Shows photo albums" : "", t.pin ? "Asks for a PIN" : ""].filter(Boolean).join(" · "),
+        action: "Remove", danger: true, action2: "Change",
+        confirm: `${t.name} will stop playing within seconds.`,
+      });
+      row.onaction2 = () => go("tvChange", { tv: t });
+      row.onaction = async () => {
+        try {
+          await invoke("manage", { action: { do: "removeTv", key: t.key } });
+          toast(`${t.name} removed`);
+          await draw();
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
+  draw().catch(fail);
+  return sect;
 }
 
 function closeRow() {
@@ -116,6 +149,21 @@ function recoveryRow() {
     : undefined;
   const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : renew ? "Type it" : due ? "Check" : "Replace" });
   row.onaction = () => go(unfinished ? "finishRecovery" : renew ? "renewRecovery" : due ? "checkRecovery" : "replaceRecovery");
+  return row;
+}
+
+const testBadge = { good: ["Good", "green"], weakened: ["Weakened", "amber"], failed: ["Failed", "red"], nothing: ["Nothing to test", "grey"], notTested: ["Not tested", "grey"] };
+const testCount = (t) => t.why ?? `${t.restored} of ${t.files} file${t.files === 1 ? "" : "s"} restored and checked, ${size(t.bytes)}`;
+const sentence = (t) => t.slice(0, 1).toUpperCase() + t.slice(1);
+
+// the last test of the recovery key against the boxes, or the one that runs.
+// "Good" never stands without what is not whole on the boxes
+function testRow() {
+  const { running, last } = status.account?.recoveryTest ?? {};
+  const [badge, badgeTone] = !running && last ? testBadge[last.outcome] ?? [] : [];
+  const meta = running ? "Testing…" : last && [testCount(last), last.notWhole ? `${last.notWhole} not whole on the boxes` : null, when(last.at)].filter(Boolean).join(" · ");
+  const row = el("c-row", { icon: "recovery", title: "Test my recovery", meta: meta ?? undefined, badge, badgeTone, action: running || last ? "Open" : "Test" });
+  row.onaction = () => go("testRecovery");
   return row;
 }
 
@@ -256,7 +304,7 @@ function admin() {
 
 const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;
 const lifeTone = { active: "green", paused: "amber", retired: "grey", removed: "red" };
-const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed" })[l] ?? "Unknown";
+const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed", gone: "Not in the fleet" })[l] ?? "Unknown";
 
 // for admins: the fleet's joined boxes, whose each is read from the record
 // sealed to this admin's key (published first), and taking one out
@@ -278,11 +326,13 @@ function fleetBoxes() {
     shown = true;
     const row = el("c-row", {
       icon: "key", title: "Your key for box records",
-      badge: v.published ? "Published" : undefined, badgeTone: "green",
-      action: v.published ? undefined : "Publish",
+      badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
+      action: v.published || v.publishing ? undefined : "Publish",
+      // its device has a key of its own that no other device can read with
+      meta: v.olderApp ? "A device with an older Commonty published another key. Update Commonty there, then publish this one." : undefined,
     });
     row.onaction = async () => {
-      try { await invoke("control", { action: { do: "publishKey" } }); toast("Key published"); await draw(); }
+      try { if (await invoke("control", { action: { do: "publishKey" } })) toast("Key published"); await draw(); }
       catch (e) { fail(e); }
     };
     key.replaceChildren(row);
@@ -306,6 +356,12 @@ function fleetBoxes() {
       return r;
     }));
   };
+  // the key was published behind the page
+  const again = (e) => {
+    if (!list.isConnected) window.removeEventListener("commonty-changed", again);
+    else if (e.detail?.services?.includes("settings")) draw();
+  };
+  window.addEventListener("commonty-changed", again);
   invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
   return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
 }
@@ -371,6 +427,9 @@ function hardware() {
         row.update({ action2: "Resume", action: "Retire", danger: true, confirm: "Retire this box for good? Its work moves to other boxes." });
         row.onaction2 = change("resume", "Box resumed");
         row.onaction = change("retire", "Box retired");
+      } else if (b.lifecycle === "gone") {
+        row.update({ action: "Take off", danger: true, confirm: "Take this box off the list on all your devices? Adding it again lists it." });
+        row.onaction = change("takeOff", "Box taken off the list");
       }
       return row;
     }));
@@ -474,16 +533,17 @@ function storageTab() {
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)), keptHere(section, rows, toggle));
+}
+
+function toggle(label, on, name) {
+  const t = el("c-toggle", { label, checked: on });
+  t.addEventListener("change", (e) => setting(name, e.detail));
+  return t;
 }
 
 function device() {
   const s = status.settings;
-  const toggle = (label, on, name) => {
-    const t = el("c-toggle", { label, checked: on });
-    t.addEventListener("change", (e) => setting(name, e.detail));
-    return t;
-  };
   const minutes = [5, 15, 30, 60, 240, 1440];
   if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
@@ -645,7 +705,7 @@ export const settings = {
   render(p) {
     // Passwords is no tab here: its settings are its own page, and an old link to the tab opens it
     // no app has a tab here: an app's settings are its own page, and an old link to such a tab opens it
-    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings" }[p.tab];
+    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings", dictation: "dictationSettings" }[p.tab];
     if (own) {
       queueMicrotask(() => go(own));
       return el("div", { className: "settings" });
@@ -680,6 +740,7 @@ export const settings = {
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
   },
   sub: (p) => p.tab !== undefined,
+  changed: (services) => testEnded(services),
   leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
@@ -740,12 +801,12 @@ export const addDevice = {
     };
     const other = form(async () => {
       const code = $code().value.trim();
-      if (!code) throw new Error("Type the code the new device shows.");
+      if (!code) throw new Error("Type the code the new device or TV shows.");
       problem.hidden = true;
       draw((await manage({ do: "read", code })).adding);
     },
-    el("h2", { text: "Or the new device shows a code" }),
-    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true }),
+    el("h2", { text: "Or the new device or TV shows a code" }),
+    el("c-field", { id: "approve-code", label: "The code it shows", mono: true }),
     status?.canScan ? el("c-button", { label: "Scan its code", variant: "secondary", icon: "camera", full: true, onclick: scan }) : null,
     el("c-button", { label: "Continue", type: "submit", variant: "secondary", full: true }));
 
@@ -773,8 +834,9 @@ export const addDevice = {
         const no = el("c-button", { label: "No", full: true, autofocus: true, onclick: deny });
         const yes = el("c-button", { label: "Approve", variant: "secondary", full: true, disabled: true, onclick: allow });
         shown.replaceChildren(el("div", { className: "asking" },
-          el("h2", { text: "Let this device into your account?" }),
+          el("h2", { text: a.tv ? "Let this TV play your films?" : "Let this device into your account?" }),
           el("p", { className: "who", text: `“${a.name}” (${a.kind})` }),
+          a.tv ? el("p", { text: "Anyone at the TV can play all your films and series. It can't open anything else unless you choose it." }) : null,
           a.older
             ? el("c-notice", { tone: "warn", text: "It runs an older Commonty, so there is no number to compare. Approve only if it is your own and in front of you." })
             : el("div", {}, el("p", { text: "Its screen must show this number. If it doesn't, press No." }), el("div", { className: "check-number", text: a.check })),
@@ -793,7 +855,7 @@ export const addDevice = {
       clearInterval(watching);
       try {
         const s = await manage({ do: "allow" });
-        shown.replaceChildren(el("c-notice", { tone: "ok", text: `Added “${s.adding.name}”. It can now open your account.` }),
+        shown.replaceChildren(el("c-notice", { tone: "ok", text: s.adding.tv ? `Added “${s.adding.name}”. Your films will appear on it.` : `Added “${s.adding.name}”. It can now open your account.` }),
           el("c-button", { label: "Done", full: true, onclick: back }));
         other.hidden = true;
         await refresh();
@@ -914,7 +976,7 @@ export const licences = {
       el("h1", { className: "page-title", text: "Licences" }),
       el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
         pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
-        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Unicode", "unicode.txt")),
+        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Translator", "translator.txt"), pick("Unicode", "unicode.txt")),
       text);
   },
 };
@@ -1048,6 +1110,46 @@ export const checkRecovery = {
   back,
 };
 
+// "Test my recovery": some files brought back from the boxes with the recovery
+// key alone, and compared. It runs behind the window; this page may be left
+export const testRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const { running, last } = status.account?.recoveryTest ?? {};
+    const parts = [];
+    if (running) parts.push(el("c-notice", { text: "Testing…" }));
+    else if (last) {
+      const [badge, badgeTone] = testBadge[last.outcome] ?? [];
+      parts.push(el("div", { className: "tested" },
+        rows(el("c-row", { icon: "recovery", title: when(last.at), badge, badgeTone, meta: sentence(testCount(last)) })),
+        ...last.faults.map((f) => el("c-notice", { tone: "warn", text: sentence(f) })),
+        last.failed.length ? section("Did not come back", el("ul", {}, ...last.failed.map((f) => el("li", { text: f })))) : null,
+        last.notProved.length ? section("Not proved", el("ul", {}, ...last.notProved.map((f) => el("li", { text: sentence(f) })))) : null));
+    }
+    if (!running) parts.push(form(async () => {
+      await invoke("manage", { action: { do: "testRecovery", key: take("test-recovery") } });
+      await refresh();
+      go("testRecovery");
+    },
+    el("c-field", { id: "test-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    el("c-button", { label: "Test", type: "submit", full: true })));
+    return flow("Test my recovery", false, ...parts);
+  },
+  changed: (services) => testEnded(services),
+  back,
+};
+
+// a test ended behind the window: read again, never over a key being typed
+async function testEnded(services) {
+  if (!services.includes("settings")) return;
+  await refresh();
+  if (document.activeElement?.matches?.("input, textarea")) return;
+  if (here() === "testRecovery") go("testRecovery");
+  else if (here() === "settings" && lastTab === "account") go("settings", opened ? { tab: "account" } : {});
+}
+
 // a replacement the users service did not take: both keys typed again, and
 // the step signed anew
 export const finishRecovery = {
@@ -1153,6 +1255,43 @@ export const changePin = {
   back() { go("settings", { tab: "device" }); return true; },
 };
 
+// what a TV shows beside films, and the PIN it asks for (docs/design/tv.md)
+export const tvChange = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render({ tv }) {
+    const set = (pin, said) => invoke("manage", { action: { do: "tvPin", key: tv.key, pin } }).then(() => {
+      toast(said);
+      go("settings", { tab: "account" });
+    });
+    const off = tv.pin ? el("c-button", { label: "Remove PIN", variant: "secondary", full: true, onclick: () => set(null, `${tv.name} will stop asking for a PIN`).catch(fail) }) : null;
+    // each switch is saved as it is turned, one after the other
+    const on = new Set(tv.albums);
+    const list = rows();
+    let saving = Promise.resolve();
+    const turn = (id, yes) => {
+      if (yes) on.add(id); else on.delete(id);
+      const albums = [...on];
+      saving = saving.then(() => invoke("manage", { action: { do: "tvPhotos", key: tv.key, albums } })).then(() => { tv.albums = albums; }, fail);
+    };
+    invoke("photos", { action: { do: "albums" } }).then((all) => {
+      list.replaceChildren(...(all.length ? all.map((a) => {
+        const t = el("c-toggle", { label: a.name, checked: on.has(a.id) });
+        t.addEventListener("change", (e) => turn(a.id, e.detail));
+        return el("c-row", { icon: "photos", title: a.name, meta: `${a.count} photo${a.count === 1 ? "" : "s"}`, end: t });
+      }) : [el("div", { className: "empty", text: "No albums yet" })]));
+    }, fail);
+    return flowFrom("account", tv.name, false,
+      section("Photo albums", el("div", {}, el("p", { text: "Anyone at the TV can look at the ones you turn on." }), list)),
+      section("PIN", form(() => set(take("tv-pin"), `${tv.name} will ask for this PIN`),
+      el("p", { text: "The TV asks for it whenever Commonty is opened there. Choose another than your own devices' PIN: someone who takes the TV apart could find it out." }),
+      el("c-pin", { id: "tv-pin", label: "PIN for the TV" }),
+      el("c-button", { label: "Save PIN", type: "submit", full: true }), off)));
+  },
+  back() { go("settings", { tab: "account" }); return true; },
+};
+
 // a box onto this account, by the name its screen shows; then waiting until
 // this device reaches it
 let waiting = 0;
@@ -1226,8 +1365,12 @@ export const closeAccount = {
   sub: true,
   render() {
     return flow("Close your account", false, form(async () => {
-      await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
+      const { pending } = await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
       await refresh();
+      if (pending) {
+        const p = popup({ title: "Disconnect Commonty in ChatGPT", className: "small", body: el("p", { className: "c-popup-text", text: pending }),
+          foot: [el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+      }
     },
     el("p", { text: "For 90 days you can still restore it or download everything in it, from any of your devices. Then everything in it is erased from every box for good: files, photos, mail and their history." }),
     el("p", { text: "Your username stays reserved, so nobody else can take it." }),
