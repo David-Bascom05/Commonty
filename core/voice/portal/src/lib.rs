@@ -335,8 +335,8 @@ impl Keyboard {
 
 /// The name the running app takes while a shortcut the desktop itself holds may start and stop a dictation, and the one call it
 /// answers there (`presses`, `press`).
-const DICTATION: &str = "org.commonty.app.Dictation";
-const DICTATION_PATH: &str = "/org/commonty/app/Dictation";
+pub const DICTATION: &str = "org.commonty.app.Dictation";
+pub const DICTATION_PATH: &str = "/org/commonty/app/Dictation";
 
 fn session_bus(address: Option<&str>) -> Result<Connection, Error> {
     match address {
