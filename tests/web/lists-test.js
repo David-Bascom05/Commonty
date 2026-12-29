@@ -378,33 +378,29 @@ async function whileSizesAreTold() {
 // On a slow machine a frame costs many times what the rows of one turn do: the
 // rows grow with it, or a long list brings one part a frame and takes minutes.
 // And how high a row is, is not asked for every part, which lays out the page
+// By a clock of its own, so that it says the same on any machine
 async function slowFrames() {
   const { rows } = await import("/kit/rows.js");
-  const busy = (ms) => { for (const end = performance.now() + ms; performance.now() < end;); };
   const host = document.createElement("div"), PARTS = 80;
   host.style.cssText = "position: fixed; inset: 0; overflow: auto";
   document.body.append(host);
-  let frames = 0, asked = 0, on = true, cost = .2;
+  let at = performance.now(), turns = 0, asked = 0;
+  performance.now = () => at;
   const make = (i) => {
-    busy(cost); // .2 ms a row: a part takes more than a short turn
+    at += .2; // a part takes 10 ms, more than a short turn
     const r = Object.assign(document.createElement("div"), { textContent: i });
     r.dataset.id = i;
     r.style.height = "20px";
     return r;
   };
   const items = Array.from({ length: PARTS * 50 }, (_, i) => i);
-  const slow = () => { frames++; busy(120); if (on) requestAnimationFrame(slow); };
   rows(host, items, make);
-  requestAnimationFrame(slow);
-  await until("a slow page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
-  on = false;
-  check(`a slow page: ${frames} frames for ${PARTS} parts of a list`, frames < PARTS / 2);
-  cost = 0;
-  rows(host, items, make);
+  new MutationObserver(() => { turns++; at += 120; }).observe(host, { childList: true, subtree: true });
   for (const r of host.querySelectorAll("[data-id]")) r.getBoundingClientRect = function () { asked++; return Element.prototype.getBoundingClientRect.call(this); };
-  await until("a quick page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
-  said[`a list of ${PARTS} parts, how often its first rows were measured`] = asked;
-  check(`a list of ${PARTS} parts measured its first rows ${asked} times`, asked < PARTS / 2);
+  await until("a slow page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
+  delete performance.now;
+  check(`a slow page: ${turns} turns for ${PARTS} parts of a list`, turns < PARTS / 2);
+  check(`a slow page: the first rows measured ${asked} times in ${turns} turns`, asked > 0 && asked <= turns + 3);
   host.remove();
   await frame();
 }
