@@ -475,28 +475,30 @@ const tests = {
     const { here } = await import("/app.js");
     const field = document.querySelector("c-header .search input"), page = document.querySelector(".fs");
     let worst = 0;
-    const type = (t) => { const at = performance.now(); field.value = t; field.dispatchEvent(new Event("input", { bubbles: true })); document.body.getBoundingClientRect(); worst = Math.max(worst, performance.now() - at); };
+    const letter = (t) => { field.value = t; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    // until its list stands there, laid out
+    const type = async (t) => { const at = performance.now(); letter(t); await drawnFor(t.trim()); document.body.getBoundingClientRect(); worst = Math.max(worst, performance.now() - at); };
     const same = () => document.querySelector(".fs") === page && document.activeElement === field && field.isConnected;
     field.focus();
-    for (const t of ["f", "f0", "f00", "f000", "f0004", "f00042"]) type(t);
+    for (const t of ["f", "f0", "f00", "f000", "f0004", "f00042"]) await type(t);
     check("found", names().join() === "f00042.txt", names().slice(0, 5));
-    for (const t of ["l", "la", "lak"]) type(t);
+    for (const t of ["l", "la", "lak"]) await type(t);
     const kept = row("lake.txt");
-    type("lake");
+    await type("lake");
     // a folder's name finds what is in it
     check("a folder's files too", names().slice().sort().join() === "Lake house/porch.txt,Lake house/steps.bin,lake.txt", names());
     check("what is found again stays", row("lake.txt") === kept);
     check("the field keeps its focus, on the same page", same());
-    type("nothing has this name");
+    await type("nothing has this name");
     // once the device has looked inside the files too
     await until("that nothing is found", () => document.querySelector(".fs-none"));
     check("it says so", document.querySelector(".fs-none b")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
     const enter = () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    type("");
+    await type("");
     await until("emptied, all is back", () => names().length === 10_002);
     check("still the same page", same());
-    type("steps");
-    enter();
+    letter("steps");
+    enter(); // before the list has followed
     check("Enter opens the first", here() === "file" && document.querySelector(".fv-bar .name").textContent === "steps.bin", here());
     // one that cannot be shown says what it is and how large
     await until("it is open", () => document.querySelector(".fv-other"));
@@ -509,6 +511,7 @@ const tests = {
     go("file", { name: "lake.txt" });
     now().focus();
     for (const c of "steps ") { const f = now(); f.setRangeText(c, f.value.length, f.value.length, "end"); f.dispatchEvent(new Event("input", { bubbles: true })); check(`"${c}" typed over an open file`, here() === "files" && document.activeElement === now() && now().selectionStart === now().value.length, now().value); }
+    await drawnFor("steps");
     check("found from an open file", now().value === "steps " && names().join() === "Lake house/steps.bin", names());
     // with something in it not saved, a letter asks first and takes nothing
     go("file", { name: "lake.txt" });
@@ -1105,23 +1108,23 @@ tests["a search in a large library sorts nothing at a letter, and finds in the s
   let compared = 0;
   Object.defineProperty(Intl.Collator.prototype, "compare", { ...get, get() { compared++; return get.get.call(this); } });
   const field = () => document.querySelector("c-header .search input");
-  const type = (q) => { field().value = q; compared = 0; field().dispatchEvent(new Event("input", { bubbles: true })); return compared; };
+  const type = async (q) => { field().value = q; compared = 0; field().dispatchEvent(new Event("input", { bubbles: true })); await drawnFor(q); return compared; };
   try {
     await fresh(Array.from({ length: 10_000 }, (_, i) => `d${i % 100}/${["note", "Lake", "élan"][i % 3]} ${(i * 7919) % 10_000}.txt`));
     for (const how of [{ by: "name", down: false }, { by: "size", down: true }]) {
       files.look(how);
-      await until("ready", () => { const n = type("lake"); return n === 0 || void type(""); });
+      for (const end = performance.now() + 20_000; await type("lake");) { await type(""); await frame(); if (performance.now() > end) throw new Error("never: ready"); }
       await until("all found", () => names().length === 3333);
       const by = new Intl.Collator(undefined, { numeric: true }).compare, last = (t) => t.name.split("/").pop();
       const want = device.things.filter((t) => t.name.includes("Lake")).sort((a, b) => (how.by === "size" ? b.size - a.size : by(last(a), last(b))) || by(a.name, b.name)).map((t) => t.name);
       check(`in the same order, by ${how.by}`, names().join() === want.join(), [names().slice(0, 5), want.slice(0, 5)]);
-      type("");
+      await type("");
     }
     // changed meanwhile: what is new is found, and what went is not
     device.things = device.things.slice(1).concat({ name: "d1/lake new.txt", size: 1, time: now });
     window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
-    await until("the change", () => { type(""); type("lake new"); return names().join() === "d1/lake new.txt"; });
-  } finally { Object.defineProperty(Intl.Collator.prototype, "compare", get); type(""); files.look({ by: "name", down: false }); }
+    for (const end = performance.now() + 20_000; names().join() !== "d1/lake new.txt";) { await type(""); await type("lake new"); if (performance.now() > end) throw new Error("never: the change"); }
+  } finally { Object.defineProperty(Intl.Collator.prototype, "compare", get); await type(""); files.look({ by: "name", down: false }); }
 };
 
 // in the grid there are no columns to press
@@ -1143,23 +1146,39 @@ tests["the grid is sorted from a menu"] = async () => {
   } finally { files.look({ grid: false, by: "name", down: false }); }
 };
 
-// counted in rows, not in time: what one letter makes before the page draws
-tests["a letter that changes thousands of rows makes only those near the view at once"] = async () => {
+// counted in rows, not in time: a letter waits for none of them to be seen, and
+// the list then makes only those near the view at once
+tests["a letter that changes thousands of rows is seen first, and makes only those near the view at once"] = async () => {
   await fresh(Array.from({ length: 4000 }, (_, i) => `${i % 4 ? "plan" : "plan a"} ${String(i).padStart(4, "0")}.txt`));
   const field = document.querySelector("c-header .search input"), here = () => all(".fs-list [data-id]");
-  const type = (q) => { field.value = q; field.dispatchEvent(new Event("input", { bubbles: true })); };
+  let changed = 0, made = 0, left = -1;
+  const watch = new MutationObserver((l) => { changed++; if (left < 0) { left = here().length; made = l.reduce((n, m) => n + [...m.addedNodes].reduce((k, e) => k + (e.matches?.("[data-id]") ? 1 : e.querySelectorAll?.("[data-id]").length ?? 0), 0), 0); } });
+  const type = async (q) => {
+    watch.takeRecords(); changed = 0; left = -1;
+    field.value = q; field.dispatchEvent(new Event("input", { bubbles: true }));
+    check(`"${q}" typed: the list waits until the letter is seen`, !watch.takeRecords().length && !changed);
+    await until("the list", () => left >= 0);
+  };
   try {
-    type("plan a"); await until("the 1000 of them, all made", () => here().length === 1000);
-    const had = new Set(here());
-    type("plan");
-    const made = here().filter((r) => !had.has(r)).length;
+    await until("all made", () => here().length === 4000);
+    watch.observe(document.querySelector(".fs-body"), { childList: true, subtree: true });
+    await type("plan a"); await until("the 1000 of them, all made", () => here().length === 1000);
+    await type("plan");
     check(`one letter less made ${made} rows at once`, made < 400);
     await until("the rest in turns", () => here().length === 4000);
-    type("plan a");
-    check("one letter more leaves the others' rows to the turns", here().length < 400, here().length);
+    await type("plan a");
+    check("one letter more leaves the others' rows to the turns", left < 400, left);
     await until("the 1000 again", () => here().length === 1000);
-  } finally { type(""); }
+    // Enter right after a letter opens what that letter finds, not what stood there
+    field.value = "plan a 0004"; field.dispatchEvent(new Event("input", { bubbles: true }));
+    const { files } = await import("/screens/files/files.js"), { go, here: at } = await import("/app.js");
+    check("Enter is taken at once", files.first("plan a 0004") === true && at() === "file" && document.querySelector(".fv-bar").textContent.includes("plan a 0004.txt"), at());
+    go("files");
+  } finally { watch.disconnect(); }
 };
+
+// the list of a large library follows a letter by a frame
+const drawnFor = (q) => until(`the list for "${q}"`, () => document.querySelector(".fs-top h1")?.textContent === (q ? `“${q}”` : "My files"));
 
 async function run() {
   await until("the app", () => document.querySelector(".home-page, .apps"));
