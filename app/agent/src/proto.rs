@@ -583,6 +583,20 @@ pub enum Request {
         #[serde(default)]
         folder: Option<String>,
     },
+    /// a square picture on that site, a bit for each dot and each row from a
+    /// new byte, in base64: whose one-time codes its QR code sets up. With
+    /// `keep`, after the person has seen that, they are the login's. The key
+    /// itself is never answered
+    #[serde(rename = "passwords.picture")]
+    PasswordsPicture {
+        origin: String,
+        id: String,
+        wide: u32,
+        high: u32,
+        dots: String,
+        #[serde(default)]
+        keep: bool,
+    },
     /// the app's window brought up at Passwords
     #[serde(rename = "passwords.open")]
     PasswordsOpen,
@@ -971,7 +985,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -982,6 +996,7 @@ impl Request {
         use Request::*;
         match self {
             GitAt { request, .. } => request.writes(),
+            PasswordsPicture { keep, .. } => *keep,
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitWorkflows { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
@@ -1065,6 +1080,7 @@ impl Request {
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
             PasswordsMore { .. } => "passwords.more",
+            PasswordsPicture { .. } => "passwords.picture",
             PasswordsCopyField { .. } => "passwords.copyField",
             PasswordsDetails { .. } => "passwords.details",
             PasswordsDetail { .. } => "passwords.detail",
@@ -1454,6 +1470,13 @@ impl Request {
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } | PasswordsMore { origin, id } | PasswordsCopyField { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
+            }
+            PasswordsPicture { origin, id, wide, high, dots, .. } => {
+                site(origin)?;
+                login_id(id)?;
+                let size = 21..=1024;
+                let ok = size.contains(wide) && size.contains(high) && dots.len() as u32 == (wide.div_ceil(8) * high).div_ceil(3) * 4 && dots.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+                ok.then_some(()).ok_or_else(|| "not a picture of 21 to 1024 dots".into())
             }
             PasswordsKnown { origin, user, password } => {
                 site(origin)?;

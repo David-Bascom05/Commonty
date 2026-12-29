@@ -1,7 +1,7 @@
 //! A stand-in app for the browser extension's tests (tests/extension/fill.mjs):
 //! made-up logins behind the app's real door and its real rule for which
 //! login fits a site. `passwords_stand_in <socket> <commonty-cli>`; "lock",
-//! "unlock", "allow", "deny", "wait", "close", "open" and "behind" (a desktop that
+//! "unlock", "codes gone" (those added), "allow", "deny", "wait", "close", "open" and "behind" (a desktop that
 //! lets only the window in front copy) on its input, what a person
 //! would see on its output. No account, no key, no real login
 use commonty_agent::ipc::Listener;
@@ -76,6 +76,7 @@ impl Backend for StandIn {
                 copy = Some(what.word().1);
                 json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
             }
+            Request::PasswordsPicture { origin, id, wide, high, dots, keep } => json!({ "do": "picture", "origin": origin, "id": id, "wide": wide, "high": high, "dots": dots, "keep": keep }),
             Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
             Request::PasswordsCopyField { origin, id, at } => {
                 copy = Some("value");
@@ -145,6 +146,17 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
+            Some("picture") => {
+                let at = items.iter().position(|r| r["id"] == id).ok_or("no such login")?;
+                let Some(set_up) = commonty_passwords::codes::SetUp::seen(a["wide"].as_u64().unwrap_or(0), a["high"].as_u64().unwrap_or(0), a["dots"].as_str().unwrap_or_default()) else { return Ok(json!({ "read": false })) };
+                let with = fit::with_codes(&items[at], &page, &set_up.keep)?;
+                if a["keep"] != true {
+                    return Ok(json!({ "read": true, "site": set_up.site, "account": set_up.account }));
+                }
+                println!("codes kept {}", set_up.keep.as_str());
+                items[at] = with;
+                Ok(json!({ "id": id }))
+            }
             Some(what @ ("more" | "field")) => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let v = match what {
@@ -334,6 +346,11 @@ fn main() -> io::Result<()> {
     println!("ready");
     for line in io::stdin().lock().lines() {
         match line?.as_str() {
+            "codes gone" => {
+                if let Ok(mut items) = b.items.lock() {
+                    items.iter_mut().filter(|r| r["id"] == "family").for_each(|r| r["login"]["totp"] = Value::Null);
+                }
+            }
             "lock" => {
                 b.unlocked.store(false, SeqCst);
                 server.locked();

@@ -290,10 +290,19 @@ function menu(p, token) {
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage({ ...v, asked: at.asked }); });
 }
 
+// the pictures in sight on the tab's page, while it is that site's still
+async function pictures(tab, site) {
+  try {
+    const [f] = await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["pictures.js"] });
+    if (origin((await chrome.tabs.get(tab)).url) !== site || !Array.isArray(f.result)) return [];
+    return f.result.map(({ wide, high, dots }) => ({ wide: Number(wide), high: Number(high), dots: String(dots) }));
+  } catch { return []; } // a page that no extension may touch
+}
+
 async function popup(p) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const site = origin(tab?.url);
-  let top = null, found = [], here = [];
+  let top = null, found = [], here = [], picture = null;
   // over a page that is no site: only whether the app is open
   const look = async (person) => {
     const v = site ? await fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
@@ -335,6 +344,27 @@ async function popup(p) {
       const { id } = await chrome.tabs.create({ url: l.site });
       // not without encryption: that takes a press that has been told so
       if (l.site.startsWith("https:")) put(going, id, { id: l.id, code: l.code === true }, 30_000);
+    } else if (m.do === "picture") {
+      const l = [...found, ...here].find((l) => l.id === m.id && !l.other);
+      if (!l || l.code || l.asks || l.open) return;
+      picture = null;
+      for (const p of await pictures(tab.id, site)) {
+        const v = await ask({ do: "passwords.picture", origin: site, id: l.id, ...p });
+        if (!v.ok) return say(v);
+        if (v.ok.read !== true) continue;
+        picture = { id: l.id, ...p };
+        return say({ picture: l.id, is: v.ok });
+      }
+      say({ picture: l.id, is: null });
+    } else if (m.do === "keepPicture") {
+      // the very picture whose names were shown, not the page as it is by now
+      if (picture?.id !== m.id) return;
+      const p = picture;
+      picture = null;
+      const v = await ask({ do: "passwords.picture", origin: site, ...p, keep: true });
+      if (!v.ok) return say(v);
+      say(await look(false));
+      say({ copy: "added", did: true });
     } else if (m.do === "more" || m.do === "field") {
       const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
       if (!of || l.asks || !l.more) return;

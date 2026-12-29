@@ -12029,6 +12029,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "qrcode";
+            packageId = "qrcode";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "rustls";
             packageId = "rustls";
             usesDefaultFeatures = false;

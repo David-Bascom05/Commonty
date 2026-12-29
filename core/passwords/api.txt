@@ -51,6 +51,7 @@ crate: pub mod keys
 crate: pub mod leaks
 crate: pub mod made
 crate: pub mod passkey
+crate: pub mod qr
 crate: pub mod recent
 crate: pub mod rush
 crate: pub mod sends
@@ -118,7 +119,13 @@ crate::cipher: pub fn type_ok(t: i64) -> bool
 crate::codes: impl Codes
 crate::codes: impl Codes :: pub fn at(&self, secs: u64) -> String
 crate::codes: impl Codes :: pub fn read(kept: &str) -> Option<Codes>
+crate::codes: impl SetUp
+crate::codes: impl SetUp :: pub fn seen(wide: u64, high: u64, dots: &str) -> Option<SetUp>
 crate::codes: pub struct Codes
+crate::codes: pub struct SetUp
+crate::codes: pub struct SetUp :: pub account: String
+crate::codes: pub struct SetUp :: pub keep: zeroize::Zeroizing<String>
+crate::codes: pub struct SetUp :: pub site: String
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub enc: [u8; 32]
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub mac: [u8; 32]
@@ -272,6 +279,7 @@ crate::fit: pub fn more(r: &Value, page: &Site) -> Result<Value, String>
 crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
 crate::fit: pub fn own_field(r: &Value, page: &Site, at: usize) -> Result<Value, String>
 crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
+crate::fit: pub fn with_codes(r: &Value, page: &Site, keep: &str) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)
@@ -430,6 +438,12 @@ crate::passkey: pub struct Wanted<'a> :: pub have: &'a[Vec<u8>]
 crate::passkey: pub struct Wanted<'a> :: pub rp: &'a str
 crate::passkey: pub struct Wanted<'a> :: pub site: &'a Site
 crate::passkey: pub struct Wanted<'a> :: pub user: &'a str
+crate::qr: impl Bits<'_>
+crate::qr: impl<'a> Picture<'a>
+crate::qr: impl<'a> Picture<'a> :: pub fn new(wide: usize, high: usize, bits: &'a[u8]) -> Option<Picture<'a>>
+crate::qr: pub const MOST: usize
+crate::qr: pub fn read(p: &Picture) -> Option<Zeroizing<String>>
+crate::qr: pub struct Picture<'a>
 crate::recent: pub const MOST: usize
 crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
 crate::recent: pub fn any(dir: &Path) -> bool
