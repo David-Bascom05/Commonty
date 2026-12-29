@@ -1353,7 +1353,8 @@ impl Movies {
     /// storage first. Their originals and subtitles are only marked then, and
     /// freed at a later call, at least GRACE (7 days) on, if storage read
     /// again still has nothing referring to them: a restore made meanwhile on
-    /// another device keeps its film (photos' freeing rules). How many left
+    /// another device keeps its film (photos' freeing rules). A film whose
+    /// Trash or restore still waits on this device is passed over. How many left
     pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
         let mut whole = self.catch_up(b)?;
@@ -1362,7 +1363,7 @@ impl Movies {
         // once more, so the title is read after the file (a restore writes the
         // title first), and it stays if any record could not be read
         if self.local.lib.expired(now, days).iter().any(|v| v.trashed.is_none()) { whole = self.catch_up(b)? && whole; }
-        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| whole || v.trashed.is_some()).cloned().collect();
+        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| (whole || v.trashed.is_some()) && self.days_known(v)).cloned().collect();
         let mut marks = BTreeMap::new();
         for v in &gone {
             for name in std::iter::once(&v.content).chain(&v.copy).map(|c| original(c)).chain(v.subtitles.iter().map(|s| s.1.clone())) {
@@ -1380,7 +1381,7 @@ impl Movies {
             self.freed.insert(video_name(&v.id));
             self.local.lib.videos.remove(&v.id);
         }
-        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
+        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && !self.waits_for(&t.id) && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
         for t in &empty { b.delete(&title_name(t))?; self.freed.insert(title_name(t)); self.local.lib.titles.remove(t); }
         self.free(b, now)?;
         self.save()?;
