@@ -6,6 +6,8 @@
 mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_first;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_front;
 #[cfg(all(test, unix))]
@@ -14,11 +16,13 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+mod left;
 pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;
+mod git_here;
 pub mod keys;
 pub mod gitworld;
 pub mod local;
@@ -53,6 +57,12 @@ impl Service for Git {
         // (branch protection's "a machine the author doesn't own")
         device.ask_runner_owners();
         device.order_git();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        git_here::kept_files(device, id)
+    }
+    fn after_sync(&self, device: &Device) {
+        left::look(device);
     }
 }
 

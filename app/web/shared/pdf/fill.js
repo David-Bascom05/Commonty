@@ -3,7 +3,7 @@
 // while it is typed in, or not saved. Nothing is written before Save.
 //
 //   pdfForm(root, pages, { ask, onSaved, onDone })
-//     ->  { load(box, page, size), unload(page), open(), holds(), close() }
+//     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
 //
 // - ask, load, unload, onDone: as in marks.js
 // - onSaved(session, drawn): the PDF saved is another session; drawn(page) is
@@ -21,6 +21,8 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   // of -> what is to be put there. A value; undo is the one before
   let now = new Map();
   let before = [];
+  let worked = new Map();    // of -> what a total comes to with that filled in, where it says something else
+  let sum = 0;               // the latest time the totals were asked for
   let typing = null;         // the field whose typing is one step
   let last = null;           // the place the person was at
   let filling = false;
@@ -34,7 +36,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
   const nexts = button("Next", next);
-  const leaves = button("Done", leave);
+  const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
@@ -44,12 +46,12 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       el("span", { className: "pdfv-acts" }, undoes, nexts, leaves, saves)), sums, wrong);
 
   const holds = () => now.size > 0;
-  const value = (f) => now.get(f.of) ?? f.value;
-  const all = () => form.flatMap((list, page) => list.filter((f) => !f.locked).map((f) => ({ f, page })));
+  const value = (f) => (f.total ? worked : now).get(f.of) ?? f.value;
+  const all = () => form.flatMap((list, page) => list.filter((f) => !f.locked || f.total).map((f) => ({ f, page })));
   // what is to be answered, each once: a lone tick box may be left as it is
   const asked = () => {
     const met = new Set();
-    return all().filter(({ f }) => (f.kind !== "tick" || f.one) && !met.has(f.of) && met.add(f.of));
+    return all().filter(({ f }) => !f.total && (f.kind !== "tick" || f.one) && !met.has(f.of) && met.add(f.of));
   };
 
   function show() {
@@ -66,9 +68,21 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       if (f.kind === "tick") { if (c.checked !== (v === f.state)) c.checked = v === f.state; }
       else if (c.value !== v) { if (f.kind === "choice") choices(c, f, v); else c.value = v; }
       // one the file has without how it looks is not in the picture
-      place.classList.toggle("pdfv-new", now.has(f.of) || !f.drawn);
+      place.classList.toggle("pdfv-new", now.has(f.of) || worked.has(f.of) || !f.drawn);
     }));
     pages.inert = saving || lost;
+  }
+
+  // the totals as they are with what is filled in: the shell works them out, as it does at the save
+  async function total() {
+    const mine = ++sum;
+    if (!form.some((list) => list.some((f) => f.total))) return;
+    try {
+      const all = now.size ? await ask({ do: "totals", fields: [...now] }) : [];
+      if (closed || mine !== sum || saving) return;
+      worked = new Map(all);
+      show();
+    } catch { /* the save works them out again, and says what is wrong */ }
   }
 
   // the options of a list, with an empty one and any words of the person's own
@@ -87,6 +101,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     if (v === saved) now.delete(f.of); else now.set(f.of, v);
     wrong.replaceChildren();
     show();
+    total();
   }
 
   function other(f, c) {
@@ -98,6 +113,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
 
   function control(f) {
     const label = `${f.name || "Field"}${f.required ? ", required" : ""}`;
+    if (f.total) return el("c-field", { bare: true, label: `${label}, worked out by the form`, readonly: true, value: value(f) });
     if (f.kind === "tick") {
       return el("c-check", { bare: true, label: f.one ? `${label}: ${f.state}` : label, ...(f.one ? { group: f.group, value: f.state } : {}),
         onchange: (e) => set(f, e.target.checked ? f.state : "") });
@@ -115,14 +131,16 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     const p = near.get(page);
     if (!p) return;
     const { w, h } = p.size;
-    p.at = (form[page] ?? []).filter((f) => !f.locked).map((f) => {
+    p.at = (form[page] ?? []).filter((f) => !f.locked || f.total).map((f) => {
       const [l, t, r, b] = f.box;
       // as large as the letters in the file are; none: as fits
       const size = f.size || (f.lines ? 12 : Math.max(4, Math.min(24, (b - t) / 1.35)));
       const c = control(f);
       const right = (l + r) / 2 > w / 2;
+      // in the font and the colour the file says; black is the window's own ink
+      const own = `${f.face.startsWith("serif") ? ";--face:Times New Roman,Tinos,serif" : ""}${f.face.endsWith("bold") ? ";--heavy:700" : ""}${f.color === "#000000" ? "" : `;--own:${f.color}`}`;
       c.addEventListener("focusin", () => { last = f; });
-      return [f, c, el("div", { className: `pdfv-place${f.kind === "tick" ? " pdfv-tick" : f.kind === "text" ? " pdfv-typed" : ""}`, style: `${right ? `right:${(w - r) / w * 100}%` : `left:${l / w * 100}%`};top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%;--size:${size};--align:${["left", "center", "right"][f.align]}` }, c)];
+      return [f, c, el("div", { className: `pdfv-place${f.kind === "tick" ? " pdfv-tick" : f.kind === "text" ? " pdfv-typed" : ""}`, style: `${right ? `right:${(w - r) / w * 100}%` : `left:${l / w * 100}%`};top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%;--size:${size};--align:${["left", "center", "right"][f.align]}${own}` }, c)];
     });
     p.layer.replaceChildren(...p.at.map(([, , place]) => place));
   }
@@ -146,6 +164,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     typing = null;
     wrong.replaceChildren();
     show();
+    total();
   }
 
   const keys = (e) => {
@@ -188,7 +207,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     if (closed || !all().length) return false;
     filling = true;
     wrong.replaceChildren();
-    sums.replaceChildren(...(r.sums ? [el("c-notice", { text: "This form can work out some of its boxes by itself. Commonty does not do that, so fill in totals yourself." })] : []));
+    sums.replaceChildren(...(r.sums ? [el("c-notice", { text: "This form works some of its boxes out in a way Commonty does not know. Fill those in yourself." })] : []));
     pages.parentElement.before(bars);
     pages.classList.add("pdfv-fills");
     show();
@@ -198,6 +217,8 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   function stop() {
     filling = false;
     now = new Map();
+    worked = new Map();
+    sum++;
     before = [];
     last = null;
     [...near.keys()].forEach(unload);
@@ -207,10 +228,11 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     onDone();
   }
 
-  function leave() {
+  // `then`: what the person goes on to
+  function leave(then) {
     if (saving) return;
-    if (!holds()) { stop(); return; }
-    confirmPopup({ title: "Discard your changes?", text: "The form stays as it was when you last saved.", yes: "Discard", onyes: async () => stop() });
+    if (!holds()) { stop(); then?.(); return; }
+    confirmPopup({ title: "Discard your changes?", text: "The form stays as it was when you last saved.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
   }
 
   async function save() {
@@ -223,10 +245,12 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       const { session, beside } = await ask({ do: "save", fields: [...now] });
       if (closed) return;
       // what was typed stays over a page until its new picture is there
-      const typed = [...near].map(([page, p]) => [page, p.at.filter(([f]) => now.has(f.of)).map(([, , place]) => place)]);
+      const typed = [...near].map(([page, p]) => [page, p.at.filter(([f]) => now.has(f.of) || worked.has(f.of)).map(([, , place]) => place)]);
       const drawn = new Set(typed.map(([page]) => page));
       form.flat().forEach((f) => { f.value = value(f); });
       now = new Map();
+      worked = new Map();
+      sum++;
       before = [];
       onSaved(session, (page) => {
         if (!drawn.delete(page) || closed) return;
@@ -249,5 +273,5 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, holds, close() { closed = true; wide.disconnect(); root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { load, unload, open, holds, leave, close() { closed = true; wide.disconnect(); root.removeEventListener("keydown", keys); bars.remove(); } };
 }

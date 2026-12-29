@@ -1,4 +1,4 @@
-// Each sample through Photos' player (app/web/screens/photos/video.js): it
+// Each sample through Photos' player (app/web/shared/video/video.js): it
 // plays (its picture's size, from when) and seeks near its end, or it says
 // it cannot play, with why. A sample that does neither in time fails.
 //
@@ -10,9 +10,10 @@
 // against a bare <video> of the same file, in the same page and run.
 const params = new URLSearchParams(location.search);
 // the player under test; the script also runs its own deliberately slower copies (video-test.sh)
-const { play } = await import(`./screens/photos/${params.get("player") ?? "video.js"}`);
+const { play } = await import(`./shared/video/${params.get("player") ?? "video.js"}`);
 
 const samples = params.get("s").split(",");
+const late = params.has("late");
 const wait = (cond, ms) => new Promise((ok) => { const t0 = performance.now(); const look = () => (cond() || performance.now() - t0 > ms ? ok(cond()) : setTimeout(look, 50)); look(); });
 
 // what the player does, in order, with the time of each (for reading, not for limits)
@@ -58,7 +59,8 @@ async function check(name) {
   const source = new MediaSource();
   const video = document.createElement("video");
   video.muted = true;
-  video.src = URL.createObjectURL(source);
+  const open = () => { video.src = URL.createObjectURL(source); };
+  if (!late) open();
   document.body.append(video);
   source.addEventListener("sourceopen", () => note("sourceopen"), { once: true });
   let cannot = null, started = -1;
@@ -67,6 +69,8 @@ async function check(name) {
   for (const ev of ["loadedmetadata", "loadeddata", "canplay", "waiting"]) video.addEventListener(ev, () => note(ev, { state: video.readyState }), { once: true });
   note("play");
   const stop = play(video, source, `samples/${name}`, (why) => { cannot = why; });
+  // a busy machine: the window opens the source well after the first bytes came
+  if (late) { await wait(() => log.some((e) => e.what === "response"), 20000); await wait(() => false, 500); open(); }
   const playing = await wait(() => cannot !== null || (video.currentTime > 0.5 && video.videoWidth > 0), 20000);
   const out = { started: Math.round(started), width: video.videoWidth, height: video.videoHeight, cannot };
   out.log = log.map(({ what, at, ...more }) => ({ what, at, ...more }));

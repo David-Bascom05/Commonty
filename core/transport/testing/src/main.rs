@@ -7,7 +7,9 @@
 //   nat relaybox <seed> <peer-seed> <cf-url> <members-file> <dir>
 //   nat check <seed> <box-seed> <spec-file>
 //   nat fetchp <seed> <box-seed> <addr-file> <spec-file> <cf-url>
-//   nat stranger|member|guest <spec-file>
+//   nat stranger|member <spec-file> [once]
+//   nat guest <spec-file> [once]                        and once as the same key showing nothing
+//   nat guests                                          the line the relay box's <dir>/guests holds
 //   nat feed <box-seed> <addr-file> <relay-url> <cert.der> <cf-url> <rounds>
 //   nat copies <seed> <seeds,comma> <relay-url> <cert.der> <dir>
 // copies (tests/transport/copies, docs/design/addresses.md, Copies across
@@ -20,8 +22,8 @@
 // The relay box (docs/design/transport.md, Members-only relay addresses)
 // asks its router to map the relay's ports, offers the relay it got, and
 // serves the fleet's boxes, members' devices by their chain (the users log
-// read from <members-file>, one "owner root" hex pair a line) and guests by
-// their pass. check, from a box of another home, reaches it from outside
+// read from <members-file>, one "owner root" hex pair a line) and guests'
+// devices by theirs, while <dir>/guests has them on a server. check, from a box of another home, reaches it from outside
 // and tells it so; then it is a relay, and its address discovery and
 // relaying are what the others use.
 // A box serves its owner's space over the transport and through the
@@ -85,9 +87,10 @@ fn main() {
             let o = hex::encode(Keys::from_master(OWNER_MASTER).owner());
             println!("{o} {o}");
         }
-        Some("guest") => as_guest(&rt, &args[1]),
+        Some("guest") => as_guest(&rt, &args[1], args.get(2).is_some()),
+        Some("guests") => println!("{} {}", hex(&guest_chain().owner), hex(&public(&box_key(GUEST)))),
         Some("copies") => copies(&rt, &args[1..]),
-        _ => eprintln!("nat relay|cf|box|fetch|relaybox|check|fetchp|stranger|member|guest ..."),
+        _ => eprintln!("nat relay|cf|box|fetch|relaybox|check|fetchp|stranger|member|guest|guests ..."),
     }
 }
 
@@ -406,27 +409,45 @@ impl commonty_storage_net::removed::RootSource for FileRoots {
 // the member's account: one device, seed 50
 const MEMBER_DEVICE: &str = "50";
 const GUEST: &str = "60";
-const LINK_SECRET: [u8; 32] = [61; 32];
-const GUEST_THING: &str = "games:valheim-1";
 
-// the guests ledger the relay box holds: GUEST reaches GUEST_THING
-struct GuestGranted;
+// the box's records of guests as a file the test edits: "account device" a
+// line, each with a server of some member's (kept.rs and storage-net's own
+// tests make them from real records)
+struct FileGuests(std::path::PathBuf);
 
-impl commonty_storage_net::relay_gate::GuestLedger for GuestGranted {
-    fn reaches(&self, guest: &[u8; 32], thing: &str) -> Option<bool> {
-        Some(*guest == public(&box_key(GUEST)) && thing == GUEST_THING)
+impl FileGuests {
+    fn lines(&self) -> Vec<(String, [u8; 32])> {
+        let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+        text.lines().filter_map(|l| l.split_once(' ')).filter_map(|(a, d)| Some((a.to_string(), hex::decode(d.trim()).ok()?.try_into().ok()?))).collect()
     }
 }
 
-fn chain() -> commonty_storage::account::Account {
+impl commonty_storage_net::relay_gate::Guests for FileGuests {
+    fn shows(&self, chain: &commonty_storage::account::Account) -> bool {
+        self.lines().iter().any(|(a, _)| *a == hex(&chain.owner))
+    }
+    fn devices(&self) -> std::collections::HashSet<[u8; 32]> {
+        self.lines().into_iter().map(|(_, d)| d).collect()
+    }
+}
+
+fn chain_of(master: [u8; 32], device: &str) -> commonty_storage::account::Account {
     use commonty_storage::account::{Account, Member};
-    let keys = Keys::from_master(OWNER_MASTER);
+    let keys = Keys::from_master(master);
     let mut a = Account::new(keys.owner());
     let gen = commonty_storage::keys::GenKeys::from_secret([1; 32], &[2; 32]);
-    let d = box_key(MEMBER_DEVICE);
-    a.append(keys.signer(), 1, keys.recovery_public(), vec![Member { id: 1, name: "phone".into(), sign: public(&d), seal: [5; 32] }], &gen, None, &[])
+    a.append(keys.signer(), 1, keys.recovery_public(), vec![Member { id: 1, name: "phone".into(), sign: public(&box_key(device)), seal: [5; 32] }], &gen, None, &[])
         .unwrap();
     a
+}
+
+fn chain() -> commonty_storage::account::Account {
+    chain_of(OWNER_MASTER, MEMBER_DEVICE)
+}
+
+// a guest's own account, which no member's list has
+fn guest_chain() -> commonty_storage::account::Account {
+    chain_of([8; 32], GUEST)
 }
 
 fn spec_of(file: &str) -> commonty_transport::RelaySpec {
@@ -453,7 +474,7 @@ fn relay_box(rt: &tokio::runtime::Runtime, a: &[String]) {
     let t = rt.block_on(IrohTransport::bind(c)).unwrap();
     rt.spawn(relay(server.clone(), key.clone(), cf.clone()));
     let gate = RelayGate::new(boxes, Some(Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FileRoots(members.clone())), 0))))
-        .with_guests(Arc::new(GuestGranted));
+        .with_guests(Arc::new(FileGuests(dir.join("guests"))));
     let cert = RelayCert::load_or_make(&dir.join("tls")).unwrap();
     let peer_node = NodeKey(peer_key);
     let role = RelayRole::new(
@@ -608,29 +629,16 @@ fn as_member(rt: &tokio::runtime::Runtime, spec_file: &str, once: bool) {
     }
 }
 
-// a guest's device, by the pass its invite made; and the same key bare
-fn as_guest(rt: &tokio::runtime::Runtime, spec_file: &str) {
-    use commonty_storage_net::relay_gate::{invite_message, GuestPass};
-    use ed25519_dalek::Signer;
-    let spec = spec_of(spec_file);
-    let guest = box_key(GUEST);
-    let device = box_key(MEMBER_DEVICE);
-    let link = commonty_accounts_guests::link_key(&LINK_SECRET).verifying_key().to_bytes();
-    let host = public(&box_key("1"));
-    let until = commonty_storage_net::wire::now() + 3600;
-    let thing = GUEST_THING;
-    let pass = GuestPass {
-        inviter: chain().encode(),
-        thing: thing.into(),
-        link,
-        host,
-        until,
-        device: public(&device),
-        sig: device.sign(invite_message(thing, &link, &host, until).as_bytes()).to_bytes(),
-        proof: commonty_accounts_guests::prove(&LINK_SECRET, &public(&guest)),
-    };
-    let t = pinned_node(rt, &guest, Roster::new(), &spec, true, Some(pass.token()));
-    println!("guest {} online {}", t.key(), rt.block_on(t.online(Duration::from_secs(10))));
+// a guest's device, by its own account's chain; stays connected until
+// stopped, or once, and then once more as the same key showing nothing
+fn as_guest(rt: &tokio::runtime::Runtime, spec_file: &str, once: bool) {
+    let (spec, guest) = (spec_of(spec_file), box_key(GUEST));
+    let token = commonty_storage_net::relay_gate::token(&guest_chain().encode());
+    let t = pinned_node(rt, &guest, Roster::new(), &spec, true, Some(token));
+    println!("guest {} online {}", t.key(), rt.block_on(t.online(Duration::from_secs(if once { 5 } else { 10 }))));
+    if !once {
+        rt.block_on(std::future::pending::<()>());
+    }
     rt.block_on(t.close());
     let bare = pinned_node(rt, &guest, Roster::new(), &spec, true, None);
     println!("bare guest online {}", rt.block_on(bare.online(Duration::from_secs(5))));

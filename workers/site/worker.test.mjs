@@ -345,6 +345,9 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   // a camera app's way in: the code stays after the #, the app is named
   const add = readFileSync(join(out, "add", "index.html"), "utf8");
   assert.match(add, /href="\/download\/"/);
+  for (const kind of ["add", "guest", "friend"]) {
+    assert.match(readFileSync(join(out, kind, "index.html"), "utf8"), new RegExp(`data-open="${kind}" hidden href="commonty://${kind}"`));
+  }
   const links = JSON.parse(readFileSync(join(out, ".well-known", "assetlinks.json"), "utf8"));
   assert.equal(links[0].target.package_name, "org.commonty.app");
   assert.deepEqual(links[0].relation, ["delegate_permission/common.handle_all_urls"]);
