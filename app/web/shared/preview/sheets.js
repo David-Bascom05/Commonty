@@ -429,7 +429,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       if (no >= 0 && no !== data.sheet.no) pick(no);
       sized = watchSizes(() => {
         if (!at || !over.clientWidth) return;
-        if (still(at).join() === frozen.join()) { later(); return; }
+        if (still(at).join() === frozen.join()) { draw(); return; }
         places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
         lay(at);
       });

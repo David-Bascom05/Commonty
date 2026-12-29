@@ -47,6 +47,7 @@ pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
+pub mod sent;
 pub mod shelf;
 pub mod spot;
 pub mod stripe;

@@ -26,6 +26,8 @@
 .dic-row { display: flex; align-items: flex-start; gap: 4px; padding: 12px 14px; background: var(--paper); border-radius: var(--r-md); }
 .dic-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dic-say { font-size: var(--t); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dic-righting { display: flex; flex-direction: column; gap: 8px; }
+.dic-edit.dic-right { min-height: 0; field-sizing: content; }
 .dic-meta { font-size: var(--t-sm); color: var(--ink-4); }
 
 .dic-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

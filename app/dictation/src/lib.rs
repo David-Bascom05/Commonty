@@ -115,6 +115,8 @@ struct Live {
     talk: Option<(u64, std::time::Instant)>,
     /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
     asks: Option<u64>,
+    /// the corrections (heard, written) the person does not want as a rule: not asked about again in this sitting
+    unwanted: std::collections::HashSet<(String, String)>,
     /// that shortcut: "on", or why it is not; None where there is none
     command_state: Option<String>,
     /// what was taken last from another app, and how often one was
@@ -406,7 +408,8 @@ fn working(sitting: &Sitting) -> bool {
     sitting.now() && on(sitting.device())
 }
 
-/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off
+/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off. It may see that
+/// seconds late, in the next sitting: it ends no recording then. The lock does (`Watched`), and `end`
 #[cfg(not(target_os = "android"))]
 fn shortcut(device: &Device, run: fn(&Sitting)) {
     let Ok(s) = sitting(device) else { return };
@@ -768,6 +771,11 @@ fn unheard(error: &str, kept: bool) -> String {
         error.to_string()
     };
     if kept { format!("{what} Your recording is kept in memory: press Try again on the Record page.") } else { what }
+}
+
+fn pair_of(p: &Value) -> (String, String) {
+    let word = |k: &str| p[k].as_str().unwrap_or("").to_lowercase();
+    (word("heard"), p["written"].as_str().unwrap_or("").to_string())
 }
 
 /// A dictation into history, and the Record page told of it (`Live::said`), whoever started the recording; whether it is there
@@ -1287,6 +1295,19 @@ impl DictationExt for Device {
                     is
                 }).unwrap_or(false);
                 Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard() }))
+            }
+            Some("correct") => {
+                let mut r = api.run(action)?;
+                let unwanted = sitting(self)?.memory(|l: &mut Live| l.unwanted.clone()).unwrap_or_default();
+                if let Some(ask) = r["ask"].as_array_mut() {
+                    ask.retain(|p| !unwanted.contains(&pair_of(p)));
+                }
+                Ok(r)
+            }
+            Some("dontLearn") => {
+                // (locked meanwhile: there is nothing to keep it from)
+                let _ = sitting(self)?.memory(|l: &mut Live| l.unwanted.insert(pair_of(action)));
+                Ok(json!({ "ok": true }))
             }
             _ => api.run(action),
         }
