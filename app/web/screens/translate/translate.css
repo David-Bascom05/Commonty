@@ -41,7 +41,7 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-line .grey, .tr-line.waiting .solid { color: var(--ink-3); }
 .tr-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 /* the reader's own words: beside the other's, not instead of them */
-.tr-line.mine { font-size: max(calc(var(--tr-text) * .66), 15px); text-align: right; color: var(--ink-2); padding-left: 25%; }
+.tr-line.mine { font-size: max(calc(var(--tr-text) * .66), 15px); text-align: right; color: var(--ink-2); padding-left: 25%; } /* smaller than the other's words, whatever size is chosen */
 .tr-acts.mine { justify-content: flex-end; }
 .tr-listening { color: var(--ink-3); font-size: var(--tr-text); }
 .tr-between > .tr-allow { align-self: center; margin-bottom: 8px; }
