@@ -1129,6 +1129,11 @@ A desktop (2026-12-29; whether noVNC ships in the app is David's to say):
   own in the store (`~/.local/state/commonty-desktop`): the owner's
   configuration is not touched, and a Reset takes the packages, not the root,
   so it is installed again.
+- **Desktop**, a switch where a computer is made, installs it without being
+  asked again. A new computer cannot be logged in to until it has started, so
+  the device that made it keeps the wish (`wished.rs`, sealed to its key,
+  nothing in the account's storage) and begins the install once the computer
+  answers. Closed or locked before that, the app goes on when unlocked.
 - The screen is a socket in the owner's `/run/user`, for them alone. `Xvnc`
   listens at no port and at no abstract address, and X asks for a key; so
   neither the network nor another user there reaches it. It has no password
@@ -1151,11 +1156,10 @@ Not yet, in the order they are built (David, 2026-12-26):
 
 1. Boxes building Ubuntu, Debian and Fedora from the shared library
    ([images.md](images.md), Other systems for computers).
-2. A desktop's switch when a computer is made.
-3. One-click apps: a library of recipes that run in Docker on a computer,
+2. One-click apps: a library of recipes that run in Docker on a computer,
    each pinned by hash, its data in the computer's backup.
 
-The recipe format of 3 is designed here before it is built.
+The recipe format of 2 is designed here before it is built.
 
 Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own
 shutdown) told to the controller, SSH through the app on Windows,

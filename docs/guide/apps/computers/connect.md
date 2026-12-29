@@ -26,7 +26,7 @@ It stays open until you click **Disconnect** or Commonty locks.
 On macOS and Linux you can use a computer with windows and a mouse.
 
 1. Open the computer and click **Open desktop**.
-2. The first time, click **Install desktop**. It takes a few minutes and about 1 GB of the computer's disk.
+2. The first time, click **Install desktop**, unless you made the computer with one. It takes a few minutes and about 1 GB of the computer's disk.
 
 What is open there stays open when you leave the page or Commonty locks. **End desktop** closes all of it.
 

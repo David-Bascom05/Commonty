@@ -357,6 +357,8 @@ pub fn tick(d: &Device, daily: bool) {
     d.behind("computers", move |s| {
         let Ok(username) = s.device().username() else { return };
         let Ok((list, _)) = s.device().computers_listed(s, &username) else { return };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        crate::wished::look(s, &username);
         let live = Live { sitting: s, username: &username };
         let mut soon = false;
         for c in crate::computers::computers_only(&list, &username) {

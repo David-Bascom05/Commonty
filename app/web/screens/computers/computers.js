@@ -333,6 +333,7 @@ export function newComputer(like = null) {
   const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to a share of what your boxes have." });
   const where = el("c-choice", { ariaLabel: "Runs on", value: from.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
+  const desk = el("c-toggle", { label: "Desktop", checked: false });
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
   let making = false;
@@ -365,6 +366,8 @@ export function newComputer(like = null) {
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
     size,
+    terminals() ? el("div", { className: "cp-with" }, el("span", {}, el("span", { className: "lab", text: "Desktop" }),
+      el("span", { className: "note", text: "Opens in the app, and takes about 1 GB of the disk" })), desk) : null,
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
@@ -374,7 +377,7 @@ export function newComputer(like = null) {
     if (name.error) { name.focus(); return; }
     making = make.disabled = true;
     try {
-      const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
+      const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value, desktop: desk.checked });
       known = [...(known ?? []), c];
       p.close();
       go("computer", { id: c.id });

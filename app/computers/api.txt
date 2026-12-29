@@ -2,6 +2,7 @@
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod desktop
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod reach
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod terminal
+crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod wished
 crate: impl Service for Computers
 crate: pub fn register()
 crate: pub mod computers
@@ -252,3 +253,8 @@ crate::terminal: pub fn held_by(ours: std::fs::File, child: Child) -> std::io::R
 crate::terminal: pub fn run(mut command: Command, cols: u16, rows: u16) -> Result<(Arc<One>, Typing), String>
 crate::terminal: pub struct One
 crate::terminal: pub struct Typing(std::fs::File, Receiver<Vec<u8>>)
+crate::wished: impl OfSitting for Wishes
+crate::wished: pub fn look(s: &Sitting, who: &str)
+crate::wished: pub fn of(s: &Sitting, who: &str, id: &str) -> (bool, bool)
+crate::wished: pub fn over(s: &Sitting, who: &str, id: &str)
+crate::wished: pub fn wish(s: &Sitting, who: &str, id: &str)

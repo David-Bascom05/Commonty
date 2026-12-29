@@ -61,7 +61,8 @@ buildEnv {
   as_root systemctl reset-failed "$unit-install.service" 2>/dev/null || true
   # nix keeps the root for the user who asks
   if [ "$ID" = nixos ]; then set -- --uid="$(id -u)" --setenv=HOME="$HOME" --setenv=PATH="$PATH"; else set --; fi
-  as_root systemd-run -q --expand-environment=no --unit="$unit-install" --description="A desktop for this computer" "$@" /bin/sh -c "$how"
+  as_root systemd-run -q --expand-environment=no --unit="$unit-install" --description="A desktop for this computer" "$@" /bin/sh -c "$how" ||
+    installing # begun by another at the same moment
 }
 
 # the screen and the desktop on it, one unit: either's end is both's. The
