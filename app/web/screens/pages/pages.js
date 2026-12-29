@@ -1405,7 +1405,7 @@ function sidebar(page, spaces) {
         if (key === "shared" && !top.length) continue;
         const reads = key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION);
         parts.push(head(section, title,
-            el("span", { className: "pgacts" }, top.length < 2 && !orders[section] ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Order of ${title}`, ariaHasPopup: "menu", title: "Order", // small and quiet, as the plus beside it
+            el("span", { className: "pgacts" }, top.length < 2 && !orders[section] ? null : el("button", { type: "button", className: "ptadd ptorder", ariaLabel: `Order of ${title}`, ariaHasPopup: "menu", title: "Order", // small and quiet, as the plus beside it
               onclick: (e) => openMenu(e.currentTarget, ORDERS.map(([how, name]) => ({ label: name, checked: (orders[section] ?? "") === how, onpick: () => orderBy(section, how).then(draw).catch(fail) })), { label: `Order of ${title}` }) }, icon("sort", 14)),
               reads ? null :
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
