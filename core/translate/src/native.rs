@@ -1,6 +1,7 @@
 //! Our two libraries over the models' runtimes (native/), opened when they are
 //! needed: an app built without them still starts, and says it cannot translate.
 
+use crate::clock;
 use crate::engine::Translator;
 use crate::listen::Recogniser;
 use crate::tongues::{ask, Tongue};
@@ -153,11 +154,15 @@ impl Native {
 
 impl Translator for Native {
     fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
-        self.asked(ask(to), source, committed, last, made)
+        let source = clock::told(source, last);
+        if source.is_empty() {
+            return Ok(committed.into());
+        }
+        self.asked(ask(to), &source, committed, last, made)
     }
 
     fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
-        self.asked(&to.request(), source, "", true, made)
+        self.asked(&to.request(), &clock::told(source, true), "", true, made)
     }
 }
 

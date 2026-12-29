@@ -445,6 +445,9 @@ pub enum Request {
     /// site is the browser's own record of the frame's origin
     #[serde(rename = "passwords.fits")]
     PasswordsFits { origin: String },
+    /// the person's own folders by name, for a new login typed for that site
+    #[serde(rename = "passwords.folders")]
+    PasswordsFolders { origin: String },
     /// the logins with these words in their name, user name or website, no
     /// secret: what a person types in the popup. `origin`: the site open
     #[serde(rename = "passwords.find")]
@@ -989,7 +992,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFolders { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -1006,7 +1009,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFolders { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -1080,6 +1083,7 @@ impl Request {
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
             PasswordsFits { .. } => "passwords.fits",
+            PasswordsFolders { .. } => "passwords.folders",
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
@@ -1441,7 +1445,7 @@ impl Request {
             }
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
-            PasswordsFits { origin } => site(origin),
+            PasswordsFits { origin } | PasswordsFolders { origin } => site(origin),
             PasswordsFind { text, origin } => {
                 if text.trim().is_empty() || text.len() > 200 || text.chars().any(|c| hidden(c) || c.is_control()) {
                     return Err("not words to look for".into());

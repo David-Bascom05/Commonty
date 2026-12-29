@@ -18,8 +18,8 @@ use zeroize::Zeroizing;
 // A test below holds every command to it
 
 #[tauri::command(async)]
-pub fn status(device: State<'_, Device>) -> Status {
-    crate::smoke::seen_status();
+pub fn status(app: tauri::AppHandle, device: State<'_, Device>) -> Status {
+    crate::smoke::seen_status(&app);
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();

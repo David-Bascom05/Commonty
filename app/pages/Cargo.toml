@@ -39,6 +39,7 @@ zeroize = { version = "1", features = ["serde"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+commonty-app-org = { path = "../org", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-storage-net = { path = "../../core/storage/net" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

@@ -1,12 +1,14 @@
 //! `--smoke`: start, and exit 0 once the bundled page has loaded under its
-//! content policy and called a command through the isolation frame; exit 1
-//! if it has not within a minute. `--audit`: check the configuration and
+//! content policy and called a command through the isolation frame, and a
+//! worker of the app's goes by that policy too (policy.rs); exit 1 if not
+//! within a minute. `--audit`: check the configuration and
 //! pages built into this binary. Both for CI on each system
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 static SMOKE: AtomicBool = AtomicBool::new(false);
 static BEGAN: OnceLock<Instant> = OnceLock::new();
@@ -16,6 +18,10 @@ pub fn began() {
     BEGAN.get_or_init(Instant::now);
 }
 
+pub fn on() -> bool {
+    SMOKE.load(Ordering::SeqCst)
+}
+
 pub fn start() {
     if !std::env::args().any(|a| a == "--smoke") {
         return;
@@ -23,7 +29,7 @@ pub fn start() {
     SMOKE.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
-        eprintln!("smoke: the page never called status");
+        eprintln!("smoke: the page never called status, or its worker never answered");
         std::process::exit(1);
     });
 }
@@ -32,8 +38,8 @@ pub fn start() {
 #[cfg(target_os = "linux")]
 static ENDED: AtomicBool = AtomicBool::new(false);
 
-pub fn seen_status() {
-    if !SMOKE.load(Ordering::SeqCst) {
+pub fn seen_status(app: &tauri::AppHandle) {
+    if !on() {
         return;
     }
     // SMOKE_WEB_PROCESS_ENDS: the page's process is killed once the page has
@@ -46,7 +52,8 @@ pub fn seen_status() {
             return;
         }
         println!("smoke: the page came back after its web process ended");
-        std::process::exit(0);
+        held(app);
+        return;
     }
     // SMOKE_WEB_PROCESS_HANGS: likewise, its process alive but stopped
     #[cfg(target_os = "linux")]
@@ -56,12 +63,39 @@ pub fn seen_status() {
             return;
         }
         println!("smoke: the page came back after its web process hung");
-        std::process::exit(0);
+        held(app);
+        return;
     }
     // said, not judged: a runner's speed is not the app's
     let ms = BEGAN.get().map(|b| b.elapsed().as_millis()).unwrap_or_default();
     println!("smoke: the page loaded and called status, {ms} ms after the start");
-    std::process::exit(0);
+    held(app);
+}
+
+// the last of it: a worker started in the page, and what it says asked for until it is there
+fn held(app: &tauri::AppHandle) {
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if ONCE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(w) = app.get_webview_window("main") else {
+        eprintln!("smoke: no window");
+        std::process::exit(1);
+    };
+    std::thread::spawn(move || {
+        let _ = w.eval(crate::policy::TRY);
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = w.eval_with_callback("window.__held ?? ''", |v| {
+                let said: String = serde_json::from_str(&v).unwrap_or_default();
+                if said.is_empty() {
+                    return;
+                }
+                println!("smoke: a worker of the app's tried what the policy forbids: {said}");
+                std::process::exit(i32::from(said != crate::policy::HOLDS));
+            });
+        }
+    });
 }
 
 /// Problems with the configuration built in, for `--audit`

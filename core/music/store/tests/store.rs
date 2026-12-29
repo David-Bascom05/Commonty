@@ -2,7 +2,7 @@ use commonty_music_core::access::{Library, Rung};
 use commonty_music_core::entry::TrackRef;
 use commonty_music_core::rights::{Action, Holders, Rights, Role, Standing};
 use commonty_music_core::tags::{Codec, Container, Lyrics, Picture, PictureKind, Read, Tags};
-use commonty_music_store::mine::{Item, Playlist, Queue, Repeat, Settings};
+use commonty_music_store::mine::{Covers, Item, Playlist, Queue, Repeat, Settings};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, Quality, READ};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -450,29 +450,43 @@ fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
 }
 
-// Covers are their own choice: none until it is made, and what an earlier version kept as one choice
-// for both holds for covers until it is changed
+// Covers are their own choice: none until it is made, and a yes to lyrics is none to covers
 #[test]
 fn covers_are_chosen_apart_from_lyrics() {
     let mine = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut m = own(d.path(), 1);
-    assert_eq!(m.settings().covers_chosen(), None);
-    m.change_settings(&Mine(&mine), 100, &|s| s.covers = Some(true)).unwrap();
-    assert_eq!((m.settings().covers_chosen(), m.settings().looks_up()), (Some(true), false), "covers alone");
-    m.change_settings(&Mine(&mine), 101, &|s| s.look_for_lyrics(true)).unwrap();
-    m.change_settings(&Mine(&mine), 102, &|s| s.covers = Some(false)).unwrap();
-    assert_eq!((m.settings().covers_chosen(), m.settings().looks_up()), (Some(false), true));
+    m.change_settings(&Mine(&mine), 100, &|s| s.lookups = true).unwrap();
+    assert_eq!((m.covers_chosen(), m.settings().looks_up()), (None, true));
+    for on in [true, false, true, false] {
+        m.choose_covers(&Mine(&mine), on, 100).unwrap();
+        assert_eq!((m.covers_chosen(), m.settings().looks_up()), (Some(on), true), "the newest word, twice in one second too");
+    }
+    m.change_settings(&Mine(&mine), 101, &|s| s.lookups = false).unwrap();
+    assert_eq!((m.covers_chosen(), m.settings().looks_up()), (Some(false), false));
+    let (yes, no) = (Covers { on: true, changed: 5 }, Covers { on: false, changed: 5 });
+    assert_eq!((yes.merge(&no), no.merge(&yes)), (no.clone(), no), "two devices in one moment: no");
+}
 
-    let mut both = Settings { lookups: true, changed: 1, ..Default::default() };
-    assert_eq!(both.covers_chosen(), Some(true));
-    both.look_for_lyrics(false);
-    assert_eq!((both.covers_chosen(), both.looks_up()), (Some(true), false));
-    let mut never = Settings::default();
-    never.look_for_lyrics(false);
-    assert_eq!(never.covers_chosen(), None, "nothing was changed: still to be asked");
-    never.look_for_lyrics(true);
-    assert_eq!(Settings { changed: 1, ..never }.covers_chosen(), Some(false), "lyrics alone do not turn covers on");
+// An app from before the question reads the settings, knows nothing of covers and writes the settings
+// back as it knows them: the person's no stands, here and on a device that is new
+#[test]
+fn an_older_app_that_saves_the_settings_does_not_turn_covers_on() {
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let older = |at: i64| mine.put("music/p/settings", format!(r#"{{"original_on_data":true,"lookups":true,"history_paused":false,"changed":{at}}}"#).as_bytes()).unwrap();
+    let mut one = own(d1.path(), 1);
+    // nothing said yet: what the older app calls look-ups is no yes to covers
+    older(100);
+    one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert_eq!((one.covers_chosen(), one.settings().looks_up()), (None, true));
+    one.choose_covers(&Mine(&mine), false, 200).unwrap();
+    older(9_000);
+    one.refresh(&lib, &Mine(&mine), &none, 10_000).unwrap();
+    let mut two = own(d2.path(), 2);
+    two.refresh(&lib, &Mine(&mine), &none, 10_000).unwrap();
+    assert!(one.settings().original_on_data && two.settings().original_on_data, "the older app's change came in");
+    assert_eq!((one.covers_chosen(), two.covers_chosen()), (Some(false), Some(false)));
 }
 
 // A person's own library takes a change however old the view is; only freeing

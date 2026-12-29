@@ -441,11 +441,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[
-            "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
-            "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "guests", "gitRepos",
+            "addCost", "addField", "addLabel", "alarms", "aside", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
+            "deleteView", "draft", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "guests", "gitRepos",
             "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "linkFromGit", "linkedFromGit", "list", "logTime",
-            "milestone", "money", "move", "moveTeam", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "pickIssues", "picture", "pictureShow", "postUpdate", "editUpdate", "deleteUpdate", "answerUpdate", "project",
-            "projectLinks", "react", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
+            "milestone", "money", "move", "moveIssue", "moveTeam", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "pickIssues", "picture", "pictureShow", "postUpdate", "editUpdate", "deleteUpdate", "answerUpdate", "project",
+            "projectLinks", "putBack", "react", "remind", "readAll", "redo", "relate", "report", "resolve", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach", "shape",
             "issueTemplate", "projectTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
             "unrelate", "workload",
@@ -484,15 +484,15 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "serverWarm", "subsonic",
         ]),
         ("movies", &[
-            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "convert", "convertStop",
+            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "goneSaid", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
-            "list", "trash", "trashed", "restore", "rename", "still", "named",
+            "list", "trash", "trashed", "restore", "rename", "together", "still", "named",
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learnFrom", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write", "tell"]),
+        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write", "open", "tell"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
