@@ -20,6 +20,7 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { watched } from "../../shared/take/watched.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -1257,24 +1258,12 @@ export const photoSettings = {
       days.update({ options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })), value: String(kept), disabled: false });
     }).catch(fail);
     // this computer's watched folders (photos_backup.rs)
-    const folders = el("div", { className: "card rows" });
-    let polling = 0;
-    const show = (b) => {
-      const state = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
-        : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
-      const now = el("c-row", { icon: "upload", title: "Back up now", meta: state, action: "Back up" });
-      now.onaction = () => ask("backupNow");
-      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => {
-        return el("c-row", { icon: "folder", title: f.name, end: el("c-button", { label: "Stop", title: `Stop backing up ${f.name}`, variant: "secondary", size: "small", onclick: () => ask("backupRemove", { at: f.at }) }) });
-      }) : [el("c-row", { icon: "folder", title: "No folders yet" })]), now);
-      clearTimeout(polling);
-      if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
-    };
-    const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
-    ready().then(() => ask("backupView"));
-    photoSettings.leave = () => clearTimeout(polling);
-    const backup = el("section", { className: "sect" }, el("div", { className: "sect-head" }, el("h2", { text: "Backup from this computer" }),
-      el("c-button", { label: "Add a folder", icon: "plus", variant: "secondary", size: "small", onclick: () => ask("backupAdd") })), folders);
+    const does = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
+    const folders = watched({ title: "Backup from this computer", when, fail, stopping: (name) => `Stop backing up ${name}`,
+      ask: (what, more) => invoke("photos", { action: { do: does[what], ...more } }) });
+    ready().then(folders.start);
+    photoSettings.leave = folders.leave;
+    const backup = folders.section;
     backup.dataset.monty = "photos.backup-panel";
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main ph-set" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),

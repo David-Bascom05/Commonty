@@ -204,7 +204,7 @@ export function settingsBody() {
   const part = (name, title, ...rows) => el("section", { className: `sect ${name}` }, el("h2", { text: title }), el("div", { className: "card rows" }, ...rows.filter(Boolean)));
   const kinds = part("pj-notify-kinds", "What reaches you",
     // the pop-ups on this device alone; each kind's choice is the person's on all
-    noteSwitches({ app: "projects", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
+    noteSwitches({ app: "projects", kinds: [["shared", "Shared with me"]], settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
       choice(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));
