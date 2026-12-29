@@ -91,6 +91,21 @@ async function list(name, { row, scroller, count, open, last, change }) {
   check(`${name}: a far row does not take the focus`, document.activeElement === far && inView(far, box));
   check(`${name}: rows out of the keyboard's order`, rows.every((r) => r.tabIndex === 0 && !r.closest("[hidden], [inert], [aria-hidden=true]")));
 
+  // the scroll bar dragged: each frame is somewhere else, and none is painted
+  // empty. Looked at after the scroll is told, before its frame is painted
+  const empty = [];
+  for (let i = 1; i <= 12; i++) {
+    box.scrollTop = (box.scrollHeight * ((i * 5) % 13)) / 13;
+    await new Promise((d) => requestAnimationFrame(d));
+    if (!all(row).some((r) => drawnNow(r) && inView(r, box))) empty.push(i);
+  }
+  check(`${name}: ${empty.length} of 12 frames empty while the scroll bar is dragged`, !empty.length);
+  far.focus({ preventScroll: true });
+  far.scrollIntoView({ block: "center" });
+  await frame(); await frame();
+  const still = all(row).filter(drawnNow).length;
+  check(`${name}: ${still} rows laid out after the drag`, still < 1000);
+
   // changed elsewhere: drawn again where it was, the focus kept
   const at = box.scrollTop, focused = far.dataset.id;
   const place = (r) => r.getBoundingClientRect().top;

@@ -506,19 +506,22 @@ export const recoveryCheck = {
 // Commonty's own lock screen and Passwords' unlock (over the page) are this
 // one card. `unlock(pin)` gets the PIN taken from the field (emptied before
 // it is awaited, so nothing in the page keeps it) and throws to show why
-// not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [], action = "Unlock", icon: mark = "lock" }) {
+// not; `below` are links under the button. `about` says what is asked where
+// that is not the PIN of now: `label` names it, null where none is
+export function lockCard({ id, state, unlock, below = [], action = "Unlock", icon: mark = "lock", about = null, label = "Device PIN" }) {
   const who = status?.username ?? "";
   const problem = el("c-notice", { tone: "warn", hidden: true });
+  const asks = needsPin() && label !== null;
   const f = el("form", { noValidate: true },
-    needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
-    el("c-button", { label: action, type: "submit", full: true, autofocus: !needsPin() }),
+    about ? el("p", { text: about }) : null,
+    asks ? el("c-pin", { id, label, autofocus: true }) : null,
+    el("c-button", { label: action, type: "submit", full: true, autofocus: !asks }),
     problem,
     ...below);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     problem.hidden = true;
-    const call = unlock(status.needsPin ? take(id) : null);
+    const call = unlock(asks ? take(id) : null);
     try {
       await call;
     } catch (err) {
