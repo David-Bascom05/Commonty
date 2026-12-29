@@ -247,7 +247,7 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     assert!(!f.u.publish_mail_key(&f.ravi, &device, 1, &[8; 32]).unwrap(), "unmoved");
     assert_eq!(f.u.mail_key(&f.ravi).unwrap(), Some((1, [8; 32], 1)));
     assert_eq!(f.u.verified_mail_key(&st, &f.ravi).unwrap(), (1, [8; 32]));
-    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 1)]);
+    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 1, Some([8; 32]))]);
     // as any signer would have the answer read
     let answer = |by: u8, signs: u8, seq: u64, gen: u64, k: [u8; 32]| {
         let msg = commonty_accounts_worker::mailside::mail_key_bytes(&f.u.owner(), &f.ravi, &public(by), seq, gen, &k);
@@ -271,23 +271,23 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
         assert!(told(answer(RAVI.1, RAVI.1, seq, 2, [6; 32])).is_err());
     }
     assert_eq!(told(answer(RAVI.1, RAVI.1, 1, 2, [9; 32])).unwrap(), (2, [9; 32]));
-    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 2)]);
+    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 2, Some([9; 32]))]);
     assert_eq!(told(answer(RAVI.1, RAVI.1, 2, 2, [9; 32])).unwrap(), (2, [9; 32]));
     // what is kept across runs only moves forward
-    f.u.remember_mail_keys(&[(f.ravi, 1, 9)]);
-    f.u.remember_mail_keys(&[(f.david, 4, 5)]);
+    f.u.remember_mail_keys(&[(f.ravi, 1, 9, None)]);
+    f.u.remember_mail_keys(&[(f.david, 4, 5, None)]);
     assert!(told(answer(RAVI.1, RAVI.1, 2, 8, [9; 32])).is_err());
     let mut seen = f.u.mail_keys_seen();
     seen.sort_by_key(|s| s.1);
-    assert_eq!(seen, [(f.ravi, 1, 9), (f.david, 4, 5)]);
+    assert_eq!(seen, [(f.ravi, 1, 9, None), (f.david, 4, 5, None)]);
     // the count starts again once the device that published the last key is
     // removed: a newer generation is newer whatever its count, an older one never
     assert_eq!(told(answer(RAVI.1, RAVI.1, 1, 10, [7; 32])).unwrap(), (10, [7; 32]));
     assert!(told(answer(RAVI.1, RAVI.1, 3, 9, [9; 32])).is_err());
     assert!(told(answer(DAVID.1, DAVID.1, 1, 11, [6; 32])).is_err(), "another member's device");
     // what was kept before does not take the place of what was seen since
-    f.u.remember_mail_keys(&[(f.ravi, 2, 9), (f.ravi, 5, 10)]);
-    assert!(f.u.mail_keys_seen().contains(&(f.ravi, 1, 10)));
+    f.u.remember_mail_keys(&[(f.ravi, 2, 9, None), (f.ravi, 5, 10, Some([4; 32]))]);
+    assert!(f.u.mail_keys_seen().contains(&(f.ravi, 1, 10, Some([7; 32]))));
     assert_eq!(told(answer(RAVI.1, RAVI.1, 2, 10, [5; 32])).unwrap(), (10, [5; 32]));
     *f.t.change.lock().unwrap() = None;
     assert!(f.u.verified_mail_key(&st, &public(99)).is_err());

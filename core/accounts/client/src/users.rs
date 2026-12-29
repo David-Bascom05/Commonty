@@ -106,7 +106,7 @@ impl Side {
 pub use commonty_accounts_worker::service::LogCopy;
 
 // a member's mail key as last seen: its count and generation, and the key
-// itself when that was in this run
+// itself where it is known (an earlier version kept it nowhere)
 type SeenKey = (u64, u64, Option<Key>);
 
 pub struct Users {
@@ -686,24 +686,24 @@ impl Users {
         }
     }
 
-    // the newest mail key sequence and generation seen per member, to keep
-    // across runs (the app keeps them in its data folder)
-    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)> {
+    // the mail key last seen per member, its sequence and generation first, to
+    // keep across runs (the app keeps them in its data folder)
+    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64, Option<Key>)> {
         self.seen_keys
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, (s, g, _))| (*k, *s, *g))
+            .map(|(k, (s, g, key))| (*k, *s, *g, *key))
             .collect()
     }
 
-    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)]) {
+    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64, Option<Key>)]) {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, s, g) in seen {
-            let e = m.entry(*k).or_insert((*s, *g, None));
+        for (k, s, g, key) in seen {
+            let e = m.entry(*k).or_insert((*s, *g, *key));
             // what this run saw itself is the newer of the same generation
             if *g > e.1 || (*g == e.1 && *s > e.0 && e.2.is_none()) {
-                *e = (*s, *g, None);
+                *e = (*s, *g, *key);
             }
         }
     }
