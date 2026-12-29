@@ -87,11 +87,7 @@
    "name": "Don't Starve Together",
    "ports": {
     "SERVER_PORT": 10999
-   },
-   "world": [
-    "DoNotStarveTogether/config/server/Master/save",
-    "DoNotStarveTogether/config/server/Caves/save"
-   ]
+   }
   },
   "eco": {
    "game": 382310,

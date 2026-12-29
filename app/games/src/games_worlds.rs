@@ -1183,7 +1183,6 @@ mod tests {
             // the folders named hold what is laid out
             let named: &[&str] = match id {
                 "v-rising" | "v-rising-bepinex" => &["save-data/Saves"],
-                "don-t-starve-together" => &["DoNotStarveTogether/config/server/Master/save", "DoNotStarveTogether/config/server/Caves/save"],
                 _ => &[],
             };
             assert_eq!(game.world, named, "{id}");
