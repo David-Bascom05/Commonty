@@ -69,6 +69,9 @@ pub struct Settings {
     /// Passwords' "Show website icons" (passwords.md, Website icons): on
     /// unless turned off; off, the server fetches and serves no icon
     pub passwords_icons: bool,
+    /// Passwords' "Look for leaked passwords" (passwords.md): off until turned
+    /// on, as it asks an outside service
+    pub passwords_leaks: bool,
     /// Passwords' "Unlock with: Fingerprint, then PIN": the platform's fingerprint first, on
     /// a device that has one; the PIN as ever after it. Set by the `passwords` command
     /// (`fingerprint`), never by `set`
@@ -129,6 +132,7 @@ impl Default for Settings {
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
+            passwords_leaks: false,
             passwords_fingerprint: false,
             files_apps: false,
         }
@@ -229,6 +233,7 @@ impl Settings {
             }
             "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
+            "passwordsLeaks" => self.passwords_leaks = value.as_bool().ok_or("leaked passwords are looked for or not")?,
             "filesApps" => self.files_apps = value.as_bool().ok_or("the apps' folders are shown or not")?,
             // one service at a time: {"mail": false}
             "previews" => {

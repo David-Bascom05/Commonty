@@ -1,0 +1,101 @@
+# commonty-calendar: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub from: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub more: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub notes: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub of: Option<(String, Date)>
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub place: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub remind: Vec<i32>
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub seq: u32
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub skipped: Vec<Date>
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub title: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub uid: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Event :: pub when: When
+crate: pub const MOST_EVENTS: usize
+crate: pub const MOST_FILE: usize
+crate: pub const MOST_MORE: usize
+crate: pub const MOST_NOTES: usize
+crate: pub const MOST_REMIND: usize
+crate: pub const MOST_SKIPPED: usize
+crate: pub const MOST_WORDS: usize
+crate: pub const YEARS: std::ops::RangeInclusive<i16>
+crate: pub use files::
+crate: pub use repeat::
+crate: pub use seen::
+crate: pub use when::
+crate: pub use zones::known
+crate::files: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)] pub enum Method
+crate::files: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)] pub enum Method :: Cancel
+crate::files: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)] pub enum Method :: None
+crate::files: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)] pub enum Method :: Other
+crate::files: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)] pub enum Method :: Request
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Event
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: More
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Other
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Remind
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Repeat
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Rest
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Skipped
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Text
+crate::files: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Zone
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub cancelled: Vec<String>
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub events: Vec<Event>
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub left_out: Vec<LeftOut>
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub method: Method
+crate::files: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub name: String
+crate::files: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut
+crate::files: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut :: pub title: String
+crate::files: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut :: pub what: What
+crate::files: impl Line
+crate::files: impl<'a> Lines<'a>
+crate::files: pub fn read(file: &[u8]) -> Read
+crate::files: pub fn write(events: &[Event], name: &str, now: Timestamp) -> String
+crate::repeat: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Every
+crate::repeat: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Every :: Day
+crate::repeat: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Every :: Month
+crate::repeat: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Every :: Week
+crate::repeat: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Every :: Year
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub days: Vec<(i8, Weekday)>
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub every: Every
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub month_days: Vec<i8>
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub months: Vec<i8>
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub places: Vec<i16>
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub step: u16
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub until: Option<Date>
+crate::repeat: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Rule :: pub week_starts: Weekday
+crate::repeat: impl Rule
+crate::repeat: impl Rule :: pub fn days(&self, start: Date, from: Date, to: Date, most: usize) -> Vec<Date>
+crate::repeat: impl Rule :: pub fn every(every: Every) -> Rule
+crate::repeat: impl Rule :: pub fn parse(s: &str) -> Option<Rule>
+crate::repeat: impl Rule :: pub fn text(&self) -> String
+crate::repeat: impl Rule :: pub fn times(mut self, start: Date, n: u32) -> Rule
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Due
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Due :: pub at: Timestamp
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Due :: pub event: usize
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Due :: pub on: Date
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Due :: pub start: DateTime
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen :: pub days: bool
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen :: pub end: DateTime
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen :: pub event: usize
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen :: pub on: Date
+crate::seen: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Seen :: pub start: DateTime
+crate::seen: pub fn reminders(events: &[Event], after: Timestamp, until: Timestamp, here: &TimeZone, most: usize) -> Vec<Due>
+crate::seen: pub fn seen(events: &[Event], from: Date, to: Date, here: &TimeZone) -> Vec<Seen>
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Zone
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Zone :: Days
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Zone :: Here
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Zone :: Of(String)
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub struct When
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub struct When :: pub end: DateTime
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub struct When :: pub repeat: Option<Rule>
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub struct When :: pub start: DateTime
+crate::when: #[derive(Debug, Clone, PartialEq, Eq)] pub struct When :: pub zone: Zone
+crate::when: impl When
+crate::when: impl When :: pub fn new(start: DateTime, end: DateTime, zone: Zone, repeat: Option<Rule>) -> Option<When>
+crate::when: impl When :: pub fn parse(s: &str) -> Option<When>
+crate::when: impl When :: pub fn text(&self) -> String
+crate::zones: pub fn known(name: &str) -> Option<String>

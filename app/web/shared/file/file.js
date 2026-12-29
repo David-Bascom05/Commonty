@@ -19,6 +19,7 @@
 //   picture()  the address of a picture of it, as the device draws it
 //   away()  whether it is not on this device, asked when the app gave none of it
 //   found   what a search found in it, to open it there (found.js)
+//   sheet(ask)  what a change of an Excel file is asked of (preview/sheets-edit.js), where it may be changed
 //   pdf(room)  opens it as a PDF: what `mountPdf` is handed, with its session
 "use strict";
 
@@ -114,6 +115,8 @@ export function fileViewer({ back, before = [], after = [] }) {
   }
   return {
     node, stage, show, stop: end,
+    /** the file that is open has another name now */
+    named(now) { name.textContent = name.title = now; },
     /** changed and not saved */
     holds: () => Boolean(stop?.holds?.()),
     /** the viewer has this key: only Escape is the app's in a PDF, and nothing in what is drawn or played */
