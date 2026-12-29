@@ -6,7 +6,7 @@
 //! every request. A model endpoint only: no Commonty data and no tools of
 //! ours. Each answer carries its provenance in `commonty.provenance` and
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
-use crate::{Begun, ai, candidates, held, load_path, this_device, AiDevice, AppRunner, Https, APP};
+use crate::{Begun, ai, candidates, held, here_first, load_path, this_device, AiDevice, AppRunner, Https, APP};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::Sitting;
 use axum::body::Body;
@@ -16,7 +16,7 @@ use axum::response::Response;
 use commonty_ai::engine::{self, Ask};
 use commonty_ai::keep::Loaded;
 use commonty_ai::openai;
-use commonty_ai::route::Limit;
+use commonty_ai::route::{self, Candidate, Limit, Settings};
 use commonty_ai::runtime::backend::{Event, Flow, ToolCall};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -24,6 +24,8 @@ use std::net::SocketAddr;
 pub const OFFERED: bool = cfg!(target_os = "linux");
 /// The port asked for first, so a program set up once keeps working
 pub const PORT: u16 = 41414;
+/// Seconds a program's answer may wait to begin
+const MAX_WAIT: f64 = 60.0;
 
 pub struct Running {
     pub port: u16,
@@ -166,41 +168,59 @@ fn owner_in(table: &str, peer: SocketAddr, ours: SocketAddr) -> Result<Option<u3
         }
         // the program's socket: its local end is the peer, its remote end us; 01 is ESTABLISHED
         if f[1].eq_ignore_ascii_case(&them) && f[2].eq_ignore_ascii_case(&us) && f[3] == "01" {
-            if found.is_some() {
+            let uid = f[7].parse::<u32>().map_err(|_| ())?;
+            // the kernel hands the table out in pieces, so one row can come twice: the same user is one row
+            if found.is_some_and(|had| had != uid) {
                 return Err(());
             }
-            found = Some(f[7].parse::<u32>().map_err(|_| ())?);
+            found = Some(uid);
         }
     }
     Ok(found)
 }
 
-/// The uid that owns the other end of a loopback TCP connection to `ours`
+/// The uid that owns the other end of a loopback TCP connection to `ours`. The tables are read
+/// in pieces while other connections come and go, so a row can be missed: when none is found they
+/// are read again, for about 100 ms at most; two users for one connection is a refusal at once
 #[cfg(target_os = "linux")]
 fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32> {
-    let mut found = None;
-    for v6 in [false, true] {
-        // the kernel's own tables: a table that cannot be read is no row, and the answer is then none
-        let text = if v6 { std::fs::read_to_string("/proc/net/tcp6") } else { std::fs::read_to_string("/proc/net/tcp") };
-        let Ok(text) = text else { continue };
-        match owner_in(&text, peer, ours) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    loop {
+        match peer_uid_once(peer, ours) {
+            Ok(Some(uid)) => return Some(uid),
             Err(()) => return None,
-            Ok(Some(uid)) if found.is_some() && found != Some(uid) => return None,
-            Ok(Some(uid)) => found = Some(uid),
-            Ok(None) => {}
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Ok(None) => return None,
         }
     }
-    found
+}
+
+/// One reading of both tables: the user, none found, or a refusal (two users)
+#[cfg(target_os = "linux")]
+fn peer_uid_once(peer: SocketAddr, ours: SocketAddr) -> Result<Option<u32>, ()> {
+    let mut found = None;
+    for v6 in [false, true] {
+        // the kernel's own tables: a table that cannot be read is no row
+        let text = if v6 { std::fs::read_to_string("/proc/net/tcp6") } else { std::fs::read_to_string("/proc/net/tcp") };
+        let Ok(text) = text else { continue };
+        match owner_in(&text, peer, ours)? {
+            Some(uid) if found.is_some_and(|had| had != uid) => return Err(()),
+            Some(uid) => found = Some(uid),
+            None => {}
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(target_os = "linux")]
-fn same_user(peer: SocketAddr, local_port: u16) -> bool {
+pub(crate) fn same_user(peer: SocketAddr, local_port: u16) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
     let ours = SocketAddr::from(([127, 0, 0, 1], local_port));
     peer.ip().is_loopback() && me.is_some() && peer_uid(peer, ours) == me
 }
 
+/// Not known here
 #[cfg(not(target_os = "linux"))]
 fn same_user(_: SocketAddr, _: u16) -> bool {
     false
@@ -267,6 +287,12 @@ async fn next(rx: &mut tokio::sync::mpsc::Receiver<Result<String, String>>, sitt
     None
 }
 
+/// Where an answer will run, as the header says it; none: nowhere it may
+pub(crate) fn runs_on(settings: &Settings, limit: &Limit, all: &[Candidate]) -> Option<String> {
+    let on = route::choose(settings, limit, all, MAX_WAIT).ok()?.candidate.route;
+    json!(on).as_str().map(String::from)
+}
+
 async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let req = match openai::parse_chat(body) {
         Ok(r) => r,
@@ -281,7 +307,7 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let model = req.model.clone();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<String, String>>(64);
     let stream = req.stream;
-    let ran_on = if provider { "provider" } else { "device" };
+    let (on, runs) = tokio::sync::oneshot::channel::<Option<String>>();
     let (id2, model2) = (id.clone(), model.clone());
     let Some(sitting) = app.this_sitting() else { return err(401, "Commonty is locked") };
     let started = app.behind(APP, move |s| {
@@ -289,13 +315,15 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         let keys = d.ai_keys();
         let settings = d.ai_settings();
         let cands = candidates(d, &keys, provider.then_some(model2.as_str()));
-        // a key of no provider answers with this device's model, by its name or "auto"
+        // a key of no provider answers with a model of the person's own, by its name or "auto"
         let mut limit = key.limit.clone();
         if !provider && model2 != openai::AUTO {
             limit.model = Some(model2.clone());
         }
+        here_first(&mut limit, &cands);
+        let _ = on.send(runs_on(&settings, &limit, &cands));
         let runner = AppRunner { device: d, remember: false, keys: &keys, http: &Https };
-        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: req.messages, passages: vec![], tools: req.tools, limits: req.limits };
+        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: MAX_WAIT, messages: req.messages, passages: vec![], tools: req.tools, limits: req.limits };
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = vec![];
         let r = engine::answer(ask, &runner, &mut |e| {
@@ -345,9 +373,13 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     if !started {
         return err(401, "Commonty is locked");
     }
+    let mut head = Response::builder().status(200);
+    if let Ok(Some(on)) = runs.await {
+        head = head.header("commonty-ran-on", on);
+    }
     if !stream {
         return match next(&mut rx, &sitting).await {
-            Some(Ok(body)) => Response::builder().status(200).header("content-type", "application/json").header("commonty-ran-on", ran_on).body(Body::from(body)).unwrap_or_default(),
+            Some(Ok(body)) => head.header("content-type", "application/json").body(Body::from(body)).unwrap_or_default(),
             Some(Err(e)) => err(502, &e),
             None => err(502, "the answer stopped"),
         };
@@ -360,11 +392,8 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         };
         Some((Ok::<_, std::io::Error>(chunk), (rx, sitting)))
     });
-    Response::builder()
-        .status(200)
-        .header("content-type", "text/event-stream")
+    head.header("content-type", "text/event-stream")
         .header("cache-control", "no-store")
-        .header("commonty-ran-on", ran_on)
         .body(Body::from_stream(s))
         .unwrap_or_default()
 }
@@ -386,6 +415,53 @@ mod tests {
         drop(c);
     }
 
+    // a hundred threads open and close loopback connections the whole time, so the kernel's table
+    // changes while it is read in pieces; the program's own connection is still named each round
+    #[test]
+    fn the_user_is_named_while_other_connections_come_and_go() {
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let me = std::fs::metadata("/proc/self").unwrap().uid();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let l = std::sync::Arc::new(std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let churn_port = l.local_addr().unwrap().port();
+        let churn: Vec<_> = (0..100)
+            .map(|i| {
+                let (stop, l) = (stop.clone(), l.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        // half the threads connect, half take the connections in
+                        if i % 2 == 0 {
+                            drop(std::net::TcpStream::connect(("127.0.0.1", churn_port)));
+                        } else {
+                            l.set_nonblocking(true).ok();
+                            drop(l.accept());
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                })
+            })
+            .collect();
+        let (mut missed, mut rounds, began) = (Vec::new(), 0, Instant::now());
+        while rounds < 40 || began.elapsed() < Duration::from_secs(3) {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let (_s, peer) = l.accept().unwrap();
+            if peer_uid(peer, SocketAddr::from(([127, 0, 0, 1], port))) != Some(me) {
+                missed.push(rounds);
+            }
+            drop(c);
+            rounds += 1;
+        }
+        stop.store(true, Ordering::Relaxed);
+        for t in churn {
+            t.join().unwrap();
+        }
+        assert!(missed.is_empty(), "the program's own connection was not named in {} of {rounds} rounds: {missed:?}", missed.len());
+    }
+
     fn line(local: &str, remote: &str, state: &str, uid: u32) -> String {
         format!("   0: {local} {remote} {state} 00000000:00000000 00:00000000 00000000  {uid}        0 1 1 0000000000000000 20 4 30 10 -1")
     }
@@ -402,9 +478,12 @@ mod tests {
         // another user's connection with the same ports on other addresses is not ours
         let other_addr = format!("{head}{}\n", line("0200007F:C350", "0200007F:A1C6", "01", 1001));
         assert_eq!(owner_in(&other_addr, peer, ours), Ok(None));
-        // a forged colliding entry: two lines for one four-tuple credits nobody
+        // a forged colliding entry: two lines for one four-tuple with two users credits nobody
         let forged = format!("{head}{}\n{}\n", line(&p, &o, "01", 1000), line(&p, &o, "01", 1001));
         assert_eq!(owner_in(&forged, peer, ours), Err(()));
+        // the same row twice (the table read in pieces) is one row
+        let twice = format!("{head}{}\n{}\n", line(&p, &o, "01", 1000), line(&p, &o, "01", 1000));
+        assert_eq!(owner_in(&twice, peer, ours), Ok(Some(1000)));
         // not established (a socket in TIME_WAIT keeps an old owner)
         let waiting = format!("{head}{}\n", line(&p, &o, "06", 1001));
         assert_eq!(owner_in(&waiting, peer, ours), Ok(None));

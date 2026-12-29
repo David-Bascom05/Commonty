@@ -7,10 +7,13 @@ const allowed = new Set([
   "open_thing",
   "open_pdf",
   "open_mail_pdf",
+  "open_git_pdf",
+  "file_token",
   "unlock",
   "lock",
   "leave",
   "activity",
+  "notices",
   "sign_in",
   "manage",
   "mail",
@@ -47,9 +50,11 @@ const allowed = new Set([
   "git_save",
   "projects",
   "passwords",
+  "people",
   "explain",
   "emoji",
   "files",
+  "here",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

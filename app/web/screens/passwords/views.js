@@ -68,6 +68,15 @@ export function movesAlong(r) {
 const WORD = { login: "login", passkey: "passkey", card: "card", note: "note", identity: "identity" };
 const ADD = { login: "Add a login", passkey: "Add a login", card: "Add a card", note: "Add a note", identity: "Add an identity" };
 
+// what is stored but not on this device yet, named: null with nothing away. `day` words a time
+export function notHere(away, day) {
+  if (!away?.length) return null;
+  const names = away.map((a) => a.name ?? `${a.folder ? "a folder" : "one"} from ${day(a.at)}`);
+  const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  const list = some.length > 1 ? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}` : some[0];
+  return `The newest of ${away.length === 1 ? "this is" : "these is"} not on this device yet: ${list}. It comes when Commonty's boxes answer.`;
+}
+
 // what the list says when it has no rows: one line and its one action, or null when there are rows
 export function emptyList({ category, query = "", rows }) {
   if (rows > 0) return null;

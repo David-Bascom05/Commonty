@@ -8,14 +8,20 @@ mod background;
 #[cfg(desktop)]
 pub mod clipboard;
 mod commands;
+mod files_pictures;
+mod opened;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
 mod doortest;
+// the test device and its boxes are Unix's alone
+#[cfg(all(test, unix))]
+mod e2e_every_device_lost;
 mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+mod notes;
 mod livecheck;
 mod oslock;
 mod pdf;
@@ -32,7 +38,9 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_files;
+mod walk_here;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -48,6 +56,7 @@ mod walk_crash;
 mod projects;
 mod walk_ai;
 mod save;
+mod walk_monty;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]
@@ -95,10 +104,13 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
+        commands::open_git_pdf,
+        commands::file_token,
         commands::unlock,
         commands::lock,
         commands::leave,
         commands::activity,
+        commands::notices,
         commands::sign_in,
         commands::manage,
         commands::mail,
@@ -136,8 +148,10 @@ fn handler() -> Handler {
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
+        commands::here,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -261,7 +275,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -270,6 +284,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                 tauri::DragDropEvent::Drop { paths, .. } => {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
+                    commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
@@ -296,6 +311,8 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -353,11 +370,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
-        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>" (and "/whole", with its marks)
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
-                return responder.respond(walk_pdf::scheme(request.uri().path()));
+                return walk_pdf::scheme(request.uri().path().to_string(), responder);
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
@@ -376,7 +393,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -401,7 +418,9 @@ pub fn run() {
                     }
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
-                        else if kind == "mv" { device.movie_bytes(&path, start, len) } else { device.video_bytes(&path, start, len) };
+                        else if kind == "mv" { device.movie_bytes(&path, start, len) }
+                        else if matches!(kind.as_str(), "fv" | "ev" | "gv" | "gs") { opened::part(&device, &path, start, len) }
+                        else if kind == "fs" || kind == "es" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -411,7 +430,8 @@ pub fn run() {
                             // the app's own capped caches hold these: WebKit keeps none
                             .header("cache-control", "no-store")
                             .body(p.bytes),
-                        Err(_) => cors(tauri::http::Response::builder()).status(416).body(Vec::new()),
+                        // why a file is not shown, for the file viewer to say
+                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") { e.into_bytes() } else { Vec::new() }),
                     };
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
@@ -420,6 +440,7 @@ pub fn run() {
                 // Games' covers, fetched from Steam here (games_covers.rs)
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
+                    else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     // Music's covers, the library's and the catalogues' (commonty-app-music)
                     // fetched here when it is not kept: not handed over once locked meanwhile
@@ -531,7 +552,11 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
+            let watched = handle.clone();
+            oslock::watch(
+                Arc::new(move || leaving::lock(&handle, Why::SystemLocked)),
+                Box::new(move || watched.state::<Device>().locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst)),
+            );
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -591,6 +616,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
+            // no made-up account says anything on the computer it is walked on
+            if !walk::on() && !doortest::on() {
+                notes::begin(&handle);
+            }
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));

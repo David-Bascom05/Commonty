@@ -392,7 +392,8 @@ says plainly what each protects.
     accept by key, datagrams).
   - Three kinds of network (decided 2026-12-09): a member's own (their
     devices and everything they run), an organisation's (everything it
-    runs, and the devices of everyone whose rung is Write or above), and a
+    runs, and the devices of everyone whose rung is Write or above who accepted
+    it, accounts.md, Organisations), and a
     game server's (the server, and the devices of everyone who may join it:
     owner, managers, invited members, invited guests). On a game server's
     network each player reaches the server and nobody else; guests have no
@@ -611,8 +612,10 @@ Built:
   purge (64 users by default, so at most 64 computers a box); its disk key
   is root's, copied to its tmpfs only while it runs. An order cut short (a
   power cut between the disks and the record) ends when it is asked again:
-  a step already done counts as done, and a rebuild starts from the system
-  disk it had set aside, whatever lies beside it, and so does a start.
+  a step already done counts as done. A rebuild writes the record with the
+  new system disk before the old one goes and before the start: before that,
+  a start or a rebuild begins from the disk set aside, whatever lies beside
+  it, and after it from the new one.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk

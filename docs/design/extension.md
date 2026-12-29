@@ -37,8 +37,12 @@ browser alone, one site and one login at a time.
   the app. **Locked**: after a press on Unlock, the app's
   own window asks for the PIN; the browser never does. Locking the app ends
   the connection.
-- **Windows** is not built: hosts are found through its registry there, and it
-  may start them through a shell. On **Mac** it is built, not tried. The agent knows a browser there by its
+- **Windows**: the host is named in this user's registry, under each browser
+  that is there. Chrome, Edge and Brave start it through a shell there:
+  the system's own `cmd.exe` counts as the browser only where a browser started
+  it and its whole command line is our command, for our extension, between the
+  browser's two pipes. This tells our browser's start from another extension's
+  script, not from a program that names the browser as its parent (Safety). CI tries it on Windows (`app.yml`). On **Mac** it is built, not tried. The agent knows a browser there by its
   process, so it would ask at each start of the browser; on Linux after each
   update. For this service a browser is kept by its maker's signature
   (Windows, Mac) or by a file only an administrator can change (Linux).
@@ -65,11 +69,11 @@ Each has a test of that name before the part ships: in
 | A login that asks for its PIN is given without it | It is listed and marked. A press brings Commonty's own window with the PIN question, which names the login and the site; the PIN gives that login to that site, once. The browser never sees a PIN, and is never told whether a password it sends is that login's | `a_pin_login_asks_in_the_app`, `a_pin_login_is_given_once_after_the_pin`, `a_pin_logins_password_is_never_compared` |
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
-| Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
+| Hidden fields and frames | A login, a code or a new password goes only into a field that a person can see or scroll to: not faded (less than two fifths left), clipped, masked, moved away or cut off by what it is in, as it is at that moment. Not looked at: what lies over the field, as many a site draws its label there, and its colours; so a field under something else, or in the colour of what is behind it, is filled. In a frame of another site no login. A frame is the page's own (`ownframe.js`) at the same address, or by https at a name under the page's (`login.shop.example` in `shop.example`); never the other way round nor beside it, as whoever is given a name under a site is not that site. Where its address is not the page's, the first press says whose it is ("This part of the page belongs to login.shop.example") and a second fills; no key fills there, and nothing is sent by itself. A host where people get names of their own (github.io, and every other in the public suffix list, `suffixes.js`) is nobody's: a frame there is never that host's page's. The app compares the login with the frame's own address all the same. "Not on this site" said of the page holds in its frames | `a password goes into no field that nobody sees`, `hidden_and_foreign_frames` |
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
-| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
+| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not held off: a script the browser starts that turns into our command (`exec`), and on Windows a program that starts our command with the browser named as its parent, as any program of the same person can there; for both see below | `started_by_the_browser` |
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
@@ -96,7 +100,10 @@ app knows the browser, not what runs in it: such a program can start the
 allowed browser with an extension of its own under our id (the id comes from
 a public key) and gets what ours gets, without a new question; so does one
 that puts a script in the browser's folder of hosts, for the browser to start
-and to turn into our command. At most: the titles and user names for 30 sites
+and to turn into our command. On Windows no such detour is needed: any program
+of yours can start our command and name the browser as its parent, and the
+system then tells us the browser's name. Such a program can as well attack the
+browser itself. What still holds against all of them, at most: the titles and user names for 30 sites
 a minute that it names, and one login at a time for them, with its one-time
 code now (never the secret behind it), ten different ones a minute and 30 an
 hour, and by searching the titles, user names and websites of 100 logins an
@@ -209,8 +216,11 @@ six words for them (logins with their codes, passkeys, new passwords, cards,
 addresses, the question to save); and the names of the sites where a person pressed
 "Not on this site", as `shop.example`, never a page's address. There no menu,
 code or question to save comes by itself, and the app is not asked; the popup
-and a right-click work as before. The same goes for a kind that is turned off,
-on every site and in every state: locked, or just unlocked. A site is taken back in the popup's settings;
+and a right-click work as before: a right-click is the person asking, and
+"Fill a login" has the passkeys there too. A kind that is turned off is not
+offered on any site, in any state (locked, or just unlocked), nor by a
+right-click, which says that it is turned off; the app is not asked for it.
+"Save this login" still saves, what is turned off being only the question. A site is taken back in the popup's settings;
 the browser clears the name from its file some time later. No login or search
 is kept. A test reads all that is stored after every other test, by the
 browser's word and in its files.
@@ -234,12 +244,20 @@ One source of plain JavaScript, no library, no build step.
 | --- | --- | --- |
 | Chrome, Brave | Brave installs from Chrome's store | A developer account, $5 once; accept its terms |
 | Edge | The same package | An account, no fee |
-| Firefox | A page in place of the worker; each version signed by Mozilla; says what data it collects (none) | An account |
+| Firefox | The same package, 153 or later: a page in place of the worker, below; each version signed by Mozilla; says what leaves the browser for the app on the same computer (logins, and for which site) | An account |
 | Safari | Inside a Mac app; other messaging (not tried) | Apple's programme, $99 a year, or its waiver for a nonprofit |
 
 Stores ask for one purpose, the fewest permissions with a reason for each, a
 privacy page and pictures. Order: Chrome with Brave, Edge, Firefox; Safari in
 round 4.
+
+In Firefox the browser has no word of its own on whether a menu is covered. So
+the script in the page looks (`box.js`), ten times a second and at each press:
+nothing came up over the menu after it (a popover, a dialog, a part gone to
+full screen, also one that was there before), the page has not faded, clipped or turned
+it, and five points of it are it. Something raised since puts ours up again, and
+no press counts for a quarter of a second. A frame cannot tell what lies over
+itself: no menu comes up in one, and the popup fills it.
 
 ## Parts
 
@@ -276,6 +294,13 @@ roots, frames, changing pages, codes in six boxes, cards in parts, traps,
 other languages. Every threat above is a page there too. They run in real
 browsers without a window or sound; a form that fails in life is added.
 
+CI runs a small set of them (`fill.mjs --quick`, the check `extension-window`)
+when the extension or these tests have changed: each part of the extension
+once, in under two minutes and without any network. The app's side of it is
+the tests' own (`stand-in.mjs`), as building the real one takes longer than all
+of them. The whole set, through the real command and the real door, is run by
+hand before a change to the extension is ready.
+
 ## Proved
 
 On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
@@ -289,8 +314,24 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   above. From the press to the menu drawn took 77 ms (middle of nine; most
   81), and 94 ms (most 95) when the browser had put the extension to sleep.
   With a stand-in app: the real one adds its own time.
+- A login's whole life (saved, offered, filled, sent, its password changed) on
+  forty-eight pages of our own shaped like real ones (`real.mjs`), and nothing
+  offered or filled there on another site or without encryption. A field in a
+  closed shadow root is found as well; the menu goes into a window the page
+  has opened over itself, as nothing outside it can be pressed. A field that
+  the page cuts off to nothing is a trap, and left alone.
+- In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
+  menu, the keyboard, a login filled and saved, a one-time code, another site
+  refused, a page that covers the menu, and locked.
+- Windows' own start of the command, without a browser (`app/agent/tests/browser_start.rs`):
+  a program named as a browser starts it through the system's shell, itself, and
+  as Firefox does, from a folder with a space in its name. Each is answered; a
+  shell with more to do and a program of another name are not. The registry's
+  part runs under a key of the test's own.
 - The agent's ordinary rule looks past a shell script to the browser that ran
   it. Hence "with no shell between" above.
 
 Not tried: the running app itself with a real login (its part is compiled,
-and its reads are tested in `core/passwords`); Firefox, Edge, Brave, Safari, Windows, Mac, Snap, Flatpak.
+and its reads are tested in `core/passwords`); Edge, Brave, Safari, Mac, Snap, Flatpak;
+in Firefox a passkey, the right-click menu and the popup. On Windows CI runs a new login
+saved, one filled and another site refused; no person has used it there.
