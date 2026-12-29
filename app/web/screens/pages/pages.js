@@ -40,7 +40,8 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
-import { blank, startOf, templateNote } from "./start.js";
+import { startBox, templateNote } from "./start.js";
+import { blank } from "./templates.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
@@ -2242,7 +2243,7 @@ function pageView(page, data, aside = false) {
   linkedFrom(page, from);
   const fields = data.row ? rowFields(data.row) : data.form ? rowFields({ db: data.form.db, form: page }) : null;
   v.fields = fields;
-  const node = tree.find((n) => n.id === page), start = data.form || node?.row ? null : startOf({ mirror, tree, sign: (n) => signOf.word(n), use: (form) => startWith(page, form) });
+  const node = tree.find((n) => n.id === page), start = data.form || node?.row ? null : startBox({ mirror, tree, sign: (n) => signOf.word(n), use: (form) => startWith(page, form) });
   // (gone with the first word, or the first line that is more than one)
   if (start) { const look = new MutationObserver(() => { if (!blank(mirror, tree)) { start.remove(); look.disconnect(); } }); look.observe(ed.holder, { childList: true, characterData: true, subtree: true }); }
   v.top = topOn(page, data, { field, v, aside });

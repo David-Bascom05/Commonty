@@ -3,12 +3,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { blank, mine } from "./templates.js";
 
-export const blank = (page, tree) => page.blocks.every((b) => b.type === "text" && !b.text?.trim()) && !tree.some((n) => n.parent === page.id);
-// those a page can be made of: they stand in the same part of the list
-export const mine = (tree, page) => { const at = tree.find((n) => n.id === page); return at && !at.row && !at.template ? tree.filter((n) => n.template && n.section === at.section && n.id !== page) : []; };
-
-export function startOf({ mirror, tree, sign, use }) {
+export function startBox({ mirror, tree, sign, use }) {
   const all = blank(mirror, tree) ? mine(tree, mirror.id) : [];
   if (!all.length) return null;
   const box = el("div", { className: "pstart", role: "group", ariaLabel: "Start with a template" }, el("p", { text: "Start with a template" }),
