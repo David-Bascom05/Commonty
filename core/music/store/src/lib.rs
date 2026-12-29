@@ -17,6 +17,8 @@
 //! In the person's own storage:
 //!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
 //!   music/p/queue, music/p/settings  (mine.rs)
+mod here;
+pub use here::Kept;
 mod fingerprint;
 mod kept;
 pub mod mine;

@@ -333,17 +333,21 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const all = readFileSync(new URL("../../app/web/screens/music/playlists.js", import.meta.url), "utf8");
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
-  const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
-    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, trashes: (id) => id !== "s3", queueing: () => [] });
+  const lists = new Function("el", "popup", "confirmPopup", "toast", "here", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {}, { item: ([t]) => ({ label: `Keep ${t.app} ${t.id} ${t.title}` }) })(
+    { library: () => ({ playlists: [], folders: [], songs: [{ id: "s2", title: "Lights" }] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, trashes: (id) => id !== "s3" && !id.includes("/"), keeps: (id) => id !== "s3" && !id.includes("/"), queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);
     items.find((i) => i.label === "Move to Trash")?.onpick();
     assert.equal(gone, "s2");
+    assert.ok(items.some((i) => i.label === "Keep music t/s2 Lights"));
   }
-  // one of a family's library the person only reads
+  // one of a family's library the person only reads: nor is that kept
   lists.ofSong(null, "s3", undefined, 0);
-  assert.ok(items.length && !items.some((i) => i.label === "Move to Trash"));
+  assert.ok(items.length && !items.some((i) => /^Keep|Trash/.test(i.label)));
+  // a catalogue's song is not in storage: neither kept nor thrown away
+  lists.ofSong(null, "archive/r/1", undefined, 0);
+  assert.ok(!items.some((i) => /^Keep|Trash/.test(i.label)));
 });
 
 test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {

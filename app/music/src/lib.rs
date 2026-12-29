@@ -8,10 +8,12 @@ mod music_cast;
 mod music_cast_serve;
 mod music_family;
 mod music_folders;
+mod music_here;
 mod music_history;
 #[cfg(any(target_os = "linux", windows))]
 mod music_keys;
 mod music_lookup;
+mod music_named;
 mod music_network;
 // the phone's own controls: a computer has none
 #[cfg(any(test, target_os = "android"))]
@@ -25,6 +27,8 @@ mod e2e_queue;
 mod e2e_family;
 #[cfg(all(test, unix))]
 mod turn_test;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_here;
 mod music_servers;
 mod music_remote;
 mod music_server;
@@ -46,9 +50,10 @@ impl Service for Music {
     fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);
     }
-    // new songs in the watched folders come in
+    // new songs in the watched folders come in, and what other devices added is kept
     fn after_unlock(&self, device: &Device) {
         music_folders::look(device);
+        music_here::read_again(device);
     }
     // the queue and the place in its song go up with the last send
     fn closing(&self, device: &Device) {
@@ -57,6 +62,15 @@ impl Service for Music {
     // no longer a member of the account: not even a queue kept whole plays on
     fn revoked(&self) {
         music::revoked();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        music_here::kept_files(device, id)
+    }
+    // a song that came from another device is kept with its album or playlist
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("music") {
+            music_here::read_again(device);
+        }
     }
 }
 

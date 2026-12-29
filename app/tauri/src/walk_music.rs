@@ -238,6 +238,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
         "refresh" => Ok(json!({ "ok": true })),
+        "named" => Ok(json!([("s4", "01 First light.flac", 31_000_000u64), ("s5", "02 Small hours.flac", 999_960)].map(|(id, n, size)| json!({ "id": id, "album": "a2",
+            "name": format!("Music/Theo Brandt Trio/Small Hours/{n}"), "size": size, "time": 1_764_000_000 })))),
         "remove" | "restore" => {
             let id = action["track"].as_str().ok_or("no track")?.to_string();
             let mut gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());

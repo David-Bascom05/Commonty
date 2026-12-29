@@ -16,6 +16,7 @@ import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 import { hub } from "./hub.js";
 import { confirmPopup } from "../../kit/popup.js";
+import * as device from "../../here.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -403,7 +404,7 @@ function change(op, here) {
     return r; },
     (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
-const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, trashes: (id) => may() && Boolean(lib?.songs.some((s) => s.id === id)), radio: radioOf, queueing });
+const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, trashes: (id) => may() && Boolean(lib?.songs.some((s) => s.id === id)), keeps: (id) => !spaceId() && Boolean(lib?.songs.some((s) => s.id === id)), radio: radioOf, queueing });
 
 // a song to Trash and back: on the page at once, then kept; the library as it then is says the rest
 function trashed(action, here) {
@@ -1024,13 +1025,14 @@ function listing(of, gone) {
   body.__again = (l) => { const x = of(l); fill(body, x ? listed(x) : [{ name: "gone", draw: () => el("p", { className: "mu-empty", text: gone }) }]); };
   return body;
 }
-function listed({ kind, title, by, facts, art_, ids, list, parts = [] }) {
+function listed({ kind, title, by, facts, art_, ids, list, keep: kept, parts = [] }) {
   const to = view, here_ = () => ({ name: title, to }); // this page
   const all = songs();
   // each with its place in a playlist, where a song may stand twice or be gone
   const rows = ids.map((id, at) => ({ ...all.get(id), at })).filter((r) => r.id);
   const here = rows.map((r) => r.id);
   const press = (n) => { n.__here = { here, list }; };
+  const keeps = kept && !spaceId() && rows.some((r) => !r.record);
   return [
     { name: "head", of: [kind, title, by, art_], draw: () => {
       const head = el("div", { className: "mu-hero" }, cover(title, art_, ""),
@@ -1038,13 +1040,15 @@ function listed({ kind, title, by, facts, art_, ids, list, parts = [] }) {
       head.style.setProperty("--h", hue(title));
       return head;
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
-    { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
+    { name: "actions", of: [title, kind, rows.length > 0, keeps], draw: () => {
       const n = el("div", { className: "mu-actions" },
         bigPlay(() => ofList(n.__here.here, to)(), () => play(n.__here.here, 0, here_()), !rows.length),
         rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null,
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
-        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null);
+        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
+        // a catalogue's songs are not in storage, and a family's library is not kept yet: only the person's own
+        keeps ? device.button([{ app: "music", id: kept, title }]) : null);
       return n;
     }, again: press },
     ...parts,
@@ -1281,12 +1285,12 @@ function podcastFollow() {
 function albumView() {
   const { id } = view;
   return listing((l) => { const a = l.albums.find((x) => x.id === id);
-    return a && { kind: "Album", title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
+    return a && { kind: "Album", keep: `a/${a.id}`, title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
 }
 function playlistView() {
   const { id } = view;
   return listing((l) => { const p = l.playlists.find((x) => x.id === id);
-    return p && { kind: "Playlist", title: p.name, art_: artsOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
+    return p && { kind: "Playlist", keep: `p/${p.id}`, title: p.name, art_: artsOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
 }
 function artistView() {
   const mine = view, { id } = view;
@@ -1352,7 +1356,7 @@ function listeningView() {
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
 function songsView() {
-  return listing((l) => ({ kind: "Library", title: "Songs", art_: artOf(l, l.songs.map((s) => s.id)), ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
+  return listing((l) => ({ kind: "Library", keep: "all", title: "Songs", art_: artOf(l, l.songs.map((s) => s.id)), ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then what the catalogues
 // answer, joined with it: an album or artist that is in the library already

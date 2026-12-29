@@ -62,6 +62,11 @@ await look({
     await p.until(list, "the list");
     await p.run(`[...document.querySelectorAll("#pw-list c-listitem")].find((x) => x.textContent.includes("Card")).click()`);
     await p.until(`${entry} === "Card" && !(${list})`, "the entry");
+    // its whole name can be read, however long
+    for (const name of ["Passport", "The shop with a rather long name that does not fit in the list"]) {
+      const cut = await p.run(`(() => { const h = document.querySelector(".pw-it h1"), was = h.textContent; h.textContent = ${JSON.stringify(name)}; const cut = h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight + 1; h.textContent = was; return cut; })()`);
+      if (cut) throw new Error(`cut short on a phone: ${name}`);
+    }
     await p.run(`[...document.querySelectorAll(".pw c-button")].find((x) => x.textContent.trim() === "Back").click()`);
     await p.run("new Promise((r) => setTimeout(r, 300))");
     return (await p.run(list)) ? [] : ["Back does not lead to the list"];

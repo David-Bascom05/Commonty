@@ -169,12 +169,23 @@ crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile
 crate: pub use commonty_storage_media::Blobs
+crate: pub use here::Kept
 crate::fingerprint: impl Hasher
 crate::fingerprint: impl Hasher :: pub fn finish(&self) -> [u8; 32]
 crate::fingerprint: impl Hasher :: pub fn new(key: &[u8; 32]) -> Self
 crate::fingerprint: impl Hasher :: pub fn update(&mut self, bytes: &[u8])
 crate::fingerprint: pub fn text(fp: &[u8; 32]) -> String
 crate::fingerprint: pub struct Hasher(blake3::Hasher)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: All
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Playlist(String)
+crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Song(String)
+crate::here: impl Kept
+crate::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
+crate::here: impl Music
+crate::here: impl Music :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
+crate::here: impl Music :: pub fn kept_songs(&self, what: &Kept) -> Option<Vec<&Track>>
 crate::kept: pub const HEAD: usize
 crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
 crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
