@@ -420,6 +420,24 @@ The Import screen (M4):
   graphics chip draws (2026-12-26).
 - A finger: a tap shows or hides the controls, two on a side jump ten seconds.
 
+## An evening with a film
+
+What a person does, and what happens (2026-12-29: by reading, and what is marked
+tried, in tests or with the real converter):
+
+| They | What happens | Missing |
+|---|---|---|
+| look for a film | Movies shows rows; Home's search finds mail, photos, pages, people, files and games | **films and shows are not found by any search** |
+| start it on the TV | cast to it, or the app for Android TV; a film the TV cannot play is converted by the device that casts | |
+| start it in a browser | | there is no Movies in a browser |
+| want subtitles in another language | every language the file or its neighbours hold, the last one chosen by itself | a subtitle file added later; a language found online |
+| are rung up, and pause | the pause may last as long as it likes (tried: 95 s; before, a converted film lacked some pictures after about a minute) | on a phone the film does not stop by itself for a call |
+| lose the line | what is here plays, the rest is asked for each second and goes on by itself, and after 8 s a line says so (tried; before: "This device cannot play this file yet", or the film ended early) | a jump while no box answers, on a device that cannot convert, still ends in an error |
+| have a slow line | a converted film is made at 1080p and 8 Mbit/s, whatever the line | the quality does not follow the line |
+| go on tomorrow elsewhere | the place is kept at a pause, at the end and every two minutes, and offered on every device | |
+| missed a sentence | ten seconds back, by key, button or double tap | |
+| fall asleep | after four episodes in a row untouched the next one waits | a sleep timer, as Music has; the phone's screen is not kept on by us |
+
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,

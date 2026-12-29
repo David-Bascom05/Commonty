@@ -106,6 +106,23 @@ fn a_kept_film_plays_with_no_box_and_after_a_restart() {
     assert!(plays(&d, &video, 1), "after a restart");
 }
 
+// what the player waits out (video.js) and what it does not: a part no box
+// answered for, and a film that is not there
+#[test]
+fn a_part_no_box_answered_for_is_told_from_one_that_is_not_there() {
+    let (_tmp, d, slow) = home();
+    let (_, video) = add(&d, "Heat (1995).mp4", 2);
+    until_whole(&d);
+    let token = d.movies(&json!({ "do": "open" })).unwrap()["token"].as_str().unwrap().to_string();
+    let part = |v: &str| d.movie_bytes(&format!("/{token}/mv/{v}"), 0, 1 << 20).map(|_| ());
+    assert_eq!(part(&video), Ok(()));
+    let is = |e: Result<(), String>| commonty_app_device::away::is(&e.unwrap_err());
+    assert!(!is(part("0123456789abcdef0123456789abcdef")));
+    away(&d, &slow);
+    // when the call fails, and when the device then leaves the box alone
+    for _ in 0..3 { let e = part(&video); assert!(is(e.clone()), "{e:?}"); }
+}
+
 #[test]
 fn a_kept_season_takes_in_an_episode_added_later() {
     let (_tmp, d, slow) = home();

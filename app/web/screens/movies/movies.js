@@ -1066,11 +1066,12 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
   const spin = el("div", { className: "mv-spin", ariaHidden: "true" });
   overlay.append(spin);
-  let spinTimer = 0;
+  let spinTimer = 0, lateTimer = 0;
+  const LATE = "Waiting for the film. It goes on by itself.";
   const waitingNow = () => !cast && !video.ended && (video.seeking || (want === "play" && !video.paused && video.readyState < 3));
   const paintSpin = () => {
-    if (waitingNow()) { if (!spinTimer && !spin.classList.contains("on")) spinTimer = setTimeout(() => { spinTimer = 0; if (waitingNow()) spin.classList.add("on"); }, 500); }
-    else { clearTimeout(spinTimer); spinTimer = 0; spin.classList.remove("on"); }
+    if (waitingNow()) { lateTimer ||= setTimeout(() => { if (waitingNow() && playing?.video === video && !note.textContent) say(LATE); }, 8000); if (!spinTimer && !spin.classList.contains("on")) spinTimer = setTimeout(() => { spinTimer = 0; if (waitingNow()) spin.classList.add("on"); }, 500); }
+    else { if (note.textContent === LATE) say(""); clearTimeout(lateTimer); clearTimeout(spinTimer); spinTimer = lateTimer = 0; spin.classList.remove("on"); }
   };
   for (const e of ["seeking", "seeked", "waiting", "canplay", "playing", "pause"]) video.addEventListener(e, paintSpin);
   // the wheel over the picture is the sound
@@ -1432,7 +1433,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   // keeps the playing one (its start cleared the place the player went back
   // to, and the seek waited there for good: the bar dragged on and back,
   // PlayerScrub, 2026-12-21)
-  const begin = async (at) => {
+  // `on`: the film is under way and its stream broke off, so one that cannot be
+  // had now is asked for again
+  const begin = async (at, on = false) => {
     const mine = ++asked;
     starting = at;
     trace("begin", mine, at.toFixed(1));
@@ -1446,7 +1449,12 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       // one that failed is no failure of the jump: asked again the ordinary way, and only then said
       if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch (e) { trace("prepared failed", mine, at.toFixed(1)); if (ahead.own) throw e; ahead = null; } }
       if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: whole ? null : copying(v), burn: burnIn, sound: track });
-    } catch (e) { if (!stopped && mine === asked) giveUp(String(e)); return; } finally { asking--; }
+    } catch (e) {
+      if (on) await new Promise((ok) => setTimeout(ok, 2000));
+      if (stopped || mine !== asked) return;
+      if (on) begin(video.currentTime, true); else giveUp(String(e));
+      return;
+    } finally { asking--; }
     if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
     const now = video.currentTime;
     // (a place the playing one has, though this one would come to it too,
@@ -1456,7 +1464,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       ask({ do: "convertStop", session: r.session }).catch(() => {});
       starting = playingFrom;
       trace("moved", mine, at.toFixed(1), now.toFixed(1), keep ? "kept" : "again");
-      if (!keep) begin(now);
+      if (!keep) begin(now, on);
       return;
     }
     // this stream's now: the one before ends
@@ -1517,6 +1525,15 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
           trace("let go", mine, k, why);
           cut = true;
           if (mine === asked) begin(video.currentTime);
+          return;
+        }
+        // Whoever converted it went away in the middle (a box, the line to it): not
+        // the film's end either. What is here plays, and the rest is begun near its end
+        if (k > 1 && why !== "the end") {
+          trace("broke off", mine, k, why);
+          cut = true;
+          while (!over() && g === gen && mine === asked && loaded().length && loaded().end(loaded().length - 1) - video.currentTime > 5) await new Promise((ok) => setTimeout(ok, 500));
+          if (!over() && g === gen && mine === asked) begin(video.currentTime, true);
           return;
         }
         if (k > 1) { trace("end", mine, k, why); if (source.readyState === "open") source.endOfStream(); return; }

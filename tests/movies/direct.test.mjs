@@ -19,7 +19,7 @@ const soon = () => new Promise((ok) => setTimeout(ok, 0));
 // a film whose pictures begin 1000 of 15360 ticks after 0, as its edit list says
 const lagging = { edits: [{ segment_duration: 0, media_time: 1024 }], timescale: 15360, samples: [{ cts: 1024, duration: 512, timescale: 15360 }] };
 
-function world(t, { edits, timescale = 24, samples = [], closed = false, whole = false } = {}) {
+function world(t, { edits, timescale = 24, samples = [], closed = false, whole = false, get = () => new Promise(() => {}) } = {}) {
   const log = [];
   // the window's buffer. It says that an update is over (`updating`) a moment
   // before it tells of it (`updateend`): `over` and `tell` are those two steps
@@ -55,7 +55,7 @@ function world(t, { edits, timescale = 24, samples = [], closed = false, whole =
   const engine = { isTypeSupported: () => true };
   const make = new Function(...names, `${code}; return player;`);
   // (its bytes never come: the pieces are given by hand)
-  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, closed || whole ? new Map([["film", Promise.resolve({ status: 206, range: `bytes 0-9/${whole ? 10 : 1000}`, ab: new ArrayBuffer(10) })]]) : new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, { fromArrayBuffer: (ab) => ab })(video, source, "film");
+  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, closed || whole ? new Map([["film", Promise.resolve({ status: 206, range: `bytes 0-9/${whole ? 10 : 1000}`, ab: new ArrayBuffer(10) })]]) : new Map(), null, get, { MediaSource: engine }, engine, () => {}, 1, 20, 30, { fromArrayBuffer: (ab) => ab })(video, source, "film");
   const stop = p.start((why) => log.push(`cannot ${why}`));
   t.after(stop);
   if (!closed && !whole) { file.onReady(info); sb.done(); }
@@ -83,6 +83,20 @@ test("once a film's last piece is taken the window is told that nothing more com
   w.piece("150 s");
   w.sb.done();
   assert.deepEqual(w.log.slice(-2), ["abort", "append 150 s"], w.log.join(", "));
+  assert.ok(!w.log.some((x) => x.startsWith("cannot")), w.log.join(", "));
+});
+
+// The box of a film away for a moment: the film was given up as one that this
+// device cannot play
+test("a part no box answered for is asked for again, and the film goes on", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = () => new Promise((ok) => setImmediate(ok));
+  const asked = [], w = world(t, { get: async (_, { headers }) => { asked.push(headers.Range); const here = asked.length > 3; if (asked.length > 4) return new Promise(() => {});
+    return { status: here ? 206 : 503, range: here ? "bytes 10-19/1000" : null, ab: new ArrayBuffer(10) }; } });
+  for (let k = 0; k < 3; k++) { await turn(); await turn(); assert.equal(asked.length, k + 1, "one at a time"); t.mock.timers.tick(1000); }
+  await turn(); await turn();
+  assert.equal(new Set(asked.slice(0, 4)).size, 1, asked.join(", "));
+  assert.ok(w.log.includes("read"), w.log.join(", "));
   assert.ok(!w.log.some((x) => x.startsWith("cannot")), w.log.join(", "));
 });
 
@@ -270,6 +284,33 @@ test("a conversion let go while nothing else was asked for is begun again, and t
   for (let k = 0; k < 3; k++) await w.next(200);
   await w.next(404, "the end");
   assert.equal(w.ends, 1);
+});
+
+// A box that goes while it converts: what was here was taken for the whole film
+test("a conversion that breaks off is not the film's end: it goes on from another, asked for until there is one", async (t) => {
+  const w = converted(t);
+  await playing(w);
+  w.video.currentTime = 1;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = async () => { for (let k = 0; k < 4; k++) await new Promise((ok) => setImmediate(ok)); };
+  w.pieces.shift().give(404, "connection lost");
+  await turn();
+  assert.deepEqual([w.ends, w.asks.length], [0, 0], "8 s are here: they play first");
+  w.video.currentTime = 4;
+  t.mock.timers.tick(500);
+  await turn();
+  for (let k = 0; k < 3; k++) {
+    assert.deepEqual(w.asks.map((a) => a.from), [4]);
+    w.asks.shift().fail("none of your boxes can now");
+    await turn();
+    assert.equal(w.asks.length, 0, "not at once");
+    t.mock.timers.tick(2000);
+    await turn();
+  }
+  w.asks.shift().answer("two");
+  await turn();
+  assert.match(w.pieces[0].url, /two/);
+  assert.deepEqual([w.ends, w.said], [0, undefined]);
 });
 
 // The window refuses every piece with an InvalidStateError once its decoder has

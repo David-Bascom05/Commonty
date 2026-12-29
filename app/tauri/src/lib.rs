@@ -501,6 +501,8 @@ pub fn run() {
                             // the app's own capped caches hold these: WebKit keeps none
                             .header("cache-control", "no-store")
                             .body(p.bytes),
+                        // no box answered: the player asks again (video.js)
+                        Err(e) if kind == "mv" && commonty_app_device::away::is(&e) => cors(tauri::http::Response::builder()).status(503).body(Vec::new()),
                         // why a file is not shown, for the file viewer to say
                         Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "rv" | "rs") { e.into_bytes() } else { Vec::new() }),
                     };

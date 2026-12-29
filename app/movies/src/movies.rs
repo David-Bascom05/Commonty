@@ -1258,8 +1258,14 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
     let plan = o.lib.read().unwrap_or_else(|e| e.into_inner()).video_plan(video, start, len)?;
     match plan {
         commonty_movies_store::Range::Here(bytes, total) => Ok((bytes, total)),
-        commonty_movies_store::Range::Stored { name, at, len, total } => Ok((b.get_range(&name, at, len)?, total)),
+        commonty_movies_store::Range::Stored { name, at, len, total } => Ok((b.get_range(&name, at, len).map_err(unanswered)?, total)),
     }
+}
+
+// A part of a film the library has, of which no box gave a piece: nobody
+// answered, so its player waits for it and goes on (away.rs)
+fn unanswered(e: String) -> String {
+    if e.contains("pieces could be read") { commonty_app_device::away::no_answer(e) } else { e }
 }
 
 // The library read from storage with nothing held, then taken in; read
