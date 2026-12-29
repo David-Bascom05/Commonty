@@ -173,6 +173,13 @@ pub(crate) fn look(p: &Playing) -> Value {
 /// How much of a description a list shows
 const ABOUT: usize = 300;
 
+/// An episode's chapters, from the feed or the file it names; none is no fault.
+pub(crate) fn chapters(feeds: &dyn Feeds, s: &Show, id: &str) -> Result<Value, String> {
+    let e = s.episodes.iter().find(|e| e.id == id).ok_or("that episode is not in its feed any more")?;
+    let all = match &e.chapters_at { Some(at) if e.chapters.is_empty() => podcast::read_chapters(&feeds.text(at)?)?, _ => e.chapters.clone() };
+    Ok(json!({ "chapters": all.iter().map(|c| json!({ "ms": c.ms, "title": c.title })).collect::<Vec<_>>() }))
+}
+
 /// One episode's page.
 pub(crate) fn episode(feed: &str, s: &Show, id: &str, place: Option<&commonty_music_store::mine::Played>) -> Result<Value, String> {
     let e = s.episodes.iter().find(|e| e.id == id).ok_or("that episode is not in its feed any more")?;

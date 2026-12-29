@@ -1509,8 +1509,11 @@ Beside Spotify alone, looked at as a new person with no music of their own
     - State: built.
 13. **Podcasts as Spotify has them**: speed, chapters, an episode's
     description, new episodes on Home.
-    - State: descriptions and new episodes are built; speed and chapters are
-      not begun. A podcast is found by its name or followed by its address, and goes on where it was left.
+    - State: built. The speed (0.5 to 3) is this device's, for all episodes and
+      never for songs, at the voice's own pitch (`play/src/stretch.rs`).
+      Chapters come from the feed (Podlove) or the file it names (Podcasting
+      2.0), asked when the episode's page or the player is opened; those
+      written into the sound's own file are not read. A podcast is found by its name or followed by its address, and goes on where it was left.
 14. **Finding and sorting within a playlist.** State: not begun.
 15. **A playlist several people add to.**
     - Stands on: shared content, as the family library.

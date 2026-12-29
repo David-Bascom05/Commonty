@@ -34,6 +34,55 @@ pub struct Episode {
     pub bytes: Option<u64>,
     pub mime: Option<String>,
     pub seconds: Option<u64>,
+    /// its chapters, where the feed itself names them, else the address of a file that does
+    pub chapters: Vec<Chapter>,
+    pub chapters_at: Option<String>,
+}
+
+/// A part of an episode, from `ms` on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chapter {
+    pub ms: u64,
+    pub title: String,
+}
+
+pub const MOST_CHAPTERS: usize = 300;
+/// The file of an episode's chapters: no longer than this
+pub const MOST_CHAPTERS_FILE: usize = 1 << 20;
+
+fn in_order(mut all: Vec<Chapter>) -> Vec<Chapter> {
+    all.retain(|c| !c.title.is_empty());
+    all.sort_by_key(|c| c.ms);
+    all.dedup_by_key(|c| c.ms);
+    all.truncate(MOST_CHAPTERS);
+    all
+}
+
+/// "1:02:03.500", "12:34" or seconds, in milliseconds.
+fn moment(t: &str) -> Option<u64> {
+    let (whole, part) = t.trim().split_once('.').unwrap_or((t.trim(), ""));
+    let thousandths: String = part.chars().chain("000".chars()).take(3).collect();
+    duration(whole)?.checked_mul(1000)?.checked_add(thousandths.parse().ok()?)
+}
+
+/// The chapters a feed names itself (`<psc:chapter start title>`).
+fn told(item: &str) -> Vec<Chapter> {
+    in_order(item.split("<psc:chapter ").skip(1).take(MOST_CHAPTERS).filter_map(|c| {
+        let tag = format!("<c {}>", c.split('>').next()?);
+        Some(Chapter { ms: moment(&attr(&tag, "c", "start")?)?, title: text_to(&attr(&tag, "c", "title")?, 200) })
+    }).collect())
+}
+
+/// The file of chapters a feed points to (Podcasting 2.0, JSON). One marked
+/// as not of the table of contents is only a picture's change.
+pub fn read_chapters(json: &str) -> Result<Vec<Chapter>, String> {
+    if json.len() > MOST_CHAPTERS_FILE { return Err("those chapters are too big to read".into()); }
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "those are not chapters")?;
+    let all = v["chapters"].as_array().ok_or("those are not chapters")?;
+    Ok(in_order(all.iter().filter(|c| c["toc"] != false).filter_map(|c| {
+        let at = c["startTime"].as_f64().filter(|s| (0.0..1e7).contains(s))?;
+        Some(Chapter { ms: (at * 1000.0) as u64, title: text_to(c["title"].as_str()?, 200) })
+    }).collect()))
 }
 
 fn entities(s: &str) -> String {
@@ -224,6 +273,8 @@ pub fn read_feed(xml: &str) -> Result<Show, String> {
             bytes: attr(body, "enclosure", "length").and_then(|l| l.parse().ok()).filter(|n| *n > 0),
             mime: attr(body, "enclosure", "type").filter(|m| m.starts_with("audio/")),
             seconds: inner(body, "itunes:duration").map(text).and_then(|d| duration(&d)),
+            chapters: told(body),
+            chapters_at: attr(body, "podcast:chapters", "url").and_then(|u| web(&u)),
         });
         if show.episodes.len() >= MOST_EPISODES { break; }
     }
@@ -299,6 +350,19 @@ mod said {
             ("<![CDATA[<style>p{}</p", ""),
         ] { assert_eq!(words(raw), says, "{raw}"); }
         assert_eq!(words(&format!("<![CDATA[{}]]>", "<p>é</p>".repeat(20_000))).chars().count() <= MOST_FIELD, true);
+    }
+
+    #[test]
+    fn chapters_come_from_the_feed_or_from_the_file_it_names() {
+        let c = |ms, t: &str| Chapter { ms, title: t.into() };
+        let feed = |x: &str| read_feed(&format!("<rss><channel><title>A</title><item><title>E</title><enclosure url=\"https://a.test/e.mp3\"/>{x}</item></channel></rss>")).unwrap().episodes.remove(0);
+        let e = feed("<psc:chapters version=\"1.2\"><psc:chapter start=\"00:01:05.250\" title=\"Two &amp; three\" href=\"https://x.test/\"/><psc:chapter start=\"0\" title=\"One\"/><psc:chapter start=\"soon\" title=\"No\"/></psc:chapters>");
+        assert_eq!((e.chapters, e.chapters_at), (vec![c(0, "One"), c(65_250, "Two & three")], None));
+        let e = feed("<podcast:chapters url=\"https://a.test/c.json\" type=\"application/json+chapters\"/>");
+        assert_eq!((e.chapters.len(), e.chapters_at.as_deref()), (0, Some("https://a.test/c.json")));
+        assert_eq!(feed("<podcast:chapters url=\"file:///etc/passwd\"/>").chapters_at, None);
+        assert_eq!(read_chapters(r#"{"version":"1.2.0","chapters":[{"startTime":168.5,"title":"Mud"},{"startTime":0,"title":"Start"},{"startTime":90,"title":"A picture","toc":false},{"startTime":-4,"title":"x"},{"startTime":7}]}"#).unwrap(), [c(0, "Start"), c(168_500, "Mud")]);
+        assert!(read_chapters("<html>").is_err() && read_chapters("{}").is_err());
     }
 
     #[test]

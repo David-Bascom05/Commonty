@@ -1143,6 +1143,12 @@ function episodeView() {
     body.replaceChildren(webHead("Episode", e.title, art_, [el("button", { type: "button", className: "mu-link", text: s.title, onclick: () => show({ kind: "podcast", id: s.feed }) }), facts ? ` · ${facts}` : ""]),
       el("div", { className: "mu-actions" }, bigPlay(ofThis(s.feed, e.id), () => playEpisode(s, e))),
       el("p", { className: "mu-said", text: e.description }));
+    ask({ do: "podcastChapters", url: s.feed, episode: e.id }).then(({ chapters }) => {
+      if (view !== mine || !chapters.length) return;
+      const is = ofThis(s.feed, e.id);
+      body.append(el("section", { className: "mu-chapters" }, el("h2", { text: "Chapters" }), ...chapters.map((c) => el("button", { type: "button", className: "mu-q", // a row, as in the queue
+        onclick: () => (is() ? control("seek", { ms: c.ms }).then(() => { if (!status.playing) control("play"); }) : playEpisode(s, e, c.ms)) }, el("span", { className: "mu-when", text: clock(c.ms) }), el("b", { text: c.title })))));
+    }).catch(() => {}); // the part is left out; under Recent errors
     warmEpisode(s.feed, e.id);
     markNow();
   }, (x) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), x)); });
@@ -1327,8 +1333,8 @@ function serverAdd() {
   base.focus();
 }
 
-function playEpisode(show, e) {
-  startStream({ title: e.title, show: show.title, feed: show.feed, episode: e.id, key: "", art: show.image ? `pc:${show.feed}` : null, seconds: e.seconds }, { do: "podcastPlay", url: show.feed, episode: e.id }, { name: show.title, to: { kind: "podcast", id: show.feed } });
+function playEpisode(show, e, ms) {
+  startStream({ title: e.title, show: show.title, feed: show.feed, episode: e.id, key: "", art: show.image ? `pc:${show.feed}` : null, seconds: e.seconds }, { do: "podcastPlay", url: show.feed, episode: e.id, ms }, { name: show.title, to: { kind: "podcast", id: show.feed } });
 }
 
 // follow a podcast by its feed's address, or choose from an OPML list
@@ -1674,7 +1680,7 @@ let barShape = "";
 let barBits = null;
 // what the open player shows of the song (hub.js)
 const around = hub({ ask, status: () => status, library: () => whole(lib), songs, fill, cover, lead: (x, c) => lead(x, c), round, recordCard, albumCard: (a) => listCard(a.id, albumItem(a), a.tracks, { kind: "album", id: a.id }),
-  play, playRecord, jump: (at) => control("jump", { at }), keep: (b) => keepPlaying(b), close: () => openPlayer(false), open: (v) => show(v) });
+  play, playRecord, jump: (at) => control("jump", { at }), seek: (ms) => control("seek", { ms }), clock, keep: (b) => keepPlaying(b), close: () => openPlayer(false), open: (v) => show(v) });
 // the player over the page: a press in the bar beside the names and the cover opens it, and closes it again;
 // those lead to their own pages
 let open = false;
@@ -1771,6 +1777,14 @@ function sleepMenu(button) {
   const at = (label, how) => ({ label, onpick: () => control("sleep", how) });
   menu(button, [status?.sleep && at("Turn off", { at: "off" }), ...[15, 30, 45, 60, 90].map((m) => at(`${m} minutes`, { minutes: m })), at("End of the song", { at: "song" }), at("End of the album", { at: "album" })]);
 }
+// how fast episodes are said, at their own pitch: this device's, for all of them
+const SPEEDS = [50, 80, 100, 120, 150, 180, 200, 250, 300], times = (s) => `${s / 100}×`;
+function speedMenu(button) {
+  menu(button, SPEEDS.map((s) => ({ label: times(s), checked: s === (status?.speed ?? 100), onpick: () => {
+    if (status) { status = { ...status, speed: s }; drawBar(); }
+    ask({ do: "sound", speed: s }).catch(fail);
+  } })));
+}
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
@@ -1787,7 +1801,7 @@ function drawBar() {
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const full = Boolean(document.fullscreenElement);
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title leads
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, sleepName(), castTo, String(s?.error || outputError || "")]);
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, s?.podcast?.feed ? s.speed : 0, sleepName(), castTo, String(s?.error || outputError || "")]);
   if ((shape !== barShape && !pressing) || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
@@ -1818,6 +1832,7 @@ function drawBar() {
       el("div", { className: "mu-right" },
         sym("Lyrics", "lyrics", "mu-tab", !cur?.lyrics, () => togglePanel("lyrics"), panel === "lyrics"),
         sym("Queue", "queue", "mu-tab", !on || !s?.queue?.length, () => togglePanel("queue"), panel === "queue"),
+        !castTo && s?.podcast?.feed ? el("button", { type: "button", className: "mu-speed", ariaLabel: `Speed ${times(s.speed ?? 100)}`, title: "Speed", text: times(s.speed ?? 100), onclick: (e) => speedMenu(e.currentTarget) }) : null, // the number is its sign
         castTo ? null : sym(sleepName(), "clock", "mu-sleep", !on, (e) => sleepMenu(e.currentTarget), Boolean(s?.sleep)),
         sym(castTo ? `Plays on ${castTo}` : "Where it plays", "speaker", "mu-out", false, (e) => speakerMenu(e.currentTarget), castTo ? true : null),
         castTo ? el("span", { className: "mu-castto", text: castTo }) : loud(),

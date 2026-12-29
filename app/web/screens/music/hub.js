@@ -32,6 +32,11 @@ export function hub(music) {
       const of = known;
       ask({ do: "lyrics", track: s.track }).then((l) => { if (known === of) { known.lyrics = l; draw(); } }, () => {}); // the same
     }
+    const e = s.podcast?.feed ? s.podcast : null;
+    if (e) {
+      const of = known;
+      ask({ do: "podcastChapters", url: e.feed, episode: e.episode }).then((c) => { if (known === of) { known.chapters = c.chapters; draw(); } }, () => {}); // the same
+    }
     if (!r) return;
     // the next song of the same record: what is known of it stays
     if (was?.found?.id === r.id && was.found.source === r.source) Object.assign(known, { found: was.found, tracks: was.tracks });
@@ -68,6 +73,15 @@ export function hub(music) {
     const lines = l?.synced?.length ? l.synced : l?.plain ? [[null, l.plain]] : [];
     return lines.length > 0 && { ...part("lyrics", "Lyrics", lines.map(([ms, text], i) => ({ name: `${i}`, of: [text], draw: () => { const p = el("p", { text }); p.__ms = ms; return p; } })), "mu-hublyrics") };
   }
+  // an episode's chapters: each leads to where it begins
+  function chapters() {
+    const all = known.chapters ?? [];
+    return all.length > 0 && part("chapters", "Chapters", all.map((c, i) => ({ name: `${i}`, of: [c.ms, c.title], draw: () => {
+      const n = el("button", { type: "button", className: "mu-q", onclick: () => music.seek(c.ms) }, el("span", { className: "mu-when", text: music.clock(c.ms) }), el("b", { text: c.title })); // a row, as in the queue
+      n.__ms = c.ms;
+      return n;
+    } })), "mu-chapters");
+  }
   // the rest of the album the song is on, without the songs that stand under Next
   function album(after) {
     const there = new Set(after.map((x) => x.of.slice(0, 2).join("\n"))), rests = (all) => all.filter((x) => !there.has(x.of.slice(0, 2).join("\n"))).slice(0, NEXT);
@@ -94,7 +108,7 @@ export function hub(music) {
     if (!box || box.hidden || !now || !status()) return;
     const { cur, by, of, from, at } = now, s = status();
     const named = (s.podcast?.feed ? by : of)?.name ?? cur?.title ?? ""; // the initials of a song without a picture, as in the bar
-    const after = next(), more = [after.length > 0 && part("next", "Next", after), lyrics(), album(after), maker()].filter(Boolean);
+    const after = next(), more = [after.length > 0 && part("next", "Next", after), chapters(), lyrics(), album(after), maker()].filter(Boolean);
     fill(box, [
       { name: "top", draw: () => el("div", { className: "mu-hubtop" }, round("Close the player", "down", music.close, "mu-down"), el("span", { className: "mu-hubfrom" })),
         again: (n) => fill(n.lastChild, [from && { name: "from", of: from, draw: () => el("span", {}, "Playing from ", lead(from, "from")) }]) },
@@ -116,6 +130,8 @@ export function hub(music) {
 
   // the line that is sung now, kept in sight unless the person scrolls there
   function tick(first) {
+    const parts = box?.querySelector(".mu-chapters")?.lastChild;
+    if (parts && !box.hidden) { const all = [...parts.children], in_ = all.findLast((n) => n.__ms <= Number(status()?.ms ?? 0)); for (const n of all) n.classList.toggle("now", n === in_); }
     const list = box?.querySelector(".mu-hublyrics")?.lastChild;
     if (!list || box.hidden) return;
     const ms = Number(status()?.ms ?? 0), lines = [...list.children], at = lines.findLastIndex((p) => p.__ms !== null && p.__ms <= ms);
