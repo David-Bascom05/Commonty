@@ -102,7 +102,8 @@ impl Whole {
     fn learns(&self, on: &[&Device], who: &Device, of: &Device) {
         let (to, over) = (of.account_key().unwrap(), || friends(who).is_empty());
         let since = || crate::kept::read(who).unwrap().mine.out.iter().filter(|o| o.send.item.to == to).find_map(|o| o.unknown_since);
-        self.until_days(on, "no box knows the key", 40, || since().is_some() || over());
+        // within days (5 at most in 103 rounds); a lost message was made up for after 34, and is to be red here
+        self.until_days(on, "no box knows the key", 20, || since().is_some() || over());
         let since = since().filter(|_| !over());
         self.until_days(on, "the end is learnt of", 40, over);
         assert!(since.is_none_or(|t| now() >= t + commonty_people::list::ASK_LIFE), "not before its time");
