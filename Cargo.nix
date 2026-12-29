@@ -1228,6 +1228,11 @@ rec {
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-shared-take";
       };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-sheets" = rec {
       packageId = "commonty-sheets";
       build = internal.buildRustCrateWithFeatures {
@@ -8700,6 +8705,10 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -8739,10 +8748,6 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
-          }
-          {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "image";
