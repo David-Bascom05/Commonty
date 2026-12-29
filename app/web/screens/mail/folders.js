@@ -92,16 +92,25 @@ export function folders({ all, at, show, put, place, load, undoes, always }) {
     { label: "New folder", icon: "plus", onpick: () => make() },
     ...(at() ? [{ label: `Rename ${own(at())}`, icon: "pen", onpick: () => rename(at()) }, { label: `Delete ${own(at())}`, icon: "trash", danger: true, onpick: () => remove(at()) }] : []), "-"];
 
-  // where these messages can go: anywhere but where they all are
-  const targets = (list) => {
+  // where these messages can go: anywhere but where they all are. Typed into,
+  // as folders can be many; a name there is none of makes one
+  const moves = async (button, list, more = {}) => {
     const go = (to, said) => put(list, to, said), there = (to) => list.every((e) => place(e) === to);
-    return [
-      ...(there("") ? [] : [{ label: "Inbox", icon: "inbox", onpick: () => go("", "the inbox") }]),
-      ...(there(" archived") ? [] : [{ label: "Archive", icon: "box", onpick: () => go(" archived", "the archive") }]),
-      ...all().filter((f) => !there(f.name)).map(({ name }) => ({ label: name.replaceAll("/", " / "), icon: "folder", onpick: () => go(name, own(name)) })),
-      "-", { label: "New folder", icon: "plus", onpick: () => make(null, (name) => go(name, name)) },
-      ...(list.length === 1 ? [{ label: "Always, for mail like this", icon: "filter", onpick: () => always(list[0]) }] : []),
+    const made = async (name) => {
+      try { const { folder } = await doing({ do: "folderMake", name, within: null }); go(folder, folder); } catch (e) { fail(e); }
+    };
+    const to = [
+      ...(there("") ? [] : [{ label: "Inbox", icon: "inbox", value: () => go("", "the inbox") }]),
+      ...(there(" archived") ? [] : [{ label: "Archive", icon: "box", value: () => go(" archived", "the archive") }]),
+      ...all().filter((f) => !there(f.name)).map(({ name }) => ({ label: name.replaceAll("/", " / "), icon: "folder", value: () => go(name, own(name)) })),
+      { label: "New folder", icon: "plus", value: () => make(null, (name) => go(name, name)) },
+      ...(list.length === 1 ? [{ label: "Always, for mail like this", icon: "filter", value: () => always(list[0]) }] : []),
     ];
+    try {
+      const { picker } = await import("../../kit/picker.js");
+      const says = (on) => { if ("popup" in button) button.expanded = on; else button.ariaExpanded = String(on); };
+      if (picker(button, { ...more, label: "Move to", items: to, onpick: (does) => does(), onnew: made, onclose: () => says(false) })) says(true);
+    } catch (e) { fail(e); }
   };
 
   // a row pressed and moved with the mouse takes its message along, or all
@@ -150,5 +159,5 @@ export function folders({ all, at, show, put, place, load, undoes, always }) {
       addEventListener("keydown", key, true);
     });
   }
-  return { column, listed, targets, drags, opens, always };
+  return { column, listed, moves, drags, opens, always };
 }
