@@ -1529,7 +1529,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 187 are the same, 48 differ, 62 are missing. A pull request that closes
+297 lines: 190 are the same, 49 differ, 58 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1709,7 +1709,7 @@ then the rest from the top.
 | Add comment at the top | differs | it opens the comments beside the page |
 | Pages above this one, as a path | same |  |
 | Linked from | differs | ours stands under the page, not above the title |
-| When it was changed last and by whom | missing |  |
+| When it was changed last and by whom | same | in the page's menu |
 | New page offers a template, a table, an import | differs | it offers one's own templates; a table and an import are elsewhere |
 | Star for the favourites | same |  |
 | Share button | same |  |
@@ -1771,9 +1771,9 @@ then the rest from the top.
 |---|---|---|
 | Titles and text of all pages | same |  |
 | Opens over the page, with the pages seen last | same |  |
-| Sorted by match, change or making | missing |  |
-| Only titles, in a page, by a person, by date | missing |  |
-| Exact words in quotes | missing |  |
+| Sorted by match, change or making | same |  |
+| Only titles, in a page, by a person, by date | differs | only titles, and by when a page was changed |
+| Exact words in quotes | same |  |
 
 ### Comments
 

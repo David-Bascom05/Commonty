@@ -5,7 +5,7 @@ import { el, icon } from "../../kit/dom.js";
 import { searchIn } from "../../kit/menu.js";
 
 // items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
-// { note, icon } for a line that only says something (`note` a function: as it is when the menu opens), "-" for a rule. With `on()` a line is on
+// { note, icon } for a line that only says something (`note` a function: as it is when the menu opens; what comes later it says by the function it is given), "-" for a rule. With `on()` a line is on
 // or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
 // now(), pick(value) }: one of a few, side by side
 export function pageMenu(items) {
@@ -29,7 +29,7 @@ export function pageMenu(items) {
     }
     if (i.note) {
       const p = el("p", { className: "pmenu-note" }, icon(i.icon, 16), typeof i.note === "string" ? i.note : "");
-      if (typeof i.note === "function") looks.push(() => { p.lastChild.data = i.note(); });
+      if (typeof i.note === "function") looks.push(() => { p.lastChild.data = i.note((words) => { p.lastChild.data = words; }); });
       return p;
     }
     if (i.choice) return el("div", { className: "pmenu-choice", role: "group", ariaLabel: i.choice }, ...i.of.map(([v, name]) => {

@@ -52,6 +52,7 @@ import { shapeOf, showing, showsHere } from "./live.js";
 import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
 import { writers } from "./writers.js";
+import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
@@ -1620,6 +1621,12 @@ function menuItems(page, spaces, aside) {
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) },
+    { icon: "clock", note: (say) => { ask({ do: "edited", page }).then(async (e) => {
+      if (!e) return;
+      const on = () => `Last edited by ${e.mine || who.peer(page, e.peer)?.me ? "you" : who.peer(page, e.peer)?.name ?? "someone else"}: ${dayName(e.at)}, ${clock(e.at)}`;
+      say(on());
+      if (!e.mine && await who.load(page, { peers: [e.peer] })) say(on());
+    }).catch(() => {}); return ""; } },
     words && { icon: "text", note: () => { const v = at(); return v ? countSaid(counted([...v.ed.body.querySelectorAll(".txt")].map((t) => t.textContent).join("\n"))) : ""; } }]);
 }
 
@@ -2535,14 +2542,8 @@ export const pages = {
       if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
         putList(wrap, sidebar(null, spaces));
-        const r = await ask({ do: "search", query: p.query });
-        // in a shared space, only that space's pages are found
-        if (inSpace) r.hits = r.hits.filter((h) => h.section === currentSpace().id);
-        wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
-          el("h1", { text: `Pages matching "${p.query}"` }),
-          ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
-            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
-            : [el("div", { className: "empty", text: "No page matches" })])));
+        const { searched } = await import("./searched.js");
+        if (wrap.isConnected) await searched(wrap.querySelector(".pmain"), p.query, { ask, open: (page) => go("pages", { page }), only: inSpace ? currentSpace().id : null });
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;

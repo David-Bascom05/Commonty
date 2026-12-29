@@ -243,7 +243,8 @@ impl Pages {
             Some("db_read") => self.db_read(action),
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
-            Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
+            Some("search") => self.search(action),
+            Some("edited") => self.edited(action["page"].as_str().ok_or("no page")?),
             Some("reminders") => Ok(self.reminders()),
             Some("links_to") => Ok(self.links_to(action["page"].as_str().ok_or("no page")?)),
             Some("move_page") => self.move_page(action),
@@ -808,25 +809,39 @@ impl Pages {
 
     /// Pages whose title or text holds every word of the query, titles first,
     /// each with a short piece of the text around the first hit
-    fn search(&mut self, query: &str) -> Result<Value, String> {
+    /// Words in quotes stand together, in one line. `titles`: only in those. `since`:
+    /// changed at or after it. `sort`: "changed" or "made", the newest first
+    fn search(&mut self, a: &Value) -> Result<Value, String> {
+        let query = a["query"].as_str().ok_or("no query")?;
         if query.chars().count() > 200 { return Err("that search is too long".into()); }
-        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
-        if words.is_empty() { return Ok(json!({ "hits": [] })); }
-        let mut hits: Vec<(bool, Value)> = vec![];
+        let terms = terms(query);
+        if terms.is_empty() { return Ok(json!({ "hits": [] })); }
+        let (titles, since, sort) = (a["titles"] == true, a["since"].as_i64(), a["sort"].as_str());
+        let mut hits: Vec<((bool, i64), Value)> = vec![];
         for (section, n, _) in self.all_nodes() {
-            let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
-            let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
-                Some(d) => d.blocks().iter().flat_map(table::words).collect(),
-                None => vec![],
-            };
-            let whole = format!("{} {}", n.title, body.join(" ")).to_lowercase();
-            if !words.iter().all(|w| whole.contains(w)) { continue; }
-            let snippet = body.iter().find(|t| t.to_lowercase().contains(&words[0])).map(|t| snippet(t, &words[0])).unwrap_or_default();
-            hits.push((in_title, json!({ "id": n.page, "title": n.title, "section": section, "snippet": snippet })));
-            if hits.len() >= 500 { break; }
+            let title = n.title.to_lowercase();
+            let in_title = terms.iter().all(|t| title.contains(t.as_str()));
+            if titles && !in_title { continue; }
+            let d = unhex(&n.page).and_then(|id| self.pages.get(&id));
+            let body: Vec<String> = d.map(|d| d.blocks().iter().flat_map(table::words).collect()).unwrap_or_default();
+            let low: Vec<String> = body.iter().map(|t| t.to_lowercase()).collect();
+            if !terms.iter().all(|t| title.contains(t.as_str()) || low.iter().any(|l| l.contains(t.as_str()))) { continue; }
+            let ends = d.and_then(|d| d.ends());
+            let (at, made) = ends.map_or((0, 0), |(v, made)| (v.at, made));
+            if since.is_some_and(|s| at < s) { continue; }
+            let snippet = low.iter().position(|t| t.contains(terms[0].as_str())).map(|i| snippet(&body[i], &terms[0])).unwrap_or_default();
+            let by = match sort { Some("changed") => at, Some("made") => made, _ => 0 };
+            hits.push(((sort.is_none() && in_title, by), json!({ "id": n.page, "title": n.title, "section": section, "snippet": snippet, "at": at, "made": made })));
         }
-        hits.sort_by_key(|(t, _)| !*t);
+        hits.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
         Ok(json!({ "hits": hits.into_iter().take(50).map(|(_, h)| h).collect::<Vec<_>>() }))
+    }
+
+    /// When a page was changed last, and on which device
+    fn edited(&mut self, page: &str) -> Result<Value, String> {
+        if self.find(page).is_none() { return Err("no such page".into()); }
+        let d = self.page_doc(page)?;
+        Ok(d.ends().map_or(Value::Null, |(v, made)| json!({ "peer": v.peer, "at": v.at, "made": made, "mine": v.peer == d.peer() })))
     }
 
     /// A page under another (or at the top of its section), at a place among its
@@ -1208,6 +1223,14 @@ pub fn clean_name(name: &str) -> String {
         if tail.len() == 32 && tail.bytes().all(|b| b.is_ascii_hexdigit()) { return head.trim().to_string(); }
     }
     n.to_string()
+}
+
+// what is looked for: words, and those between quotes as they stand together
+fn terms(query: &str) -> Vec<String> {
+    let clean = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    query.replace(['\u{201c}', '\u{201d}', '\u{201e}'], "\"").split('"').enumerate()
+        .flat_map(|(i, part)| if i % 2 == 1 { vec![clean(part)] } else { part.split_whitespace().map(clean).collect() })
+        .filter(|t| !t.is_empty()).collect()
 }
 
 // about 80 characters of `text` around the word's first place in it
@@ -3829,6 +3852,35 @@ pub(crate) mod tests {
         assert!(p.handle(&json!({ "do": "search", "query": "x".repeat(201) })).is_err());
         let h = p.handle(&json!({ "do": "search", "query": "paint" })).unwrap();
         assert!(h["hits"][0]["snippet"].as_str().unwrap().to_lowercase().contains("paint"));
+    }
+
+    #[test]
+    fn search_takes_quotes_titles_and_times() {
+        assert_eq!(terms("a \"b  C\" d\"e\" \"\" \"open  end"), ["a", "b c", "d", "e", "open end"]);
+        let mut p = pages();
+        let made: Vec<(String, String)> = (0..3).map(|_| first(&mut p)).collect();
+        for (i, (title, text)) in [("Blue door", "red house"), ("House", "the blue old door"), ("Red blue", "door")].iter().enumerate() {
+            edit(&mut p, &made[i].0, json!([{ "do": "set_title", "title": title }, { "do": "set_text", "block": made[i].1, "text": text }]));
+        }
+        let find = |p: &mut Pages, a: Value| -> Vec<String> {
+            let mut all = json!({ "do": "search" });
+            all.as_object_mut().unwrap().extend(a.as_object().unwrap().clone());
+            p.handle(&all).unwrap()["hits"].as_array().unwrap().iter().map(|h| h["title"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(find(&mut p, json!({ "query": "blue door" })).len(), 3);
+        assert_eq!(find(&mut p, json!({ "query": "\"blue door\"" })), ["Blue door"], "together, and not from a title into a text");
+        assert_eq!(find(&mut p, json!({ "query": "house", "titles": true })), ["House"]);
+        // the page changed on another device an hour from now is the newest, wherever its words are
+        let now = p.handle(&json!({ "do": "edited", "page": made[0].0 })).unwrap();
+        assert_eq!(now["mine"], true);
+        let at = now["at"].as_i64().unwrap();
+        assert!(at > 0 && now["made"].as_i64().unwrap() <= at);
+        assert_eq!(find(&mut p, json!({ "query": "blue", "since": at + 1000 })), Vec::<String>::new());
+        assert_eq!(find(&mut p, json!({ "query": "blue", "since": now["made"] })).len(), 3);
+        p.edited_elsewhere(&made[2].0, [9; 32], &json!([{ "do": "set_text", "block": made[2].1, "text": "doors" }])).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "edited", "page": made[2].0 })).unwrap()["mine"], false);
+        let order = p.handle(&json!({ "do": "search", "query": "blue", "sort": "changed" })).unwrap()["hits"].as_array().unwrap().iter().map(|h| h["at"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(order.windows(2).all(|w| w[0] >= w[1]));
     }
 
     #[test]

@@ -408,6 +408,14 @@ impl Doc {
         Ok(out.into_iter().map(|(_, v)| v).collect())
     }
 
+    /// The last change, and when the first was made: read off the ends, not all between
+    pub fn ends(&self) -> Option<(Version, i64)> {
+        self.commit();
+        let last = self.doc.oplog_frontiers().iter().filter_map(|i| self.doc.get_change(i).map(|c| (c.timestamp, c.lamport, i))).max_by_key(|(at, l, i)| (*at, *l, i.peer))?;
+        let first = self.doc.oplog_vv().iter().filter_map(|(peer, _)| self.doc.get_change(loro::ID::new(*peer, 0))).map(|c| c.timestamp).min()?;
+        Some((Version { peer: last.2.peer, counter: last.2.counter, at: last.0 }, first))
+    }
+
     /// Of `all` (from `history`), the places right before several lines were taken
     /// out at once, or others written in their stead, as putting a version back
     /// does. Read off the changes themselves, so older ones are found too
