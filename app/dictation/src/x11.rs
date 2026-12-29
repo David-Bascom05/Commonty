@@ -168,7 +168,7 @@ fn run(sitting: &Sitting) {
             commands.edge(sitting, &id, &mut platform, there, edge);
             continue;
         }
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, edge);
     }
     // locked or turned off: a recording in the air is thrown away with its audio
     if let Some(rec) = sitting_recorder(device) {

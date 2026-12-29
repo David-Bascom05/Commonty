@@ -11,7 +11,7 @@ use crate::vocab::{Vocabulary, norm};
 pub struct Pair {
     pub heard: String,
     pub written: String,
-    /// `heard` is a word that is said every day, so that many a later sentence would change
+    /// `heard` is all words that are said every day, so that many a later sentence would change
     pub everyday: bool,
 }
 
@@ -158,7 +158,7 @@ fn pair(heard: &[Token], written: &[Token]) -> Option<Pair> {
     } else if all_everyday(heard) && all_everyday(written) || heard.len() == written.len() && bent(&nh, &nw) || !alike(&nh, &nw) {
         return None;
     }
-    Some(Pair { everyday: heard.len() == 1 && everyday(&h), heard: h, written: w })
+    Some(Pair { everyday: all_everyday(heard), heard: h, written: w })
 }
 
 impl Vocabulary {
@@ -243,10 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn an_everyday_word_says_so() {
+    fn everyday_words_say_so() {
         let ask = |a: &str, b: &str| Vocabulary::default().to_ask(a, b).pop().map(|p| p.everyday);
         assert_eq!(ask("I met will there.", "I met Wil there."), Some(true));
+        assert_eq!(ask("Tell will be there.", "Tell Wilby there."), Some(true));
+        assert_eq!(ask("I met for rest there.", "I met Forrest there."), Some(true));
         assert_eq!(ask("Send it to Jon.", "Send it to John."), Some(false));
+        assert_eq!(ask("I use common tea.", "I use Commonty."), Some(false), "one of them is not");
     }
 
     #[test]

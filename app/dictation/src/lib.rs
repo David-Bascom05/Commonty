@@ -113,6 +113,9 @@ struct Live {
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,
+    /// the shortcut's last recording, and the answer whether it was begun in a password field
+    #[cfg(not(target_os = "android"))]
+    secret: Option<(u64, host::Asked)>,
     /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
     asks: Option<u64>,
     /// the corrections (heard, written) the person does not want as a rule: not asked about again in this sitting
@@ -730,6 +733,7 @@ fn end_full(device: &Device, id: &str, run: u64, kind: Kind) {
         Err(e) => e,
         Ok(_) if kind == Kind::Meeting => "It is saved in Meetings.".into(),
         Ok(v) if v["kept"] == true => "What you said is in your history.".into(),
+        Ok(v) if v["secret"] == true => "It was said into a password field, so it is kept nowhere.".into(),
         // the person keeps no history, but this text was never shown to them
         Ok(v) => {
             let text = v["text"].as_str().unwrap_or("");
@@ -867,6 +871,8 @@ struct Spoken {
     /// the notes are all here
     whole: bool,
     talk: bool,
+    /// whether it was said into a password field: one yes is enough, and then nothing of it is kept
+    secret: Vec<Box<dyn FnOnce() -> bool + Send>>,
 }
 
 fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, take: Take) -> Result<Value, String> {
@@ -889,6 +895,17 @@ fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Tak
     let s = sitting(device)?;
     let rec = recorder(device)?;
     let talk = matches!(take, Take::Talk(_));
+    #[cfg(target_os = "android")]
+    let secret = vec![];
+    #[cfg(not(target_os = "android"))]
+    let secret = {
+        let run = match take {
+            Take::Any => rec.run(),
+            Take::Run(run) => Some(run),
+            _ => None,
+        };
+        s.memory(|l: &mut Live| l.secret.take_if(|x| Some(x.0) == run).map(|x| x.1)).flatten().into_iter().collect()
+    };
     let (ended, before) = match take {
         Take::Any => (rec.end()?, None),
         Take::Run(run) | Take::Talk(run) => (rec.end_run(run)?, None),
@@ -909,18 +926,22 @@ fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Tak
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
-    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk })
+    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk, secret })
 }
 
 /// Recognises it, and keeps the text.
 fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<Value, String> {
-    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk } = spoken;
+    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret } = spoken;
     let rec = rec.upgrade().ok_or("locked")?;
     let s = sitting(device)?;
     let own = Own::new(device);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
     let dir = models_dir(device);
     let done = rec.work_out(ended, &dir, &ctx);
+    let secret = secret.into_iter().any(|answer| answer());
+    if secret {
+        rec.forget_kept(&record);
+    }
     // the meeting is over, unless it is kept for another try
     let over = |kept: bool| s.memory(|l: &mut Live| if let Some(m) = &meeting {
         l.working_out.retain(|w| w != m);
@@ -939,7 +960,7 @@ fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spo
     match done {
         Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
         Finished::Dictation(d) => {
-            let kept = match &d.record {
+            let kept = match d.record.as_ref().filter(|_| !secret) {
                 // the words go where they were meant all the same
                 Some(r) => keep(device, api, r).unwrap_or_else(|e| {
                     notice(device, format!("What you said was not kept in your history: {e}."));
@@ -967,7 +988,7 @@ fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spo
                     }
                 });
             }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": kept }))
+            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": kept, "secret": secret }))
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
@@ -1200,7 +1221,11 @@ impl DictationExt for Device {
                 recorder(self)?.cancel();
                 Ok(json!({ "text": "" }))
             }
-            Some("stop") => finish_recording(self, &api, &id, None, false, Take::Any),
+            Some("stop") => match finish_recording(self, &api, &id, None, false, Take::Any)? {
+                // begun by the shortcut there, and ended here, where nothing is typed
+                v if v["secret"] == true => Err("That was said into a password field, so it is kept nowhere".into()),
+                v => Ok(v),
+            },
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
                 let s = sitting(self)?;
@@ -1249,7 +1274,9 @@ impl DictationExt for Device {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
                 let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command,
+                    // neither X nor a portal says which field has the keyboard, and what it is for
+                    "secretUnknown": cfg!(all(target_os = "linux", not(target_os = "android"))) }))
             }
             // no shortcut takes one there
             #[cfg(not(any(windows, target_os = "linux")))]

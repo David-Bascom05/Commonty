@@ -551,7 +551,7 @@ fn own_key(sitting: &Sitting, id: &str) {
                 }
                 continue;
             }
-            let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None };
+            let mut host = Hosted { sitting, id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false };
             dictator.edge(&mut host, DEdge::Down);
             dictator.edge(&mut host, DEdge::Up);
             listening = dictator.run().is_some();
@@ -675,7 +675,7 @@ fn run(sitting: &Sitting) {
                 }
                 continue;
             }
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, edge);
         }
         if let Ok(rec) = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or(()) {
             // the desktop took the shortcut back: a meeting, or what the window records, goes on

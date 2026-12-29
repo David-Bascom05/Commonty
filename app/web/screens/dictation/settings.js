@@ -32,6 +32,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
 
   // is the shortcut held, and if not why (the page asks again while it is open)
   const keyNote = el("c-notice", { hidden: true });
+  const secretRow = el("c-row", { icon: "lock", hidden: true, title: "Passwords", meta: "This system does not tell Commonty which fields are for passwords: what you say into one is kept like anything else" });
   // where the desktop lets no app set a shortcut (GNOME before 48), one is added to the person's own there; where it gives one only to
   // an app it has a file of (KDE, an AppImage), the file is made
   const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
@@ -82,7 +83,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   };
   const tellKey = async () => {
     try {
-      const { hotkey, trigger, own, command } = await ask({ do: "status" });
+      const { hotkey, trigger, own, command, secretUnknown } = await ask({ do: "status" });
+      secretRow.hidden = !secretUnknown;
       drawOwn(own);
       commandRow.hidden = !command;
       commandNote.hidden = !command || command === "on";
@@ -152,7 +154,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "mic", title: "Clean up Chinese too", meta: "Off: Chinese is typed as heard, with no wait. The clean-up model is not good at Chinese yet",
         end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
       el("c-row", { icon: "clock", title: "Keep what you dictate",
-        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) })),
+        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
+      secretRow),
     block("This device", keyNote, commandNote, el("div", { className: "card rows" },
       keyRow, ownRow, commandRow,
       modelRow,

@@ -10,7 +10,7 @@ use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing;
-use commonty_voice_typemac::{active_app, keys_held, paste_text, run as tap_run, type_plan, Edge as MEdge, Error as MError};
+use commonty_voice_typemac::{active_app, keys_held, paste_text, run as tap_run, secure_input, type_plan, Edge as MEdge, Error as MError};
 use std::time::{Duration, Instant};
 
 struct Mac<'a>(&'a Sitting);
@@ -22,6 +22,10 @@ impl Platform for Mac<'_> {
 
     fn keys_held(&mut self) -> bool {
         keys_held()
+    }
+
+    fn refuses(&mut self) -> Option<String> {
+        secure_input().then(|| format!("Nothing was recorded: {}", MError::SecureInput))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -75,7 +79,7 @@ pub(crate) fn run(sitting: &Sitting) {
                 MEdge::Down => Edge::Down,
                 MEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));

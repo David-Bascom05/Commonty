@@ -948,9 +948,12 @@ Dictation: the ggml engine linked into the app, `core/voice`).
     marks skip it; others may record it. Off for a mode by a switch.
   - Nothing else: no local server, no file of text or audio; the CLI
     command can start and stop, never read.
-- Password fields: refused where the system says so (Android input types,
-  macOS Secure Event Input). Windows and Linux do not tell; the pill shows
-  the app's name, and a per-app "never dictate here" list starts with the
+- Password fields: refused where nothing can be typed there or the keyboard has to refuse (Android
+  input types; macOS Secure Event Input, asked before the microphone opens). Windows is asked through UI
+  Automation as the shortcut is pressed and again before the text is typed: with one yes the words are typed
+  and kept nowhere, neither in the history nor for "Try again", so nothing is learnt from them either. A field
+  that does not answer in 0.7 s is taken for an ordinary one. Linux does not tell (neither X nor a portal);
+  Dictation's settings say so in one line there, and a per-app "never dictate here" list starts with the
   common password managers.
 - History is sealed in the member's space and holds the app's name, never
   window titles or page addresses.
@@ -973,7 +976,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
 | Text typed into the wrong app | Typed only into the window that had the focus at the hotkey; if focus changed, shown in the pill instead | Focus moved during recognition (scripted on each system): nothing typed |
 | Another local program starts a dictation to listen | The local socket only from the same user; start shows the pill and the system's microphone indicator; the text never goes back to the caller | A second program calls start: the pill shows, Esc cancels, the caller gets no text |
 | Another local program reads the text | Clipboard used only as a fallback, with the systems' concealed marks, and restored; no file, no server | Clipboard manager test on KDE and Windows: the concealed text is not in its history |
-| Dictating into a password field | Refused where the system says so; per-app "never dictate here" | Android password field: button disabled; macOS with Secure Event Input: refused with the reason |
+| Dictating into a password field | Refused on Android and macOS, kept nowhere on Windows, said in the settings on Linux; per-app "never dictate here" | Android password field: button disabled; `kept_tests`: where typing is refused nothing is recorded, and what is said into a password field is in no history |
 | History kept longer than the member chose | Every device deletes expired records at sync; written without storage history | A record older than the period is gone from every device and from storage's listings after one sync of any device |
 | A lost phone reveals history | History sealed like every file; device revoked as for any device (storage.md, Revoking) | The existing revocation tests cover the folder |
 | A model change makes recognition worse silently | The list changes only by a signed, logged entry; the benchmark set runs in CI on CPU with the listed models | The accuracy check fails when error rises more than a point on the fixed set |

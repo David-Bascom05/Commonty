@@ -233,7 +233,7 @@ fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Re
     let run = rec.start(Kind::Dictation, None).unwrap();
     drop(rec);
     let s = sitting(d).unwrap();
-    host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere, typist: None, spoken: None }.finish(run, None)
+    host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere, typist: None, spoken: None, secret: false }.finish(run, None)
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     let (mut types, mut chord) = (Types(vec![]), Dictator::default());
     let s = std::time::Duration::from_secs;
     for (edge, at) in [(Edge::Down, s(1)), (Edge::Up, s(3)), (Edge::Down, s(5)), (Edge::Up, s(5)), (Edge::Down, s(7)), (Edge::Up, s(9))] {
-        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types, typist: None, spoken: None }, edge, at);
+        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types, typist: None, spoken: None, secret: false }, edge, at);
     }
     assert!(types.0.is_empty(), "{:?}", types.0);
     assert_eq!(recorder(&d).unwrap().recording().map(|r| r.0), Some(Kind::Meeting), "it goes on");
@@ -398,7 +398,7 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
         // as the shortcut begins one
         let run = begin_as(&d, Kind::Dictation);
         let (mut p, mut chord) = (Waits(&d, what, false, vec![]), Dictator::holding(run, Some("Firefox".into())));
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p, typist: None, spoken: None }, Edge::Up, std::time::Duration::from_secs(3));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p, typist: None, spoken: None, secret: false }, Edge::Up, std::time::Duration::from_secs(3));
         assert!(p.2, "it waited");
         assert_eq!(p.3.len(), typed, "{what}: {:?}", p.3);
         if !s.now() && d.this_sitting().is_none() {
@@ -534,6 +534,88 @@ impl commonty_ai_runtime::backend::Backend for Fails {
     fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
         Ok(())
     }
+}
+
+#[test]
+fn what_is_said_into_a_password_field_is_typed_and_kept_nowhere() {
+    use commonty_voice::dictator::{Dictator, Edge, TypeError};
+    // whether the field is one, as each question finds it; whether typing works
+    struct Field(Vec<bool>, bool, Vec<String>);
+    impl host::Platform for Field {
+        fn active_app(&mut self) -> Option<String> {
+            Some("Firefox".into())
+        }
+        fn keys_held(&mut self) -> bool {
+            false
+        }
+        fn type_text(&mut self, text: &str, _: commonty_voice::pipeline::Mode) -> Result<(), TypeError> {
+            self.2.push(text.into());
+            if self.1 { Ok(()) } else { Err(TypeError::Refused("no: what you said is in your history".into())) }
+        }
+        fn paste_text(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn secret(&mut self) -> Option<host::Asked> {
+            let yes = self.0.remove(0);
+            Some(Box::new(move || yes))
+        }
+    }
+    let s = std::time::Duration::from_secs;
+    // at the press, and before it is typed: one yes is enough
+    for (press, end) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (types, hears_it) in [(true, true), (false, true), (true, false)] {
+            let what = format!("{press} {end}, typed {types}, heard {hears_it}");
+            let secret = press || end;
+            let tmp = tempfile::tempdir().unwrap();
+            let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+            hears(&d, 1, Arc::new(Fails(Arc::new(std::sync::atomic::AtomicBool::new(!hears_it)))));
+            let id = device_id(&d).unwrap();
+            let sitting = sitting(&d).unwrap();
+            let (mut field, mut chord) = (Field(vec![press, end], types, vec![]), Dictator::default());
+            let mut at = |field: &mut Field, edge, at| {
+                chord.edge_at(&mut host::Hosted { sitting: &sitting, id: &id, platform: field, typist: None, spoken: None, secret: false }, edge, at)
+            };
+            at(&mut field, Edge::Down, s(1));
+            at(&mut field, Edge::Up, s(3));
+            assert_eq!(field.2, vec!["Good morning."; hears_it as usize], "{what}");
+            let status = ask(&d, json!({ "do": "status" })).unwrap();
+            assert_eq!(status["kept"], !hears_it && !secret, "{what}: for another try, which would put it into the history");
+            assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).names.len(), (hears_it && !secret) as usize, "{what}");
+            let told = status["notice"].as_str().unwrap_or("");
+            assert_eq!(told.contains("history"), hears_it && !types && !secret, "{what}: {told}");
+            assert_eq!(told == host::SECRET, hears_it && !types && secret, "{what}: {told}");
+        }
+    }
+}
+
+#[test]
+fn where_the_system_lets_nothing_be_typed_nothing_is_recorded() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    struct Refuses;
+    impl host::Platform for Refuses {
+        fn active_app(&mut self) -> Option<String> {
+            None
+        }
+        fn keys_held(&mut self) -> bool {
+            false
+        }
+        fn type_text(&mut self, _: &str, _: commonty_voice::pipeline::Mode) -> Result<(), commonty_voice::dictator::TypeError> {
+            panic!("nothing was heard")
+        }
+        fn paste_text(&mut self, _: &str) -> Result<(), String> {
+            panic!("nothing was heard")
+        }
+        fn refuses(&mut self) -> Option<String> {
+            Some("Nothing was recorded: a password field".into())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+    let mut chord = Dictator::default();
+    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut Refuses, typist: None, spoken: None, secret: false }, Edge::Down, std::time::Duration::from_secs(1));
+    assert!(recorder(&d).unwrap().recording().is_none() && chord.run().is_none());
+    assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["notice"], "Nothing was recorded: a password field");
 }
 
 #[test]
@@ -894,7 +976,7 @@ fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_
             free.store(false, Ordering::SeqCst);
         }
         held.store(false, Ordering::SeqCst);
-        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, Edge::Up, std::time::Duration::from_secs(2));
         assert!(began.elapsed().as_secs() < 10, "the shortcut waits for nothing");
         assert!(!open.load(Ordering::SeqCst), "and closed when they are let go");
     }
@@ -944,7 +1026,7 @@ fn a_lock_closes_the_microphone_while_an_earlier_recording_is_still_worked_out()
     let typist = host::Typist::new(&s, &id, move |sitting, work| work.type_all(sitting, &mut Lists(to, Default::default())));
     let mut platform = Lists(typed.clone(), Default::default());
     let mut chord = Dictator::holding(begin_as(&d, Kind::Dictation), Some("Firefox".into()));
-    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+    chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, Edge::Up, std::time::Duration::from_secs(2));
     begin_as(&d, Kind::Dictation);
     assert!(open.load(Ordering::SeqCst));
     d.lock(commonty_app_core::lock::Why::Asked);

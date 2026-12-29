@@ -26,8 +26,16 @@ pub fn takes_text() -> bool {
     .unwrap_or(false)
 }
 
+/// Asks whether the field with the keyboard says that it is for a password, and returns at once with what waits for the answer: one
+/// that gives none is not known for one.
+pub fn secret() -> impl FnOnce() -> bool + Send + 'static {
+    // SAFETY: as above.
+    let answer = asking(|| unsafe { field()?.CurrentIsPassword().map(|p| p.as_bool()).map_err(failed) });
+    move || matches!(answer.join(), Ok(Ok(true)))
+}
+
 /// On a thread of its own: how a thread uses COM is set once, and the caller's may be set otherwise
-fn asked<T: Send + 'static>(what: impl FnOnce() -> Result<T, Unread> + Send + 'static) -> Result<T, Unread> {
+fn asking<T: Send + 'static>(what: impl FnOnce() -> Result<T, Unread> + Send + 'static) -> std::thread::JoinHandle<Result<T, Unread>> {
     std::thread::spawn(|| {
         // SAFETY: COM is begun and ended on this thread, and what is made in between is gone before it ends.
         unsafe {
@@ -37,8 +45,10 @@ fn asked<T: Send + 'static>(what: impl FnOnce() -> Result<T, Unread> + Send + 's
             said
         }
     })
-    .join()
-    .unwrap_or_else(|_| Err(Unread::Failed("the thread that asked ended".into())))
+}
+
+fn asked<T: Send + 'static>(what: impl FnOnce() -> Result<T, Unread> + Send + 'static) -> Result<T, Unread> {
+    asking(what).join().unwrap_or_else(|_| Err(Unread::Failed("the thread that asked ended".into())))
 }
 
 fn failed(e: windows::core::Error) -> Unread {

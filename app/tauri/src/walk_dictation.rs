@@ -90,7 +90,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": s.own.is_null().then_some("on") })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": s.own.is_null().then_some("on"), "secretUnknown": true })),
         // what the command shortcut took from another app, and what became of it there
         "walk_take" => {
             s.taken = action["taken"].clone();

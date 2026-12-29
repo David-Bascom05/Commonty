@@ -8,6 +8,12 @@ use commonty_voice::settings::Account;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 
+/// Waits for the app's answer whether the field that had the keyboard is for a password
+pub(crate) type Asked = Box<dyn FnOnce() -> bool + Send>;
+
+/// What is told of a text that was said into a password field and not typed
+pub(crate) const SECRET: &str = "What you said into a password field was not typed to its end, and it is kept nowhere: say it again";
+
 /// What a system supplies.
 pub(crate) trait Platform {
     /// The app that has the keyboard; None where the system does not say
@@ -16,6 +22,14 @@ pub(crate) trait Platform {
     fn keys_held(&mut self) -> bool;
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>;
     fn paste_text(&mut self, text: &str) -> Result<(), String>;
+    /// Why nothing can be typed where the keyboard is now: then nothing is recorded either
+    fn refuses(&mut self) -> Option<String> {
+        None
+    }
+    /// Asks whether the field with the keyboard is for a password; None where the system does not say
+    fn secret(&mut self) -> Option<Asked> {
+        None
+    }
     /// A system that cannot say which app has the keyboard: what is said is typed as heard,
     /// never cleaned up by a model
     fn as_heard(&self) -> bool {
@@ -111,7 +125,7 @@ impl Queue {
                 #[cfg(target_os = "linux")]
                 Work::Over => {}
                 Work::Said(said, spoken) => {
-                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken) });
+                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken), secret: false });
                     self.left.fetch_sub(1, Ordering::SeqCst);
                 }
             }
@@ -132,6 +146,8 @@ pub(crate) struct Hosted<'a, P: Platform> {
     pub typist: Option<&'a Typist>,
     /// the recording to work out, where it has ended already
     pub spoken: Option<Spoken>,
+    /// what is being typed was said into a password field: it is kept nowhere
+    pub secret: bool,
 }
 
 impl<P: Platform> Hosted<'_, P> {
@@ -163,7 +179,15 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn start(&mut self, microphone: Option<&str>) -> Result<u64, String> {
         can_hear(self.sitting.device())?;
-        self.with_api(|a| begin_recording(self.sitting.device(), a, Kind::Dictation, microphone))
+        if let Some(why) = self.platform.refuses() {
+            return Err(why);
+        }
+        let run = self.with_api(|a| begin_recording(self.sitting.device(), a, Kind::Dictation, microphone))?;
+        // the microphone does not wait for the answer
+        if let Some(asked) = self.platform.secret() {
+            let _ = self.sitting.memory(|l: &mut Live| l.secret = Some((run, asked)));
+        }
+        Ok(run)
     }
 
     fn recording(&self, run: u64) -> bool {
@@ -173,12 +197,16 @@ impl<P: Platform> Host for Hosted<'_, P> {
     fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String> {
         let as_heard = self.platform.as_heard();
         let ended = self.spoken.take();
+        // and where it is about to be typed
+        let here = self.platform.secret();
         let done = self.with_api(|a| {
-            let spoken = ended.map_or_else(|| end_recording(self.sitting.device(), a, self.id, as_heard, Take::Run(run)), Ok)?;
+            let mut spoken = ended.map_or_else(|| end_recording(self.sitting.device(), a, self.id, as_heard, Take::Run(run)), Ok)?;
+            spoken.secret.extend(here);
             work_out(self.sitting.device(), a, self.id, app, spoken)
         })?;
+        self.secret = done["secret"] == true;
         // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
-        self.still()?;
+        self.still().map_err(|e| if self.secret { SECRET.into() } else { e })?;
         Ok(done["text"].as_str().unwrap_or("").to_string())
     }
 
@@ -219,6 +247,6 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn note(&mut self, what: &str) {
         // told in the window (the Record page, Settings beside the shortcut), not only logged
-        notice(self.sitting.device(), what.to_string());
+        notice(self.sitting.device(), if self.secret { SECRET } else { what }.to_string());
     }
 }
