@@ -35,6 +35,10 @@
   .flow > div:has(> .back-link) { display: none; }
   .flow .card-in { padding: 24px 20px; }
 }
+/* Test my recovery: what the last one found */
+.flow .tested { display: flex; flex-direction: column; gap: 18px; }
+.flow .tested h2 { font-size: var(--t); font-weight: 700; }
+.flow .tested ul { margin: 6px 0 0; padding-left: 20px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .flow .two { display: flex; gap: 10px; }
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
@@ -82,16 +86,9 @@
 .net-name:is(c-sections > .half > *) { min-height: 38px; }
 .forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
 .forward-form c-notice { grid-column: 1 / -1; }
-.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
-.link-back:is(c-sections > *) { margin-bottom: var(--s4); }
-.link-back:hover { text-decoration: underline; }
-.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
-.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
-.sub-pin c-pin { max-width: 100%; }
-.sub-box { display: grid; gap: var(--s4); }
 
 /* Add a device: the code for the new one, then who is asking */
-.adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
+.flow .adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
 .adding .show-code { align-items: center; text-align: center; }
 .adding .show-code p { margin: 0; }
 .adding canvas { width: 220px; height: 220px; image-rendering: pixelated; }

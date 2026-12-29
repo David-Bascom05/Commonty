@@ -1165,13 +1165,14 @@ void write_output_files() {
             }
 
             src << "const uint64_t " << name << "_len = " << data.size() << ";\n";
-            src << "const unsigned char " << name << "_data[" << data.size() << "] = {\n" << std::hex;
+            // Commonty: as text, not as a list of numbers: mul_mm alone took the compiler 4 GB (one byte more, a text's own end)
+            src << "const unsigned char " << name << "_data[" << data.size() + 1 << "] =";
             auto bytes = reinterpret_cast<const uint8_t*>(data.data());
             for (size_t i = 0; i < data.size(); ++i) {
-                src << "0x" << static_cast<int>(bytes[i]) << ",";
-                if ((i + 1) % 12 == 0) src << "\n";
+                if (i % 64 == 0) src << (i ? "\"\n\"" : "\n\"");
+                src << '\\' << char('0' + (bytes[i] >> 6)) << char('0' + ((bytes[i] >> 3) & 7)) << char('0' + (bytes[i] & 7));
             }
-            src << std::dec << "\n};\n\n";
+            src << "\";\n\n";
         }
     }
 
