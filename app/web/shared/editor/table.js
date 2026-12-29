@@ -239,7 +239,7 @@ export function tableEl(b, { line, act, turn, remove, become, menu, sides = true
     e.stopPropagation();
     const words = wordsIn(t.rows, span);
     e.clipboardData.setData("text/plain", asSheet(words));
-    e.clipboardData.setData("text/html", new XMLSerializer().serializeToString(el("table", {}, ...words.map((r) => el("tr", {}, ...r.map((w) => el("td", { text: w }))))));
+    e.clipboardData.setData("text/html", new XMLSerializer().serializeToString(el("table", {}, ...words.map((r) => el("tr", {}, ...r.map((w) => el("td", { text: w })))))));
   };
   const more = (row) => el("c-iconbutton", { icon: "plus", className: row ? "ptplus row" : "ptplus col", label: row ? "Add a row" : "Add a column",
     onclick: () => act({ do: row ? "add_row" : "add_col" }, row ? (n) => n.rows.at(-1).cells[0] : (n) => n.rows[0]?.cells.at(-1)) });
