@@ -6,7 +6,7 @@
 //!
 //! The ways are the device's memory of the sitting: a lock drops them, which
 //! ends every ssh and closes what it had opened.
-use crate::keys::{end, why, Login, No};
+use crate::keys::{end, why, words, Login};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -136,13 +136,6 @@ pub struct Way {
     seen: Mutex<Seen>,
     // one port opened at a time: two presses open it once
     opening: Mutex<()>,
-}
-
-fn words(no: No) -> String {
-    match no {
-        No::NotLetIn => "it lets in none of your account's keys".into(),
-        No::Else(e) => e,
-    }
 }
 
 impl Way {
