@@ -73,7 +73,7 @@ fn episodes_apart_are_put_together_and_places_go_with_them() {
 
     // one that comes in so later goes to the show that is there
     let (late_t, late) = add(&mut m, "S01E03.mkv", "S01E03", 4, 300);
-    assert_eq!(ids(&m, &late_t), [late.clone()]);
+    assert_eq!(ids(&m, &late_t), std::slice::from_ref(&late));
     assert_eq!(m.together(&lib, &[late], "bonanza").unwrap(), show);
     assert_eq!(m.library().episodes(&show).len(), 3);
 }
