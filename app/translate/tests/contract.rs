@@ -543,6 +543,53 @@ fn without_earbuds_theirs_is_text_unless_the_speaker_is_allowed() {
 }
 
 #[test]
+fn a_line_is_said_again_when_asked_also_after_the_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let said = || std::mem::take(&mut *p.said.lock().unwrap()).into_iter().map(|u| (u.text, u.lang, u.out, u.speed)).collect::<Vec<_>>();
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 3);
+    let of = |n: usize| (lines(&t)[n]["line"].clone(), lines(&t)[n]["said"].as_str().unwrap().to_string());
+    let (theirs, yours) = (of(0), of(1));
+    // the voice is off, and still says what is asked for
+    assert_eq!(said(), []);
+    ask(&t, json!({ "do": "again", "line": theirs.0 }));
+    assert_eq!(said(), [(theirs.1.clone(), Lang::En, Out::Speaker, 100)]);
+    p.earbuds.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(100));
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "again", "line": theirs.0 }));
+    ask(&t, json!({ "do": "again", "line": yours.0 }));
+    assert_eq!(said(), [(theirs.1, Lang::En, Out::Earbuds, 100), (yours.1, Lang::Zh, Out::Speaker, 100)]);
+    // not into a call, and nothing once the words are gone
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    t.held(p.talk.load(Ordering::SeqCst), true);
+    assert!(t.handle(&json!({ "do": "again", "line": of(0).0 })).is_err());
+    t.over();
+    assert!(t.handle(&json!({ "do": "again", "line": 0 })).is_err());
+    assert_eq!(said(), []);
+}
+
+#[test]
+fn a_line_is_not_said_again_with_no_voice_or_aloud_when_only_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { missing: Some(Lang::Zh), ..phone() });
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 2);
+    let of = |n: usize| lines(&t)[n]["line"].clone();
+    assert_eq!(t.handle(&json!({ "do": "again", "line": of(1) })).unwrap_err(), "No offline voice for 中文.");
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    assert_eq!(t.handle(&json!({ "do": "again", "line": of(0) })).unwrap_err(), "Put earbuds in to hear it.");
+    assert_eq!(*p.said.lock().unwrap(), []);
+    p.earbuds.store(true, Ordering::SeqCst);
+    ask(&t, json!({ "do": "again", "line": of(0) }));
+    assert_eq!(p.said.lock().unwrap()[0].out, Out::Earbuds);
+}
+
+#[test]
 fn listening_only_never_speaks_on_the_speaker() {
     let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "listenOnly": true, "ownSpeaker": true }));
     t.stop();
