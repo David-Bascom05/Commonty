@@ -847,9 +847,10 @@ issues, and people join the two with links where they want them.
 - Built: links to the person's own pages, files and photos, from an issue
   and a project. "Page, file or photo" in the Link menu finds them by their
   titles; a press on one opens it in its app. The link keeps an id, never a
-  title: a page's and a photo's own, and of a file the version that was
-  linked, which leads to the file wherever it is moved and whatever it is
-  called (`Client::now_of`). Each device reads the title from its own apps,
+  title: a page's and a photo's own, and of a file its first version,
+  which stays its own and leads to the file wherever it is moved and whatever
+  it is called (`lasting`, `Client::now_of`). Not the version linked: one not on
+  a box yet can lose its number to another file. Each device reads the title from its own apps,
   behind the window, so nothing waits for them; a hidden photo has none.
   Projects knows none of those apps: the app hands it a `Beside`
   (app/projects/src/beside.rs, app/tauri/src/projects.rs).
