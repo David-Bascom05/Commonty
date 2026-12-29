@@ -60,8 +60,9 @@ pub(crate) struct Shelf {
     refreshing: AtomicBool,
     // how many are filling Home now (`filling`)
     filling: AtomicUsize,
-    // the newest thing pressed to play
+    // the newest thing pressed to play, and the newest page looked at
     pressed: AtomicU64,
+    shown: AtomicU64,
     // the recent searches and what was played are read, changed and written by one at a time
     mine: Mutex<()>,
     // names of what the catalogues answered, for suggestions; and the index of all names, by what it was made from
@@ -109,7 +110,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), shown: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -370,6 +371,15 @@ impl Shelf {
     /// Something was pressed to play: what was pressed before and has not begun will not.
     pub fn press(&self) -> u64 { self.pressed.fetch_add(1, SeqCst) + 1 }
     pub fn still_pressed(&self, press: u64) -> bool { self.pressed.load(SeqCst) == press }
+
+    /// The page shows other songs now: those of the page before are not made ready any more.
+    pub fn show(&self) -> u64 { self.shown.fetch_add(1, SeqCst) + 1 }
+    pub fn still_shown(&self, shown: u64) -> bool { self.shown.load(SeqCst) == shown }
+    /// `streams` for what nobody pressed: a source left alone is not asked.
+    pub fn streams_shown(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {
+        if self.resting(source, self.now()) { return Err(NOT_NOW.into()); }
+        self.streams(source, id)
+    }
 
     /// Every song of an album and where each is read, for the queue.
     pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {

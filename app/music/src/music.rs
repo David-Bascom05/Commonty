@@ -702,7 +702,7 @@ pub(crate) fn shown_json(shown: &Music, lib: &Music, other: &dyn Fn(&TrackRef) -
     let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
     folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
     let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-    json!({ "token": token, "listened": lib.listened_any(), "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
+    json!({ "token": token, "covers": lib.settings().covers_chosen(), "listened": lib.listened_any(), "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 /// What is in Trash, the newest there first.
@@ -1361,14 +1361,18 @@ impl MusicExt for Device {
                     let store = Store(self);
                     let mine = Mine(&store);
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
+                    m.change_settings(&mine, now() as i64, &|s| s.look_for_lyrics(on))?;
+                }
+                if let Some(on) = action["covers"].as_bool() {
+                    let store = Store(self);
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.covers = Some(on))?;
                 }
                 if let Some(on) = action["history"].as_bool() {
                     let store = Store(self);
                     o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.history_paused = !on)?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "history": !m.settings().history_paused, "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "history": !m.settings().history_paused, "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "covers": m.settings().covers_chosen(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
@@ -1607,6 +1611,18 @@ impl MusicExt for Device {
                     for r in &next { sitting.ahead(r); }
                     self.behind("music", move |_| for r in next { let _ = r.warm_behind(); });
                     return Ok(json!({ "ok": true }));
+                }
+                // what the page shows, in its order; not where the network is paid for by what it carries
+                if let Some(all) = action["shown"].as_array() {
+                    let text = |v: &Value| v.as_str().map(str::to_string);
+                    let shown: Vec<crate::catalogue::Shown> = all.iter().filter_map(|x| Some((text(&x["source"])?, text(&x["id"])?, text(&x["song"])))).collect();
+                    let shelf = shelf(self, &sitting)?;
+                    let look = shelf.show();
+                    let began = self.behind("music", move |s| {
+                        if crate::music_network::metered() { return; }
+                        crate::catalogue::warm_shown(&shown, &|source, id| shelf.streams_shown(source, id), s, &|| s.now() && shelf.still_shown(look));
+                    });
+                    return Ok(json!({ "ok": began }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
                 let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same

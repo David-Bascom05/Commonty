@@ -153,6 +153,23 @@ pub(crate) fn ready_by(agent: &ureq::Agent, page: &Page, songs: &[(Song, Stream)
     Ok((refs, start))
 }
 
+/// What the page shows and a press would play: a record's source and id, and a song of it (none: its first).
+pub(crate) type Shown = (String, String, Option<String>);
+/// The most of them made ready for one look at a page.
+pub(crate) const MOST_SHOWN: usize = 8;
+/// The starts of what is on the screen, one after the other and behind what plays; `still`: the person
+/// still looks at them. One that does not come is asked for by its press.
+pub(crate) fn warm_shown(shown: &[Shown], record: &dyn Fn(&str, &str) -> Result<(Page, Vec<(Song, Stream)>), String>, made: &dyn crate::music_podcast::Ready, still: &dyn Fn() -> bool) {
+    for (source, id, song) in shown.iter().take(MOST_SHOWN) {
+        if !still() { return; }
+        let Ok((page, songs)) = record(source, id) else { continue };
+        let Some(remote) = ready(&page, &songs, song.as_deref(), made).ok().and_then(|(refs, at)| Some(made.get(&refs[at].id)?.1)) else { continue };
+        if !still() { return; }
+        made.ahead(&remote);
+        let _ = remote.warm_behind();
+    }
+}
+
 /// The start of the song that would play, fetched before it is pressed.
 pub(crate) fn warm(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, made: &dyn crate::music_podcast::Ready) -> Result<(), String> {
     let (refs, at) = ready(page, songs, song, made)?;
@@ -255,10 +272,14 @@ pub(crate) mod tests {
         assert!(ready(&page, &[(song("1"), Stream::Live { url: "https://a.test/s".into() })], None, &kept).is_err());
     }
 
-    // by hand, with the network: cargo test -p commonty-app-music --lib live -- --ignored --nocapture
+    // Two tests ask the real Internet Archive. `--ignored` alone must not begin them: only this word does
+    fn asked_for_live() { assert_eq!(std::env::var("COMMONTY_ASK_REAL_ARCHIVE").as_deref(), Ok("yes"), "this asks the real Internet Archive: only by hand, with COMMONTY_ASK_REAL_ARCHIVE=yes"); }
+
+    // by hand, with the network: COMMONTY_ASK_REAL_ARCHIVE=yes cargo test -p commonty-app-music --lib live -- --ignored --nocapture
     #[test]
     #[ignore = "asks the Internet Archive and Radio Browser"]
     fn live_answers_still_read() {
+        asked_for_live();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let archive = archive::Archive { noncommercial: false };
         let https = Https::default();
@@ -447,6 +468,28 @@ pub(crate) mod tests {
         assert!(ms < 10_000, "another song: {ms} ms");
     }
 
+    // what is on the screen is ready without being pointed at: a press asks for nothing of the start, and
+    // what is no longer looked at is not asked for
+    #[test]
+    fn the_songs_on_the_screen_are_ready_before_a_press() {
+        let files = vec![four_minutes(0), four_minutes(300_000), four_minutes(0)];
+        let sizes: Vec<usize> = files.iter().map(Vec::len).collect();
+        let (url, asked, _) = far_away(files, 0, 0, 1 << 20);
+        let h = Heard::new();
+        let (page, songs) = record_at(&url, &sizes, &h);
+        let shown: Vec<Shown> = ["0", "1", "2"].map(|s| ("archive".to_string(), "a1".to_string(), Some(s.to_string()))).into();
+        let looks = std::cell::Cell::new(0);
+        warm_shown(&shown, &|source, id| { assert_eq!((source, id), ("archive", "a1")); Ok((page.clone(), songs.clone())) }, &*h.kept, &|| { looks.set(looks.get() + 1); looks.get() <= 4 });
+        // the first, and the second with the place behind its picture; the page was left before the third
+        let n = |from: usize| asked.lock().unwrap().iter().skip(from).copied().collect::<Vec<_>>();
+        assert_eq!(n(0).iter().map(|g| g.0).collect::<Vec<_>>(), [0, 0, 262_144], "{:?}", n(0));
+        for (song, from) in [("1", 327_680), ("0", 262_144)] {
+            let before = n(0).len();
+            assert!(h.press(&page, &songs, Some(song)) < 20_000);
+            assert!(n(before).iter().all(|g| g.0 >= from), "only what follows is asked for: {:?}", n(before));
+        }
+    }
+
     // pressed while it is still being asked for ahead: that answer serves both
     #[test]
     fn a_press_while_the_song_is_asked_ahead_waits_for_that_answer_and_asks_no_second_time() {
@@ -499,10 +542,11 @@ pub(crate) mod tests {
     }
 
     // the same from the Internet Archive, each number as it comes:
-    // cargo test -p commonty-app-music --lib live_press -- --ignored --nocapture
+    // COMMONTY_ASK_REAL_ARCHIVE=yes cargo test -p commonty-app-music --lib live_press -- --ignored --nocapture
     #[test]
     #[ignore = "plays from the Internet Archive"]
     fn live_press_and_jump_to_sound() {
+        asked_for_live();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let archive = archive::Archive { noncommercial: false };
         let https = Https::default();
