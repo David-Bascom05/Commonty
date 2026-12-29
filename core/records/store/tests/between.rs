@@ -4,7 +4,7 @@
 //! device always shows its own and takes what is written, notes, a page it
 //! rewrites and what it deletes, and in the end all show the same. A third have two copies
 //! of each folder. `BETWEEN_FROM` and `BETWEEN_SEEDS` choose the histories.
-use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
+use commonty_records_store::app::{Counter, Db, Indexes, Kept, Latest, Set, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -23,6 +23,12 @@ const T: Table = Table::new("notes", 1);
 const PAGES: Table = Table::new("pages", 1);
 const TEXT: Text = Text::new("text");
 const PLAYS: Counter = Counter::new("plays");
+/// one record of all, each adding and removing in its set, and writing a field
+/// that keeps every value written apart and one that shows the latest
+const SHARED: Table = Table::new("shared", 1);
+const TAGS: Set = Set::new("tags");
+const CODE: Kept = Kept::new("code");
+const WHERE: Latest = Latest::new("where");
 const SONG: [u8; 16] = [7; 16];
 const NOW: u64 = 1_800_000_000_000;
 
@@ -189,6 +195,8 @@ struct Device {
     /// how often this self of the folder counted, and the pages it wrote
     line: u64,
     known: BTreeSet<u64>,
+    kinds: Kinds,
+    kinds_sent: BTreeSet<Named>,
     /// one copy of the folder, or two
     copied: [Option<Copied>; 2],
 }
@@ -201,6 +209,24 @@ struct Copied {
     deleted: BTreeSet<String>,
     line: u64,
     known: BTreeSet<u64>,
+    kinds: Kinds,
+}
+
+/// A name in the set (true) or a value of the field that keeps all
+type Named = (bool, String);
+
+/// What this self of a folder put in the shared record, and what it took out:
+/// removed from the set, or replaced where it showed
+#[derive(Clone, Default)]
+struct Kinds {
+    put: BTreeSet<Named>,
+    out: BTreeSet<Named>,
+}
+
+/// What the shared record shows
+fn shared(db: &Db) -> BTreeSet<Named> {
+    let tags = db.members(&SHARED, SONG, TAGS).into_iter().map(|t| (true, t));
+    tags.chain(db.kept(&SHARED, SONG, CODE).into_iter().map(|t| (false, t))).collect()
 }
 
 impl Device {
@@ -262,6 +288,13 @@ struct World<'a> {
     /// one is made a guest and a writer again, and whether it is one now
     guest: Option<u8>,
     reads: Cell<bool>,
+    /// the shared record is written in this one; what a folder took out before
+    /// it was put back, whose folder that was, and the last that was written
+    /// where the latest shows
+    kinds: bool,
+    unsure: RefCell<BTreeSet<Named>>,
+    put_back: RefCell<BTreeSet<usize>>,
+    last: RefCell<String>,
     /// syncs find the first box away and the second there, one in four
     away: bool,
     /// the clock of all; in some histories weeks go by between syncs, and who
@@ -292,6 +325,9 @@ impl World<'_> {
         let i = free[rng.below(free.len() as u64) as usize];
         let mut d = self.devices[i].borrow_mut();
         let step = self.step.replace(self.step.get() + 1);
+        if self.kinds && (id >> 40) % 4 == 0 {
+            return self.share(deep, i, &mut d, step, rng.below(10));
+        }
         match rng.below(100) {
             0..=11 => {
                 let next = step + 1;
@@ -388,7 +424,7 @@ impl World<'_> {
                 self.tell(deep, format!("{i} is copied{}", ["", " to a second place"][to]));
                 drop(d.db.take());
                 copy_dir(&d.home, &d.home.with_extension(COPY[to]));
-                d.copied[to] = Some(Copied { shows: d.shows.clone(), page: d.page, deleted: d.deleted.clone(), line: d.line, known: d.known.clone() });
+                d.copied[to] = Some(Copied { shows: d.shows.clone(), page: d.page, deleted: d.deleted.clone(), line: d.line, known: d.known.clone(), kinds: d.kinds.clone() });
                 d.db = Some(open(&d.home, d.who, d.keys, &self.left));
             }
             48..=50 if d.copied.iter().any(Option::is_some) => {
@@ -398,6 +434,9 @@ impl World<'_> {
                 copy_dir(&d.home.with_extension(COPY[from]), &d.home);
                 DID.with(|t| t.borrow_mut()[4] += 1);
                 let was = d.copied[from].clone().unwrap();
+                self.put_back.borrow_mut().insert(i);
+                let was_out = std::mem::replace(&mut d.kinds, was.kinds).out;
+                self.unsure.borrow_mut().extend(was_out);
                 (d.shows, d.page, d.deleted, d.line, d.known) = (was.shows, was.page, was.deleted, was.line, was.known);
                 let ever = d.ever.clone();
                 d.shows.retain(|n| !ever.contains(n));
@@ -463,10 +502,89 @@ impl World<'_> {
                     let there = texts(d.db());
                     let shows: Vec<String> = d.shows.intersection(&there).cloned().collect();
                     d.sent.extend(shows);
+                    let shows = shared(d.db());
+                    let sent: Vec<Named> = d.kinds.put.intersection(&shows).cloned().collect();
+                    d.kinds_sent.extend(sent);
                 }
                 d.look("a sync");
             }
         }
+    }
+}
+
+impl World<'_> {
+    /// Something written in the record all share
+    fn share(&self, deep: usize, i: usize, d: &mut Device, step: u64, what: u64) {
+        d.db().refresh().unwrap();
+        let there = shared(d.db());
+        let name = format!("{i}:{step}");
+        let tag = there.iter().filter(|n| n.0).nth(step as usize % there.iter().filter(|n| n.0).count().max(1)).cloned();
+        let mut kinds = d.kinds.clone();
+        let done = match (what, tag) {
+            (0..=2, Some((_, tag))) => {
+                self.tell(deep, format!("{i} takes {tag} out"));
+                kinds.out.insert((true, tag.clone()));
+                d.db().edit(&SHARED, |e| e.remove(SONG, TAGS, &tag))
+            }
+            (0..=5, _) => {
+                self.tell(deep, format!("{i} adds {step}"));
+                kinds.put.insert((true, name.clone()));
+                d.db().edit(&SHARED, |e| e.add(SONG, TAGS, &name))
+            }
+            (6..=7, _) => {
+                self.tell(deep, format!("{i} makes the code {step}, seeing {:?}", there.iter().filter(|n| !n.0).map(|n| &n.1).collect::<Vec<_>>()));
+                kinds.out.extend(there.iter().filter(|n| !n.0).cloned());
+                kinds.put.insert((false, name.clone()));
+                d.db().edit(&SHARED, |e| e.put(SONG, CODE, &name))
+            }
+            _ => {
+                self.tell(deep, format!("{i} is at {step}"));
+                // the clock goes on between two of these
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                *self.last.borrow_mut() = name.clone();
+                d.db().edit(&SHARED, |e| e.put(SONG, WHERE, &name))
+            }
+        };
+        assert!(done.is_ok() || d.gone || d.guest, "device {i} may not share: {done:?}");
+        d.kinds = kinds;
+        let there = shared(d.db());
+        let lacks: Vec<&Named> = d.kinds.put.iter().filter(|n| n.1 == name && !there.contains(n)).collect();
+        assert!(lacks.is_empty() || d.gone || d.guest, "own gone after sharing: {lacks:?}");
+    }
+
+    /// The shared record in the end: the same for all, with what was put there
+    /// and nobody took out
+    fn check_shared(&self, stay: &[usize], said: &[String]) {
+        let mut unsure = self.unsure.borrow().clone();
+        let (mut must, mut out) = (BTreeSet::new(), BTreeSet::new());
+        let mut asked = BTreeSet::new();
+        for (i, d) in self.devices.iter().enumerate() {
+            let mut d = d.borrow_mut();
+            if d.guest || d.gone || !stay.contains(&i) {
+                unsure.extend(d.kinds.out.iter().cloned());
+                continue;
+            }
+            must.extend(d.kinds.put.union(&d.kinds_sent).cloned());
+            out.extend(d.kinds.out.iter().cloned());
+            for u in d.db().unsent() {
+                asked.extend(String::from_utf8(u.member).map(|m| (true, m)));
+                asked.extend(u.value.and_then(|v| String::from_utf8(v).ok()).map(|v| (false, v)));
+            }
+        }
+        let shows: Vec<(BTreeSet<Named>, Option<String>)> = stay.iter().map(|i| { let mut d = self.devices[*i].borrow_mut(); (shared(d.db()), d.db().text(&SHARED, SONG, WHERE)) }).collect();
+        assert!(shows.iter().all(|s| *s == shows[0]), "in the end the shared record differs: {shows:?}; {said:?}");
+        let there = &shows[0].0;
+        let lacks: Vec<&Named> = must.iter().filter(|n| !there.contains(n) && !out.contains(n) && !unsure.contains(n) && !asked.contains(n)).collect();
+        assert!(lacks.is_empty(), "in the end the shared record lacks {lacks:?}; {said:?}");
+        // what was made again may be there again, and what one who was away for
+        // long is asked about is not written yet
+        let asks = self.devices.iter().any(|d| d.borrow_mut().db().unsent().iter().any(|u| u.table == "shared"));
+        let again = |n: &Named| self.put_back.borrow().iter().any(|i| n.1.starts_with(&format!("{i}:")));
+        let back: Vec<&Named> = out.iter().filter(|n| there.contains(n) && !again(n)).collect();
+        assert!(back.is_empty() || asks, "in the end the shared record has again {back:?}; {said:?}");
+        let last = self.last.borrow().clone();
+        let plain = !asks && self.put_back.borrow().is_empty() && self.guest.is_none() && stay.len() == self.devices.len();
+        assert!(!plain || last.is_empty() || shows[0].1.as_ref() == Some(&last), "in the end it is at {:?}, not {last}; {said:?}", shows[0].1);
     }
 }
 
@@ -487,13 +605,13 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, guest: guest == Some(who), keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), sent: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, guest: guest == Some(who), keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), sent: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), kinds: Kinds::default(), kinds_sent: BTreeSet::new(), copied: [None, None] })
         })
         .collect();
     let two = env("BETWEEN_COPIES", 1 + u64::from(seed % 3 == 0)) == 2;
     let copies = rng.below(3) == 0 || two;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, reads: Cell::new(false), now: Cell::new(NOW), days: env("BETWEEN_DAYS", 0) == 1, away: second.is_some() && env("BETWEEN_AWAY", u64::from(seed % 4 == 3)) == 1, changes, keys: Cell::new(0) };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, kinds: env("BETWEEN_KINDS", 0) == 1, unsure: RefCell::default(), put_back: RefCell::default(), last: RefCell::default(), reads: Cell::new(false), now: Cell::new(NOW), days: env("BETWEEN_DAYS", 0) == 1, away: second.is_some() && env("BETWEEN_AWAY", u64::from(seed % 4 == 3)) == 1, changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
@@ -505,6 +623,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             let d = &world.devices[usize::from(guest - 11)];
             let mut d = d.borrow_mut();
             (d.shows, d.deleted, d.line) = Default::default();
+            world.unsure.borrow_mut().extend(std::mem::take(&mut d.kinds).out);
         }
         let gone = world.devices.iter().map(|d| (d.borrow().who, d.borrow().gone)).find(|d| d.1).map(|d| d.0);
         if let Some(gone) = gone {
@@ -561,6 +680,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
             assert!(total + asked >= least, "in the end device {i} counts {total}, asked {asked}, of {least}; {said:?}");
         }
+        world.check_shared(&stay, &said);
     });
     if let Err(e) = std::panic::catch_unwind(run) {
         STEPS.with(|s| *s.borrow_mut() = world.steps.take());

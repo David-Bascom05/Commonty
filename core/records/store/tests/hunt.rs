@@ -1,6 +1,6 @@
 //! Faults found by hunting: each test is the smallest history that shows one.
 use commonty_records::codec::Writer;
-use commonty_records_store::app::{position, Counter, Db, Indexes, Latest, Table, Text};
+use commonty_records_store::app::{position, Counter, Db, Indexes, Kept, Latest, Set, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -3502,6 +3502,8 @@ fn plays_before_and_after_a_copy_put_back_are_counted_once() {
         fs::remove_dir_all(&at).unwrap();
         copy_dir(&kept, &at);
         let mut a = open(&at, 11);
+        // nobody puts a folder back and plays within the millisecond
+        std::thread::sleep(Duration::from_millis(2));
         play(&mut a);
         for _ in 0..3 {
             for db in [&mut a, &mut b, &mut c] {
@@ -4775,4 +4777,96 @@ fn what_a_new_log_sent_outlasts_its_folder_put_back() {
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// What two devices write apart in one record, one of them before it moves to a
+/// new log: a password set on both is there twice for the person to choose from
+/// ([`Kept`]), and a tag taken out by one that did not know the other had put it back
+/// is there ([`Set`])
+#[test]
+fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
+    const CODE: Kept = Kept::new("code");
+    const TAGS: Set = Set::new("tags");
+    let mut wrong = Vec::new();
+    // the second device goes on in the log it had; finds the first box away as
+    // it joins; is away for so long that it was set aside; its folder is put
+    // back from a copy; it finds the second box away as it joins;
+    // it joins where the others have cleaned up a deleted note
+    for way in ["none", "first box away", "away for long", "put back", "second box away", "joins late"] {
+        let d = tempfile::TempDir::new().unwrap();
+        let (one, two) = (DirStore::create_local(&d.path().join("one")).unwrap(), DirStore::create_local(&d.path().join("two")).unwrap());
+        let both: [&dyn PieceStore; 2] = [&one, &two];
+        let (home, kept) = (d.path().join("b"), d.path().join("copy"));
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
+        let id = [1; 16];
+        let mut now = days(1);
+        let joins = way.ends_with("box away") || way == "joins late";
+        if !joins {
+            a.edit(&T, |e| e.add(id, TAGS, "tag")).unwrap();
+            for _ in 0..2 {
+                sync(&mut a, &both, now);
+                sync(&mut b, &both, now);
+            }
+        }
+        if way == "put back" {
+            drop(b);
+            copy_dir(&home, &kept);
+            b = open(&home, 12);
+            add(&mut b, "a note");
+            sync(&mut b, &both, now);
+            drop(b);
+            fs::remove_dir_all(&home).unwrap();
+            copy_dir(&kept, &home);
+            b = open(&home, 12);
+        }
+        let mut c = open(&d.path().join("c"), 13);
+        if way == "joins late" {
+            let note = add(&mut a, "a note");
+            for n in 0..8 {
+                if n == 2 {
+                    a.edit(&T, |e| e.delete(note)).unwrap();
+                }
+                for db in [&mut a, &mut c] {
+                    sync(db, &both, now);
+                    let _ = db.checkpoint(&both);
+                }
+            }
+            assert!(!a.store().unwrap().replica.settled().unwrap().floor.is_empty(), "nothing was cleaned up");
+        }
+        // neither has seen what the other writes here
+        b.edit(&T, |e| {
+            e.put(id, CODE, "of b");
+            e.remove(id, TAGS, "tag");
+        }).unwrap();
+        a.edit(&T, |e| {
+            e.put(id, CODE, "of a");
+            e.add(id, TAGS, "tag");
+        }).unwrap();
+        if way == "away for long" {
+            for n in [100, 200, 300, 400] {
+                now = days(n);
+                sync(&mut a, &both, now);
+            }
+        }
+        sync(&mut a, &both, now);
+        let away = Going(&one, 0.into());
+        match way {
+            "first box away" => drop(b.syncer().unwrap().sync_at(&[&away, &two], now)),
+            "second box away" => drop(b.syncer().unwrap().sync_at(&[&one], now)),
+            _ => {}
+        }
+        b.refresh().unwrap();
+        for _ in 0..4 {
+            sync(&mut b, &both, now);
+            sync(&mut a, &both, now);
+        }
+        let asked: Vec<String> = b.unsent().into_iter().map(|u| format!("{} {:?} {:?}", u.field, String::from_utf8_lossy(&u.member), u.value.map(|v| String::from_utf8_lossy(&v).into_owned()))).collect();
+        for (name, db) in [("a", &a), ("b", &b)] {
+            let (codes, tags) = (db.kept(&T, id, CODE), db.members(&T, id, TAGS));
+            if codes.len() != 2 && !asked.iter().any(|a| a.starts_with("code")) || tags.is_empty() {
+                wrong.push(format!("{way}: {name} shows the codes {codes:?} and the tags {tags:?}; asked {asked:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
