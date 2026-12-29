@@ -11,7 +11,7 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { LANGUAGES, languageOf, colour } from "../../shared/editor/code.js";
-import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, newTo, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
@@ -221,11 +221,12 @@ function composer(chatId, meta, project = null) {
   const goes = () => {
     const pin = where.pin(), name = whom(pin), c = ai.opened.get(chatId), before = c ? path(c) : [];
     const some = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`, both = (all) => all.filter(Boolean).join(" and ");
-    const had = before.reduce((n, r) => n + (r.parts ?? []).filter((p) => p.type === "image").length, 0), told = before.reduce((n, r) => n + (r.files ?? []).length, 0);
-    // who answered here already has what was given before. (All servers of the person's own are named alike there)
-    const knows = !providerOf(pin.provider)?.custom && before.some((r) => r.provenance?.route === "provider" && r.provenance.name === name);
+    const pictures = (all) => all.reduce((n, r) => n + (r.parts ?? []).filter((p) => p.type === "image").length, 0), had = pictures(before);
+    // who answered since has what was given before, and so has who answers now. (All servers of the person's own are named alike there)
+    const fresh = providerOf(pin.provider)?.custom ? before : writing(chatId)?.whom === name ? [] : newTo(name, before);
+    const seen = pictures(fresh), told = fresh.reduce((n, r) => n + (r.files ?? []).length, 0);
     const now = name ? both([images.length && some(images.length, "picture"), files.length && `the words of ${some(files.length, "file")}`]) : "";
-    const then = name && !knows ? both([looks(pin) && had && some(had, "earlier picture"), told && `the words of ${some(told, "earlier file")}`]) : "";
+    const then = name ? both([looks(pin) && seen && some(seen, "earlier picture"), told && `the words of ${some(told, "earlier file")}`]) : "";
     const text = both([now, then]) ? `Goes to ${name}, now and with later questions: ${both([now, then])}` : "";
     const blind = (images.length || had) && !looks(pin) ? images.length ? "This model takes no pictures. Pick another, or remove them" : "This model can't see the pictures in this chat" : "";
     to.textContent = [text, blind].filter(Boolean).join(". ");

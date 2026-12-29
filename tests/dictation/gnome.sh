@@ -35,7 +35,7 @@ for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$r
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 scene() {
   rm -f "$root/tmp/term" "$root/tmp/field"
-  timeout 130 chroot "$root" env LIMIT=100 "$@" bash /root/session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
+  timeout 160 chroot "$root" env LIMIT=130 "$@" bash /root/session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
   ! grep -q panicked "$root/tmp/out/dictation.log"
 }
 scene

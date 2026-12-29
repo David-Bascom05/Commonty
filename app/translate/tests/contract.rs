@@ -5,7 +5,7 @@
 //! may
 #![cfg(unix)]
 use commonty_app_translate::models::Manifest;
-use commonty_app_translate::voice::{Out, Utterance, Voice};
+use commonty_app_translate::voice::{self, Out, Utterance, Voice};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::{alone, PIN};
@@ -29,6 +29,9 @@ struct Phone {
     /// what the folder a person picks holds as `m`; none: they pick none
     folder: Option<Vec<u8>>,
     said: Mutex<Vec<Utterance>>,
+    /// the first piece is said until this is false
+    slow: AtomicBool,
+    paced: Mutex<Vec<(u64, u32)>>,
     /// its work is this device's `behind`; none: threads
     device: Option<Device>,
     used: std::sync::atomic::AtomicU64,
@@ -40,7 +43,7 @@ struct Phone {
     /// the person is still being asked for the microphone
     asked: AtomicBool,
     /// closing the microphone takes the phone a moment
-    slow: AtomicBool,
+    slow_mic: AtomicBool,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
 }
@@ -70,7 +73,7 @@ impl Host for Shared {
         Ok(())
     }
     fn mic_stop(&self) {
-        if self.0.slow.load(Ordering::SeqCst) {
+        if self.0.slow_mic.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(300));
         }
         self.0.mic.store(false, Ordering::SeqCst);
@@ -109,12 +112,18 @@ impl Voice for Phone {
     }
     fn say(&self, u: &Utterance) {
         self.said.lock().unwrap().push(u.clone());
+        if self.slow.load(Ordering::SeqCst) {
+            return;
+        }
         let (to, id) = (self.to.get().cloned(), u.id);
         std::thread::spawn(move || {
             if let Some(t) = to.and_then(|t| t.upgrade()) {
                 t.said(id);
             }
         });
+    }
+    fn pace(&self, id: u64, speed: u32) {
+        self.paced.lock().unwrap().push((id, speed));
     }
     fn hush(&self) {}
     fn settings(&self) {}
@@ -463,6 +472,25 @@ fn listening_only_never_speaks_on_the_speaker() {
 }
 
 #[test]
+fn a_faster_voice_is_kept_and_changes_what_is_being_said() {
+    let slow = phone();
+    slow.slow.store(true, Ordering::SeqCst);
+    let (dir, t, p) = spoken(slow, json!({ "do": "set", "ownSpeaker": true }));
+    assert_eq!(state(&t)["choices"]["faster"], false);
+    hear_until(&t, "a piece", || !p.said.lock().unwrap().is_empty());
+    let u = p.said.lock().unwrap()[0].clone();
+    assert!(u.speed <= voice::NORMAL);
+    ask(&t, json!({ "do": "set", "faster": true }));
+    let paced = p.paced.lock().unwrap().clone();
+    assert!(matches!(paced[..], [(id, speed)] if id == u.id && speed >= u.speed), "{paced:?}");
+    // another choice leaves the voice alone
+    ask(&t, json!({ "do": "set", "textSize": 2 }));
+    assert_eq!(p.paced.lock().unwrap().len(), 1);
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["choices"]["faster"], true);
+}
+
+#[test]
 fn a_language_with_no_voice_on_the_phone_is_named_and_not_spoken() {
     let (_dir, t, p) = spoken(Phone { missing: Some(Lang::Zh), ..phone() }, json!({ "do": "set", "ownSpeaker": true }));
     assert_eq!(state(&t)["voice"]["missing"], json!(["zh"]));
@@ -547,7 +575,7 @@ fn a_start_while_a_stop_is_still_closing_the_microphone_is_a_whole_talk() {
     let dir = tempfile::tempdir().unwrap();
     with_files(dir.path());
     let (t, p) = translator(dir.path(), Plan::default(), phone());
-    p.slow.store(true, Ordering::SeqCst);
+    p.slow_mic.store(true, Ordering::SeqCst);
     t.start().unwrap();
     hear_lines(&t, 1);
     let stopping = std::thread::spawn({

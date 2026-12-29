@@ -157,6 +157,7 @@ crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
 crate::android: pub fn translate_tell(to: &Arc<dyn Told>)
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn voice_hush()
+crate::android: pub fn voice_pace(id: u64, speed: u32)
 crate::android: pub fn voice_say(utterance: &Value) -> Result<(), String>
 crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>

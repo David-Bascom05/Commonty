@@ -23,7 +23,7 @@ import { strength, ageWords, tileTone } from "../../kit/strength.js";
 import { unreadLine, sections, firstScreen, emptyList, notHere, passwordCheck } from "./views.js";
 import { parts, kept, startsWith } from "./versions.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
-import { reconcile, toKeep, newName, inOrder } from "./draft.js";
+import { reconcile, toKeep, keyOf, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
 import { newFolder, people, moveInto } from "./shared.js";
 import { within } from "../../kit/within.js";
@@ -36,7 +36,7 @@ let data = null;
 let places = []; // where a new shared folder can be made: the app says so by itself
 let failed = null; // why the entries could not be read, until they are
 let kind = "all";
-let picked = null;
+let picked = null; // an entry's key (draft.js, keyOf), never its id alone
 let editing = null;
 let shown = new Set();
 // Shared links (Sends), only where the link page exists
@@ -68,7 +68,7 @@ const fingerprint = (s) => {
 };
 const sorted = (k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 const snap = (x) => fingerprint(JSON.stringify(x, sorted));
-const startEditing = (r, name) => { editing = r; editBase = snap(r); editName = name ?? r.id ?? newName(); editWrote = false; };
+const startEditing = (r, name) => { editing = r; editBase = snap(r); editName = name ?? keyOf(r) ?? newName(); editWrote = false; };
 const startSend = (x) => { sendEditing = x; sendBase = snap(x); };
 // the one place an edit ends: what was typed and what it is compared with are let go together
 function endEdit(which = "both", locking = false) {
@@ -165,7 +165,7 @@ const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate
 let query = "";
 // which passwords are weak or used twice, as the app found them; read behind the list, never waited for
 let checks = null, looksForLeaks = false;
-const checked = (r) => (r.deletedDate || !r.editable && !r._shared ? null : passwordCheck(checks, r.id, (id) => live().find((x) => x.id === id)?.name));
+const checked = (r) => (r.deletedDate || !r.editable && !r._shared ? null : passwordCheck(checks, keyOf(r), (key) => live().find((x) => keyOf(x) === key)?.name));
 async function readChecks(page) {
   const of = data, found = await ask({ do: "checks" }).catch(() => null); // no marks: the entries are all there without
   if (of !== data) return;
@@ -193,7 +193,7 @@ const found = () => {
 // the one shown when none is chosen: the first of the list, or of every entry while nothing is searched for
 // the entry shown without being pressed: only where it stands beside the list, never in its place (a phone)
 const wide = () => matchMedia("(min-width: 901px)").matches;
-const first = () => !wide() ? null : (query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0])?.id ?? null;
+const first = () => !wide() ? null : keyOf(query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0]);
 
 let sectionName = ""; // the open section's, for its search
 
@@ -231,7 +231,7 @@ function sidebar(page) {
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
   // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : keyOf(inView()[0]); redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
   // a folder one is no longer in: its section is gone, and what was open there with it
   if (data && kind.startsWith("shared:") && !openShared()) { kind = "all"; return sidebar(page); }
   return [nav, places.length && data ? el("c-button", { className: "pw-newshared", label: "New shared folder", variant: "quiet", size: "small", onclick: () => newFolder(places, async (id) => { kind = `shared:${id}`; picked = null; await load(page); toast("Shared folder made"); }) }) : null].filter(Boolean);
@@ -262,8 +262,8 @@ function listRows(page) {
   }
   const open = (d) => el("c-listitem", { className: "pw-unfinished", title: d.item.name || "New item", meta: "Not saved yet", badge: "Unfinished", tone: "amber",
     onpick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } });
-  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [kind === "weak" ? checked(r)?.short : null, r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? editing.id : picked) === r.id,
-    onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }))];
+  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [kind === "weak" ? checked(r)?.short : null, r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? keyOf(editing) : picked) === keyOf(r),
+    onpick: async () => { if (!(await settleEdits())) return; picked = keyOf(r); endEdit("item"); shown = new Set(); redraw(page); } }))];
 }
 
 // only the list again, while typing in the search (the search keeps its focus)
@@ -364,7 +364,7 @@ function dropDraft(name) {
 async function readDrafts(page) {
   let found;
   try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
-  const list = reconcile(found, everyItem());
+  const list = reconcile(found, everyItem(), data?.shared);
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
     openDraft(first, rest);
@@ -393,7 +393,7 @@ async function doSaveEntry(page, r) {
     const { _shared, _was, _gone, ...plain } = sent;
     saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
-  picked = saved.beside ?? saved.id;
+  picked = keyOf({ id: saved.beside ?? saved.id, _shared: sent._shared });
   if (editing === r && !saved.beside && snap(r) !== snap(sent)) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
@@ -501,8 +501,8 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r),
       el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable && !r._shared && !trashed && (data.shared ?? []).some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = r.id; await load(page); toast("Moved to the shared folder"); }) }) : null,
-      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable && !r._shared && !trashed && (data.shared ?? []).some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = keyOf({ id: r.id, _shared: { folder: to } }); await load(page); toast("Moved to the shared folder"); }) }) : null,
+      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => keyOf(x.item) === keyOf(r)); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     weak ? el("c-notice", { tone: "warn", text: weak.text }) : null,
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
@@ -535,7 +535,7 @@ async function choose(page, id, version) {
     try {
       const made = await ask({ do: "settle", id, version, take: [...take], passkeys: ids(all.passkeys), attachments: ids(all.attachments) });
       box.close();
-      picked = made.id;
+      picked = keyOf(made);
       toast("Saved. The other version stays under Earlier versions");
     } catch (e) { box.close(); fail(e); }
     await load(page).catch(fail);
@@ -613,12 +613,25 @@ function editor(page, r) {
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
   generator.onclick = () => {
     if (panel.firstChild) { panel.replaceChildren(); return; }
-    const g = { len: 20, symbols: true, value: "" };
+    const g = { len: 20, symbols: true, words: false, many: 5, mixed: true, value: "" };
     const shown = el("div", { className: "pw-gen mono" });
     const bar = el("c-meter", {});
-    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const show = (v) => { g.value = v; shown.textContent = v; const s = strength(v); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    // the words are picked by the app, which has the list
+    let turn = 0;
+    const again = () => {
+      const n = ++turn;
+      if (!g.words) return show(generate(g.len, g.symbols));
+      ask({ do: "make", words: g.many, digits: g.mixed }).then(({ password }) => { if (n === turn) show(password); }).catch(fail);
+    };
     const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const many = el("c-slider", { label: "Words", min: 3, max: 8, step: 1, value: g.many });
+    many.addEventListener("input", (e) => { g.many = e.detail; again(); });
+    const mixed = el("c-toggle", { label: "Capital and digit", checked: true });
+    mixed.addEventListener("change", (e) => { g.mixed = e.detail; again(); });
+    const easy = el("c-toggle", { label: "Easy to say", checked: false });
+    const line = (word, t) => el("label", { className: "pw-line" }, el("span", { text: word }), t);
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
     // one made and used is kept on this device for a while: the form may never be saved
@@ -630,8 +643,11 @@ function editor(page, r) {
       before.append(el("c-button", { label: "Made before", variant: "quiet", size: "small", onclick: () => { list.hidden = !list.hidden; } }), list);
     }).catch(fail);
     const use = el("c-button", { label: "Use this", onclick: () => { ask({ do: "madeKeep", password: g.value }).catch(fail); pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
-    again();
-    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+    const ofLetters = [length, line("Symbols", symbols)], ofWords = [many, line("Capital and digit", mixed)];
+    const kind = () => { for (const [l, on] of [[ofLetters, !g.words], [ofWords, g.words]]) for (const x of l) x.hidden = !on; again(); };
+    easy.addEventListener("change", (e) => { g.words = e.detail; kind(); });
+    kind();
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, line("Easy to say, made of words", easy), ...ofLetters, ...ofWords,
       el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use), before));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
@@ -666,7 +682,7 @@ function editor(page, r) {
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
   const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
   return el("div", { className: "pw-item", oninput: typed, onchange: typed },
-    r._gone ? el("div", { className: "pw-note", text: "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
     el("div", { className: "pw-ihead" }, tile(r), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
@@ -699,7 +715,7 @@ function viewPane(page) {
   // an entry kept while another app was shown is drawn when the vault is read again
   if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
   if (starts()) return firstView(page);
-  const r = everyItem().find((x) => x.id === picked);
+  const r = everyItem().find((x) => keyOf(x) === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
 }
@@ -724,7 +740,7 @@ function redraw(page) {
 function keepPlace(page, showing, draw) {
   const at = (sel) => page.querySelector(sel)?.scrollTop ?? 0;
   const key = JSON.stringify([kind, query]), was = page.__place;
-  const now = { key, showing, item: editing?.id ?? picked ?? sendPicked, list: at(".pw-list"), side: at(".pw-side"), view: at(".pw-view"), frame: was?.showing ? was.frame : at(".pw-page") };
+  const now = { key, showing, item: keyOf(editing) ?? picked ?? sendPicked, list: at(".pw-list"), side: at(".pw-side"), view: at(".pw-view"), frame: was?.showing ? was.frame : at(".pw-page") };
   draw();
   page.__place = now;
   const put = (sel, top) => { const e = page.querySelector(sel); if (e) e.scrollTop = top; };
@@ -836,7 +852,7 @@ async function keys(e) {
   if (e.key === "Escape" && typing) { e.target.blur?.(); return; }
   if (typing) return;
   const rows = kind === "links" ? [] : found();
-  const at = rows.findIndex((r) => r.id === picked);
+  const at = rows.findIndex((r) => keyOf(r) === picked);
   const r = rows[at];
   if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
   else if (e.key === "n") await addNew(page);
@@ -844,10 +860,10 @@ async function keys(e) {
     if (!rows.length) return;
     e.preventDefault();
     if (!(await settleEdits())) return;
-    picked = rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1)].id;
+    picked = keyOf(rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1)]);
     endEdit("item");
     redraw(page);
-  } else if (e.key === "Enter" && !r && rows.length) { if (!(await settleEdits())) return; picked = rows[0].id; endEdit("item"); redraw(page); }
+  } else if (e.key === "Enter" && !r && rows.length) { if (!(await settleEdits())) return; picked = keyOf(rows[0]); endEdit("item"); redraw(page); }
   else if (e.key === "c" && r?.login?.password) copy(r.login.password, "Password");
   else if (e.key === "u" && r?.login?.username) copy(r.login.username, "Username");
 }

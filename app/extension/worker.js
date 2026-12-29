@@ -309,7 +309,7 @@ async function popup(p) {
   };
   p.onMessage.addListener(async (m) => {
     if (m.do === "make") {
-      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true }),
+      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true, ...m.words && { words: Number(m.words) } }),
         site ? page({ do: "wants", fresh: true }).catch(() => null) : null]);
       say({ ...v, made: m.n, field: wants?.fresh === true });
     } else if (m.do === "copied" || m.do === "put") {
@@ -335,6 +335,13 @@ async function popup(p) {
       const { id } = await chrome.tabs.create({ url: l.site });
       // not without encryption: that takes a press that has been told so
       if (l.site.startsWith("https:")) put(going, id, { id: l.id, code: l.code === true }, 30_000);
+    } else if (m.do === "more" || m.do === "field") {
+      const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
+      if (!of || l.asks || !l.more) return;
+      const v = await ask(m.do === "more" ? { do: "passwords.more", origin: of, id: l.id } : { do: "passwords.copyField", origin: of, id: l.id, at: Number(m.at) });
+      if (v.why === "locked" || v.why === "closed" || v.why === "away") return say(v);
+      if (m.do === "more" && v.ok) return say({ more: l.id, is: v.ok });
+      say({ copy: "field", did: !v.why && !v.error, front: v.why === "front", error: v.error });
     } else if (m.do === "copy") {
       // one the app told of, by the site it told: this one, or the login's own
       const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
@@ -489,7 +496,9 @@ function keep(p, token) {
     else if (m.do === "unlock" || m.do === "again") look(true);
     else if (m.do === "open") ask({ do: "passwords.open" }, true);
     else if (m.do === "keep") {
-      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null }, true);
+      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null,
+        // one the app named: an app from before does not know the word
+        ...(s.first.ok?.folders?.some((f) => f.id === m.folder) && { folder: m.folder }) }, true);
       if (v.error) return say(v);
       forget(tab);
       if (s.port === p) p.postMessage({ done: true });
@@ -594,6 +603,6 @@ function passkey(p, token) {
     }
   });
   const host = new URL(k.site).hostname.replace(/^www\./, "");
-  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: new URL(k.site).hostname }); // the very name it is for
+  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: k.ask.rp, by: new URL(k.site).hostname }); // the name it is for, which the app has held against the site
   say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host });
 }

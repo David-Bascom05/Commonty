@@ -33,6 +33,13 @@ const PAUSE_MS: usize = 640;
 /// While words still come nobody has paused, however quiet it sounds: a voice
 /// across the table can lie under the noise threshold
 const WORDLESS_MS: usize = 480;
+/// Silence after which the recogniser is given more of it at once: it writes
+/// the last word only when it has heard on, and would wait for that as long
+/// as it takes to come. Shorter, and it falls inside words
+const SETTLE_MS: usize = 480;
+/// What the recogniser takes at once, and the most of these it is given
+const BLOCK: usize = RATE * 480 / 1000;
+const BLOCKS: usize = 5;
 /// Words after which a line ends at the next mark, and at any word
 const LONG: usize = 24;
 const LONGEST: usize = 48;
@@ -43,6 +50,8 @@ pub struct Follower {
     /// samples since the last sound, and since the recogniser last wrote
     quiet: usize,
     wordless: usize,
+    /// how much of the silence it was given is still to come from the microphone
+    ahead: usize,
     text: String,
     /// how much of `text` was in a phrase already
     given: usize,
@@ -51,7 +60,7 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(asr: Box<dyn Recogniser>) -> Self {
-        Follower { asr, noise: audio::Noise::default(), quiet: 0, wordless: 0, text: String::new(), given: 0, line: 0 }
+        Follower { asr, noise: audio::Noise::default(), quiet: 0, wordless: 0, ahead: 0, text: String::new(), given: 0, line: 0 }
     }
 
     pub fn into_recogniser(self) -> Box<dyn Recogniser> {
@@ -62,13 +71,7 @@ impl Follower {
     pub fn hear(&mut self, pcm: &mut [i16], end: bool) -> Result<Option<Phrase>, Error> {
         let had = self.text.len();
         if !pcm.is_empty() {
-            self.noise.hear(pcm);
-            match audio::speech_end(pcm, self.noise.threshold()) {
-                Some(at) => self.quiet = pcm.len() - at,
-                None => self.quiet += pcm.len(),
-            }
-            let new = self.asr.hear(pcm);
-            self.wordless += pcm.len();
+            let new = self.write(pcm);
             pcm.zeroize();
             let new = new?;
             if !new.trim().is_empty() {
@@ -97,6 +100,42 @@ impl Follower {
             self.given = self.text.len();
         }
         Ok(Some(phrase))
+    }
+
+    /// What the recogniser writes on hearing `pcm`
+    fn write(&mut self, pcm: &[i16]) -> Result<String, Error> {
+        self.noise.hear(pcm);
+        let threshold = self.noise.threshold();
+        let had = self.quiet;
+        match audio::speech_end(pcm, threshold) {
+            Some(at) => self.quiet = pcm.len() - at,
+            None => self.quiet += pcm.len(),
+        }
+        self.wordless += pcm.len();
+        // it had this much silence already. A voice across the table can lie
+        // under the threshold: anything near it is heard
+        if self.ahead >= pcm.len() && audio::speech_end(pcm, threshold / 2.0).is_none() {
+            self.ahead -= pcm.len();
+            return Ok(String::new());
+        }
+        self.ahead = 0;
+        let mut new = self.asr.hear(pcm)?;
+        let settle = RATE * SETTLE_MS / 1000;
+        if had < settle && self.quiet >= settle && !self.asr.pause() {
+            // the room's own silence, as it will go on
+            let mut silence: Vec<i16> = pcm.iter().copied().cycle().take(BLOCK).collect();
+            for n in 1..=BLOCKS {
+                let late = self.asr.hear(&silence);
+                self.ahead += BLOCK;
+                let late = late.inspect_err(|_| silence.zeroize())?;
+                new += &late;
+                if n > 1 && late.trim().is_empty() {
+                    break;
+                }
+            }
+            silence.zeroize();
+        }
+        Ok(new)
     }
 
     /// Where the words so far end a line, in bytes, if they do
@@ -161,6 +200,63 @@ mod tests {
         }
         assert!(sound.iter().all(|s| *s == 0), "heard sound is zeroed");
         out
+    }
+
+    /// Writes a block's words when it has heard the block after it, as the real one
+    struct Late(Writer, usize, usize);
+    impl Recogniser for Late {
+        fn hear(&mut self, pcm: &[i16]) -> Result<String, Error> {
+            let mut new = String::new();
+            for s in pcm {
+                self.1 += 1;
+                self.2 += usize::from(*s != 0);
+                if self.1 % BLOCK == 0 {
+                    new += &self.0.hear(&[])?;
+                    self.0 .1 = self.2;
+                }
+            }
+            Ok(new)
+        }
+        fn finish(&mut self) -> Result<String, Error> {
+            Ok(String::new())
+        }
+    }
+
+    /// The lines with the time each was over
+    fn late(script: &str, mut sound: Vec<i16>) -> Vec<(usize, String)> {
+        let mut f = Follower::new(Box::new(Late(Writer(text::units(script), 0, 0), 0, 0)));
+        let mut out = Vec::new();
+        for (i, chunk) in sound.chunks_mut(RATE * 80 / 1000).enumerate() {
+            if let Some(p) = f.hear(chunk, false).unwrap().filter(|p| p.last) {
+                out.push(((i + 1) * 80, p.text));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_line_is_over_soon_after_its_last_word() {
+        let script = "你好，请问附近有没有地铁站";
+        // wherever in a block it falls
+        for before in (0..480).step_by(40) {
+            let sound = [vec![0; RATE * before / 1000], voice(2_600, 3000)].concat();
+            let got = late(script, sound);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert_eq!(got[0].1, script);
+            assert!(got[0].0 <= before + 2_600 + SETTLE_MS + WORDLESS_MS + 80, "{before}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_low_voice_right_after_a_loud_one_is_heard_whole() {
+        let script = "我们明天早上九点见面好吗我可以";
+        // the second begins in the silence that was given ahead, under the noise threshold
+        let mut sound = voice(2_000, 3000);
+        sound.truncate(RATE * 2_600 / 1000);
+        sound.extend(voice(1_000, 10));
+        let got = late(script, sound);
+        assert_eq!(got.iter().map(|g| g.1.as_str()).collect::<String>(), script);
+        assert!(got.len() <= 2, "{got:?}");
     }
 
     fn voice(ms: usize, loud: i16) -> Vec<i16> {

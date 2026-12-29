@@ -538,6 +538,13 @@ pub enum Request {
     /// takes it away again after a while. The browser is not told it
     #[serde(rename = "passwords.copy")]
     PasswordsCopy { origin: String, id: String, what: Part },
+    /// a login's note and its own fields, to be looked at in the popup: of a
+    /// hidden field only the name
+    #[serde(rename = "passwords.more")]
+    PasswordsMore { origin: String, id: String },
+    /// the field at that place put on the clipboard, as `passwords.copy`
+    #[serde(rename = "passwords.copyField")]
+    PasswordsCopyField { origin: String, id: String, at: u32 },
     /// a new strong password
     #[serde(rename = "passwords.make")]
     PasswordsMake {
@@ -545,6 +552,9 @@ pub enum Request {
         symbols: bool,
         #[serde(default = "yes")]
         digits: bool,
+        /// of so many words in place of characters; `digits`: a capital and a digit too
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<u32>,
     },
     /// one just made was put in a form: the app keeps it a while on this
     /// device, for the login may never be saved. Nothing is answered
@@ -569,6 +579,9 @@ pub enum Request {
         name: String,
         #[serde(default)]
         id: Option<String>,
+        /// a new one's folder, of those the app named
+        #[serde(default)]
+        folder: Option<String>,
     },
     /// the app's window brought up at Passwords
     #[serde(rename = "passwords.open")]
@@ -958,7 +971,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -974,14 +987,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -1051,6 +1064,8 @@ impl Request {
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
+            PasswordsMore { .. } => "passwords.more",
+            PasswordsCopyField { .. } => "passwords.copyField",
             PasswordsDetails { .. } => "passwords.details",
             PasswordsDetail { .. } => "passwords.detail",
             PasswordsPasskeys { .. } => "passwords.passkeys",
@@ -1412,7 +1427,7 @@ impl Request {
                 }
                 origin.as_deref().map_or(Ok(()), site)
             }
-            PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsUsed { password, .. } => ((8..=96).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
             PasswordsDetails { origin, .. } => site(origin),
             PasswordsDetail { origin, id, parts, inside } => {
                 site(origin)?;
@@ -1435,8 +1450,8 @@ impl Request {
                 named(display)?;
                 (challenge.len() >= 22 && handle.len() <= 88 && [challenge, handle].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
             }
-            PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
-            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
+            PasswordsMake { length, words, .. } => ((8..=64).contains(length) && words.is_none_or(|n| (3..=8).contains(&n))).then_some(()).ok_or_else(|| "a password of 8 to 64 characters, or of 3 to 8 words".into()),
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } | PasswordsMore { origin, id } | PasswordsCopyField { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
             }
@@ -1444,13 +1459,16 @@ impl Request {
                 site(origin)?;
                 typed(user, password)
             }
-            PasswordsKeep { origin, user, password, name, id } => {
+            PasswordsKeep { origin, user, password, name, id, folder } => {
                 site(origin)?;
                 typed(user, password)?;
                 if name.len() > 1000 || name.chars().any(|c| hidden(c) || c.is_control()) {
                     return Err("not a login's title".into());
                 }
-                id.as_deref().map_or(Ok(()), login_id)
+                if id.is_some() && folder.is_some() {
+                    return Err("only a new login is put into a folder".into());
+                }
+                [id, folder].into_iter().flatten().try_for_each(|i| login_id(i))
             }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
