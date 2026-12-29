@@ -258,12 +258,14 @@ export const music = {
     page.__t0 = t0;
     draw(lib ? whole(lib) : { ...nothing(), pending: true });
     load();
+    waited = 0;
+    late = false;
     readShelves(false);
     startPolling();
     liftToasts(true);
     return page;
   },
-  leave() { stopPolling(); sugs.close(); open = false; liftToasts(false); },
+  leave() { stopPolling(); clearTimeout(askAgain); sugs.close(); open = false; liftToasts(false); },
   onSearch(text) { if (text.trim()) searchFor(text.trim()); },
   // another device changed the library (the change feed)
   changed(services) {
@@ -275,11 +277,20 @@ export const music = {
 
 // Home's rows from this device; the app asks the catalogues behind it, and
 // tells (`changed`) as each row comes. `kept`: only read what came
-function readShelves(kept) {
+// A catalogue that did not answer (`again`: in how many seconds it may be asked) is asked again while
+// Music is open, less and less often, and at once when the network is back: nobody has to come back for it
+let askAgain = 0, waited = 0, late = false;
+function readLate() { if (!page?.isConnected) return; late = true; readShelves(false, true); }
+window.addEventListener("online", () => { waited = 0; if (shelves?.again) readLate(); });
+// `same`: the visit goes on, so rows that stand do not move
+function readShelves(kept, same = kept) {
   // beside the library, which the first screen waits for alone
   invoke("music", { action: { do: "catalogueHome", kept } }).then((h) => {
-    shelves = h;
-    if (!kept) page?.querySelector(".mu-home")?.__anew();
+    // asked again: what stands stays until a row is here, without empty places in between
+    shelves = late && !h.rows.length ? { ...h, asking: false } : h;
+    clearTimeout(askAgain);
+    if (h.again) askAgain = setTimeout(() => { waited += 1; readLate(); }, 1000 * Math.max(h.again, waited && Math.min(60, 5 * 2 ** waited)));
+    if (!same) page?.querySelector(".mu-home")?.__anew();
     if (page?.isConnected && lib && view.kind === "home") drawHome();
     if (page?.isConnected && lib) drawSide(whole(lib)); // what it offers while nothing is saved
   }, () => { shelves ??= { rows: [], played: [], asking: false }; if (page?.isConnected && lib && view.kind === "home") drawHome(); });

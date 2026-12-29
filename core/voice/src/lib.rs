@@ -22,6 +22,8 @@ pub mod pauses;
 pub mod pipeline;
 pub mod power;
 pub mod recording;
+pub mod rewrite;
+pub mod select;
 pub mod session;
 pub mod settings;
 pub mod spoken;
