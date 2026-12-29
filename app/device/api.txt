@@ -925,6 +925,8 @@ crate::shared::names: impl Device :: pub fn space_binned(&self, space: &str) -> 
 crate::shared::names: impl Device :: pub fn space_rename(&self, space: &str, names: &[Rename]) -> Result<Value, String>
 crate::shared::names: impl Device :: pub fn space_unbin(&self, space: &str, items: &[Binned]) -> Result<Value, String>
 crate::shared::names: impl OfSitting for Known
+crate::shared::opened: impl Device
+crate::shared::opened: impl Index
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Again
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Mine

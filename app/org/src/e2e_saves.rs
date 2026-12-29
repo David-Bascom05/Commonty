@@ -599,6 +599,76 @@ fn the_list_of_a_space_goes_with_the_membership() {
     });
 }
 
+// A sent file that was opened here opens with no connection, after a restart
+// too, as the space's list has it; one never opened here does not, and nothing
+// of it is to be read off the disk
+#[test]
+fn a_shared_file_opened_here_opens_with_no_connection() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "secret.txt", b"never opened").unwrap();
+        ann.shared_save_file(id, "other.txt", b"opened, then changed").unwrap();
+        let of = |d: &Device, name: &str| d.things().unwrap().into_iter().find(|t| t.name == name).unwrap().namespace.unwrap();
+        let text = |d: &Device, name: &str| d.space_view(name, Some(&of(d, name))).map(|v| v.text.unwrap());
+        within("the list has them", || ann.things().unwrap().len() == 3);
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+        assert_eq!(text(&ann, "other.txt").unwrap(), "opened, then changed");
+        assert_eq!(copies(&ann), 2);
+        for p in files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared/opened")) {
+            let (name, bytes) = (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap());
+            for word in ["the plan", "plan.txt"] {
+                assert!(!name.contains(word) && !bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word} in {}", p.display());
+            }
+        }
+
+        cut.store(true, SeqCst);
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+        assert!(text(&ann, "secret.txt").is_err(), "only what was opened");
+        let plan = of(&ann, "plan.txt");
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err(), "locked");
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+
+        // changed there: once the list is read again, the old one is gone from
+        // here, and is not shown for the new one
+        cut.store(false, SeqCst);
+        reached(&ann);
+        ann.shared_save_file(id, "other.txt", b"changed").unwrap();
+        within("the changed one goes", || { let _ = ann.things(); copies(&ann) == 1 });
+        cut.store(true, SeqCst);
+        assert!(text(&ann, "other.txt").is_err());
+        assert_eq!(text(&ann, "plan.txt").unwrap(), "the plan");
+    });
+}
+
+// Taken out of the space: what was opened stays while nobody answers, and is
+// off the disk the first time the device hears of it, whatever is on the screen
+#[test]
+fn an_opened_shared_file_goes_with_the_membership() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        let plan = ann.things().unwrap().remove(0).namespace.unwrap();
+        assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some());
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        let _ = org(json!({ "do": "leave", "id": id }));
+        cut.store(true, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some(), "no answer is not a no");
+        cut.store(false, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err());
+        assert_eq!(copies(&ann), 0, "gone when it was heard");
+        cut.store(true, SeqCst);
+        assert!(ann.space_view("plan.txt", Some(&plan)).is_err());
+    });
+}
+
+fn copies(d: &Device) -> usize {
+    files_under(d.storage_dir().parent().unwrap()).into_iter().filter(|p| p.extension().is_some_and(|e| e == "copy") && p.to_string_lossy().contains("shared/opened")).count()
+}
+
 fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let (mut dirs, mut files) = (vec![dir.to_path_buf()], Vec::new());
     while let Some(d) = dirs.pop() {

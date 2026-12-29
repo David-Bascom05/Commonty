@@ -275,8 +275,23 @@ as a file beside.
 A file that was renamed and then changed too has neither name nor mark of the
 one the save was made from: it is told as deleted.
 
-Not yet: opening a sent file with no connection, and moving from one shared
-folder to another.
+A sent file that was opened here opens with no connection too
+(`shared/opened.rs`). Its text is kept sealed on the device, 64 MB of the
+latest, and only as the version the space's list has:
+
+- One that is changed or deleted there, or no longer the person's to read,
+  goes from the disk the first time the device hears of it. Every space with
+  a file opened here is asked about after an unlock and a sync, not only the
+  one on the screen.
+- None opens once the users service was not heard about its space for 30
+  days. A clock set back does not make that longer.
+- A person who was taken out can so read, until their device is online again
+  and for 30 days at the most, what they had opened before.
+
+App 0.14 passes over what is kept here, and removes none of it.
+
+Not yet: keeping a shared file here before it was opened, and moving from one
+shared folder to another.
 
 ### Renaming
 
@@ -327,6 +342,11 @@ Nothing is deleted for good, by anybody, and nothing empties it.
 | It is shown while locked | read only in an unlocked sitting | the same |
 | A file that waits hides another member's of the same name | matched by the item's id | `what_waits_is_over_its_own_item_only` |
 | A member who was taken out still sees the list | the users service's own word takes it from the disk; no answer does not | `the_list_of_a_space_goes_with_the_membership` |
+| Someone with the disk reads what was opened of a space | each file and their list are sealed to the device key, under names that say nothing | `a_shared_file_opened_here_opens_with_no_connection` |
+| An opened file is shown while locked, or one that never was opened stands here | read only in an unlocked sitting; only opening keeps one | the same |
+| An old version is shown for the one the space has | only the version its list has opens | the same, `only_the_very_version_the_space_has_stays` |
+| Who was taken out still reads what they had opened | off the disk when the device hears it; no answer opens it for 30 days at the most | `an_opened_shared_file_goes_with_the_membership`, `nothing_opens_after_thirty_days_unheard_nor_with_the_clock_set_back` |
+| What was opened fills the disk | 64 MB, the oldest goes first | `what_was_opened_stays_within_its_limit` |
 | A save whose file is gone brings it back, or lands under a name nobody chose | held before anything is written, in the sealed queue, until the person says | `a_save_whose_file_was_deleted_meanwhile_waits_for_the_person`, `a_save_whose_file_was_renamed_meanwhile_waits_for_the_person` (`app/org`) |
 | One that is held keeps the others back, or is forgotten at a restart | it is passed over in its turn, and stands on the disk | the same |
 | The page's answer names a file outside the queue | only one that waits is taken, and its name is made from its id | `a_kept_files_id_is_never_a_path` |
@@ -343,7 +363,7 @@ Nothing is deleted for good, by anybody, and nothing empties it.
 | "Put back" names a file that is not in Trash, or "Delete" one that is | refused on the device | the same |
 | A save over a file somebody deleted meanwhile lands in Trash unseen | a file in Trash is not found by its mark: the save is held | `a_save_whose_file_is_in_trash_by_now_waits_for_the_person` |
 | App 0.14 cannot open an item in which a file was renamed | a field it passes over | `an_older_app_reads_an_item_with_a_renamed_file` |
-| A device taken out of the account keeps the lists | they go where it learns it left | `no_list_stays_once_the_device_left_the_account` |
+| A device taken out of the account keeps the lists, or what was opened | they go where it learns it left | `no_list_stays_once_the_device_left_the_account`, `nothing_opened_stays_once_the_device_left_the_account` |
 
 ## Completion checks
 
