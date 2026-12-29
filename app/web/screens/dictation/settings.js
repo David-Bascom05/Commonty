@@ -16,6 +16,9 @@ const field = (label, more) => el("c-field", { className: "dic-setting", label, 
 
 const KEEP = [["off", "Not kept"], ["day", "A day"], ["week", "A week"], ["month", "A month"], ["year", "A year"], ["forever", "Forever"]];
 const MODES = [["clean", "Clean up"], ["raw", "As heard"], ["code", "Code (never a new line)"]];
+// how a text is written, each told by the same sentence
+const TONES = [["full", "Full sentences"], ["relaxed", "No full stop at the end"], ["small", "Small letters, no full stop at the end"]];
+const TONED = { full: "See you at five. Bring the book.", relaxed: "See you at five. Bring the book", small: "see you at five. bring the book" };
 const LANGS = [["", "Detect"], ["en", "English"], ["zh", "Chinese"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ja", "Japanese"], ["ko", "Korean"], ["pt", "Portuguese"], ["ru", "Russian"], ["it", "Italian"],
   // not in Qwen3-ASR: recognised by Whisper
   ["he", "Hebrew (Whisper)"], ["uk", "Ukrainian (Whisper)"], ["bn", "Bengali (Whisper)"], ["ur", "Urdu (Whisper)"], ["sw", "Swahili (Whisper)"], ["ta", "Tamil (Whisper)"]];
@@ -32,6 +35,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
 
   // is the shortcut held, and if not why (the page asks again while it is open)
   const keyNote = el("c-notice", { hidden: true });
+  const secretRow = el("c-row", { icon: "lock", hidden: true, title: "Passwords", meta: "This system does not tell Commonty which fields are for passwords: what you say into one is kept like anything else" });
   // where the desktop lets no app set a shortcut (GNOME before 48), one is added to the person's own there; where it gives one only to
   // an app it has a file of (KDE, an AppImage), the file is made
   const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
@@ -82,7 +86,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   };
   const tellKey = async () => {
     try {
-      const { hotkey, trigger, own, command } = await ask({ do: "status" });
+      const { hotkey, trigger, own, command, secretUnknown } = await ask({ do: "status" });
+      secretRow.hidden = !secretUnknown;
       drawOwn(own);
       commandRow.hidden = !command;
       commandNote.hidden = !command || command === "on";
@@ -145,6 +150,16 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     ...(s.apps ?? []).map((x) => el("c-row", { icon: "laptop", title: x.app,
       end: toggle(`Line breaks in ${x.app}`, x.lines, (on) => { a.line_breaks = { ...a.line_breaks, [x.key]: on }; saveAccount({}); }) })));
 
+  // the choice for all apps, then each app dictated into lately, which follows it until it has one of its own
+  const anyTone = el("c-row", { icon: "text", title: "Other apps", meta: TONED[a.tone] ?? TONED.full,
+    end: select("Tone in other apps", TONES, a.tone ?? "full", (x) => { anyTone.update({ meta: TONED[x] }); saveAccount({ tone: x }); }) });
+  const tones = el("div", { className: "card rows" }, anyTone,
+    ...(s.apps ?? []).map((x) => el("c-row", { icon: "laptop", title: x.app,
+      end: select(`Tone in ${x.app}`, [["", "As in other apps"], ...TONES], x.tone ?? "", (t) => {
+        const { [x.key]: was, ...rest } = a.tones ?? {};
+        saveAccount({ tones: t ? { ...rest, [x.key]: t } : rest });
+      }) })));
+
   return [
     section("What is said",
       el("c-row", { icon: "mic", title: "Clean up", meta: "Punctuation, fillers and self-corrections, by a model on this device",
@@ -152,7 +167,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "mic", title: "Clean up Chinese too", meta: "Off: Chinese is typed as heard, with no wait. The clean-up model is not good at Chinese yet",
         end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
       el("c-row", { icon: "clock", title: "Keep what you dictate",
-        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) })),
+        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
+      secretRow),
     block("This device", keyNote, commandNote, el("div", { className: "card rows" },
       keyRow, ownRow, commandRow,
       modelRow,
@@ -162,6 +178,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),
       el("c-row", { icon: "plus", title: "Add a correction", end: el("span", { className: "dic-fix" }, heard, written), action: "Add", onclick: addFix }))),
     a.modes.length ? block("Apps", apps) : null,
+    block("Tone", tones),
     s.apps?.length ? block("Line breaks", lines) : null,
   ];
 } });

@@ -86,7 +86,7 @@ THREADS = {
     "core/voice/run/src/worker.rs": (3, "no: one reads the engine process's answers and ends when that process does, one inside that process reads the requests and ends with it, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
     "core/voice/run/src/live.rs": (1, "no: it writes a dictation down while it is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is given up, zeroed and thrown away)"),
-    "core/voice/typewin/src/selected.rs": (1, "no: whoever asks for the selected text, or whether it can be written over, waits for its end, and it has a time limit"),
+    "core/voice/typewin/src/selected.rs": (1, "no: whoever asks for the selected text, whether it can be written over, or whether the field is for a password, waits for its end, and it has a time limit"),
     "core/voice/portal/src/clipboard.rs": (1, "yes: what the person had on their clipboard before a text was pasted, handed out again until they copy something else; a lock that ended it would empty their clipboard"),
     "core/voice/typex/src/clipboard.rs": (1, "yes: what the person had on their clipboard before a text was pasted, handed out again until they copy something else; a lock that ended it would empty their clipboard"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
