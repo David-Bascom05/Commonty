@@ -6157,3 +6157,124 @@ fn a_play_under_an_earlier_checkpoint_of_its_own_is_counted_once() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is put back from a copy. Its later self had played once, on both
+/// boxes, and written a note that only the second has. It reads the play from
+/// the first box and plays again; the next sync finds the second alone. Two
+/// plays are two
+#[test]
+fn a_play_after_a_folder_is_put_back_is_counted_once_with_two_boxes() {
+    let mut wrong = Vec::new();
+    let song = [7; 16];
+    // after how many calls the second box is gone from the first sync of the folder
+    // put back
+    for (way, calls) in (0..8).flat_map(|w| (0..16).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let (one, two) = (Once(DirStore::create_local(&d.path().join("one")).unwrap()), Once(DirStore::create_local(&d.path().join("two")).unwrap()));
+        let boxes: [&dyn PieceStore; 2] = [&one, &two];
+        let gone = Going(&one, 0.into());
+        let home = |n: &str| d.path().join(n);
+        let play = |db: &mut Db| db.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        let (mut a, mut b) = (open(&home("a"), 11), open(&home("b"), 12));
+        if on(0) {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open(&home("a"), 11);
+        play(&mut a);
+        sync(&mut a, &boxes, days(0));
+        if on(1) {
+            sync(&mut b, &boxes, days(0));
+        }
+        add(&mut a, "a note");
+        a.syncer().unwrap().sync_at(&[&gone, &two], days(0)).unwrap();
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open(&home("a"), 11);
+        let going = Going(&two, std::sync::atomic::AtomicI64::new(calls));
+        let _ = a.syncer().unwrap().sync_at(&[&one, &going], days(0));
+        a.refresh().unwrap();
+        play(&mut a);
+        let _ = a.syncer().unwrap().sync_at(&[&gone, &two], days(0));
+        a.refresh().unwrap();
+        for _ in 0..4 {
+            let mut all = [&mut a, &mut b];
+            if on(2) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(0));
+            }
+        }
+        let shown = [&a, &b].map(|db| db.total(&T, song, PLAYS));
+        if shown != [2; 2] && a.unsent().is_empty() {
+            wrong.push(format!("way {way:03b} after {calls} calls: a and b show {shown:?} of 2 plays, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A log is closed under the new keys, unheard by its writer, who adds a tag.
+/// Another without the keys sees the tag and takes it out. Made again in a new
+/// log, the tag does not come back
+#[test]
+fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
+    const TAGS: Set = Set::new("tags");
+    let id = [1; 16];
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut c, mut e) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("c"), 13, 0), open_with_keys(&home("e"), 14, 1));
+        for db in [&mut a, &mut c, &mut e] {
+            db.edit(&T, |e| e.put(id, A, "it")).unwrap();
+            sync(db, &boxes, days(0));
+        }
+        if on(0) {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut c, &boxes, days(0));
+        }
+        for n in [60, 120, 190] {
+            if on(1) {
+                add(&mut c, "a note");
+                sync(&mut c, &boxes, days(n));
+            }
+            sync(&mut e, &boxes, days(n));
+        }
+        a.edit(&T, |e| e.add(id, TAGS, "tag")).unwrap();
+        sync(&mut a, &boxes, days(190));
+        sync(&mut c, &boxes, days(190));
+        assert_eq!(c.members(&T, id, TAGS).len(), 1, "it sees the tag");
+        c.edit(&T, |e| e.remove(id, TAGS, "tag")).unwrap();
+        sync(&mut c, &boxes, days(190));
+        if on(2) {
+            sync(&mut a, &boxes, days(190));
+            assert!(a.members(&T, id, TAGS).is_empty(), "taken out here too");
+        }
+        drop((a, c));
+        let (mut a, mut c) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut c, &mut e];
+            if on(3) {
+                all.reverse();
+            }
+            if on(4) {
+                all.swap(0, 1);
+            }
+            for db in all {
+                sync(db, &boxes, days(191));
+            }
+        }
+        let shown = [&a, &c, &e].map(|db| db.members(&T, id, TAGS).len());
+        if shown != [0; 3] && a.unsent().is_empty() && c.unsent().is_empty() {
+            wrong.push(format!("way {way:05b}: the tag is back at a, c, e: {shown:?}, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
