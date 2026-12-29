@@ -542,9 +542,13 @@ fn stays(e: &str, since: u64, now: u64) -> bool {
     !away::for_now(e) && now.saturating_sub(since) > TRIED
 }
 
-// one folder's changes in one write: which of them were refused, and which wait on
+fn not_taken(e: &str) -> String {
+    format!("The shared folder did not take it: {}", away::words(e))
+}
+
+// one folder's changes in one write, at the time `at`: which of them were refused, and which wait on
 #[allow(clippy::type_complexity)]
-fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Waiting, String)>, Vec<Waiting>), String> {
+fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting], at: u64) -> Result<(Vec<(Waiting, String)>, Vec<Waiting>), String> {
     let out = std::cell::RefCell::new((Vec::new(), Vec::new()));
     let done = change(d, ns, &|c| {
         let (mut refused, mut later) = (Vec::new(), Vec::new());
@@ -554,7 +558,11 @@ fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Wait
                 Ok(o) => o,
                 Err(e) => {
                     eprintln!("passwords: a change to a shared folder waits: {e}");
-                    later.push((*w).clone());
+                    if stays(&e, w["since"].as_u64().unwrap_or(0), at) {
+                        refused.push(((*w).clone(), not_taken(&e)));
+                    } else {
+                        later.push((*w).clone());
+                    }
                     continue;
                 }
             };
@@ -588,7 +596,7 @@ fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Wait
             Some(_) => {
                 let mut all = (Vec::new(), Vec::new());
                 for w in list {
-                    let (r, l) = carry_one(d, ns, &[*w])?;
+                    let (r, l) = carry_one(d, ns, &[*w], at)?;
                     all.0.extend(r);
                     all.1.extend(l);
                 }
@@ -602,6 +610,11 @@ fn carry_one(d: &Device, ns: &Namespace, list: &[&Waiting]) -> Result<(Vec<(Wait
 /// What waits goes into its folders, as far as it can now; the rest waits for the next
 /// time. Whether anything is different for the person
 pub fn carry(d: &Device) -> Result<bool, String> {
+    carry_at(d, now())
+}
+
+/// `carry`, at the time `at`
+pub fn carry_at(d: &Device, at: u64) -> Result<bool, String> {
     let _one = turn(&CARRYING);
     let list: Vec<Waiting> = waiting(d)?.into_iter().filter(to_go).collect();
     let folders: std::collections::BTreeSet<&str> = list.iter().filter_map(|w| w["folder"].as_str()).collect();
@@ -609,7 +622,11 @@ pub fn carry(d: &Device) -> Result<bool, String> {
     for id in folders {
         let ns = space_of(id)?;
         let its: Vec<&Waiting> = list.iter().filter(|w| w["folder"] == id).collect();
-        let went = carry_one(d, &ns, &its).and_then(|(refused, later)| {
+        let went = carry_one(d, &ns, &its, at).and_then(|(refused, later)| {
+            // Passwords turned off: nothing of a folder is on this device
+            if !d.settings().passwords {
+                return Ok((refused, later));
+            }
             // what is in the folder is shown from it before it stops waiting here
             refresh_one(d, &ns).map(|new| {
                 came |= new;
@@ -620,7 +637,7 @@ pub fn carry(d: &Device) -> Result<bool, String> {
             Ok(x) => x,
             Err(e) if !away::for_now(&e) && taken_off(d, &ns) => (its.iter().map(|w| ((*w).clone(), "You can no longer change the shared folder this was typed in.".to_string())).collect(), vec![]),
             Err(e) => {
-                let given_up = its.iter().filter(|w| stays(&e, w["since"].as_u64().unwrap_or(0), now())).map(|w| ((*w).clone(), format!("The shared folder did not take it: {}", away::words(&e)))).collect();
+                let given_up = its.iter().filter(|w| stays(&e, w["since"].as_u64().unwrap_or(0), at)).map(|w| ((*w).clone(), not_taken(&e))).collect();
                 out = Err(e);
                 (given_up, its.iter().map(|w| (*w).clone()).collect())
             }

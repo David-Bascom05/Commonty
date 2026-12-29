@@ -2,7 +2,7 @@
 //! service, two boxes, and two members' devices. A program of its own: a
 //! process has one Passwords, on one device
 #![cfg(unix)]
-use commonty_app_passwords::folders::{any_waiting, ask, carry, give_back, kept, refresh, shown, Folders};
+use commonty_app_passwords::folders::{any_waiting, ask, carry, carry_at, forget, give_back, kept, refresh, shown, Folders};
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
@@ -127,6 +127,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     };
     let ann = signed_up("ann");
     let ravi = signed_up("ravi");
+    for d in [&ann, &ravi] { d.change_settings(|s| s.passwords = true).unwrap(); }
 
     // two boxes of ann's; ravi's device knows them as the album names them
     // and one of ravi's own, where what they need to read their folders again is kept
@@ -257,6 +258,16 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     assert!(!away.is_empty(), "the pieces of the entry");
     refresh(&ravi).unwrap();
     assert_eq!((entries(&ravi).len(), password(&ravi)), (2, json!("from-ravi")), "kept as it was read");
+    // a change to one that never can be read is given back after a day, and said
+    of_ravi.put(&folder, &at(login(1, "Broadband", "stuck"), 5), Some(&json!("2026-12-02T10:00:00.000Z"))).unwrap();
+    let hours = |n: u64| commonty_app_device::device::now() + n * 3600;
+    carry_at(&ravi, hours(23)).unwrap();
+    assert!(any_waiting(&ravi) && give_back(&ravi, |_, _| true).unwrap().is_empty());
+    assert!(carry_at(&ravi, hours(25)).unwrap());
+    let mut back = Vec::new();
+    let said = give_back(&ravi, |e, _| { back.extend(e.map(|(_, r)| r)); true }).unwrap();
+    assert!(said.len() == 1 && said[0].starts_with("The shared folder did not take it: what is there now could not be read"), "{said:?}");
+    assert_eq!((back[0]["login"]["password"].as_str(), any_waiting(&ravi)), (Some("stuck"), false));
     // nor is it written over unread: ravi's change waits for it
     of_ravi.put(&folder, &at(login(1, "Broadband", "blind"), 5), Some(&json!("2026-12-02T10:00:00.000Z"))).unwrap();
     assert!(any_waiting(&ravi));
@@ -355,6 +366,21 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     assert_eq!((moved.len(), moved[0]["id"].as_str(), any_waiting(&ravi), passwords(&ravi, "Bike")), (1, Some("own-1"), false, vec![json!("own-2")]));
     of_ravi.settled(&moved[0]);
     assert!(of_ravi.moved().is_empty());
+
+    // Passwords turned off while a change waits: it still goes into the folder, and
+    // nothing of the folder comes back on this device
+    away(true);
+    of_ravi.put(&folder, &at(login(23, "Barn", "sent-while-off"), 17), None).unwrap();
+    ravi.change_settings(|s| s.passwords = false).unwrap();
+    forget(&ravi);
+    away(false);
+    carry(&ravi).unwrap();
+    assert!(!any_waiting(&ravi) && kept(&ravi).is_empty() && !ravi.dir.join("passwords-shared").exists());
+    refresh(&ann).unwrap();
+    assert_eq!(passwords(&ann, "Barn"), ["sent-while-off"]);
+    ravi.change_settings(|s| s.passwords = true).unwrap();
+    refresh(&ravi).unwrap();
+    assert_eq!(passwords(&ravi, "Barn"), ["sent-while-off"]);
 
     // typed with no connection, and taken off before there is one: it comes back below
     away(true);

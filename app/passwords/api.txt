@@ -15,6 +15,7 @@ crate::folders: impl Shared for Folders
 crate::folders: pub fn any_waiting(d: &Device) -> bool
 crate::folders: pub fn ask(d: &Device, action: &Value) -> Option<Result<Value, String>>
 crate::folders: pub fn carry(d: &Device) -> Result<bool, String>
+crate::folders: pub fn carry_at(d: &Device, at: u64) -> Result<bool, String>
 crate::folders: pub fn drop_all(dir: &Path)
 crate::folders: pub fn forget(d: &Device)
 crate::folders: pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>, &Value) -> bool) -> Result<Vec<String>, String>

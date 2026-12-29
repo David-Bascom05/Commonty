@@ -504,7 +504,8 @@ Commonty decides; Bitwarden displays.
   folder refuses (the person may no longer change it, or there is no room) comes
   back once as an unfinished entry that says why, and so does what it did not take
   in a day for another reason than that nobody answered or it is not ready
-  (`away::for_now`). So does an entry of one's own put into a folder: a new entry
+  (`away::for_now`); one that waits because the entry there cannot be read is among
+  them. With Passwords turned off a change is sent and the folder not read. So does an entry of one's own put into a folder: a new entry
   there at once, and the own one in Trash until the shared one is on a box; then it
   goes for good, unless it was brought back or changed since. Refused, it comes back
   out of Trash. A Bitwarden app that moves one is told when it is there.
