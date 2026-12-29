@@ -226,6 +226,13 @@ pub(crate) fn change<R>(d: &Device, f: impl FnOnce(&mut Index) -> Result<R, Stri
     Ok(r)
 }
 
+/// Those of these messages that are in the list, each once: one pass, as all
+/// of a folder can be picked
+pub(crate) fn those<'a>(index: &'a mut Index, ids: &[String]) -> impl Iterator<Item = &'a mut Entry> {
+    let ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
+    index.entries.iter_mut().filter(move |e| ids.contains(&e.id))
+}
+
 /// The same for the spam filter
 pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(), String> {
     changed(d, FILTER, |t: Option<&Training>| {

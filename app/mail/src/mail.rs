@@ -761,12 +761,12 @@ impl MailExt for Device {
         if spam.is_some() {
             let account = self.account_key()?;
             let (index, _) = lists::here(self, &last_list(self, &account))?;
+            let ids: std::collections::HashSet<&String> = ids.iter().collect();
             for e in index.all().into_iter().filter(|e| ids.contains(&e.id)) {
                 raws.insert(e.id.clone(), raw_of(self, e).unwrap_or_default());
             }
         }
-        let one = |index: &mut Index, id: &String, changed: &mut Vec<String>| {
-            let e = index.get_mut(id).ok_or("no such message")?;
+        let one = |e: &mut Entry, changed: &mut Vec<String>| {
             let before = e.clone();
             // the filter would learn from the member's own words
             if e.sent && spam.is_some() && (spam == Some(true) || e.spam != Some(true)) {
@@ -795,15 +795,15 @@ impl MailExt for Device {
                 e.labels.retain(|l| l != "filtered");
             }
             if *e != before {
-                changed.push(id.clone());
+                changed.push(e.id.clone());
             }
-            Ok((was, guessed, spam_text(e, raws.get(id).map_or(&[][..], Vec::as_slice))))
+            Ok((was, guessed, spam_text(e, raws.get(&e.id).map_or(&[][..], Vec::as_slice))))
         };
         let mut all = |index: &mut Index| {
             changed.clear();
-            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id, &mut changed)).partition(Result::is_ok);
+            let (done, not): (Vec<_>, Vec<_>) = lists::those(index, ids).map(|e| one(e, &mut changed)).partition(Result::is_ok);
             match not.into_iter().find_map(Result::err) {
-                Some(why) if done.is_empty() => Err(why),
+                why if done.is_empty() && !ids.is_empty() => Err(why.unwrap_or_else(|| "no such message".into())),
                 _ => Ok(done.into_iter().flatten().collect::<Vec<_>>()),
             }
         };
@@ -955,8 +955,7 @@ impl MailExt for Device {
                 lists::change(self, |index| {
                     let mut any = false;
                     // one of several that is gone meanwhile is passed over
-                    for id in ids {
-                        let Some(e) = index.get_mut(id) else { continue };
+                    for e in lists::those(index, ids) {
                         any = true;
                         e.labels.retain(|l| l != label);
                         if *on {

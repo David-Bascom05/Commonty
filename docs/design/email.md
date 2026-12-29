@@ -125,7 +125,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   they do in other mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
   to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
-  archived, marked spam or marked read as one change of the list.
+  archived, marked spam or marked read as one change of the list. All takes
+  the rows that are listed; where there are more, a line under the bar offers
+  all of the folder, or all a search finds. Those further down are read then,
+  and drawn as the person gets there. More than 500 are not marked spam at
+  once, as each is read for the filter.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
   is under Archive, its labels, its address and a search. It is kept as the
   label `" archived"`, with a space before it that no one can type, so it syncs

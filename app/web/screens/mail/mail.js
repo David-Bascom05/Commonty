@@ -138,7 +138,7 @@ export const mail = {
     // a place can open a folder (`folder`); anything else keeps the person's own
     if (["inbox", "sent", "spam"].includes(p.folder)) Object.assign(view, { folder: p.folder, to: null, label: null });
     if (p.act) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null, show: "all" });
-    screen = { open: null, message: null, picked: new Set(), entries: [], drafts: [], query: p.query ?? "" };
+    screen = { open: null, message: null, picked: new Set(), entries: [], ahead: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
 
@@ -185,6 +185,7 @@ export const mail = {
       el("div", { className: "phone-tabs" }, screen.tabs,
         screen.choices = withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
+      screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
       screen.protection, screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
@@ -415,7 +416,11 @@ async function read() {
   // answer is the one to show
   const now = () => screen === mine && mine.turn === turn && place() === of;
   // read again after something changed: as many rows as are shown
+  mine.whole = false;
   mine.want = mine.shown === of ? Math.max(PAGE, mine.entries.length) : PAGE;
+  // those picked further down are read again with them
+  const deep = mine.shown === of && mine.ahead.some((e) => mine.picked.has(e.id));
+  const limit = !deep ? mine.want : mine.next ? mine.entries.length + mine.ahead.length : null;
   // no page of the list before goes under this one
   mine.next = null;
   mine.paging = false;
@@ -425,12 +430,13 @@ async function read() {
   // never another folder's messages under this name
   if (view.folder === "drafts") drawList();
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: mine.want } } }); }
-  catch (e) { if (now()) notRead(e, of); return; }
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit } } }); }
+  catch (e) { if (now()) { notRead(e, of); drawPicked(); } return; }
   if (!now()) return;
   screen.shown = of;
   screen.next = l.next ?? null;
-  screen.entries = l.entries;
+  screen.entries = deep ? l.entries.slice(0, mine.want) : l.entries;
+  screen.ahead = deep ? l.entries.slice(mine.want) : [];
   // (of the messages, so not over the drafts)
   screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
   screen.protection.text = l.protectionWarning || "";
@@ -469,15 +475,23 @@ function fill() {
   if (screen?.next && screen.query && screen.entries.length < screen.want) more();
 }
 
-// the next page, under the rows there are
-async function more() {
+// the next page, under the rows there are. `whole`: all the rest, which is
+// known then and drawn as the person gets there
+async function more(whole = false) {
   const mine = screen;
-  if (!mine?.next || mine.paging || view.folder === "drafts") return;
+  if (!mine || mine.paging || view.folder === "drafts") return;
+  if (!whole && mine.ahead.length) {
+    const from = mine.entries.length;
+    mine.entries = mine.entries.concat(mine.ahead.splice(0, PAGE));
+    drawList(from);
+    return;
+  }
+  if (!mine.next) return;
   mine.paging = true;
   const of = place(), turn = mine.turn;
   const now = () => screen === mine && mine.turn === turn && place() === of;
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: PAGE, after: mine.next } } }); }
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: whole ? null : PAGE, after: mine.next } } }); }
   catch (e) {
     if (!now()) return;
     mine.paging = false;
@@ -488,10 +502,12 @@ async function more() {
   if (!now()) return;
   mine.paging = false;
   mine.next = l.next ?? null;
+  if (whole) { mine.ahead = mine.ahead.concat(l.entries); return; }
   const from = mine.entries.length;
-  mine.entries.push(...l.entries);
+  mine.entries = mine.entries.concat(l.entries);
   // a page that found nothing changes nothing, unless it was the last
   if (l.entries.length || (!from && !mine.next)) drawList(from);
+  drawPicked();
   fill();
 }
 
@@ -510,6 +526,7 @@ function notRead(e, of) {
   if (view.folder === "drafts" || screen.shown === of) { fail(e); return; }
   screen.shown = null;
   screen.entries = [];
+  screen.ahead = [];
   sayNotRead(e);
 }
 
@@ -1170,7 +1187,7 @@ const canSnooze = (e) => canArchive(e) && !archived(e);
 const canSpam = (e) => !e.sent && !trashed(e);
 // searched by itself, and in no other search
 const apart = () => ["spam", "trash"].includes(view.folder);
-const several = (list, one, more) => (list.length === 1 ? one : `${list.length} ${more}`);
+const several = (list, one, more) => (list.length === 1 ? one : `${list.length.toLocaleString()} ${more}`);
 // one message or several: those that are not there yet, or all of them back
 function putAway(...list) {
   const inbox = list.filter((e) => !archived(e));
@@ -1208,7 +1225,7 @@ async function markPicked() {
 // a row stands for its whole conversation
 const idsOf = (e) => (e.conversation?.length ? e.conversation : [e.id]);
 const entryFor = (id) => screen.entries.find((e) => e.id === id) ?? screen.entries.find((e) => idsOf(e).includes(id));
-const pickedOnes = () => screen.entries.filter((e) => screen.picked.has(e.id));
+const pickedOnes = () => (screen.picked.size ? [...screen.entries, ...screen.ahead].filter((e) => screen.picked.has(e.id)) : []);
 function pickRow(id, range = false) {
   const list = screen.entries, at = list.findIndex((e) => e.id === id);
   if (at < 0) return;
@@ -1222,7 +1239,28 @@ function pickAll() {
   screen.picked = new Set(screen.entries.map((e) => e.id));
   drawPicked();
 }
+// all there are here, those further down than the list has been read too
+async function pickWhole() {
+  const mine = screen, of = place(), turn = mine.turn;
+  mine.whole = true;
+  drawPicked();
+  // let go of, or read again, meanwhile: no more is picked
+  const here = () => screen === mine && mine.whole && mine.turn === turn && place() === of;
+  while (here() && mine.next) {
+    if (mine.paging) { await new Promise((then) => setTimeout(then, 50)); continue; }
+    // (a search reads some of the older ones at a time)
+    const from = mine.next;
+    await more(true);
+    if (mine.next === from) break;
+  }
+  const done = here() && !mine.next;
+  if (screen !== mine) return;
+  mine.whole = false;
+  if (done) mine.picked = new Set([...mine.entries, ...mine.ahead].map((e) => e.id));
+  drawPicked();
+}
 function unpick() {
+  screen.whole = false;
   screen.picked.clear();
   drawPicked();
 }
@@ -1235,9 +1273,10 @@ function drawPicked() {
     r.ariaPressed = list.length ? String(screen.picked.has(r.dataset.id)) : null;
   }
   bar.hidden = !list.length;
+  drawRest(list.length);
   if (!list.length) return;
   const act = (name, label, onclick) => el("c-iconbutton", { icon: name, label, size: "small", onclick });
-  bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
+  bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, list.length.toLocaleString(), el("span", { text: " selected" })), ...(list.length < screen.entries.length ? [btn("All", pickAll)] : []), el("span", { className: "grow" }),
     ...(!list.every(canArchive) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     ...(!list.every(canArchive) ? [] : [screen.moveMany ??= withMenu(act("folder", "Move"), () => own.targets(pickedOnes()), { label: "Move to" })]),
     act(list.every(trashed) ? "undo" : "trash", list.every(trashed) ? "Put back" : "Delete", () => throwAway(...pickedOnes())),
@@ -1248,8 +1287,18 @@ function drawPicked() {
       return [{ label: now.some((e) => !e.read) ? "Mark read" : "Mark unread", icon: "read", onpick: markPicked },
         { label: now.every((e) => e.starred) ? "Unstar" : "Star", icon: "star", onpick: () => starred(...now) },
         ...(now.every(canSnooze) ? [{ label: "Snooze", icon: "clock", onpick: sleepMany }] : []),
-        ...(now.every(canSpam) ? [{ label: now.every((e) => e.spam) ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(...now) }] : [])];
+        // (each is read for the spam filter: a few hundred, not a whole folder)
+        ...(now.length <= 500 && now.every(canSpam) ? [{ label: now.every((e) => e.spam) ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(...now) }] : [])];
     }, { label: "More", align: "end" }));
+}
+// every row there is has been picked, and there are more further down
+function drawRest(n) {
+  const rest = screen.pickRest;
+  const { entries, ahead, next, whole } = screen;
+  rest.hidden = !n || !whole && (n < entries.length || !next && n === entries.length + ahead.length);
+  if (rest.hidden) return;
+  const where = screen.query ? "Select all results" : `Select all in ${folderName()}`;
+  rest.replaceChildren(el("c-button", { label: where, variant: "secondary", size: "small", busy: Boolean(screen.whole), onclick: pickWhole }));
 }
 // the labels there are, ticked where all the selected have them, and a new one
 function labelsFor() {
@@ -1296,7 +1345,7 @@ function held(row, id) {
 // of the list at once, saved behind it
 async function move(list, change, said) {
   let ids = list.flatMap(idsOf);
-  const mine = screen;
+  const mine = screen, these = new Set(ids);
   // (into a folder, or out of one: the app answers where each was)
   let was = null;
   const send = async (c) => {
@@ -1311,9 +1360,10 @@ async function move(list, change, said) {
   const [what, on] = Object.entries(change)[0];
   // (a search and a label's list hold it still: they are read again)
   mine.turn = (mine.turn ?? 0) + 1;
-  mine.beside = Math.max(0, mine.entries.findIndex((x) => ids.includes(x.id)));
-  const of = place(), gone = mine.entries.filter((x) => ids.includes(x.id));
-  mine.entries = mine.entries.filter((x) => !ids.includes(x.id));
+  mine.beside = Math.max(0, mine.entries.findIndex((x) => these.has(x.id)));
+  const of = place(), gone = mine.entries.filter((x) => these.has(x.id));
+  mine.entries = mine.entries.filter((x) => !these.has(x.id));
+  mine.ahead = mine.ahead.filter((x) => !these.has(x.id));
   mine.picked.clear();
   if (ids.includes(mine.open)) closeMessage();
   if (view.folder !== "drafts") drawList();
@@ -1332,7 +1382,7 @@ async function move(list, change, said) {
     // where they were taken from, their rows are back before it is saved
     if (screen && view.folder !== "drafts" && screen.shown === of && place() === of) {
       screen.turn = (screen.turn ?? 0) + 1;
-      screen.entries = [...screen.entries.filter((x) => !gone.some((g) => g.id === x.id)), ...gone].sort((a, b) => stands(b) - stands(a));
+      screen.entries = [...screen.entries.filter((x) => !these.has(x.id)), ...gone].sort((a, b) => stands(b) - stands(a));
       drawList();
     }
     try { await send({ [what]: !on }); } catch (err) { fail(err); }
