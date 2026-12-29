@@ -1108,6 +1108,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
+- **Whisper after the key is let go** (2026-12-29, the processor alone, 4 virtual CPUs of a 2.3 GHz Xeon; the key is let go 0.3 s after the last
+  word, `COMMONTY_LET_GO=0.3`; `core/voice/run/tests/speed.rs`; median, and the longest; word errors before and after):
+
+  | speech | recordings | small, before | small, after | word errors | base, before | base, after | word errors |
+  |---|---|---|---|---|---|---|---|
+  | 5 s | 6 | 1.30 s (2.02) | 0.73 s (0.93) | 2, 2 of 75 | 0.18 s (0.51) | 0.16 s (0.30) | 7, 6 |
+  | 15 s | 4 | 1.55 s (2.08) | 0.83 s (1.18) | 7, 7 of 143 | 0.33 s (0.50) | 0.15 s (0.22) | 11, 11 |
+  | 60 s | 3 | 1.06 s (1.33) | 0.52 s (0.92) | 22, 22 of 440 | 0.25 s (0.26) | 0.13 s (0.20) | 38, 37 |
+
+  Most of what was heard is written by then, and the model is loaded: what is left is one pass over the end, and four fifths of that is the
+  encoder. Two things made it long. **The file has five bits a weight** (Q5_1), which keeps the download small and which the processor
+  must spread out each time: `native/shim_eight.cpp` makes eight of them (Q8_0) as the file is read: loading small takes 0.5 s for 0.15 s, and 75 MB more memory (0.39 GB for 0.32). Not with a graphics card. All 73 recordings
+  at once: small 113 s before, 67 s after, 74 and 75 word errors of 1,150; base 26 s and 17 s, 121 and 112. **A pass that was no longer wanted**
+  went on to the end of the encoder, up to a second, before the last one could begin: it is ended in the middle now
+  (`patches/whisper.cpp-stop-in-the-middle.patch`). Looked at and left: a window of 7 s or 5 s in place of 10 s at the least is a quarter to two fifths quicker again, but small then
+  has 68 or 69 word errors where it had 56 (of 904); the newer processors' instructions (AVX-512, VNNI) give a tenth to a fifth.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). The language is looked for in the same window, and the words begin with what was encoded for it
   (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds of its own it took longer than the words did.
