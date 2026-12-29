@@ -12,7 +12,7 @@ const drawn = new WeakMap(); // host -> stops the drawing before
 const el = (className) => Object.assign(document.createElement("div"), { className });
 // once the page has drawn a frame: a part filled before it was ever left out
 // of one is laid out with the rest. A window not shown draws none
-function afterFrame(f) {
+export function afterFrame(f) {
   let done = false;
   const once = () => { if (!done) { done = true; f(); } };
   requestAnimationFrame(() => setTimeout(once, 0));

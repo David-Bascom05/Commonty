@@ -6,7 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { rows as longList } from "../../kit/rows.js";
+import { afterFrame, rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, moment, status, settingsWrite, toast } from "../../app.js";
 import { lineOf, together } from "../../shared/file/found.js";
@@ -859,10 +859,16 @@ export const files = {
       Object.assign(p, { view, query: q });
       page.classList.toggle("trash", view === "trash");
       lookInside(120);
-      draw();
-      body.scrollTop = 0;
+      // in a large library the letter is seen first, the list right after it:
+      // the browser takes a while to let go of thousands of rows
+      if ((store.list()?.things.length ?? 0) < 2000) { found(); return; }
+      if (!owed) afterFrame(() => { if (owed && !letGo.signal.aborted) found(); });
+      owed = true;
     }, { signal: letGo.signal });
+    let owed = false; // a letter typed is not in the list yet
+    const found = () => { owed = false; draw(); body.scrollTop = 0; };
     this.first = (q) => {
+      if (owed) found();
       if (view !== "search" || q !== p.query || !shown.length) return false;
       open(shown[0]);
       return true;
