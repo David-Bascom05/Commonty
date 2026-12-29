@@ -725,6 +725,17 @@ await look({
       await sentToo();
       const tooWide = `(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`;
       if (await p.run(tooWide)) found.push("the bar over picked messages is wider than the list");
+      // the smallest window, and a long number beside All
+      if (width === 1280) {
+        await p.resize(800, 600);
+        const past = `(() => { const b = document.querySelector(".pick-bar"), at = b.getBoundingClientRect().right + 1, all = [...b.children].map((x) => x.getBoundingClientRect().right); return Math.max(...all) > at; })()`;
+        if (await p.run(past)) found.push("the bar over picked messages is wider than the list at 800 px");
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "1,234"`);
+        if (await p.run(past)) found.push("a long number makes the bar wider than the list at 800 px");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-800.png`, await p.shot());
+        await p.run(`document.querySelector(".pick-bar b").firstChild.data = "2"`);
+        await p.resize(1280, 720);
+      }
       // labelled at once, by a label there is and by a new one
       const pickMenu = async (l) => {
         const item = `[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}")`;
@@ -764,6 +775,24 @@ await look({
       await see(`${rest} && document.querySelector(".pick-rest").textContent === "Select all in Inbox" && Number(document.querySelector(".pick-bar b").textContent.match(/\\d+/)[0]) < 1000`, "All picks more than is listed, or the rest is not offered");
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/pick-rest-${width}.png`, await p.shot());
       if (await p.run(tooWide)) found.push("the bar over a hundred picked messages is wider than the list");
+      // read in vain: it says so, and what was picked stays
+      const few = await p.run(`document.querySelector(".pick-bar b").textContent`);
+      await p.run('window.__why = "the disk does not answer"; window.__fails = "list"');
+      await allOf(".pick-rest");
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the disk does not answer")) && ${rest} && ${said} === "${few}" && !document.querySelector(".pick-rest button").disabled`, "all could not be read, and it does not say so or offers it no more");
+      // let go of while they are read: nothing is picked when they come
+      await p.run('window.__fails = null; window.__held = "list"');
+      await allOf(".pick-rest");
+      await see(`document.querySelector(".pick-rest button").disabled`, "nothing shows that all are being read");
+      await act("Clear selection");
+      await p.run("window.__held = null; window.__answer()");
+      await pause();
+      if (await p.run(`document.querySelectorAll(".msg.picked").length || document.querySelector(".pick-bar").checkVisibility()`)) found.push("let go of while all are read, they are picked all the same");
+      await mail();
+      await p.run(`document.querySelector('.msg[data-id="long-0"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message of a long mailbox is not picked again");
+      await allOf(".pick-bar");
+      await see(rest, "the rest is not offered again");
       const began = Date.now();
       await allOf(".pick-rest");
       await see(`${said} === "${n.toLocaleString("en-US")} selected" && !${rest}`, "Select all in Inbox does not pick all of them");

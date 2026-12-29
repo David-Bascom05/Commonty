@@ -234,6 +234,9 @@
   .found .list-head { gap: 4px; }
   .list { width: 260px; }
   .pick-bar { gap: 0; padding: 0 4px; }
+  .pick-bar b { padding: 0 2px; }
+  .pick-bar c-iconbutton { flex: 0 1 36px; min-width: 24px; }
+  .pick-bar c-iconbutton button { width: 100%; }
   .reader-in { padding: 24px 24px 96px; }
 }
 
