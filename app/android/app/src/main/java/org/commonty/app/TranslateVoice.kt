@@ -49,6 +49,10 @@ object TranslateVoice {
     @Volatile
     private var ready = false
 
+    // the engine said whether it can speak; what was asked for before that
+    private var answered = false
+    private val early = ArrayList<() -> Unit>()
+
     @Volatile
     private var audio: AudioManager? = null
 
@@ -122,7 +126,14 @@ object TranslateVoice {
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        tts = TextToSpeech(app) { status -> ready = status == TextToSpeech.SUCCESS }.apply {
+        tts = TextToSpeech(app) { status ->
+            val waited = synchronized(this) {
+                ready = status == TextToSpeech.SUCCESS
+                answered = true
+                early.toList().also { early.clear() }
+            }
+            waited.forEach { it() }
+        }.apply {
             setOnUtteranceProgressListener(listener)
         }
     }
@@ -173,6 +184,12 @@ object TranslateVoice {
     // `speed`: in hundredths of the voice's own
     fun say(context: Context, id: Long, text: String, lang: String, out: String, speed: Int) {
         start(context)
+        val asked = generation
+        val waits = synchronized(this) {
+            if (!answered) early.add { if (generation == asked) say(context, id, text, lang, out, speed) else said(id) }
+            !answered
+        }
+        if (waits) return
         val engine = tts
         val found = voice(lang)
         if (engine == null || found == null) {
@@ -180,9 +197,9 @@ object TranslateVoice {
             return
         }
         val key = id.toString()
-        val asked = Saying(id, out, generation, earGeneration, speed)
-        saying[key] = asked
-        open[id] = asked
+        val piece = Saying(id, out, generation, earGeneration, speed)
+        saying[key] = piece
+        open[id] = piece
         engine.voice = found
         engine.setSpeechRate(speed / 100f)
         if (engine.synthesizeToFile(text, null, File("/dev/null"), key) != TextToSpeech.SUCCESS) {

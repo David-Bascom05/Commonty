@@ -21,7 +21,10 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Each half stays at its newest line until its reader goes back;
+  original, Say again and Copy, in its reader's language. Say again is slow
+  whatever the voice's speed, comes next after what is being said, and works
+  with Speak off and after Stop: theirs in the earbuds, or else on the phone;
+  yours on the phone. Not into a call, and with Listen only never aloud. Each half stays at its newest line until its reader goes back;
   then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
 - **Turn.** Two people opposite each other read with the top half turned round;
@@ -84,8 +87,8 @@ so David first.
 | Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
 | Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
 | Text in a picture one has | Not built | large: the same reader; the screen after it is small |
-| Hear a translation | Built in a talk, by the phone's own voices; not for typed text, and no line can be heard again | small |
-| Copy or share one line of a talk | Not built; Save keeps the whole talk | small |
+| Hear a translation | Built in a talk, by the phone's own voices; any line again with a tap; not for typed text | small |
+| Copy one line of a talk | Built: a tap on the line, Copy | none |
 | Phrasebook: translations starred and kept | Not built | medium: kept sealed in the person's storage and on their other devices |
 | History | Not built, on purpose so far: words are gone on Close or a lock, and only Save keeps a talk | medium: the phrasebook's storage, off until the person turns it on; whether to have it is David's |
 | Text selected in other apps, "Translate" in Android's menu | Not built | medium: Android's side, and the lock before anything shows |

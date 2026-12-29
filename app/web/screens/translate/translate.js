@@ -198,17 +198,28 @@ function typed() {
 }
 
 // one line: what it means to the one reading, solid then grey; before any
-// translation, what is being heard. A tap shows what was said
-function line(l, lang) {
-  const meant = l.said || l.draft;
-  const solid = meant ? l.said : l.heard;
-  const grey = meant ? l.draft : l.hearing;
-  const e = el("button", { type: "button", className: `tr-line${meant ? "" : " waiting"}`, ariaExpanded: String(opened.has(l.line)), // a whole line of words, tapped for its original
-    onclick: () => { if (opened.has(l.line)) opened.delete(l.line); else opened.add(l.line); drawn = ""; draw(); } },
-    el("span", { className: "solid", text: solid }), el("span", { className: "grey", text: grey }),
-    opened.has(l.line) && meant ? el("span", { className: "tr-original", text: l.heard + l.hearing }) : null);
-  e.lang = meant ? lang : lang === "en" ? "zh" : "en";
-  return e;
+// translation, what is being heard. A tap shows what was said, to hear or copy.
+// The same elements for as long as it stands: a press is not lost to a new word
+function line(number, lang) {
+  const words = lang === "zh" ? ["再说一遍", "复制"] : ["Say again", "Copy"];
+  const said = el("button", { type: "button", // a whole line of words, tapped for its original
+    onclick: () => { if (opened.has(number)) opened.delete(number); else opened.add(number); drawn = ""; draw(); } });
+  const acts = el("div", { className: "tr-acts", lang },
+    seen.voice.can ? button(words[0], () => act({ do: "again", line: number }), { variant: "secondary", size: "small" }) : null,
+    button(words[1], async () => {
+      try { await navigator.clipboard.writeText(lines.get(number).said); toast("Copied"); } catch { fail("Could not copy"); }
+    }, { variant: "quiet", size: "small" }));
+  const node = el("div", {}, said);
+  return { node, draw(l) {
+    const meant = l.said || l.draft;
+    const open = opened.has(number) && meant;
+    said.className = `tr-line${meant ? "" : " waiting"}`;
+    said.ariaExpanded = String(!!open);
+    said.lang = meant ? lang : lang === "en" ? "zh" : "en";
+    said.replaceChildren(el("span", { className: "solid", text: meant ? l.said : l.heard }), el("span", { className: "grey", text: meant ? l.draft : l.hearing }),
+      open ? el("span", { className: "tr-original", text: l.heard + l.hearing }) : "");
+    if (!open || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
+  } };
 }
 
 // what one of the two reads: what the other said. It stays the same element
@@ -219,7 +230,7 @@ function pane(reader, lang) {
   const newest = el("div", { className: "tr-newest", hidden: true }, button(lang === "zh" ? "最新" : "Newest", () => { follows = true; toEnd(); }, { variant: "secondary", size: "small" }));
   const node = el("div", { className: `tr-pane ${reader}` }, list, newest);
   newest.lang = lang;
-  const shown = new Map(); // line number: its element, and what it was drawn from
+  const shown = new Map(); // line number: what draws it, and what it was drawn from
   let follows = true; // the newest line stays in view
   const toEnd = () => { node.scrollTop = node.scrollHeight; newest.hidden = follows; };
   node.addEventListener("scroll", () => {
@@ -234,9 +245,10 @@ function pane(reader, lang) {
       if (!l.side || l.side === reader) continue;
       const from = JSON.stringify([l, opened.has(l.line)]), was = shown.get(l.line);
       if (was?.from === from) continue;
-      const e = line(l, lang);
-      if (was) was.e.replaceWith(e); else list.append(e);
-      shown.set(l.line, { e, from });
+      const it = was?.it ?? line(l.line, lang);
+      if (!was) list.append(it.node);
+      it.draw(l);
+      shown.set(l.line, { it, from });
     }
     if (!shown.size && seen.running && !seen.held) list.append(waits); else waits.remove();
     if (follows) toEnd();

@@ -394,6 +394,8 @@ impl Translate {
             self.unload();
             e.to_string()
         })?;
+        // a line of the last talk, asked for again, is not to be heard in this
+        self.hush();
         // a call may be on already: said as soon as it opens
         self.held.store(false, Ordering::SeqCst);
         if let Err(e) = self.host.mic_start(c.speak, mine) {
@@ -512,13 +514,45 @@ impl Translate {
     fn speak(&self) {
         let ready = lock(&self.speech).ready(Instant::now());
         for mut u in ready {
-            if self.running() {
+            if u.again && !self.over.load(Ordering::SeqCst) {
+                self.host.voice().say(&u);
+            } else if self.running() {
                 // the delay's parts, and no word: the voice tells its own
                 eprintln!("translate: piece {}: final {} ms after the first of its sound, waited {} ms, speed {}", u.id, u.after_ms, u.waited_ms, u.speed);
                 self.host.voice().say(&u);
             }
             u.text.zeroize();
         }
+    }
+
+    // the translation of line `number` said again, to the one who reads it;
+    // a call or a lecture is not talked into
+    fn again(&self, number: u64) -> Result<(), String> {
+        let c = self.choices();
+        let (text, side) = {
+            let talk = lock(&self.talk);
+            let line = talk.lines.iter().find(|l| l.line == number).ok_or("no such line")?;
+            (line.said.clone(), line.side)
+        };
+        let mut text = zeroize::Zeroizing::new(text);
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
+        let voice = self.host.voice();
+        let out = if lang == c.yours && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
+        if self.running() && self.held.load(Ordering::SeqCst) {
+            return Err("A call or another app has the microphone.".into());
+        }
+        if voice.missing(lang) {
+            return Err(format!("No offline voice for {}.", <&Tongue>::from(lang).name));
+        }
+        if c.listen_only && out == Out::Speaker {
+            return Err("Put earbuds in to hear it.".into());
+        }
+        lock(&self.speech).again(out, std::mem::take(&mut *text), lang);
+        self.speak();
+        Ok(())
     }
 
     fn hush(&self) {
@@ -869,8 +903,10 @@ impl Translate {
             }
             "start" => self.start()?,
             "stop" => self.stop(),
+            "again" => self.again(action["line"].as_u64().ok_or("no line")?)?,
             // the screen closed on a finished talk: its words go
             "clear" if !self.running() => {
+                self.hush();
                 lock(&self.talk).clear(None);
                 lock(&self.typed).clear();
                 self.rest();
@@ -879,6 +915,7 @@ impl Translate {
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {
+                    self.hush();
                     self.rest();
                 }
             }
