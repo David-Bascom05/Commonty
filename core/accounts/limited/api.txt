@@ -11,6 +11,7 @@ crate: pub mod space
 crate: pub mod store
 crate: pub mod testing
 crate: pub mod token
+crate: pub mod tv
 crate::asks: #[derive(Debug)] pub struct Limits<K>
 crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Queued
 crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Queued :: pub answer: Option<bool>
@@ -309,3 +310,32 @@ crate::token: pub fn id_ok(s: &str) -> bool
 crate::token: pub fn new_id() -> Result<String, getrandom::Error>
 crate::token: pub fn new_secret() -> Result<String, getrandom::Error>
 crate::token: pub fn secret_ok(s: &str) -> bool
+crate::tv: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Wants<'a>
+crate::tv: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Wants<'a> :: File(&'a str)
+crate::tv: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Wants<'a> :: Note(u64)
+crate::tv: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Wants<'a> :: Object(Bytes32)
+crate::tv: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Unreadable
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub account: Bytes32
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub id: Bytes32
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub keys: KeyList
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub number: u64
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub objects: BTreeSet<Bytes32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pass :: pub shelf: Thing
+crate::tv: #[derive(Debug)] pub struct Held
+crate::tv: impl Held
+crate::tv: impl Held :: pub fn asked(&self) -> u64
+crate::tv: impl Held :: pub fn may(&self, public: &Bytes32, wants: Wants, maker: Maker, time: u64) -> Result<Permit<Tv>, No>
+crate::tv: impl Held :: pub fn may_as(&self, key: &str, wants: Wants, maker: Maker, time: u64) -> Result<Permit<Tv>, No>
+crate::tv: impl Held :: pub fn new(pass: Pass, named: &Order, asked: u64, before: Option<&Held>) -> Result<Held, Stale>
+crate::tv: impl Held :: pub fn pass(&self) -> &Pass
+crate::tv: impl Held :: pub fn renew(&mut self, named: &Order, asked: u64) -> Result<(), Stale>
+crate::tv: impl Pass
+crate::tv: impl Pass :: pub fn decode(bytes: &[u8]) -> Result<Pass, Unreadable>
+crate::tv: impl Pass :: pub fn encode(&self) -> Vec<u8>
+crate::tv: impl Pass :: pub fn new(account: Bytes32, id: Bytes32, shelf: Thing, key: &str, public: &Bytes32, now: u64) -> Result<Pass, Refused>
+crate::tv: impl Pass :: pub fn order(&self) -> Order
+crate::tv: impl Pass :: pub fn removed(&self, now: u64) -> Result<Pass, Refused>
+crate::tv: impl Pass :: pub fn with_objects(&self, objects: BTreeSet<Bytes32>) -> Result<Pass, Refused>
+crate::tv: pub const NOTE_MOST: u64
+crate::tv: pub const OBJECTS_MOST: usize

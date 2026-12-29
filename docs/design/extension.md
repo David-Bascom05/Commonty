@@ -257,7 +257,10 @@ nothing came up over the menu after it (a popover, a dialog, a part gone to
 full screen, also one that was there before), the page has not faded, clipped or turned
 it, and five points of it are it. Something raised since puts ours up again, and
 no press counts for a quarter of a second. A frame cannot tell what lies over
-itself: no menu comes up in one, and the popup fills it.
+itself: the menu for a field in one is drawn and watched by the script in the
+window's page, as a payment company's is, and before the form is filled that
+script says that the frame is still in sight. A frame within a frame has no
+menu there: the popup's parts can be copied.
 
 ## Parts
 

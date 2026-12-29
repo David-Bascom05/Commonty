@@ -1,12 +1,13 @@
 # Every device lost, the new one a phone (docs/design/storage.md, Testing a
 # restore): the app on an Android emulator, signed in with the recovery key
 # alone, shows what was there. Against a made-up fleet on the runner
-# (app/tauri/src/e2e_every_device_lost/phone.rs). By hand, not for each change:
-# it builds the app twice, once for the phone. Not run on a runner yet: once it
-# has passed, it gets a daily schedule and an issue when it fails
+# (app/tauri/src/e2e_every_device_lost/phone.rs). Once a day on main and by
+# hand, not for each change: it builds the app twice, once for the phone
 name: android-lost
 
 on:
+  schedule:
+    - cron: "52 10 * * *"
   workflow_dispatch:
 
 permissions:
@@ -67,3 +68,28 @@ jobs:
           export PATH="$PWD/target/debug:$PATH"
           COMMONTY_LOST_APK="$RUNNER_TEMP/check/commonty.apk" COMMONTY_LOST_SDK="$RUNNER_TEMP/emulatorSdk" \
             cargo test -p commonty-app --lib -- --ignored --exact e2e_every_device_lost::phone::a_phone_shows_it_too --nocapture
+
+  # an issue mails the admins; this job runs none of our code. A run by hand is
+  # read by who started it
+  alert:
+    needs: phone
+    if: ${{ always() && github.event_name == 'schedule' && needs.phone.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="The phone test of every device lost failed"
+          body="An Android phone signed in with the recovery key alone did not show what was there, or could not be tested (made-up accounts, no real one). What was found: $RUN_URL"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

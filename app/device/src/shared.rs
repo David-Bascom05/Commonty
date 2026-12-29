@@ -359,9 +359,7 @@ pub type Readers = (String, Vec<(String, bool)>);
 
 /// Whether a person may put files into a shared space, or take them out again:
 /// the window offers it only then, and every way in asks `space_writes`, the
-/// drive and the terminal too. On once large spaces keep their lists in parts,
-/// and once a space's file says who first added it: until then a person who
-/// only changed another's file could take it back (`Device::take_back`)
+/// drive and the terminal too. On once large spaces keep their lists in parts
 pub(crate) const SPACE_WRITES: bool = false;
 
 impl Device {
@@ -482,7 +480,6 @@ impl Device {
     }
     /// One turn of sending what is kept; true: there is more
     pub(crate) fn shared_give(&self)->Result<bool,String>{
-        self.backs_left();
         // a rename waits for what was saved before it, and may free a name
         if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
         self.shared_outbox()?;
@@ -521,8 +518,6 @@ impl Device {
     /// namespace is its own durable CAS checkpoint; retries reopen its current
     /// head and cannot overwrite a concurrent edit.
     pub fn shared_maintenance(&self) -> Result<(), String> {
-        // these wait for no turn of the pass, nor for what stops it
-        self.backs_left();
         let result=self.shared_maintenance_pass();
         let renames=self.names_wait().unwrap_or(false);
         match self.names_left(){
@@ -602,7 +597,7 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
@@ -722,7 +717,7 @@ impl Device {
                 let thing = namespace.thing.clone();
                 let label = self.with_shared(namespace, false, |content| {
                     let entries = content.entries();
-                    // all of it was taken back: there is nothing to give anybody
+                    // all of it is gone from there: there is nothing to give anybody
                     if service == Service::Files && entries.is_empty() { return Ok(None); }
                     let name = match service {
                         Service::Git => entries.iter().find(|e| e.name.contains("/meta/")).and_then(|e| e.name.split('/').nth(1)),

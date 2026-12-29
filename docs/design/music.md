@@ -990,7 +990,7 @@ only typed is not.
 - One output picker in the player: this device, Commonty devices nearby,
   Cast devices and groups, UPnP renderers, Sonos rooms and groups, and
   (later) Sendspin and Snapcast speakers.
-- Cast: Movies' verified path (`movies_cast_auth.rs`), loading the
+- Cast: the shared verified path ([casting.md](casting.md)), loading the
   device's LAN URL; Cast plays Opus, FLAC, AAC and MP3, so the copy being
   played is sent as it is. A Cast group is one output, synced by Google.
 - UPnP and Sonos: found by SSDP, controlled by SOAP (`SetAVTransportURI`,
@@ -1347,12 +1347,10 @@ speaker.
 
 Not yet, and what each waits for:
 
-- **Google Cast** reuses Movies' verified path (`movies_cast.rs`: discovery,
-  `device_auth`, `cast_play`, the pinned roots). Those live in the Movies
-  crate; Music reaching into it would make Music depend on Movies, against
-  the unit rules. The way is to move the Cast protocol (discovery, framing,
-  the device check, `cast_play`) into a crate of its own that both use. That
-  moves Movies' code and is Movies' owner's call, so it is not done here.
+- **Google Cast**: the verified path is shared now, `app/shared/cast`
+  ([casting.md](casting.md)): finding receivers, the proof of what one is,
+  and playing. Music has yet to use it (its `Plays`, and its own end at a
+  lock).
 - **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
   last two need David's OK on libraries.
 - **Media controls** need a library each way (MPRIS over D-Bus, SMTC,

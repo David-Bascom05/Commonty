@@ -189,6 +189,7 @@ Surveyed 2026-12-22 across the branches.
 | Music Subsonic password and API key (music-subsonic) | per device, plain file | API key yes; password partly | Subsonic's token login is MD5 of password and salt, so the server must hold the password itself: a sealed secret a checker opens, as for S3. After music merges. |
 | Passwords' loopback server (passwords-7) | URL secret, then PIN | no | Bitwarden clients have nowhere to put a key; it opens the whole vault and must keep needing the PIN. |
 | Computers and sites (compute.md, planned) | "limited devices" | yes, by proof | Build on this. |
+| TVs (tv.md) | none | yes, by proof | The box's side is built; letting one in is not. |
 | Buckets (buckets.md) | none | yes | With buckets. |
 | Git push by agents (git-host-gaps) | device keys only | yes, service `repo` | With that work. |
 | CI job token, OIDC grants (ci.md) | one job, signed by the owner's device, checked by the Worker | no | Already narrower than a key and ends with its job; OIDC's form is the clouds'. |
@@ -227,7 +228,8 @@ byte limit is the key's, the largest any of its parts asks for: a bucket's
 Not yet, each needed before any service is served elsewhere: queued asks; sealing secrets to checkers; making and cancelling
 in the CLI; moving the agent's
 Allow and Deny state itself into the shared crate. `Bucket` and
-`Repository` are served, on this computer alone (buckets.md, git.md).
+`Repository` are served, on this computer alone (buckets.md, git.md). `Tv` has
+`served` true for the box's handler (tv.md), though no TV can be let in yet.
 
 Open for David: compute.md allows a secret "on other hardware" for attested
 boxes. A granted Files folder there would put its key set on a box the member
