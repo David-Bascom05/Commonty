@@ -11,6 +11,7 @@ import { out, watch, wears } from "./corner.js";
 import { helps } from "./help.js";
 import { guides } from "../screens/docs/stub.js";
 import { unpack } from "../screens/docs/guide.js";
+import { able, asks, card, run } from "./does.js";
 import { runnable, stops, label, here as toursHere, offered, ring } from "./tours.js";
 import { findControl } from "../kit/monty.js";
 
@@ -41,8 +42,9 @@ const part = (className, ...children) => el("span", { className, ariaHidden: "tr
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
 // `speak` makes the button that speaks into a field (screens/dictation/talk.js)
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, speak = () => null) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false }), speak = () => null) {
   if (document.getElementById("monty")) return null;
+  asks(invoke);
   let st = empty();
   let open = false;
   // the message being answered; what comes for an earlier one is dropped
@@ -79,10 +81,10 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     for (const b of st.buttons) log.append(el("button", { className: "m-opt", type: "button", text: b.label, onclick: () => press(b.id) }));
     if (st.ask) {
       const a = st.ask;
-      log.append(el("div", { className: "m-card" }, el("p", { text: a.text }),
-        el("button", { className: "m-opt", type: "button", text: "Do it", onclick: () => answer(a.id, "approve") }),
-        el("button", { className: "m-opt", type: "button", text: "Cancel", onclick: () => answer(a.id, "cancel") })));
+      if (offer?.id !== a.id) offer = offering(a);
+      log.append(offer.el);
     }
+    if (st.open) log.append(el("c-button", { label: "Open", variant: "secondary", size: "small", onclick: () => lead(st.open) }));
     for (const g of st.guides) {
       log.append(el("c-button", { label: `Guide: ${g.title}`, icon: "file", variant: "secondary", size: "small", onclick: () => {
         // in a narrow window the panel would lie over the guide
@@ -112,6 +114,37 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     button();
   }
 
+  // the card of what he would do, made once: a choice on it stays as the panel is drawn again
+  let offer = null;
+  function offering(a) {
+    const c = card(a.action, a.args, has().on), no = el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: () => answer(a.id, "cancel") });
+    if (!c) return { id: a.id, el: el("div", { className: "m-card" }, el("p", { text: a.action ? "That can't be done here." : a.text }), no) };
+    const yes = el("c-button", { label: c.button, size: "small", disabled: Boolean(c.pick), onclick: () => answer(a.id, "approve") });
+    const choice = c.pick ? el("div", { className: "m-pick" }) : null;
+    const mine = { id: a.id, a, c, picked: null, el: el("div", { className: "m-card m-does", role: "group", ariaLabel: c.title }, el("b", { text: c.title }), ...c.lines.map((t) => el("p", { text: t })),
+      c.body ? el("pre", { className: "m-text", tabIndex: 0, text: c.body }) : null, choice, yes, no) };
+    c.pick?.().then(({ label, options, value }) => {
+      mine.picked = value;
+      choice.append(el("c-select", { label, options, value, size: "small", onchange: (e) => { mine.picked = e.detail; } }));
+      yes.disabled = false;
+      // the buttons under it stay in sight
+      if (offer === mine) log.scrollTop = log.scrollHeight;
+    }).catch((e) => choice.append(el("p", { text: String(e?.message ?? e) })));
+    return mine;
+  }
+  // in a narrow window the panel would lie over it
+  function lead([screen, params]) { if (innerWidth < WIDE) toggle(false); document.dispatchEvent(new CustomEvent("monty-open", { detail: { screen, params } })); }
+  // the member said yes: what the card said, and nothing else
+  async function done(action, of) {
+    let end = { text: "That didn't work." }, ok = false;
+    try { if (of?.a?.action === action) { end = await run(action, of.a.args, of.c, of.picked); ok = true; } } catch (e) { end = { text: String(e?.message ?? e) }; }
+    // he may say that it is done from here on, and not before
+    if (of) await invoke("monty", { action: { do: "did", ask_id: of.id, ok } }).catch(() => { /* locked meanwhile: the conversation is gone */ });
+    st = { ...st, lines: end.text ? [...st.lines, { who: "monty", text: end.text }] : st.lines, open: end.open ?? null, working: false };
+    draw();
+    if (end.go) lead(end.go);
+  }
+
   async function call(action) {
     const mine = ++turn;
     try {
@@ -124,6 +157,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         if (mine !== turn) return;
         st = { ...st, others };
       }
+      if (st.execute) { const what = st.execute; st = { ...st, execute: null, working: true }; draw(); await done(what, offer); return; }
       if (st.go) { document.dispatchEvent(new CustomEvent("monty-go", { detail: st.go })); st = { ...st, go: null }; }
     } catch (e) {
       if (mine !== turn) return;
@@ -145,7 +179,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     preparing = false;
     if (who) st = asked(st, who);
     draw();
-    call({ do: "send", text: t, state: where(), page: page(), guides: told, off: off(), can: can() });
+    call({ do: "send", text: t, state: where(), page: page(), guides: told, off: off(), can: can(), does: who?.away ? able(...Object.values(has())) : [] });
   }
   // another one, by the person's press: his from now on
   async function instead(o) {
