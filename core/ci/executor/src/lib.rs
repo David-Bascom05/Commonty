@@ -2,6 +2,8 @@
 
 pub mod adapter;
 #[cfg(unix)]
+pub mod clear;
+#[cfg(unix)]
 pub mod disks;
 pub mod engine;
 mod redact;

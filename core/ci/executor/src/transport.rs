@@ -20,12 +20,12 @@ use zeroize::Zeroizing;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
-    assignment: JobAssignment,
+pub(crate) struct Record {
+    pub(crate) assignment: JobAssignment,
     input_digest: String,
-    source: String,
+    pub(crate) source: String,
     length: u64,
-    upload_until: u64,
+    pub(crate) upload_until: u64,
     /// the owner key a private job's permit was checked against at staging
     /// (run as root, which alone reads the owner record); the attempt unit,
     /// which runs as the CI user, checks the permit against this

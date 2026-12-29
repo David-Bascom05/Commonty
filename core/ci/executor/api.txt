@@ -1,5 +1,6 @@
 # commonty-ci-executor: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "linux")] pub mod cache
+crate: #[cfg(unix)] pub mod clear
 crate: #[cfg(unix)] pub mod disks
 crate: #[cfg(unix)] pub mod host
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State
@@ -120,6 +121,22 @@ crate::cache: pub struct Store<'a>
 crate::cache: pub struct Store<'a> :: pub dir: &'a Path
 crate::cache: pub struct Store<'a> :: pub most: u64
 crate::cache: pub struct Store<'a> :: pub qemu_img: &'a Path
+crate::clear: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared
+crate::clear: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub bytes: u64
+crate::clear: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub old: u64
+crate::clear: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub room: u64
+crate::clear: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub taken: u64
+crate::clear: #[derive(Debug, Default, Serialize, Deserialize)] pub struct Ask
+crate::clear: #[derive(Debug, Default, Serialize, Deserialize)] pub struct Ask :: pub taken: BTreeSet<String>
+crate::clear: #[derive(Debug, Default, Serialize, Deserialize)] pub struct Ask :: pub using: BTreeSet<String>
+crate::clear: impl Folders
+crate::clear: impl Most
+crate::clear: impl Most :: pub fn here(config: &Config) -> Result<Most, String>
+crate::clear: pub const KEPT_SECONDS: u64
+crate::clear: pub fn clear(config: &Config, ask: &Ask, most: &Most, now: u64) -> Result<Cleared, String>
+crate::clear: pub struct Most
+crate::clear: pub struct Most :: pub bytes: u64
+crate::clear: pub struct Most :: pub jobs: usize
 crate::disks: pub fn admit(disks: &Path, owner: u32, id: &str, scratch: u64, space: impl Fn(&Path) -> Result<(u64, u64), String>, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String>
 crate::disks: pub fn create(config: &Config, id: &str, scratch: u64) -> Result<(), String>
 crate::disks: pub fn destroy(config: &Config, id: &str) -> Result<(), String>

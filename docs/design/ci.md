@@ -735,6 +735,24 @@ Threats, and the test for each:
 
 Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
 
+## What a finished job leaves
+
+- A box works on a job in a folder of its own (`/data/ci`): the sealed source
+  it was given and the job's sealed results. The results are also put into the
+  owner's storage, where the owner's device takes them.
+- Once they are whole there, or the job ended without any, the folder's copies
+  go (`core/ci/executor/src/clear.rs`). What was missed goes after 14 days.
+- All finished jobs together keep at most 500 jobs' files, 50 GiB and a
+  twentieth of the disk; past that the oldest go first.
+- Nothing goes while the box still asks for the job, its unit runs, or it is
+  about to start; nor anything a record names that cannot be read. While one
+  cannot be, no job's sealed source goes: two attempts of a job share it.
+- The box looks after each job and every hour. Clearing writes nothing before
+  the files are gone, so it works on a full disk too.
+- The box's report counts what was cleared: how many jobs, by which of the
+  three rules, and how many bytes. It names none.
+- A small record of each attempt stays: it keeps a job from running twice.
+
 ## Speed of a full queue run
 
 Not measured on a Commonty box. GitHub's side is measured (the queue's run of

@@ -199,6 +199,7 @@ fn connect(
     // the controller on every report (the budget, control-plane.md)
     let mut jobs_due = true;
     let mut jobs_taken = 0_u64;
+    let mut clearing = commonty_control_agent::private::Clearing::default();
     let jitter = config.box_id % 300;
     let limits = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_WIRE))
@@ -320,9 +321,10 @@ fn connect(
         if jobs_now(jobs_due, super::jobs::running(path), now, jobs_taken, jitter, slow_until) {
             jobs_due = false;
             jobs_taken = now;
-            if let Err(e) = super::jobs::tick(config, journal, path, key) {
+            if let Err(e) = super::jobs::tick(config, journal, path, key, &mut clearing) {
                 eprintln!("private jobs: {e}");
             }
+            super::jobs::clear(path, &mut clearing, now);
         }
         // Status/ensure is idempotent across controller outages and agent restarts.
         applied(v2::apply(config, journal, &mut Installed));

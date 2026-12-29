@@ -132,6 +132,13 @@ MAY = {
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
     "core/ci/executor/src/cache.rs": {OWN: "drop evict keep overlay sweep"},
+    "core/ci/executor/src/clear.rs": {
+        CARRIES: "remove",
+        # by itself. The agent's running lists read anew, the box's own records
+        # say what is there, its unit does not run and it is not about to
+        # start; what could not be read stays, and a date ahead of now is not old
+        "a finished job's sealed copies: its results are in the owner's storage, or 14 days old, or the oldest over the limits": "clear",
+    },
     "core/ci/executor/src/disks.rs": {OWN: "destroy"},
     "core/ci/executor/src/guest.rs": {OWN: "write_report"},
     "core/ci/executor/src/host.rs": {OWN: "drop"},

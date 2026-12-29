@@ -38,6 +38,11 @@ crate::observe: pub const WINDOWS_EDITION: &str
 crate::observe: pub fn behind(file: &Path) -> Vec<String>
 crate::observe: pub fn image_builds(dir: &Path) -> Vec<ImageBuild>
 crate::observe: pub fn observe(root: &Path, box_key: &str) -> Observed
+crate::private: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared
+crate::private: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub bytes: u64
+crate::private: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub old: u64
+crate::private: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub room: u64
+crate::private: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Cleared :: pub taken: u64
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub assignment: commonty_control_jobs::checks::Assignment
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub event: String
@@ -60,9 +65,16 @@ crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub repository: Option<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub revision: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub workflow: String
+crate::private: #[derive(Default)] pub struct Clearing
+crate::private: #[derive(Default)] pub struct Clearing :: pub taken: std::collections::BTreeSet<String>
+crate::private: impl Cleared
+crate::private: impl Clearing
+crate::private: impl Clearing :: pub fn ended(&mut self, a: &JobAssignment)
+crate::private: impl Clearing :: pub fn run(&mut self, lists: &[&std::path::Path], kept: &std::path::Path, exec: &mut impl Executor, now: u64) -> Result<(), String>
 crate::private: pub const IMAGE_NOT_READY: &str
 crate::private: pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String>
 crate::private: pub fn claimed(owner: bool, left: bool) -> bool
+crate::private: pub fn cleared(kept: &std::path::Path) -> Result<Cleared, String>
 crate::private: pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport>
 crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
 crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>

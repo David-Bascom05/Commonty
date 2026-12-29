@@ -144,6 +144,85 @@ pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> 
     }
 }
 
+/// What of finished jobs' files the box cleared, since it began to: how many
+/// jobs' because their results are in the owner's storage, were 14 days old,
+/// or were the oldest over the limits, and the bytes it freed
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleared {
+    pub taken: u64,
+    pub old: u64,
+    pub room: u64,
+    pub bytes: u64,
+}
+
+/// The clearing of finished jobs' files, between the agent's looks at its jobs
+#[derive(Default)]
+pub struct Clearing {
+    /// attempts whose results are in their owner's storage, or have none
+    pub taken: std::collections::BTreeSet<String>,
+    last: u64,
+    // cleared, and not written down yet
+    unsaved: Cleared,
+}
+
+/// How often the box looks for what is old or too much
+const CLEAR_SECONDS: u64 = 3600;
+
+impl Clearing {
+    pub fn ended(&mut self, a: &JobAssignment) {
+        self.taken.insert(commonty_control_jobs::attempt_id(a));
+    }
+
+    /// Has the executor clear what may go, at once after a job, else every
+    /// hour. `lists`: the files the agent keeps its running jobs in, read
+    /// anew: nothing is cleared while one cannot be read, and a job still in
+    /// one stays. `kept`: where the box's count is
+    pub fn run(&mut self, lists: &[&std::path::Path], kept: &std::path::Path, exec: &mut impl Executor, now: u64) -> Result<(), String> {
+        if self.taken.is_empty() && now.saturating_sub(self.last) < CLEAR_SECONDS {
+            return Ok(());
+        }
+        #[derive(Deserialize)]
+        struct Listed {
+            assignment: JobAssignment,
+        }
+        let mut using = std::collections::BTreeSet::new();
+        for list in lists {
+            if let Some(b) = commonty_storage::kept::read(list).map_err(|e| e.to_string())? {
+                let jobs: Vec<Listed> = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                using.extend(jobs.iter().map(|j| commonty_control_jobs::attempt_id(&j.assignment)));
+            }
+        }
+        let ask = serde_json::json!({ "taken": self.taken, "using": using });
+        let done: Cleared = serde_json::from_value(exec.call("clear", &serde_json::to_vec(&ask).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
+        self.last = now;
+        self.taken.retain(|id| using.contains(id));
+        self.unsaved.add(&done);
+        if self.unsaved != Cleared::default() {
+            let mut all = cleared(kept)?;
+            all.add(&self.unsaved);
+            crate::save_value(kept, &all)?;
+            self.unsaved = Cleared::default();
+        }
+        Ok(())
+    }
+}
+
+impl Cleared {
+    fn add(&mut self, more: &Cleared) {
+        for (all, more) in [(&mut self.taken, more.taken), (&mut self.old, more.old), (&mut self.room, more.room), (&mut self.bytes, more.bytes)] {
+            *all = all.saturating_add(more);
+        }
+    }
+}
+
+/// The box's count so far
+pub fn cleared(kept: &std::path::Path) -> Result<Cleared, String> {
+    match commonty_storage::kept::read(kept).map_err(|e| e.to_string())? {
+        Some(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+        None => Ok(Cleared::default()),
+    }
+}
+
 fn base64_encode(b: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(b)
