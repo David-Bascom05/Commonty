@@ -7,6 +7,7 @@ import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
+import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -197,6 +198,20 @@ export const search = {
           })));
       }));
     }
+    // Photos opens on all of them, so one line says how many
+    if (selected.some((s) => !s.id) && appOn("photos", null)) {
+      const view = `search/${q}`;
+      jobs.push(invoke("photos", { action: { do: "open", view } }).then((o) => {
+        const n = o.summary.reduce((sum, m) => sum + m.count, 0);
+        if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
+      }));
+    }
+    // Pages looks through every page there is, of all spaces, at once
+    if (selected.some((s) => !s.id) && appOn("pages", null)) {
+      jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
+        show("Pages", (answer.hits ?? []).map((h) => hit(own ?? selected[0], "pages", h.title || "Untitled", h.snippet, "", () => go("pages", { page: h.id }))));
+      }));
+    }
     // Games is the person's own
     if (selected.some((s) => !s.id) && appOn("games", null)) {
       list("Games");
@@ -231,15 +246,27 @@ export const search = {
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");
-        jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
-          const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
-          show("Files", found.slice(0, 50).map((t) => {
-            const cut = t.name.lastIndexOf("/");
-            return hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
-              await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace });
-            });
+        const things = invoke("list_things", { space: space.id ?? "" });
+        const rows = (some) => some.slice(0, 50).map((t) => {
+          const cut = t.name.lastIndexOf("/");
+          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+            await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
+          });
+          if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }
+          return row;
+        });
+        // by name at once, and the person's own by what is in them once that is looked through
+        let named = [];
+        const first = things.then((l) => { named = rows(together(l, null, q)); show("Files", named); });
+        jobs.push(first);
+        if (!space.id) {
+          jobs.push(Promise.all([things, invoke("files", { action: { do: "search", query: q } }), first]).then(([l, answer]) => {
+            const all = rows(together(l, answer, q));
+            // a row already there stays under the pointer, but for its line
+            named.forEach((r, i) => { if (all[i].classList.contains("said")) r.replaceWith(all[i]); });
+            show("Files", all.slice(named.length));
           }));
-        }));
+        }
       }
       if (looks(space, "git")) {
         if (only !== "all") list("Git");

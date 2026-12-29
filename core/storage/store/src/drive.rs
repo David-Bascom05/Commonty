@@ -27,8 +27,13 @@ impl Client {
     // a version among the pending changes; `commit_new` writes them as one
     // record, or takes them all out again
     fn add_as(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
+        let time = self.now();
+        self.add_at(path, content, size, deleted, parent, time)
+    }
+
+    fn add_at(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>, time: u64) -> VersionId {
         let id = self.cat.next_id();
-        let v = Version { id, path, parent, content, size, time: self.now(), deleted };
+        let v = Version { id, path, parent, content, size, time, deleted };
         self.pending.push(Entry::Version(v.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(v);
@@ -195,29 +200,48 @@ impl Client {
             .collect()
     }
 
-    /// Trash: each file whose name's newest version is a deletion, as it was
-    /// just before (its version, for `restore`), the time it went in `time`,
-    /// newest first. A rename's old name is not in it: its bytes moved on.
-    /// Nor is one the history rules have let go: nothing is left to put back
+    /// Trash: every version a person deleted that nothing was made from since,
+    /// each on its own (its id, for `restore_beside`), with the latest time it
+    /// went in `time`, newest first. So both of two conflict copies, and one
+    /// deleted beside a copy that is still there. One changed on another device
+    /// meanwhile lives on in that change, and a renamed file under its new name.
+    /// Of a version still on its way, the last one before it that can be read.
+    /// Not one the history rules have let go: nothing is left to put back
     pub fn deleted(&self) -> Vec<Listed> {
         let idx = &self.cat.index;
-        let live: BTreeSet<VersionId> = idx.versions.iter().filter(|v| !v.deleted).filter_map(|v| v.parent).collect();
-        let mut out = Vec::new();
-        let mut last: &[u8] = &[];
-        for v in idx.versions.iter() {
-            if !v.deleted || v.path == last || is_folder_entry(&v.path) {
-                continue;
-            }
-            last = &v.path;
-            let name = String::from_utf8_lossy(&v.path).into_owned();
-            let Some(head) = self.head_of(&name).filter(|h| h.deleted) else { continue };
-            let here = idx.versions.of_path(&v.path);
-            let Some(was) = head.parent.and_then(|p| here.into_iter().find(|w| w.id == p)) else { continue };
-            if was.deleted || live.contains(&was.id) || contains_id(&idx.forgotten, &was.id) {
-                continue;
-            }
-            out.push(Listed { name: name.clone(), path: name, version: was.id, size: was.size, time: head.time, conflict: false });
+        let going: Vec<&Version> = idx.versions.iter().filter(|v| v.deleted && !is_folder_entry(&v.path) && self.is_newest(v)).collect();
+        if going.is_empty() {
+            return Vec::new();
         }
+        let by_id: BTreeMap<VersionId, &Version> = idx.versions.iter().map(|v| (v.id, v)).collect();
+        // what something was made from: a save, or one on its deletion
+        let mut went_on: BTreeSet<VersionId> = BTreeSet::new();
+        for v in idx.versions.iter().filter(|v| !v.deleted && !self.coming.away.contains(&v.id)) {
+            let Some(p) = v.parent else { continue };
+            went_on.insert(p);
+            if let Some(gone) = by_id.get(&p).filter(|g| g.deleted) {
+                went_on.extend(gone.parent);
+            }
+        }
+        let mut out: BTreeMap<VersionId, Listed> = BTreeMap::new();
+        for gone in going {
+            if arrival::moved_to(gone, &|id| by_id.get(&id).copied()).is_some() {
+                continue;
+            }
+            let mut was = gone.parent.and_then(|p| by_id.get(&p).copied());
+            // bounded: a hostile catalog's parents could make a ring
+            for _ in 0..idx.versions.len() {
+                match was {
+                    Some(w) if self.coming.away.contains(&w.id) => was = w.parent.and_then(|p| by_id.get(&p).copied()),
+                    _ => break,
+                }
+            }
+            let Some(was) = was.filter(|w| !w.deleted && !went_on.contains(&w.id) && !contains_id(&idx.forgotten, &w.id)) else { continue };
+            let name = String::from_utf8_lossy(&was.path).into_owned();
+            let l = out.entry(was.id).or_insert_with(|| Listed { name: name.clone(), path: name, version: was.id, size: was.size, time: gone.time, conflict: false });
+            l.time = l.time.max(gone.time);
+        }
+        let mut out: Vec<Listed> = out.into_values().collect();
         out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
         out
     }
@@ -249,6 +273,32 @@ impl Client {
         Ok(going.len())
     }
 
+    /// Files copied, each `(from, to)`, as one commit or none of them: the
+    /// content is there already, so nothing is read or sent again. `from` is
+    /// a listed name, `to` one nothing has
+    pub fn copy_all(&mut self, copies: &[(String, String)]) -> Result<usize, Error> {
+        self.settle()?;
+        let mut plan = Vec::with_capacity(copies.len());
+        let mut into = BTreeSet::new();
+        for (from, to) in copies {
+            let to = usable_name(to)?;
+            if self.live_head(&to).is_some() || !into.insert(to.clone()) {
+                return Err(Error::Refused(format!("{to}: the name is taken")));
+            }
+            let v = self.resolve(from)?;
+            plan.push((to, v.content, v.size));
+        }
+        let n = plan.len();
+        let mut made = Vec::with_capacity(n);
+        for (to, content, size) in plan {
+            // after what a deleted file of that name left, else a line of its own
+            let parent = self.head_of(&to).map(|v| v.id);
+            made.push(self.add_as(to.into_bytes(), content, size, false, parent));
+        }
+        self.commit_new(&made)?;
+        Ok(n)
+    }
+
     /// A version by its id, unless the history rules have let it go
     pub fn version(&self, id: VersionId) -> Option<&Version> {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
@@ -259,32 +309,61 @@ impl Client {
     /// file, as `restore` makes it. A version put back at another path than its
     /// own is no longer in Trash either
     pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error> {
-        self.restore_beside(back, &[])
+        self.restore_beside(back, &[], &[])
     }
 
     /// The same, and each of `beside` as a new file of its own with that
-    /// version's bytes, as if they were saved there again: nothing is read
-    pub fn restore_beside(&mut self, back: &[(String, VersionId)], beside: &[(String, VersionId)]) -> Result<usize, Error> {
+    /// version's bytes, as if they were saved there again: nothing is read.
+    /// And each of `again`, versions out of Trash (`deleted`), as the file it
+    /// was: beside another that has its name now it is a conflict copy, or has
+    /// the name, as before it went
+    pub fn restore_beside(&mut self, back: &[(String, VersionId)], beside: &[(String, VersionId)], again: &[VersionId]) -> Result<usize, Error> {
         self.settle()?;
-        let wanted: BTreeSet<VersionId> = back.iter().chain(beside).map(|(_, v)| *v).collect();
+        let wanted: BTreeSet<VersionId> = back.iter().chain(beside).map(|(_, v)| *v).chain(again.iter().copied()).collect();
+        let missing = |v: &VersionId| Error::NotFound(format!("version {}:{}", v.device, v.seq));
         let idx = &self.cat.index;
-        let old: BTreeMap<VersionId, (Hash, u64)> =
-            idx.versions.iter().filter(|v| wanted.contains(&v.id) && !v.deleted && !contains_id(&idx.forgotten, &v.id)).map(|v| (v.id, (v.content, v.size))).collect();
-        let mut plan = Vec::with_capacity(back.len() + beside.len());
+        let old: BTreeMap<VersionId, &Version> =
+            idx.versions.iter().filter(|v| wanted.contains(&v.id) && !v.deleted && !contains_id(&idx.forgotten, &v.id)).map(|v| (v.id, v)).collect();
+        let mut plan = Vec::with_capacity(wanted.len());
         let own = beside.iter().map(|b| (b, true));
         for ((path, version), new) in back.iter().map(|b| (b, false)).chain(own) {
             let path = usable_name(path)?;
-            let Some((content, size)) = old.get(version).copied() else {
-                return Err(Error::NotFound(format!("version {}:{}", version.device, version.seq)));
+            let Some((content, size)) = old.get(version).map(|v| (v.content, v.size)) else {
+                return Err(missing(version));
             };
             if !self.cat.manifests.contains_key(&content) {
                 return Err(Error::Corrupt("manifest"));
             }
             let head = self.head_of(&path).map(|v| v.id);
-            plan.push((path, content, size, if new { head } else { head.or(Some(*version)) }));
+            plan.push((path, content, size, if new { head } else { head.or(Some(*version)) }, None));
+        }
+        let mut several: BTreeMap<&[u8], usize> = BTreeMap::new();
+        for v in again.iter().filter_map(|v| old.get(v)) {
+            *several.entry(&v.path).or_default() += 1;
+        }
+        let mut olds = again.iter().map(|v| old.get(v).copied().ok_or_else(|| missing(v))).collect::<Result<Vec<_>, _>>()?;
+        olds.sort_by_key(|v| (v.time, v.id));
+        for v in olds {
+            if !self.cat.manifests.contains_key(&v.content) {
+                return Err(Error::Corrupt("manifest"));
+            }
+            let path = String::from_utf8_lossy(&v.path).into_owned();
+            // which of several has the name goes by their times, and of one
+            // time by their ids, which are new: each gets its place again
+            let time = match self.head_of(&path).filter(|h| !h.deleted) {
+                Some(h) if h.time == v.time => Some(if v.id > h.id { v.time + 1 } else { v.time.saturating_sub(1) }),
+                Some(_) => Some(v.time),
+                None => (several[v.path.as_slice()] > 1).then_some(v.time),
+            };
+            // on the version itself, not on its deletion: another device may
+            // have deleted it too
+            plan.push((path, v.content, v.size, Some(v.id), time));
         }
         let n = plan.len();
-        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent)| self.add_as(path.into_bytes(), content, size, false, parent)).collect();
+        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent, time)| {
+            let time = time.unwrap_or_else(|| self.now());
+            self.add_at(path.into_bytes(), content, size, false, parent, time)
+        }).collect();
         self.commit_new(&made)?;
         Ok(n)
     }

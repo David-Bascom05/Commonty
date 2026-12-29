@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
+mod whole;
+
 const SEED: [u8; 32] = [44; 32];
 const OWNER: [u8; 32] = [5; 32];
 

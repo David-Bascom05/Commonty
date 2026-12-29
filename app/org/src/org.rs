@@ -716,12 +716,17 @@ impl OrgExt for Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         self.load_access_seen(&users)?;
+        let held = || users.access_held().iter().map(|(id, c)| (*id, c.len())).collect::<std::collections::BTreeMap<_, _>>();
+        let before = held();
         // the page of an organisation shows who said yes as in it
         if matches!(action, Org::Read { .. }) {
             let by = Speak(me.as_ref());
             self.take_in(&users, &users.access_mine(&account, &by, now())?, &account, &by);
         }
         let out = self.org_with(action, &users, account, me);
+        if held() != before {
+            self.hand_over();
+        }
         // what was read stands only once it is remembered; a change made at
         // the users service is made, whatever this disk says
         let kept = self.save_access_seen(&users);
