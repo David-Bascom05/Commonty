@@ -28,6 +28,8 @@ pub enum Error {
     Declined,
     /// the shortcut was asked for and the desktop did not give it (the person took it out of the list)
     NotBound,
+    /// the desktop asks for an app it knows by a desktop file, and has none of this name
+    Unknown,
     Failed(String),
 }
 
@@ -37,6 +39,7 @@ impl std::fmt::Display for Error {
             Error::NoPortal => write!(f, "this desktop has no portal for that"),
             Error::Declined => write!(f, "it was declined"),
             Error::NotBound => write!(f, "the desktop did not give the shortcut"),
+            Error::Unknown => write!(f, "the desktop does not know this program"),
             Error::Failed(e) => write!(f, "{e}"),
         }
     }
@@ -109,6 +112,8 @@ fn ask(conn: &Connection, portal: &str, interface: &str, method: &str, handle: &
     let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal).map_err(failed)?.interface(REQUEST).map_err(failed)?.member("Response").map_err(failed)?.path(path.as_str()).map_err(failed)?.build();
     let mut responses = MessageIterator::for_match_rule(rule, conn, Some(8)).map_err(failed)?;
     conn.call_method(Some(portal), PATH, Some(interface), method, body).map_err(|e| match e {
+        // "An app id is required"
+        zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.portal.Error.NotAllowed" => Error::Unknown,
         zbus::Error::MethodError(..) | zbus::Error::NameTaken => Error::NoPortal,
         other => failed(other),
     })?;
@@ -136,26 +141,20 @@ fn session_of(results: &HashMap<String, OwnedValue>) -> Result<String, Error> {
     ObjectPath::try_from(&**v).map(|p| p.to_string()).map_err(|_| Error::Failed("no session".into()))
 }
 
-/// Tells the portal which app this is, for a program that was not started from its desktop file (or runs
-/// outside a sandbox): without it a desktop may show the shortcut dialog with no name, or refuse. Older
-/// portals have no such call and a registered app cannot register again: both answers are fine.
-pub fn register(address: Option<&str>, app_id: &str) {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).and_then(|b| b.build()).ok(),
-        None => Connection::session().ok(),
-    };
-    if let Some(conn) = conn {
-        let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
-    }
+/// A connection the portal knows as this app's, for a program that was not started from its desktop file (or runs outside a
+/// sandbox). It knows it by the connection alone: what asks must have said it itself, or the portal has no name for its question and
+/// refuses a shortcut ("An app id is required", 1.21). It takes only the name of an installed desktop file (app/tauri/known.desktop).
+/// Older portals have no such call: that is fine.
+fn app_bus(address: Option<&str>, app_id: &str) -> Result<Connection, Error> {
+    let conn = session_bus(address)?;
+    let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
+    Ok(conn)
 }
 
 /// Binds one shortcut (`id`, shown to the person as `description`, with the trigger
 /// the app would like, such as "CTRL+ALT+space") and listens for it.
-pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed)?,
-        None => Connection::session().map_err(|_| Error::NoPortal)?,
-    };
+pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
+    let conn = app_bus(address, app_id)?;
     let closer = Closer(Some(conn.clone()));
     let portal = owner(&conn)?;
     let handle = token("bind")?;
@@ -235,11 +234,8 @@ pub struct Keyboard {
 
 /// Opens the keyboard session. The desktop asks the person; with the token it gave last time (`restore`) it
 /// may not ask again, and it gives a token for the next time (the third part of the answer).
-pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error> {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed)?,
-        None => Connection::session().map_err(|_| Error::NoPortal)?,
-    };
+pub fn keyboard(address: Option<&str>, app_id: &str, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error> {
+    let conn = app_bus(address, app_id)?;
     let closer = Closer(Some(conn.clone()));
     let portal = owner(&conn)?;
     let first = token("rd")?;
@@ -271,6 +267,78 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
     }
     let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
     Ok((Keyboard { conn, portal, session, ended }, closer, next))
+}
+
+/// The version of KDE's window manager that runs on this bus: (6, 6). None: none does.
+pub fn kwin(address: Option<&str>) -> Option<(u32, u32)> {
+    let said = session_bus(address).ok()?.call_method(Some("org.kde.KWin"), "/KWin", Some("org.kde.KWin"), "supportInformation", &()).ok()?;
+    let said: String = said.body().deserialize().ok()?;
+    let mut version = said.lines().find_map(|l| l.strip_prefix("KWin version: "))?.trim().split('.').map(|n| n.parse().ok());
+    Some((version.next()??, version.next()??))
+}
+
+/// KDE's keyboard on the first of its layouts, until this is dropped. KWin (6.6) looks a character up in the layout in use, and then
+/// presses its key as in the first; and for one the layout lacks it goes to the first by itself.
+pub struct FirstLayout {
+    conn: Connection,
+    was: u32,
+}
+
+const LAYOUTS: &str = "org.kde.keyboard";
+const REMOTE_OF_KDE: &str = "org.freedesktop.impl.portal.RemoteDesktop";
+
+fn layouts(conn: &Connection, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<zbus::Message, Error> {
+    conn.call_method(Some(LAYOUTS), "/Layouts", Some("org.kde.KeyboardLayouts"), method, body).map_err(failed)
+}
+
+/// Goes to the first layout. Err: it could not be told or changed, and a text would come out wrong.
+pub fn first_layout(address: Option<&str>) -> Result<FirstLayout, Error> {
+    let conn = session_bus(address)?;
+    let was: u32 = layouts(&conn, "getLayout", &())?.body().deserialize().map_err(failed)?;
+    // held from here on: also a change that was not told to have been made is taken back
+    let first = FirstLayout { conn, was };
+    if was != 0 && !layouts(&first.conn, "setLayout", &0u32)?.body().deserialize::<bool>().map_err(failed)? {
+        return Err(Error::Failed("the keyboard's layout could not be changed".into()));
+    }
+    Ok(first)
+}
+
+impl FirstLayout {
+    /// Waits until KWin has come as far as the last key; called after each. Nothing says of a key that it is through, but both that
+    /// it goes through, KDE's portal and then KWin, answer a question in the same loop as they pass keys on: once the second answer
+    /// is there, what came before the first is done. Without this KWin falls behind: for a character the layout lacks it makes two
+    /// keyboard maps, long after the portal has answered, and a lock or the person's own layout would come in the middle of the text.
+    pub fn through(&self) -> Result<(), Error> {
+        for _ in 0..2 {
+            // not Ping, which another thread of the portal's answers. An error is an answer too
+            let asked = (REMOTE_OF_KDE, "version");
+            match self.conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &asked) {
+                Ok(_) | Err(zbus::Error::MethodError(..)) => {}
+                Err(e) => return Err(failed(e)),
+            }
+        }
+        for _ in 0..2 {
+            layouts(&self.conn, "getLayout", &())?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FirstLayout {
+    fn drop(&mut self) {
+        if self.was == 0 {
+            return;
+        }
+        // a map that KWin made after all puts the person on the first layout again
+        for wait in [150, 100, 200] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let _ = self.through();
+            let now = layouts(&self.conn, "getLayout", &()).ok().and_then(|m| m.body().deserialize::<u32>().ok());
+            if now != Some(self.was) {
+                let _ = layouts(&self.conn, "setLayout", &self.was);
+            }
+        }
+    }
 }
 
 /// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.

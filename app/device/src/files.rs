@@ -688,7 +688,7 @@ mod tests {
     fn what_friends_keeps_is_no_file_of_the_persons() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
-        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab", ".commonty/people-lists/ab"];
         put(&d, &kept);
         put(&d, &["mine.txt"]);
         assert_eq!(all(&d), ["mine.txt"]);

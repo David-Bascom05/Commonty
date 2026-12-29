@@ -1217,10 +1217,10 @@ mod tests {
             assert!(t.elapsed() < std::time::Duration::from_secs(5));
             std::thread::yield_now();
         }
-        let t = std::time::Instant::now();
         let (v, _) = paced_list(&list, || Some(0), "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
         assert_eq!(v, one);
-        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
+        // the slow ask ends only now: the look answered while it was out
+        assert!(!slow.is_finished() && list.with(|| Some(0), |p| p.asking).unwrap());
         tx.send(()).unwrap();
         slow.join().unwrap();
         assert!(!list.with(|| Some(0), |p| p.asking).unwrap());

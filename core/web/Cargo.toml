@@ -1,0 +1,10 @@
+[package]
+name = "commonty-web"
+description = "Fetching from other people's websites, over the device's own connection: https and public addresses only, each redirect checked again, with a size and a time (docs/design/pages.md, Web links; docs/design/passwords.md, Website icons)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }

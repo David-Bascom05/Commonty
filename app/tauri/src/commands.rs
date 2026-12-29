@@ -299,6 +299,11 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(files, &paths)
         }
+        #[cfg(not(target_os = "android"))]
+        Mail::BringOld => {
+            let picked = app.dialog().file().set_title("Choose old email").add_filter("Mail files", &["mbox", "zip"]).add_filter("All files", &["*"]).blocking_pick_files();
+            device.bring_old(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+        }
         // (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Mail::AttachDropped { files } => {
@@ -475,6 +480,20 @@ pub fn opened_code() -> Option<String> {
     #[cfg(target_os = "android")]
     {
         commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// What a mail's notice was pressed for, once: the page opens the message,
+/// and archives or answers it. Refused while locked, and kept until then
+#[tauri::command(async)]
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_note()
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -938,6 +957,7 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
+    if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
@@ -1032,6 +1052,7 @@ fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
         Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
+        Some("take_own") => Some(crate::page_own::take(device, action)),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
     }
@@ -1080,35 +1101,46 @@ fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value
 // each file as it is on this device: those before one that cannot be read are in the page
 #[cfg(not(target_os = "android"))]
 fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) -> Result<serde_json::Value, String> {
+    Ok(page_files_read(paths, |name, f| device.page_file_add(page, name, f)))
+}
+
+/// Each of `paths` read, and given to `add` by its name
+#[cfg(not(target_os = "android"))]
+pub(crate) fn page_files_read(paths: Vec<std::path::PathBuf>, mut add: impl FnMut(&str, &mut std::fs::File) -> Result<serde_json::Value, String>) -> serde_json::Value {
     let mut files = vec![];
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let one = || {
+        let mut one = || {
             if path.is_dir() { return Err("a folder cannot be put into a page".to_string()); }
             let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            device.page_file_add(page, &name, &mut f)
+            add(&name, &mut f)
         };
         match one() {
             Ok(f) => files.push(f),
-            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{name}: {e}") })),
+            Err(e) => return serde_json::json!({ "files": files, "failed": format!("{name}: {e}") }),
         }
     }
-    Ok(serde_json::json!({ "files": files }))
+    serde_json::json!({ "files": files })
 }
 
 // `only`: the kind asked for, shown first in the dialog
 #[cfg(not(target_os = "android"))]
 fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
-    use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
+    page_files_from(device, page, page_files_ask(app, only))
+}
+
+/// The system's own dialog, and the files the person chose in it
+#[cfg(not(target_os = "android"))]
+pub(crate) fn page_files_ask(app: &tauri::AppHandle, only: &str) -> Vec<std::path::PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
     let mut dialog = app.dialog().file().set_title("Add files to the page");
     if let Some((name, endings)) = commonty_app_pages::attach::endings(only) {
         // (a camera writes its endings in capitals, and some systems tell the two apart)
         let both: Vec<String> = endings.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
         dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
     }
-    let picked = dialog.blocking_pick_files();
-    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+    dialog.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect()
 }
 
 #[cfg(target_os = "android")]

@@ -129,9 +129,9 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["pages"], json!([{ "w": 200.0, "h": 100.0 }]));
     // asked of one that is open: an error without the password
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
-    // the bytes a copy is made of are the locked file's, and it cannot be changed yet
+    // the bytes a copy is made of are the locked file's. This one has no cross-reference data, and that alone keeps it from being changed
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("damaged"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
@@ -378,6 +378,21 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
         assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
     }
     assert!(put(json!({ "new": [mark] })).is_err() && put(json!({ "gone": [[0]], "new": [] })).is_err());
+}
+
+#[test]
+fn the_white_edges_are_found_part_by_part_or_on_one_page() {
+    let s = Sessions::new();
+    // the same page with a box on it in place of its word, which lies off the page
+    let (word, drawn) = ("BT /F1 12 Tf 72 700 Td (Hello) Tj ET", format!("{:36}", "0 g 60 260 80 40 re f"));
+    let id = s.open(String::from_utf8(file()).unwrap().replace(word, &drawn).into_bytes(), &Cancel::new()).unwrap();
+    let ask = |id: u64, from: usize, one: bool| s.handle(&json!({ "do": "edges", "session": id, "from": from, "one": one })).unwrap();
+    // turned by a quarter: 10 points are left around it
+    let all = json!({ "pages": [[0, [250.0, 50.0, 310.0, 150.0]]], "next": null });
+    assert_eq!((ask(id, 0, false), ask(id, 0, true)), (all.clone(), all));
+    assert_eq!(ask(id, 99, false), json!({ "pages": [], "next": null }));
+    let bare = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(ask(bare, 0, false), json!({ "pages": [[0, null]], "next": null }));
 }
 
 #[test]

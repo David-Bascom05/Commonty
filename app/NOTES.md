@@ -284,7 +284,8 @@ page shows the banner on every screen of the app while one does not answer.
 - Member mail: the recipient's account from this device's own checked users
   log, and its mail key as one of its devices signed it (checked against
   that log; never older than one seen before, kept in
-  `mail-keys-seen.json`); the mail Worker's `lookup` only routes, and a send
+  `mail-keys-seen.json`, and the keys themselves in `mail-keys-whole.json`,
+  on this device only); the mail Worker's `lookup` only routes, and a send
   stops if it routes a username elsewhere or holds another key. To an alias,
   whose owner only the mail service knows, the person confirms the username
   it reaches before anything is sealed. Sealed here (`seal_for_member`),
