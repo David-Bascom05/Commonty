@@ -809,6 +809,18 @@ audit bans setting SVG attributes, so not SVG built by script).
 
 - Everything is on the device it needs, so everything works offline:
   creating (from the number block), editing, moving, logging time, reports.
+- What Projects reads stays on a device with other apps' small files, 32 MB in
+  all, the least lately read thrown out first, and a team whose changes are not
+  here shuts all of Projects. So "Download" in Settings, For me, keeps all of
+  it: every team's changes and pictures, and the person's own file, never thrown
+  out, and what comes later follows (storage.md, Kept on this device;
+  `app/projects/src/projects_here.rs`). No team alone, as one missing shuts the
+  rest too.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Thrown out for room while no box answers | kept apart from both limits | `kept_projects_open_with_no_box_and_nothing_else_left_here`, and what happens without: `projects_not_kept_are_shut_by_the_same` |
+  | A file of the person's or another app's is taken for one of it | only names Projects keeps (`names.rs`) | `only_what_projects_keeps_is_kept` |
 - What needs the network: new number blocks (one block is kept ahead),
   adding people and guests (the users Worker), and seeing others' changes.
 - Edits made offline merge when the device is back: different fields both

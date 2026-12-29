@@ -17,6 +17,10 @@ description: Open messages, view and save attachments, follow links and search.
 - The arrows at the top step through the message's other files. **Back** returns to the message.
 - Click **Save** to keep a copy.
 
+## Read without a connection
+
+Under the folders, press **Download** below **All mail**. On a phone, open the menu beside the tabs and choose **Keep on this device**. Every message with its attachments is then here, and new mail follows. Spam and the Trash are left out.
+
 ## Links and pictures
 
 A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many.

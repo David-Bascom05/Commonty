@@ -1573,6 +1573,7 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-translate",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -1597,9 +1598,12 @@ dependencies = [
  "commonty-photos-store",
  "commonty-projects",
  "commonty-shapes",
+ "commonty-shared-notify",
  "commonty-shared-pdf",
+ "commonty-sheets",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-translate",
  "commonty-transport",
  "commonty-words",
  "crypto_box",
@@ -1757,6 +1761,7 @@ dependencies = [
  "commonty-feed",
  "commonty-held",
  "commonty-network",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1790,6 +1795,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-power",
+ "commonty-sheets",
  "commonty-storage",
  "commonty-words",
  "fuser",
@@ -2122,6 +2128,22 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translate"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "commonty-translate",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "ureq",
  "zeroize",
 ]
@@ -3156,12 +3178,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-shared-notify"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
+ "serde_json",
+ "windows",
+ "zbus",
+]
+
+[[package]]
 name = "commonty-shared-pdf"
 version = "0.1.0"
 dependencies = [
  "commonty-pdf",
  "commonty-pdf-edit",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-sheets"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "tempfile",
 ]
 
 [[package]]
@@ -3263,6 +3306,17 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+]
+
+[[package]]
+name = "commonty-translate"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -9071,6 +9125,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

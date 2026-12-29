@@ -14,6 +14,7 @@ import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
+import { keptHere } from "./here.js";
 import { mineOn, catalog } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
@@ -501,16 +502,17 @@ function storageTab() {
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)), keptHere(section, rows, toggle));
+}
+
+function toggle(label, on, name) {
+  const t = el("c-toggle", { label, checked: on });
+  t.addEventListener("change", (e) => setting(name, e.detail));
+  return t;
 }
 
 function device() {
   const s = status.settings;
-  const toggle = (label, on, name) => {
-    const t = el("c-toggle", { label, checked: on });
-    t.addEventListener("change", (e) => setting(name, e.detail));
-    return t;
-  };
   const minutes = [5, 15, 30, 60, 240, 1440];
   if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
@@ -942,7 +944,7 @@ export const licences = {
       el("h1", { className: "page-title", text: "Licences" }),
       el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
         pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
-        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Unicode", "unicode.txt")),
+        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Translator", "translator.txt"), pick("Unicode", "unicode.txt")),
       text);
   },
 };

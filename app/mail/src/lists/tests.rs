@@ -33,7 +33,7 @@ pub(crate) fn sync(d: &mut [Client]) {
     }
 }
 
-fn tick(c: &mut Client) {
+pub(crate) fn tick(c: &mut Client) {
     c.clock = c.clock.map(|t| t + 1);
 }
 
