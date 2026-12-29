@@ -123,12 +123,21 @@ function adding(on) {
   if (!on) return;
   $("site").textContent = first.host;
   $("name").value = first.host.replace(/^www\./, "");
+  $("where").hidden = true;
+  $("folder").replaceChildren();
+  port.postMessage({ do: "folders" });
   $("user").focus();
 }
 const hide = (yes) => { $("secret").type = yes ? "password" : "text"; $("show").textContent = yes ? "Show" : "Hide"; };
 function added(v) {
   if ($("add").hidden) return;
   if (v.add === "strong" && v.ok) { $("secret").value = v.ok.password; $("why").textContent = ""; hide(false); return; }
+  if (v.add === "folders") {
+    const picks = [{ id: "", name: "None" }, ...v.folders].map((f) => Object.assign(document.createElement("option"), { value: f.id, textContent: f.name }));
+    $("folder").replaceChildren(...picks);
+    $("where").hidden = !v.folders.length;
+    return;
+  }
   $("save").disabled = false;
   if (v.did) { adding(false); return say("Login saved"); }
   $("why").textContent = STATES[v.why]?.[0] ?? v.error ?? "It could not be saved";
@@ -140,7 +149,7 @@ const save = (e) => {
   if (!e.isTrusted || $("save").disabled) return;
   if (!$("secret").value) { $("why").textContent = "Type a password, or press Make one"; return $("secret").focus(); }
   $("save").disabled = true;
-  port.postMessage({ do: "add", name: $("name").value, user: $("user").value, password: $("secret").value });
+  port.postMessage({ do: "add", name: $("name").value, user: $("user").value, password: $("secret").value, folder: $("folder").value });
 };
 $("save").onclick = save;
 $("add").addEventListener("input", () => { $("why").textContent = ""; });

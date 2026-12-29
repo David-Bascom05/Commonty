@@ -119,8 +119,12 @@ pub fn over(d: &Device, at: &Namespace, last: &Copy, text: &str) -> Result<(), S
 }
 
 /// `shareSee`: who could read the copy and what is in it, with `seen`, which
-/// `share` is given back: it puts there what was shown, and nothing that came since
+/// `share` is given back: it puts there what was shown, and nothing that came since.
+/// Neither before files can go into a shared space (`space_writes`)
 pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String> {
+    if !d.space_writes() {
+        return Err("A chat cannot be shared with a space in this version".into());
+    }
     let chat = action["chat"].as_str().filter(|c| id_ok(c)).ok_or("which chat")?;
     let space = action["space"].as_str().filter(|s| s.len() == 64).ok_or("which space")?;
     let n = look(d, chat, action["leaf"].as_str(), space)?;
