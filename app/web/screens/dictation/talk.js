@@ -5,6 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, fail, go, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
 import { hush } from "../../shared/aloud/aloud.js";
@@ -75,7 +76,7 @@ export function talkButton(field, { size, leads = false } = {}) {
   const here = () => seen(field) && seen(b);
   const drop = () => { going?.cancel(); over(); };
   // told at once when a panel closes over it or the page goes; `talk` asks too
-  const watch = new ResizeObserver(() => { if (going && !here()) drop(); });
+  const watch = watchSizes(() => { if (going && !here()) drop(); });
   const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
     if (can !== "yes") { if (can === "off") go("settings", { tab: "apps" }); else go("dictation"); return; }

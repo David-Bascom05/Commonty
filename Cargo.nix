@@ -7566,6 +7566,10 @@ rec {
         libName = "commonty_app_files";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
             target = { target, features }: ("linux" == target."os" or null);
@@ -13659,6 +13663,14 @@ rec {
         libName = "commonty_voice_portal";
         dependencies = [
           {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
             name = "serde";
             packageId = "serde";
           }
@@ -13784,7 +13796,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_System_Com" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_System_Variant" "Win32_UI_Accessibility" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
           }
         ];
 

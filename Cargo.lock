@@ -1823,6 +1823,7 @@ dependencies = [
 name = "commonty-app-files"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
@@ -3512,6 +3513,8 @@ dependencies = [
 name = "commonty-voice-portal"
 version = "0.1.0"
 dependencies = [
+ "commonty-voice",
+ "libc",
  "serde",
  "zbus",
 ]
