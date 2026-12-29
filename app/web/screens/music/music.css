@@ -50,6 +50,9 @@
 .mu-empty.small { padding: 8px; font-size: 13px; }
 .mu-h1 { padding: 24px 28px 0; font-size: 28px; }
 .mu-page .grow { flex: 1; }
+/* the kit's buttons, round and in Music's colour */
+.mu-page c-button > button { border-radius: 24px; }
+.mu-page c-button:not(.secondary, .quiet, .danger) > button { background: var(--mu-amber); border-color: var(--mu-amber); color: var(--mu-dark); }
 .mu-btn { height: 36px; padding: 0 16px; border: 1px solid var(--mu-line); border-radius: 18px; background: transparent; color: var(--mu-ink); font: 600 var(--t-sm) var(--sans); cursor: pointer; }
 .mu-btn:hover { border-color: var(--mu-muted); }
 .mu-start { margin: 16px 28px; padding: 28px; border-radius: 10px; background: rgba(255, 255, 255, .05); display: grid; gap: 8px; justify-items: start; }
@@ -114,7 +117,6 @@
 .mu-hero .by b { color: var(--mu-ink); }
 .mu-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: var(--mu-dark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 var(--t) var(--sans); }
-.mu-play.wide { width: auto; padding: 0 22px; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
 .mu-play:disabled { opacity: .5; cursor: default; }
 .mu-table { width: calc(100% - 24px); margin: 0 12px; border-collapse: collapse; font-size: var(--t); }
@@ -345,9 +347,6 @@ button.mu-hubcover { cursor: pointer; }
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
 /* its settings: other music apps (settings.js) */
-.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
-.link-back:is(c-sections > *) { margin-bottom: var(--s4); }
-.link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
 .sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
 .sub-pin c-pin { max-width: 100%; }

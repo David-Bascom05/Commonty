@@ -722,7 +722,7 @@ function comingShelf() {
 function startCard() {
   return el("div", { className: "mu-start" }, el("h2", { text: "Add your music" }),
     el("p", { text: "Songs and folders from this computer play on every device." }),
-    el("button", { type: "button", className: "mu-play wide", onclick: (e) => openMenu(e.currentTarget) }, icon("plus"), "Add songs"),
+    el("c-button", { size: "small", label: "Add songs", icon: "plus", onclick: (e) => openMenu(e.currentTarget) }),
     lookups === null ? null : lookupChoice());
 }
 
@@ -996,7 +996,7 @@ function podcastView() {
       titleCell(e.title, [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "), cover(s.title, art_)),
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
     body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
+      el("div", { className: "mu-actions" }, el("c-button", { variant: "secondary", size: "tiny", label: s.followed ? "Unfollow" : "Follow", onclick: () =>
         ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail) })),
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
@@ -1101,7 +1101,7 @@ function serverView() {
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
   head.style.setProperty("--h", hue(name));
   body.append(head, find,
-    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
+    el("div", { className: "mu-actions" }, el("c-button", { variant: "secondary", size: "tiny", label: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
       onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) }) })), list);
   load("");
   return body;
@@ -1137,7 +1137,7 @@ function serverAdd() {
   };
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Add a server" },
     el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Add a server" }), round("Close", "x", close)),
-      el("div", { className: "mu-modal-body" }, name, base, user, pass, note, el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Add", onclick: go })))));
+      el("div", { className: "mu-modal-body" }, name, base, user, pass, note, el("div", { className: "mu-modal-row" }, el("c-button", { size: "small", label: "Add", onclick: go })))));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter") go(); });
   page.append(modal);
   base.focus();
@@ -1154,13 +1154,13 @@ function podcastFollow() {
   const url = el("input", { type: "url", className: "mu-name", placeholder: "https://… the podcast's feed address", ariaLabel: "The podcast's feed address" });
   const body = el("div", { className: "mu-modal-body" });
   const follow = (u) => ask({ do: "podcastFollow", url: u }).then((s) => ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; close(); chip = "podcasts"; show({ kind: "podcast", id: s.feed }); }), fail);
-  const opml = el("button", { type: "button", className: "mu-btn", text: "Choose an OPML file…", onclick: () => ask({ do: "playlistPick" }).then((f) => {
+  const opml = el("c-button", { variant: "secondary", size: "small", label: "Choose an OPML file…", onclick: () => ask({ do: "playlistPick" }).then((f) => {
     if (!f?.text) return;
     ask({ do: "podcastList", text: f.text }).then((r) => {
       const boxes = r.feeds.map(() => el("input", { type: "checkbox", checked: true }));
       body.replaceChildren(el("p", { className: "mu-modal-note", text: `${plural(r.feeds.length, "podcast")} in that list.` }),
         el("div", { className: "mu-lines" }, ...r.feeds.map((x, i) => el("label", { className: "mu-line" }, boxes[i], el("span", {}, el("b", { text: x.title || x.feed }), el("small", { text: x.feed }))))),
-        el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Follow the chosen", onclick: async () => {
+        el("div", { className: "mu-modal-row" }, el("c-button", { size: "small", label: "Follow the chosen", onclick: async () => {
           for (let i = 0; i < r.feeds.length; i++) if (boxes[i].checked) await ask({ do: "podcastFollow", url: r.feeds[i].feed }).catch(fail);
           ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; close(); chip = "podcasts"; drawSide(whole(lib)); });
         } })));
@@ -1178,7 +1178,7 @@ function podcastFollow() {
         results.replaceChildren(...(r.found.length ? r.found.map((x) => el("button", { type: "button", className: "mu-line", onclick: () => follow(x.feed) }, el("span", {}, el("b", { text: x.title }), el("small", { text: x.author })))) : [el("p", { className: "mu-modal-note", text: "Nothing found." })]));
       }, (e) => results.replaceChildren(says(el("p", { className: "mu-modal-note" }), e)));
     } });
-  body.append(url, term, results, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
+  body.append(url, term, results, el("div", { className: "mu-modal-row" }, opml, el("c-button", { variant: "secondary", size: "small", label: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Follow a podcast" },
     el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Follow a podcast" }), round("Close", "x", close)), body));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter" && e.target === url && url.value.trim()) follow(url.value.trim()); });
@@ -1742,9 +1742,9 @@ function playlistImport() {
   const text = el("textarea", { className: "mu-paste", rows: 8, placeholder: "Paste a list: “artist - title” lines, M3U, PLS, XSPF, a CSV from Exportify or TuneMyMusic, or Spotify's JSON", ariaLabel: "The playlist" });
   const body = el("div", { className: "mu-modal-body" });
   const read = (t) => ask({ do: "playlistRead", text: t }).then(review, fail);
-  const pick = el("button", { type: "button", className: "mu-btn", text: "Choose a file…", onclick: () => ask({ do: "playlistPick" }).then((f) => { if (f?.text) { text.value = f.text; if (f.name && !name.value) name.value = f.name; read(f.text); } }, fail) });
+  const pick = el("c-button", { variant: "secondary", size: "small", label: "Choose a file…", onclick: () => ask({ do: "playlistPick" }).then((f) => { if (f?.text) { text.value = f.text; if (f.name && !name.value) name.value = f.name; read(f.text); } }, fail) });
   const name = el("input", { type: "text", className: "mu-name", placeholder: "Name of the playlist", ariaLabel: "Name of the playlist", maxLength: 100 });
-  const go_ = el("button", { type: "button", className: "mu-btn", text: "Read", onclick: () => text.value.trim() && read(text.value) });
+  const go_ = el("c-button", { variant: "secondary", size: "small", label: "Read", onclick: () => text.value.trim() && read(text.value) });
   body.append(text, el("div", { className: "mu-modal-row" }, pick, go_));
   function review(r) {
     if (r.name && !name.value) name.value = r.name;
@@ -1753,13 +1753,13 @@ function playlistImport() {
     const rows = r.lines.map((l, i) => el("label", { className: `mu-line${l.match ? "" : " none"}` }, boxes[i],
       el("span", {}, el("b", { text: l.title }), el("small", { text: l.artist || "" })),
       el("span", { className: "mu-how", text: l.match ? `${l.match.title}${l.match.by ? ` · ${l.match.by}` : ""} — ${Math.round(l.match.sure / 10)}%` : "Not in your music" })));
-    const save = el("button", { type: "button", className: "mu-play wide", text: "Save playlist", onclick: () => {
+    const save = el("c-button", { size: "small", label: "Save playlist", onclick: () => {
       const ids = r.lines.filter((_, i) => boxes[i].checked).map((l) => l.match.id);
       if (!name.value.trim()) return fail("Name the playlist");
       ask({ do: "playlistSave", name: name.value, tracks: ids }).then(() => reread()).then((l) => { lib = l; close(); draw(whole(l)); }, fail);
     } });
     body.replaceChildren(el("p", { className: "mu-modal-note", text: `${matched} of ${r.lines.length} songs are in your music; the rest are left out.` }), name,
-      el("div", { className: "mu-lines" }, ...rows), el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-btn", text: "Back", onclick: () => body.replaceChildren(text, el("div", { className: "mu-modal-row" }, pick, go_)) }), save));
+      el("div", { className: "mu-lines" }, ...rows), el("div", { className: "mu-modal-row" }, el("c-button", { variant: "secondary", size: "small", label: "Back", onclick: () => body.replaceChildren(text, el("div", { className: "mu-modal-row" }, pick, go_)) }), save));
   }
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Import a playlist" },
     el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Import a playlist" }), round("Close", "x", close)), body));
