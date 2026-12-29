@@ -315,9 +315,10 @@ button.mu-hubcover { cursor: pointer; }
 .mu-table .mu-about { margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--mu-muted); }
 .mu-said { max-width: 72ch; margin: 16px 28px; line-height: 1.5; color: var(--mu-soft); white-space: pre-line; overflow-wrap: anywhere; }
 .mu-saying .mu-said { margin-bottom: 0; }
+.mu-saying { padding-bottom: 12px; }
 .mu-saying .mu-said.short { -webkit-line-clamp: 3; }
-.mu-saying .mu-link { margin: 4px 28px 12px; padding: 0; }
-.mu-chapters .mu-q { gap: 12px; min-height: 44px; }
+.mu-saying .mu-link { margin: 4px 28px 0; padding: 0; }
+.mu-chapters .mu-q { width: 100%; align-items: baseline; padding: 12px 8px; line-height: 20px; }
 .mu-chapters .mu-when { flex: 0 0 64px; font-family: var(--mono); font-size: 13px; color: var(--mu-muted); text-align: right; }
 .mu-chapters .mu-q.now b, .mu-chapters .mu-q.now .mu-when { color: var(--mu-amber); }
 section.mu-chapters:not(.mu-hubpart) { max-width: 72ch; margin: 8px 12px 24px; }
