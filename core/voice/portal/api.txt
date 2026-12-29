@@ -22,12 +22,12 @@ crate: impl Sign :: pub fn new(address: Option<&str>, icon: &str) -> Result<Sign
 crate: impl Sign :: pub fn show(&mut self, title: &str, body: &str, stays: bool)
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
-crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
-crate: pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
+crate: pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
+crate: pub fn keyboard(address: Option<&str>, app_id: &str, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
 crate: pub fn keysym(c: char) -> i32
+crate: pub fn kwin(address: Option<&str>) -> Option<(u32, u32)>
 crate: pub fn press(address: Option<&str>) -> Result<bool, Error>
 crate: pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error>
-crate: pub fn register(address: Option<&str>, app_id: &str)
 crate: pub struct Closer(Option<Connection>)
 crate: pub struct Keyboard
 crate: pub struct Presses

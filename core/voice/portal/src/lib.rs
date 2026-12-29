@@ -136,26 +136,19 @@ fn session_of(results: &HashMap<String, OwnedValue>) -> Result<String, Error> {
     ObjectPath::try_from(&**v).map(|p| p.to_string()).map_err(|_| Error::Failed("no session".into()))
 }
 
-/// Tells the portal which app this is, for a program that was not started from its desktop file (or runs
-/// outside a sandbox): without it a desktop may show the shortcut dialog with no name, or refuse. Older
-/// portals have no such call and a registered app cannot register again: both answers are fine.
-pub fn register(address: Option<&str>, app_id: &str) {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).and_then(|b| b.build()).ok(),
-        None => Connection::session().ok(),
-    };
-    if let Some(conn) = conn {
-        let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
-    }
+/// A connection the portal knows as this app's, for a program that was not started from its desktop file (or runs outside a
+/// sandbox). It knows it by the connection alone: what asks must have said it itself, or the portal has no name for its question and
+/// refuses a shortcut ("An app id is required", 1.21). Older portals have no such call: that is fine.
+fn app_bus(address: Option<&str>, app_id: &str) -> Result<Connection, Error> {
+    let conn = session_bus(address)?;
+    let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
+    Ok(conn)
 }
 
 /// Binds one shortcut (`id`, shown to the person as `description`, with the trigger
 /// the app would like, such as "CTRL+ALT+space") and listens for it.
-pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed)?,
-        None => Connection::session().map_err(|_| Error::NoPortal)?,
-    };
+pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
+    let conn = app_bus(address, app_id)?;
     let closer = Closer(Some(conn.clone()));
     let portal = owner(&conn)?;
     let handle = token("bind")?;
@@ -235,11 +228,8 @@ pub struct Keyboard {
 
 /// Opens the keyboard session. The desktop asks the person; with the token it gave last time (`restore`) it
 /// may not ask again, and it gives a token for the next time (the third part of the answer).
-pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error> {
-    let conn = match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed)?,
-        None => Connection::session().map_err(|_| Error::NoPortal)?,
-    };
+pub fn keyboard(address: Option<&str>, app_id: &str, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error> {
+    let conn = app_bus(address, app_id)?;
     let closer = Closer(Some(conn.clone()));
     let portal = owner(&conn)?;
     let first = token("rd")?;
@@ -271,6 +261,14 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
     }
     let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
     Ok((Keyboard { conn, portal, session, ended }, closer, next))
+}
+
+/// The version of KDE's window manager that runs on this bus: (6, 6). None: none does.
+pub fn kwin(address: Option<&str>) -> Option<(u32, u32)> {
+    let said = session_bus(address).ok()?.call_method(Some("org.kde.KWin"), "/KWin", Some("org.kde.KWin"), "supportInformation", &()).ok()?;
+    let said: String = said.body().deserialize().ok()?;
+    let mut version = said.lines().find_map(|l| l.strip_prefix("KWin version: "))?.trim().split('.').map(|n| n.parse().ok());
+    Some((version.next()??, version.next()??))
 }
 
 /// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.

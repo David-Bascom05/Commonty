@@ -13,15 +13,19 @@ use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, keyboard, keysym, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use commonty_voice_portal::{bind, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// Whether this desktop says which keys are held down. No portal's keyboard session does (GNOME 46 not by `ConnectToEIS` either), and
-/// a letter typed while the shortcut's Ctrl is still down is a shortcut, in a terminal even a Return. So nothing is typed, the
-/// desktop is not asked to allow it, and what is said is in the history.
-const SAYS_KEYS_HELD: bool = false;
+/// Whether a character typed here is that character whatever the person still holds down. KDE's window manager sets the held keys
+/// aside for each one, since 6.6, and makes a key for a character the layout lacks. Nowhere else: a letter typed while the shortcut's
+/// Ctrl is still down is a shortcut, in a terminal even a Return, and no portal says which keys are held (GNOME 46 not by `ConnectToEIS`
+/// either). There nothing is typed, the desktop is not asked to allow it, and what is said is in the history.
+fn types_past_held_keys() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("kde"))) && kwin(None).is_some_and(|v| v >= (6, 6))
+}
+
 const NOT_TYPED: &str = "Your desktop does not tell Dictation when the shortcut's keys are let go, so what you say is kept in your history and shown on the Record page, not typed.";
 
 /// "Ctrl+Alt+Space" as the portal writes a trigger: "CTRL+ALT+space".
@@ -85,7 +89,7 @@ impl Platform for Portal<'_> {
         true
     }
 
-    // typing says why not (`SAYS_KEYS_HELD`)
+    // typing says why not (`types_past_held_keys`)
     fn keys_held(&mut self) -> bool {
         false
     }
@@ -154,7 +158,7 @@ fn may_type(sitting: &Sitting, id: &str, asking: &str) -> Result<(Keyboard, Clos
     let own = Own::new(device);
     let restore = own.get(&token_path(id)).ok().flatten().and_then(|b| String::from_utf8(b).ok());
     hotkey_state(device, asking);
-    let (kb, closer, next) = keyboard(None, restore.as_deref()).map_err(|e| typing_refused(&e))?;
+    let (kb, closer, next) = keyboard(None, APP_ID, restore.as_deref()).map_err(|e| typing_refused(&e))?;
     if let Some(t) = next.filter(|t| Some(t) != restore.as_ref()) {
         let _ = own.put(&token_path(id), t.as_bytes());
     }
@@ -343,11 +347,10 @@ fn run(sitting: &Sitting) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             continue;
         };
-        // who the app is, then the questions: the shortcut's, then the keyboard's, one after the other and before
+        // the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
-        register(None, APP_ID);
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
-        let (mut shortcut, closer) = match bind(None, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
+        let (mut shortcut, closer) = match bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
             Ok(b) => b,
             // GNOME before 48: a shortcut of the person's own instead
             Err(PortalError::NoPortal) if gnome::here(&Gsettings) => return own_key(sitting, &id),
@@ -364,7 +367,7 @@ fn run(sitting: &Sitting) {
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
         }
-        let keyboard = if SAYS_KEYS_HELD { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
+        let keyboard = if types_past_held_keys() { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
             let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer)));
             kb
         }) } else { Err(NOT_TYPED.to_string()) };

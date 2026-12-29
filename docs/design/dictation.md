@@ -394,6 +394,13 @@ memory for "Try again" until the next recording or a lock.
   shortcut of one key alone, which GNOME answers only while Ctrl, Alt,
   Shift and Super are up. Not seen: one of them pressed later, while the
   text is written. With any other shortcut what is said is in the history.
+- KDE Plasma 6.6 and later are apart from that: KWin sets the held keys
+  aside for every character the portal types (`fakeinputbackend.cpp`,
+  `keyboard_keysym`), so the text comes right with any shortcut held, and
+  Dictation types there. Seen in a real Plasma 6.6.4 with Ctrl, Alt, Shift
+  and Super held, and with characters the layout lacks
+  (`tests/dictation/plasma.sh`). Before 6.6 the portal looks a character up
+  in the layout by itself and leaves the held keys: nothing is typed.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
@@ -960,7 +967,7 @@ Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a co
 ## First use on Wayland, GNOME
 
 What the person does and sees, in order. The messages are Dictation's, word for word; the dialogs are the desktop's, and
-only their purpose is written here (GNOME 48's and KDE's were not seen: they were tried against a stand-in portal).
+only their purpose is written here (GNOME 48's was not seen: it was tried against a stand-in portal).
 
 **GNOME before 48** (tried in a real GNOME 46.0, `tests/dictation/gnome.sh`):
 
@@ -982,17 +989,17 @@ The first text stood in another program 1.6 to 1.7 s after the last word of a 5 
 **GNOME 48 and KDE:**
 
 1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
-   registry), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
+   registry, on the connection that then asks: since 1.20 the portal knows an app by that alone and refuses a shortcut without a name), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
    may use Ctrl+Alt+Space. Answer its question to go on."*
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
    in the desktop's own keyboard settings, not in Dictation.
 3. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go. For now nothing is typed on
-   Wayland and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
+   GNOME 48 or newer and on KDE before 6.6, and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
    apps). What was said is in the history and on the Record page, which say so.
 
-   Once it does: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
+   KDE since 6.6: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
    the shortcut's question and before anything is said. Dictation keeps the token the desktop gives back (in the member's
    saves, for this device), so the next start does not ask again. A Wayland desktop does not say which app has the keyboard,
    so the text is typed as heard (no clean-up model, no line break) and "never dictate into this app" cannot be applied: it is
