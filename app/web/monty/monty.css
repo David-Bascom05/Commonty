@@ -203,6 +203,7 @@
 #monty .m-ring { position: fixed; z-index: 37; border: 3px solid var(--amber); border-radius: var(--r); pointer-events: none; }
 #monty .m-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); }
 #monty .m-in { flex: 1; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 14px var(--sans); }
+#monty .m-form .talk { align-self: center; }
 #monty .m-send { height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--green); color: #fff; font: 600 14px var(--sans); }
 #monty .m-send:hover { background: var(--green-dark); }
 @media (max-width: 480px) { #monty .m-panel { right: 16px; } }

@@ -95,6 +95,16 @@ pub fn lock_settings() -> Result<(), String> {
     call("lockSettings", "").map(|_| ())
 }
 
+/// Whether this is a TV, as the system says (Android TV, Google TV)
+pub fn is_tv() -> bool {
+    with_phone(|env, _, context| {
+        let packages = env.call_method(context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let leanback = env.new_string("android.software.leanback")?;
+        env.call_method(&packages, "hasSystemFeature", "(Ljava/lang/String;)Z", &[JValue::Object(&leanback)])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// What the phone calls itself ("Pixel 9")
 pub fn model() -> Result<String, String> {
     call("model", "")?["text"].as_str().map(str::to_string).ok_or_else(|| "no model name".into())

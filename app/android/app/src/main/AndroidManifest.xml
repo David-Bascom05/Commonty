@@ -18,6 +18,9 @@
     <!-- the add-a-device QR code; the phone works without a camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- on a TV too (docs/design/tv.md), which has no touch screen -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <!-- the phone's text-to-speech, for the translator's voice -->
     <queries>
@@ -30,6 +33,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
+        android:banner="@drawable/tv_banner"
         android:theme="@style/Theme.Commonty"
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -47,6 +51,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- a code read by a camera app (accounts.md, Adding a device); the
                  code is after the #, which no server is sent -->

@@ -12,6 +12,8 @@ use zeroize::Zeroizing;
 // a key's rules cannot change once made: the key that needs the person has
 // its own name (the one before it, "commonty-app-device", did not)
 const ALIAS: &str = "commonty-app-device-auth";
+// a TV's (`for_tv`): it works with no person there, as a TV has no screen lock
+const TV_ALIAS: &str = "commonty-app-tv";
 const PROVIDER: &str = "AndroidKeyStore";
 const TRANSFORM: &str = "AES/GCM/NoPadding";
 // Cipher.ENCRYPT_MODE, Cipher.DECRYPT_MODE; KeyProperties.PURPOSE_ENCRYPT | PURPOSE_DECRYPT
@@ -29,6 +31,8 @@ const ENDED: &str =
 
 pub struct AndroidStore {
     dir: PathBuf,
+    /// the key works only after the person proved it is them
+    person: bool,
 }
 
 // what a person reads; what happened goes to the log (`thrown_as`)
@@ -142,8 +146,8 @@ fn strings<'a>(env: &mut JNIEnv<'a>, items: &[&str]) -> jni::errors::Result<JObj
     Ok(array.into())
 }
 
-/// The app's AES key, made the first time
-fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
+/// The app's AES key, made the first time. `person`: it needs the person
+fn key<'a>(env: &mut JNIEnv<'a>, person: bool) -> jni::errors::Result<JObject<'a>> {
     let provider = env.new_string(PROVIDER)?;
     let store = env
         .call_static_method(
@@ -159,7 +163,7 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
         "(Ljava/security/KeyStore$LoadStoreParameter;)V",
         &[JValue::Object(&JObject::null())],
     )?;
-    let alias = env.new_string(ALIAS)?;
+    let alias = env.new_string(if person { ALIAS } else { TV_ALIAS })?;
     let found = env
         .call_method(
             &store,
@@ -193,13 +197,17 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
     )?;
     env.call_method(&builder, "setKeySize", format!("(I){builder_type}"), &[JValue::Int(256)])?;
     // only after the person proved it is them, for the idle lock's while
-    env.call_method(
-        &builder,
-        "setUserAuthenticationRequired",
-        format!("(Z){builder_type}"),
-        &[JValue::Bool(1)],
-    )?;
-    if sdk(env)? >= ANDROID_11 {
+    if person {
+        env.call_method(
+            &builder,
+            "setUserAuthenticationRequired",
+            format!("(Z){builder_type}"),
+            &[JValue::Bool(1)],
+        )?;
+    }
+    if !person {
+        // nothing to ask for
+    } else if sdk(env)? >= ANDROID_11 {
         env.call_method(
             &builder,
             "setUserAuthenticationParameters",
@@ -304,7 +312,7 @@ fn final_bytes(env: &mut JNIEnv, cipher: &JObject, input: &[u8]) -> jni::errors:
 /// trusted environment, or software (for the log and the phone test)
 pub fn kept_in() -> Result<String> {
     with_env(|env| {
-        let key = key(env)?;
+        let key = key(env, true)?;
         let algorithm = env.call_method(&key, "getAlgorithm", "()Ljava/lang/String;", &[])?.l()?;
         let provider = env.new_string(PROVIDER)?;
         let factory = env
@@ -342,7 +350,13 @@ pub fn kept_in() -> Result<String> {
 
 impl AndroidStore {
     pub fn new(dir: PathBuf) -> AndroidStore {
-        AndroidStore { dir }
+        AndroidStore { dir, person: true }
+    }
+
+    /// A TV's store (docs/design/tv.md, On the TV), and never a phone's: its
+    /// key stays in the TV's keystore, and works with no person there
+    pub fn for_tv(dir: PathBuf) -> AndroidStore {
+        AndroidStore { dir, person: false }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -361,6 +375,9 @@ impl KeyStore for AndroidStore {
         false
     }
     fn ready(&self) -> Result<()> {
+        if !self.person {
+            return Ok(());
+        }
         let secure = with_env(|env| {
             let ctx = ndk_context::android_context();
             let context = unsafe { JObject::from_raw(ctx.context().cast()) };
@@ -376,8 +393,9 @@ impl KeyStore for AndroidStore {
         check_name(name)?;
         // the key needs the person: without a lock Android refuses to make it
         self.ready()?;
+        let person = self.person;
         let (iv, sealed) = with_env(|env| {
-            let key = key(env)?;
+            let key = key(env, person)?;
             let c = cipher(env)?;
             env.call_method(&c, "init", "(ILjava/security/Key;)V", &[JValue::Int(ENCRYPT), JValue::Object(&key)])?;
             let iv: JByteArray = env.call_method(&c, "getIV", "()[B", &[])?.l()?.into();
@@ -399,8 +417,9 @@ impl KeyStore for AndroidStore {
             return Err(Error::Failed(format!("{name}: not a sealed key file")));
         }
         let (iv, sealed) = bytes[1..].split_at(n);
+        let person = self.person;
         let open = with_env(|env| {
-            let key = key(env)?;
+            let key = key(env, person)?;
             let c = cipher(env)?;
             let iv = env.byte_array_from_slice(iv)?;
             let spec = env.new_object("javax/crypto/spec/GCMParameterSpec", "(I[B)V", &[JValue::Int(128), JValue::Object(&iv)])?;

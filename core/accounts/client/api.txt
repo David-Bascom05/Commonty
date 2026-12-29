@@ -78,6 +78,7 @@ crate::strength: impl Weak :: pub fn say(&self) -> &'static str
 crate::strength: pub const MIN_CHARS: usize
 crate::strength: pub const MIN_GUESSES: u64
 crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak>
+crate::strength: pub fn easy(password: &str, about: &[&str]) -> bool
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet
