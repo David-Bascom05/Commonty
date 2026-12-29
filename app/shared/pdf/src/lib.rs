@@ -21,7 +21,7 @@ use commonty_pdf_edit::lines::{lines, width, Face, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{link, Linked, parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, is_damaged, mended, Lost, Letters, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{Kept, Stays, link, Linked, parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, is_damaged, mended, Lost, Letters, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -152,12 +152,14 @@ fn unit(doc: &Document, page: &commonty_pdf::Page) -> f64 {
 type Picture = Result<Vec<u8>, Failure>;
 
 /// A picture of a page the window asks for
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Which {
     /// the first page's, begun as the file was opened
     Begun,
     /// a page, from 0, and its scale, without the marks: the window draws those over it
     Page(usize, f64),
+    /// the same without these marks too, by their places: they are being changed, and are in the page's picture else
+    Bare(usize, f64, Vec<usize>),
     /// the same with its marks, for paper and wherever the window draws none
     Whole(usize, f64),
     /// a picture put on that page, by its place among the page's annotations
@@ -167,7 +169,7 @@ pub enum Which {
 }
 
 /// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>", the same and
-/// "/whole", "/<session>/<page>/mark<place>", "/<session>/photo/<which>", or "/<session>/begun"
+/// "/whole" or "/bare/<place>-<place>", "/<session>/<page>/mark<place>", "/<session>/photo/<which>", or "/<session>/begun"
 pub fn asked(path: &str) -> Option<(u64, Which)> {
     let (id, which) = path.trim_start_matches('/').split_once('/')?;
     let which = if which == "begun" { Which::Begun } else {
@@ -178,6 +180,10 @@ pub fn asked(path: &str) -> Option<(u64, Which)> {
         let page = page.parse().ok()?;
         if let Some(at) = scale.strip_prefix("mark") {
             return Some((id.parse().ok()?, Which::Mark(page, at.parse().ok()?)));
+        }
+        if let Some((scale, gone)) = scale.split_once("/bare/") {
+            let gone = gone.split('-').map(str::parse).collect::<Result<Vec<usize>, _>>().ok().filter(|g| g.len() <= MOST_BARE)?;
+            return Some((id.parse().ok()?, Which::Bare(page, scale.parse().ok()?, gone)));
         }
         match scale.strip_suffix("/whole") {
             Some(scale) => Which::Whole(page, scale.parse().ok()?),
@@ -233,6 +239,8 @@ pub struct Hit {
 const MOST_COPIES: usize = 100;
 /// The most hits a search gives, and the longest query it takes
 pub const MAX_HITS: usize = 500;
+// the marks one picture of a page leaves out
+const MOST_BARE: usize = 5000;
 pub const MAX_QUERY: usize = 200;
 /// How long one go of a search takes, but for the page it is at
 const SEARCH_MS: u128 = 20;
@@ -321,7 +329,8 @@ impl Viewer {
         match which {
             Which::Begun => self.begun(),
             Which::Page(n, scale) => self.tile(n, scale, stop),
-            Which::Whole(n, scale) => self.drawn(n, scale, self.doc.limits().page_ms, true, stop),
+            Which::Bare(n, scale, gone) => self.drawn(n, scale, self.doc.limits().page_ms, Some(&gone), stop),
+            Which::Whole(n, scale) => self.drawn(n, scale, self.doc.limits().page_ms, None, stop),
             Which::Mark(n, at) => self.within(self.doc.limits().page_ms, stop, |work| {
                 let page = self.pages.get(n).ok_or(Refused::OtherFile)?;
                 Ok(pictured(&self.doc, page, at, work)?)
@@ -365,10 +374,11 @@ impl Viewer {
     }
 
     pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
-        self.drawn(n, scale, ms, false, stop)
+        self.drawn(n, scale, ms, Some(&[]), stop)
     }
 
-    fn drawn(&self, n: usize, scale: f64, ms: u64, whole: bool, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+    // `without`: the marks left out beside those the window draws, or none at all
+    fn drawn(&self, n: usize, scale: f64, ms: u64, without: Option<&[usize]>, stop: &Cancel) -> Result<Vec<u8>, Failure> {
         if stop.stopped() {
             return Err(Failure::Stopped);
         }
@@ -377,7 +387,7 @@ impl Viewer {
         let scale = if scale.is_finite() { scale.clamp(0.05, 8.0) } else { 1.0 };
         self.within(ms, stop, |work| {
             // the marks the window draws over it are not in the picture too
-            let bare = (!whole).then(|| unmarked(&self.doc, page));
+            let bare = without.map(|gone| unmarked(&self.doc, page, gone));
             Ok(self.doc.render_page(bare.as_ref().unwrap_or(page), scale, work).and_then(|b| b.to_png()).map_err(Refused::Pdf)?)
         })
     }
@@ -965,6 +975,14 @@ impl Viewer {
         Ok(there.iter().map(|f| {
             let answers: Vec<Value> = f.answers.iter().map(|a| json!({ "at": a.at, "by": a.by, "text": a.text })).collect();
             let mut out = json!({ "at": f.at, "color": hex(f.mark.color), "text": f.mark.text, "by": f.by, "answers": answers });
+            if let Some(why) = f.stays {
+                out["stays"] = json!(match why {
+                    Stays::Locked => "It is locked by whoever made it, so it stays as it is.",
+                    Stays::Grouped => "It belongs together with another mark, so it stays as it is.",
+                    Stays::File => "It holds a file, so it stays as it is.",
+                    Stays::Redaction => "It marks what another program is to black out, so it stays as it is.",
+                });
+            }
             match &f.mark.shape {
                 Shape::Text { at, size, wide } => {
                     let rows = lines(&f.mark.text, *size, wide - 2.0 * PAD);
@@ -978,6 +996,10 @@ impl Viewer {
                     }
                 }
                 Shape::Picture { from, to, .. } => (out["kind"], out["from"], out["to"]) = (json!("picture"), json!(from), json!(to)),
+                Shape::Kept(k) => {
+                    (out["kind"], out["name"], out["from"], out["to"]) = (json!("kept"), json!(named(k.kind)), json!(k.from), json!(k.to));
+                    (out["lines"], out["grows"], out["worded"], out["mixed"]) = (json!(k.lines), json!(k.grows), json!(k.worded), json!(k.mixed));
+                }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
                 Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
@@ -1001,7 +1023,7 @@ impl Viewer {
             }
             let Value::Array(there) = self.marks(n)? else { continue };
             out.extend(there.into_iter().filter(|m| {
-                let on_page = m["kind"] == "text" || m["kind"] == "stamp";
+                let on_page = m["kind"] == "text" || m["kind"] == "stamp" || m["worded"] == true;
                 m["answers"].as_array().is_some_and(|a| !a.is_empty()) || (!on_page && m["text"] != "")
             }).map(|mut m| {
                 m["page"] = json!(n);
@@ -1548,12 +1570,32 @@ fn rowed(rows: &[String], size: f64) -> Value {
     rows.iter().map(|r| json!([r, width(r, size)])).collect()
 }
 
+// a mark that keeps its look, as a person calls it
+fn named(kind: &str) -> &'static str {
+    match kind {
+        "FreeText" => "Text",
+        "Line" => "Line",
+        "Square" => "Rectangle",
+        "Circle" => "Ellipse",
+        "Polygon" => "Outline",
+        "PolyLine" => "Bent line",
+        "Highlight" => "Highlight",
+        "Underline" | "Squiggly" => "Underline",
+        "StrikeOut" => "Struck out",
+        "Stamp" => "Stamp",
+        "Caret" => "Insertion",
+        "FileAttachment" => "Attached file",
+        "Sound" => "Sound",
+        _ => "Place to black out",
+    }
+}
+
 // a figure as the window names it
 const FIGURES: [(&str, Figure); 4] = [("line", Figure::Line), ("arrow", Figure::Arrow), ("rect", Figure::Rect), ("ellipse", Figure::Ellipse)];
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
 /// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`, a shape with its `figure`, the places it goes `from` and `to` and its `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
+/// drawing with its `lines` and `width`, a shape with its `figure`, the places it goes `from` and `to` and its `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`, one that keeps its look with where it goes `from` and `to`. One in `new` with `was` is the mark at that place, changed.
 /// `"answers": [[page, at, text]]` are said to the marks at those places; an answer goes by `gone`
 pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
@@ -1585,6 +1627,16 @@ pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change
                 // none: the one the file has, elsewhere
                 photo: if m["picture"].is_null() { None } else { Some(photos.get(int(&m["picture"])?)?.clone()) },
             },
+            // only one of the file's: its kind and look are not asked of the window
+            "kept" => Shape::Kept(Kept {
+                kind: "",
+                from: serde_json::from_value(m["from"].clone()).ok()?,
+                to: serde_json::from_value(m["to"].clone()).ok()?,
+                lines: vec![],
+                grows: false,
+                worded: false,
+                mixed: false,
+            }),
             "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
             _ => return None,
         };
