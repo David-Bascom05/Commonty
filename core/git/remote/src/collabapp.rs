@@ -118,7 +118,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
     // as no one's. The Owner rung only once the repository checked out
     let owner_key = named.unwrap_or([0; 32]);
     let served = talk::fetch_with_owner(site, owner, repo, &owner_key)?;
-    let none = Signers { owner: [0; 32], root: None, devices: vec![] };
+    let none = Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() };
     let mut empty = crate::area::Public::at(vec![], "none/");
     let recs = talk::load(&mut empty, &owner_key, &rid, &none, &served, local.names_key.as_ref());
     let acc = if verified { talk::access(&owner_key, true) } else { collab::Access { public: true, ..Default::default() } };

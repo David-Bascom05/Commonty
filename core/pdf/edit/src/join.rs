@@ -42,6 +42,10 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
     let mut came: Vec<Page> = vec![];
     for (i, (other, which)) in others.iter().enumerate() {
         cancel.check()?;
+        // its pages would leave its lock behind
+        if other.has_lock() && !std::ptr::eq(*other, doc) {
+            return Err(Refused::Encrypted);
+        }
         may_save(other, cancel)?;
         let (r, all) = whole_tree(other, cancel)?;
         if which.is_empty() || which.iter().any(|p| *p >= all.len()) || which.iter().collect::<HashSet<_>>().len() != which.len() {
@@ -73,7 +77,7 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
         return Err(Refused::Damaged("its object numbers are too high"));
     }
     cancel.check()?;
-    let new = Document::open(append(doc, &changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &changed)?, cancel)?;
     check(doc, &new, &changed)?;
     let got = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?.1;
     let same = |g: &Page, p: &Page| g.rotate == p.rotate && g.media_box == p.media_box && g.crop_box == p.crop_box;
@@ -142,7 +146,7 @@ impl<'a> Guest<'a> {
             let o = self.doc.get(ObjId::new(num, 0))?;
             let mut new = self.moved(&o, to)?;
             if let Object::Stream(s) = &mut new {
-                let raw = self.doc.stream_raw(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
+                let raw = self.doc.stream_opened(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
                 s.dict.insert(key("Length"), Object::Int(raw.len() as i64));
                 s.data = StreamData::Owned(raw.to_vec());
             }

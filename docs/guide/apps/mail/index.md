@@ -18,4 +18,5 @@ Your address is your username at Commonty's mail domain. Mail sent to it lands i
 - [Write, reply and attach](write.md)
 - [Spam and labels](sort.md)
 - [More addresses](addresses.md)
+- [Bring in your old mail](old-mail.md)
 - [Mail from the command line](command-line.md)

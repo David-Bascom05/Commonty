@@ -3,6 +3,7 @@
 //! of one thing it shows
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 /// Every command the window can call. The capability file allows exactly
@@ -37,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "git",
     "scan_code",
     "opened_code",
+    "opened_note",
     "org",
     "agent",
     "photos",
@@ -98,6 +100,22 @@ pub fn scanned_code(text: &str) -> Option<String> {
     let t = t.strip_prefix(ADD_LINK).or_else(|| t.strip_prefix("commonty://add#")).unwrap_or(t);
     (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .then(|| t.to_ascii_uppercase())
+}
+
+/// What a mail's notice on a phone was pressed for
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Noted {
+    pub id: String,
+    /// "open", "archive" or "reply"
+    pub act: String,
+}
+
+/// As the phone hands it over: a message's id and one of the three, nothing
+/// else reaches the window
+pub fn noted(said: &serde_json::Value) -> Option<Noted> {
+    let (id, act) = (said["id"].as_str()?, said["act"].as_str()?);
+    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && ["open", "archive", "reply"].contains(&act)).then(|| Noted { id: id.into(), act: act.into() })
 }
 
 /// The permission that lets the window call a command
@@ -627,23 +645,49 @@ pub enum Mail {
     Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     /// the same for several at once, as one change; `archived` puts them away
-    /// or back into the inbox. Answers the `ids` it changed something of,
+    /// or back into the inbox, `trashed` into the Trash or back to where they
+    /// were. Answers the `ids` it changed something of,
     /// which are what an Undo puts back
-    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
+    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
-    /// to a member: sealed for them on this device. To an alias, only once
-    /// the person confirms the username it reaches (`confirm`): the mail
-    /// service alone says whose an alias is
+    /// a label's colour, one of the window's names for them; none: grey
+    LabelColour { label: String, colour: Option<String> },
+    /// a label put before another in the column, or last
+    LabelPut { label: String, before: Option<String> },
+    /// received messages out of the inbox until a time, or back in it. Answers
+    /// how each was (`was`), which given here again takes it back
+    Snooze { emails: Vec<MailSnooze> },
+    /// what stands under a new mail (`MailSignature`)
+    Signature,
+    SignatureSave { text: String },
+    /// one of its copies let go
+    SignatureDrop { text: String },
+    /// the members this person has written with, the latest first: from their
+    /// own mail alone, so it names nobody they do not know
+    People,
+    /// to members, each a copy sealed for them on this device: `to`, `cc`
+    /// and `bcc` are names with commas between. To an alias, only once the
+    /// person confirms the username it reaches (`confirm`, by alias): the
+    /// mail service alone says whose an alias is. To several, a draft keeps
+    /// who has it, so `draft` is needed
     /// The files attached (`Attach`) go with it, sealed whole; a copy is
     /// kept in the sender's own inbox as sent
     /// `files` are the draft's; `draft` is done with once it is sent
-    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    Send { to: String, #[serde(default)] cc: String, #[serde(default)] bcc: String, subject: String, body: String, #[serde(default)] confirm: BTreeMap<String, String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    /// whether `Send` of the same would send it: whom it reaches, its size.
+    /// Nothing leaves the device
+    CheckSend { to: String, #[serde(default)] cc: String, #[serde(default)] bcc: String, subject: String, body: String, #[serde(default)] confirm: BTreeMap<String, String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    /// a message's files kept as a new draft's, to send them on
+    Forward { id: String },
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
     /// the same with the files last dropped on the window, whose paths the
     /// app keeps to itself
     AttachDropped { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with files pasted into the text, a picture of the screen say:
+    /// the window has their bytes and no more
+    AttachPasted { #[serde(default)] files: Vec<DraftFile>, pasted: Vec<Pasted> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },
@@ -653,6 +697,51 @@ pub enum Mail {
     DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
+    /// what the messages opened here take on this device (`size`, bytes)
+    OpenedSize,
+    /// and let go: they are read from a box again
+    ClearOpened,
+    /// old mail from files the person picks in the system's own dialog
+    /// (mbox, or a zip of Google Takeout's), brought in behind the window
+    BringOld,
+    /// straight from the person's mailbox somewhere else, which is only read;
+    /// `server` where the address does not say it. The password is kept nowhere
+    BringFrom { address: String, password: Zeroizing<String>, #[serde(default)] server: Option<String> },
+    /// how far that is
+    OldState,
+    StopOld,
+    /// one that waits to be sent does not go while its discard can be undone
+    DraftHold { id: String, held: bool },
+    /// the mails that wait because the mail service gave no answer, but for
+    /// those the window has in hand
+    SendWaiting { but: Vec<String> },
+    /// a draft sent by itself from `when` on (unix seconds), by the first of
+    /// the person's devices that is open then, while it says what it says now;
+    /// none: not by itself. `confirm` as in `Send`
+    SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
+    /// mail to people outside Commonty: whether it can be sent, and how each
+    /// that was sent in the last 30 days stands (`Outside`)
+    Outside,
+    /// received messages put elsewhere, as one change; sent ones, spam and what
+    /// is in the Trash are passed over. Answers where each came from (`was`),
+    /// which given here again takes it back
+    Move { moves: Vec<MailMove> },
+    /// a folder of the person's own, in another or in none: answers its whole name
+    FolderMake { name: String, within: Option<String> },
+    /// renamed, with the folders in it
+    FolderRename { folder: String, name: String },
+    /// the person's filters
+    Rules,
+    /// one kept, a new one without an id: answers its id
+    RuleSave { id: Option<String>, rule: MailRule },
+    RuleRemove { id: String },
+    /// which mail that is here already it would take (`RuleLook`)
+    RuleLook { rule: MailRule },
+    /// done with that mail: answers how much there was
+    RuleRun { rule: MailRule },
+    /// deleted, with the folders in it: their mail goes back to the inbox.
+    /// Answers the folders' names and where the mail was
+    FolderRemove { folder: String },
     /// the draft the window has open (and where in it), or none
     DraftKeepOpen { open: Option<serde_json::Value> },
     DraftLastOpen,
@@ -677,6 +766,51 @@ pub struct DraftText {
     pub subject: String,
     pub body: String,
     pub files: Vec<DraftFile>,
+    // what follows is left out where there is none: saved as before
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cc: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bcc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub begun: Option<Begun>,
+    /// the message forwarded, while its files are not in the draft yet
+    #[serde(rename = "filesOf", skip_serializing_if = "Option::is_none")]
+    pub files_of: Option<String>,
+    /// the message it answers: a mail program outside shows both as one
+    /// conversation by that
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
+}
+
+/// A mail that began to go: its words stand, and who has it is
+/// not sent it again
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Begun {
+    /// the hash of its subject, text and files
+    pub words: String,
+    pub had: Vec<Had>,
+}
+
+/// Someone who has it
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Had {
+    /// as it was typed: a username or an alias
+    pub name: String,
+    pub role: Role,
+    pub account: String,
+    /// the copy in Sent names them
+    pub copied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    To,
+    Cc,
+    Bcc,
 }
 
 /// A file attached to a draft, kept by the hash of its bytes
@@ -686,6 +820,20 @@ pub struct DraftFile {
     pub mime: String,
     pub size: u64,
     pub hash: String,
+}
+
+/// A file pasted into a draft
+#[derive(Clone, Deserialize, PartialEq)]
+pub struct Pasted {
+    pub name: String,
+    pub base64: String,
+}
+
+// (what was pasted stands in no log)
+impl std::fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pasted({} bytes)", self.base64.len())
+    }
 }
 
 /// A draft and what of it the window has seen
@@ -709,8 +857,14 @@ pub struct MailFilter {
     pub sent: bool,
     /// what was archived instead of the inbox
     pub archived: bool,
+    /// one of the person's folders instead, by its whole name
+    pub folder: Option<String>,
+    /// the Trash instead
+    pub trash: bool,
+    /// what is put off until a time instead, the soonest first
+    pub snoozed: bool,
     /// searched on the device, in the summaries and the messages themselves:
-    /// everywhere but spam, unless one of the folders above is named
+    /// everywhere but spam and the Trash, unless one of the folders above is named
     pub text: Option<String>,
     /// the most entries answered, and where to go on from (`MailList::next`);
     /// none: all of them
@@ -733,7 +887,9 @@ pub struct MailEntry {
     /// from a member, its signature checked: end to end
     pub member: bool,
     /// outside mail: "verified" when the sender passed DMARC as Cloudflare
-    /// saw it, else "unverified"; empty for member mail
+    /// saw it, else "unverified"; "unchecked" while a member's is still to be
+    /// checked, "removed" when their device was since removed from their
+    /// account; empty for member mail
     pub label: String,
     pub read: bool,
     pub spam: bool,
@@ -750,6 +906,62 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// put off until then
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<u64>,
+    /// it was, and came back into the inbox then: where it stands
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<u64>,
+}
+
+/// Mail to people outside Commonty
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Outside {
+    /// the mail service has a way out for it
+    pub on: bool,
+    /// why this member's is stopped: "bounces" or "reported"
+    pub stopped: Option<String>,
+    /// the most of them one mail goes to
+    pub most: usize,
+    /// the person has sent such mail before: they know it can be read on its way
+    pub known: bool,
+    pub mails: Vec<OutsideMail>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutsideMail {
+    /// the message in Sent, and when it was sent
+    pub entry: String,
+    pub at: u64,
+    pub to: String,
+    /// waiting, sent, delivered, refused, bounced or reported
+    pub state: String,
+    /// what the other side said of it
+    pub why: Option<String>,
+    /// when one that waits is expected to go, in seconds
+    pub when: Option<u64>,
+}
+
+/// Messages, and the time they are put off to (unix seconds); none: not
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MailSnooze {
+    pub ids: Vec<String>,
+    pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailSignature {
+    pub text: String,
+    /// others written on two devices at once, the latest first
+    pub copies: Vec<SignatureCopy>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SignatureCopy {
+    pub at: u64,
+    pub text: String,
 }
 
 /// Another message of the conversation an open one is in
@@ -770,10 +982,74 @@ pub struct MailList {
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases
     pub addresses: Vec<String>,
-    /// every label in use
+    /// every label in use, in the person's order
     pub labels: Vec<String>,
+    /// the colours they have
+    pub colours: BTreeMap<String, String>,
+    /// the person's own folders, by name
+    pub folders: Vec<MailFolder>,
+    /// when the next one put off comes back: to be read again then
+    pub wakes: Option<u64>,
+    /// mail on the boxes that does not open here, a line each for who helps
+    pub not_opened: Vec<String>,
     /// set when there is more to look at: ask again with it as `after`
     pub next: Option<String>,
+}
+
+/// What is done with mail as it comes in: with that which is all of what is
+/// asked for here, everything named here
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailRule {
+    /// a member's name, an address, or "@example.org" for all of its addresses
+    pub from: Option<String>,
+    /// one of the person's own addresses
+    pub to: Option<String>,
+    /// said in the subject
+    pub subject: Option<String>,
+    /// said anywhere, as a search finds them
+    pub words: Option<String>,
+    /// has a file
+    pub file: bool,
+    pub folder: Option<String>,
+    pub label: Option<String>,
+    pub archive: bool,
+    pub read: bool,
+    /// never in Spam because of what it says
+    pub not_spam: bool,
+    pub trash: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RuleKept {
+    pub id: String,
+    #[serde(flatten)]
+    pub rule: MailRule,
+}
+
+/// The mail here that a rule takes: how much, the newest of it, and how much
+/// more may be, whose text is not on this device
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RuleLook {
+    pub count: usize,
+    pub unsure: usize,
+    pub entries: Vec<MailEntry>,
+}
+
+/// One of the person's folders: its whole name, "Work/Clients" for Clients in
+/// Work, and how many messages in it are not read
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailFolder {
+    pub name: String,
+    pub unread: usize,
+}
+
+/// Messages to put in one place: "" the inbox, " archived" the Archive, or a
+/// folder's whole name
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MailMove {
+    pub ids: Vec<String>,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -789,6 +1065,8 @@ pub struct MailMessage {
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,
+    /// the sender's own emoji in the text, as data URIs: what `parts` name
+    pub emoji: Vec<String>,
     pub attachments: Vec<crate::message::Part>,
     /// what the addresses of the attachments' bytes begin with, for this
     /// sitting (app/tauri/src/opened.rs)
@@ -798,6 +1076,19 @@ pub struct MailMessage {
     pub note: Option<String>,
     /// the tooltip on the greyed-out Reply of outside mail
     pub no_reply: Option<String>,
+    /// whom it went to, of member mail: names as its sender typed them. In
+    /// `bcc` stands the reader alone, and all of them in the sender's copy
+    pub people: People,
+    /// whom Reply goes to, and Reply all where that is more than one
+    pub answer: People,
+    pub answer_all: Option<People>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct People {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
 }
 
 /// What an admin does for the fleet (docs/design/accounts.md, Who joins).
@@ -878,6 +1169,17 @@ mod tests {
         for bad in ["", "   ", "https://example.com", "<script>", "a b", &"A".repeat(65), "ünï"] {
             assert_eq!(scanned_code(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_notice_names_a_message_and_what_to_do() {
+        let id = "0f".repeat(16);
+        let say = |id: &str, act: &str| noted(&serde_json::json!({ "id": id, "act": act }));
+        assert_eq!(say(&id, "reply"), Some(Noted { id: id.clone(), act: "reply".into() }));
+        for (id, act) in [(id.as_str(), "send"), ("x", "open"), (&"0F".repeat(16), "open"), ("", "archive")] {
+            assert_eq!(say(id, act), None, "{id} {act}");
+        }
+        assert_eq!(noted(&serde_json::json!({ "ok": true })), None);
     }
 
     #[test]

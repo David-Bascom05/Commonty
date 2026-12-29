@@ -145,10 +145,10 @@ so anyone can compare them.
   the message; a sandboxed frame has no site, and one inside another frame is
   not looked at: both get nothing. Such a frame is often as low as its one
   field, so the menu is drawn in the window's page. The frame says a word made
-  for this once to that page, and the browser says which frame it came from; a
-  frame that is hidden or covered there gets nothing. After one yes each frame
-  of that very site on the page gets what its own fields show, and no other
-  frame gets anything.
+  for this once to that page, and the browser says which frame it came from (a
+  message the page made itself is not heard); a frame that is hidden or
+  covered there gets nothing. After one yes each frame of that very site on
+  the page gets what its own fields show, and no other frame gets anything.
 - **What that sight is worth**: it keeps a card out of a frame that is hidden
   by chance or forgotten, not out of one the shop means to hide. The shop's
   page hears the word too, can keep it from us and have a frame in sight say

@@ -71,6 +71,9 @@ const PAGES = {
   "/popover": page(`<div id="d" popover="manual" style="width:600px;height:400px">${form}</div><script>d.showPopover()</script>`),
   "/frame": page(`<iframe id="f" src="/" width="700" height="400"></iframe>`),
   "/deep": page(`<iframe id="f" src="/frame" width="900" height="700"></iframe>`),
+  // a sign-in nobody sees; the page hears what its frame says before we do, and says it again in the name of a frame in sight
+  "/lies": page(`<iframe id="f" src="/" width="700" height="400" style="opacity:0.01"></iframe><br><iframe id="seen" src="/none" width="600" height="150"></iframe>
+<script>addEventListener("message", (e) => { if (window.heard || !e.data?.commonty) return; window.heard = true; dispatchEvent(new MessageEvent("message", { data: e.data, source: seen.contentWindow })); }, true)</script>`),
   "/foreign": page(`<iframe id="f" src="https://library.test/" width="700" height="400"></iframe>`),
 };
 const served = (q, a) => { const b = PAGES[new URL(q.url, "https://x").pathname]; a.writeHead(b ? 200 : 404, { "content-type": "text/html; charset=utf-8" }); a.end(b ?? ""); };
@@ -190,6 +193,11 @@ const TESTS = {
       assert.deepEqual(seen.filter((l) => l.startsWith("fill ")), [], say);
       if (say !== "the frame gone") assert.deepEqual(await framed(), ["", ""], say);
     }
+  },
+  "a page that speaks in another frame's name is not heard": async () => {
+    await inFrame("/lies");
+    await until(() => run("return window.heard === true"), "the page heard the frame");
+    await none();
   },
   "a new login is saved, after a press": async () => {
     await visit("/"); await on("#u"); await up(); await key(ESCAPE); await key(..."dee"); await key(TAB); await key(..."made-up-dee"); await key(ENTER);

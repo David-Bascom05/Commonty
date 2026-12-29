@@ -1,5 +1,5 @@
 use commonty_voice::keys::{self, windows as w, Chord, Mods};
-use commonty_voice::typing::{Action, Clipboard, paste_through};
+use commonty_voice::typing::{while_still, Action, Clipboard, paste_through};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
@@ -24,6 +24,8 @@ pub enum Error {
     /// Windows took none of the input: the window with the keyboard is elevated (UIPI)
     Blocked,
     Clipboard(String),
+    /// locked, or Dictation turned off, while it was typed: the rest is not
+    Stopped,
 }
 
 impl std::fmt::Display for Error {
@@ -33,6 +35,7 @@ impl std::fmt::Display for Error {
             Error::Hook(e) => write!(f, "the keyboard hook could not be set: {e}"),
             Error::Blocked => write!(f, "Windows does not let this type into that window (it runs as administrator)"),
             Error::Clipboard(e) => write!(f, "the clipboard: {e}"),
+            Error::Stopped => write!(f, "Commonty was locked, or Dictation turned off, so not all of it was typed"),
         }
     }
 }
@@ -151,24 +154,15 @@ fn send(inputs: &[INPUT]) -> Result<(), Error> {
 }
 
 /// What `commonty_voice::typing::plan` says, typed: text as Unicode events (surrogate
-/// pairs for what is outside the first plane), a line break as the Return key.
-pub fn type_plan(plan: &[Action]) -> Result<(), Error> {
-    for a in plan {
-        match a {
-            Action::Return => send(&[key_input(w::VK_RETURN, 0, KEYBD_EVENT_FLAGS(0)), key_input(w::VK_RETURN, 0, KEYEVENTF_KEYUP)])?,
-            Action::Text(t) => {
-                let mut batch: Vec<INPUT> = Vec::new();
-                for c in t.chars() {
-                    for u in w::units(c) {
-                        batch.push(key_input(0, u, KEYEVENTF_UNICODE));
-                        batch.push(key_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-                    }
-                }
-                send(&batch)?;
-            }
-        }
-    }
-    Ok(())
+/// pairs for what is outside the first plane), a line break as the Return key. `still` is asked before each
+/// character, and its no ends it there.
+pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error> {
+    let keys = plan.iter().flat_map(|a| match a {
+        Action::Return => vec![vec![key_input(w::VK_RETURN, 0, KEYBD_EVENT_FLAGS(0)), key_input(w::VK_RETURN, 0, KEYEVENTF_KEYUP)]],
+        // a character's units go in together: half a pair is none
+        Action::Text(t) => t.chars().map(|c| w::units(c).into_iter().flat_map(|u| [key_input(0, u, KEYEVENTF_UNICODE), key_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]).collect()).collect(),
+    });
+    while_still(keys, still, Error::Stopped, |k: Vec<INPUT>| send(&k))
 }
 
 /// The name of the program that has the keyboard, without ".exe" ("KeePassXC"): never a window's title.

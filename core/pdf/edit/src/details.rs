@@ -4,7 +4,7 @@ use crate::append::may_append;
 use crate::arrange::{dict_of, whole_tree};
 use crate::lock::{same, whole};
 use crate::marks::{finish, key, said, Out};
-use crate::rewrite::{file, may_delete, Plan};
+use crate::rewrite::{file, may_delete, Lock, Plan};
 use crate::Refused;
 use commonty_pdf::{text_string, Cancel, Dict, Document, ObjId, Object};
 use std::collections::{BTreeMap, HashSet};
@@ -99,8 +99,8 @@ fn anew(doc: &Document, to: &[String; 4], cancel: &Cancel) -> Result<Document, R
     if let Some(c) = catalog(&mut plan) {
         c.remove(&key("Metadata"));
     }
-    let bytes = file(doc, &plan, None, cancel)?;
-    right(same(&plan, doc, Document::open(bytes, doc.limits().clone(), cancel)?, cancel)?, to)
+    let bytes = file(doc, &plan, Lock::Same, cancel)?;
+    right(same(&plan, doc, doc.changed(bytes, cancel)?, cancel)?, to)
 }
 
 fn catalog(plan: &mut Plan) -> Option<&mut Dict> {
@@ -198,12 +198,12 @@ pub fn bared(doc: &Document, cancel: &Cancel) -> Result<Document, Refused> {
         }
     }
     plan.trailer.remove(&key("Info"));
-    let first = Document::open(file(doc, &plan, None, cancel)?, doc.limits().clone(), cancel)?;
+    let first = doc.changed(file(doc, &plan, Lock::Same, cancel)?, cancel)?;
     let first = same(&plan, doc, first, cancel)?;
     // once more: what nothing leads to any more is not taken along
     let mut last = whole(&first, cancel)?;
     last.trailer.remove(&key("Info"));
-    let new = same(&last, &first, Document::open(file(&first, &last, None, cancel)?, doc.limits().clone(), cancel)?, cancel)?;
+    let new = same(&last, &first, first.changed(file(&first, &last, Lock::Same, cancel)?, cancel)?, cancel)?;
     let left = details(&new, cancel)?;
     let same_pages = new.pages(cancel)?.iter().map(|p| (p.crop_box, p.rotate)).eq(doc.pages(cancel)?.iter().map(|p| (p.crop_box, p.rotate)));
     if left != Details::default() || new.trailer().contains_key(&key("Info")) || !same_pages {
