@@ -127,6 +127,9 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",
+        "only this device's own updates and older snapshots, in a shared content: the snapshot that has every change of theirs was written by an earlier turn and just read back from the boxes, whole": "write_turn"},
+    "app/pages/src/shared_files.rs": {"this device's copy of a large file: it stands in the shared content, written there just before or found there": "send_one"},
     # Passwords turned off, or this device removed: its copy of the shared folders
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
@@ -268,7 +271,7 @@ MAY = {
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",
     },
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
-    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
+    "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema star"},
     "core/passwords/src/api.rs": {
         ASKED: "api screen shared_screen",
         OWN: "upload",

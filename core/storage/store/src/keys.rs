@@ -253,6 +253,8 @@ pub struct Signers {
     // none: no root counts (a box that held the account and lost it)
     pub root: Option<Key>,
     pub devices: Vec<Key>,
+    // what counts of devices that left (left.rs); nothing, unless read
+    pub left: crate::left::Stays,
 }
 
 impl Signers {
@@ -262,6 +264,7 @@ impl Signers {
             owner,
             root: Some(owner),
             devices: vec![],
+            left: Default::default(),
         }
     }
 
@@ -270,6 +273,13 @@ impl Signers {
             Some(root) => commonty_storage_core::account::may_sign(root, &self.devices, signer),
             None => self.devices.contains(signer),
         }
+    }
+
+    // Whether a stored record counts: its signer is listed now, or left and
+    // a listed device wrote down that this record of it stays. Only for what
+    // was made; what may be done now is asked of `accepts`
+    pub fn counts(&self, signer: &Key, record: impl FnOnce() -> [u8; 32]) -> bool {
+        self.accepts(signer) || (self.left.devices().any(|d| d == signer) && self.left.has(signer, &record()))
     }
 }
 
@@ -528,6 +538,7 @@ mod tests {
             owner: identity,
             root: None,
             devices: vec![],
+            left: Default::default(),
         };
         assert!(!nobody.accepts(&identity) && !nobody.accepts(&[0; 32]));
     }

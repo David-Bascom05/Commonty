@@ -217,6 +217,9 @@ WRITES = {
     # can be the only copy: to be moved, these first
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
+    "app/pages/src/lib.rs": (0, 1, "no: which objects of a device that left still count, written down from what the boxes have"),
+    "app/pages/src/shared.rs": (0, 3, "no: a shared page's words are in its journal and among what waits, sealed on this device's disk, until shared content has them"),
+    "app/pages/src/shared_files.rs": (0, 3, "no: a shared page's file is on this device, or in one's own storage, until shared content has it"),
     "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
     "app/mail/src/mail.rs": (4, 1, "no: mail the boxes keep until it is in storage; the files: what the mail service was told and addresses heard again, a file the person saves, and a second copy of the members' mail keys seen"),
     "app/mail/src/drafts.rs": (3, 1, "yes: that Send was pressed on a draft while nothing answered, on this device alone; it stays a draft, whose text is in core's saves; the rest: no, which draft is open, which was being sent, and a mail or file put straight into storage when much waits already, which is told if it fails"),

@@ -53,6 +53,8 @@ LAYERS = {
     "core/shapes": CORE,
     "core/records": CORE,
     "core/loopback": CORE,
+    # other people's websites, asked only at public addresses
+    "core/web": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
     # the words in a file, for every app's search (docs/design/search.md)

@@ -7,7 +7,7 @@
 use crate::pages::{Chain, Objects, Pages, JOURNAL, STATE};
 use commonty_app_device::saves::{Folder, NotSaved, Outcome, Stamp};
 use commonty_storage::boxes::{sync_dir, Faults};
-use commonty_storage::keys::{seal_to, Key};
+use commonty_storage::keys::{seal_to, DeviceKey, Key};
 use commonty_storage::{kept, Client};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -44,18 +44,23 @@ const ASIDE: &str = ".unread";
 /// this device's own objects are read from the boxes before anything is
 /// written. An error: nothing could be read or set aside now
 pub fn restored(b: &Boxes) -> Result<Pages, String> {
+    restored_in(b.dir, b.client.device_key().as_ref())
+}
+
+/// The same, of any folder this device sealed
+pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String> {
     let not_now = |e: std::io::Error| format!("what Pages kept on this device cannot be read now: {e}");
-    let open = |f: &Option<Vec<u8>>| f.as_ref().map(|f| b.client.device_key().unseal(f)).transpose().map_err(|_| "it does not open".to_string());
+    let open = |f: &Option<Vec<u8>>| f.as_ref().map(|f| key.unseal(f)).transpose().map_err(|_| "it does not open".to_string());
     let mut said = None;
     for next in [Some(JOURNAL), Some(STATE), None] {
-        let mut pages = Pages::new(b.device());
-        let state = kept::read(&b.dir.join(STATE)).map_err(not_now)?;
-        let journal = kept::read(&b.dir.join(JOURNAL)).map_err(not_now)?;
+        let mut pages = Pages::new(key.public());
+        let state = kept::read(&dir.join(STATE)).map_err(not_now)?;
+        let journal = kept::read(&dir.join(JOURNAL)).map_err(not_now)?;
         let why = match open(&state).and_then(|s| pages.restore_from(s, open(&journal)?)) {
             Ok(_) => {
                 // one of the two set aside, or nothing here at all (also after the folder was lost)
                 let missing = [&state, &journal].iter().filter(|f| f.is_none()).count();
-                if missing == 2 || missing == 1 && aside(b.dir).map_err(not_now)? { pages.read_own_first(said); }
+                if missing == 2 || missing == 1 && aside(dir).map_err(not_now)? { pages.read_own_first(said); }
                 return Ok(pages);
             }
             Err(why) => why,
@@ -63,8 +68,8 @@ pub fn restored(b: &Boxes) -> Result<Pages, String> {
         eprintln!("pages: what was kept here could not be read: {why}");
         let Some(name) = next else { return Err(why) };
         if (if name == STATE { &state } else { &journal }).is_none() { continue; }
-        let free = (0u32..).map(|i| b.dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
-        std::fs::rename(b.dir.join(name), free).and_then(|_| sync_dir(b.dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))?;
+        let free = (0u32..).map(|i| dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
+        std::fs::rename(dir.join(name), free).and_then(|_| sync_dir(dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))?;
         said = Some("Pages could not read all it kept on this device. The files are set aside, not deleted. Your pages are read from your boxes again; what this device had not sent yet is not among them.".to_string());
     }
     unreachable!("the last turn returns")
@@ -78,6 +83,13 @@ fn aside(dir: &Path) -> std::io::Result<bool> {
     };
     for f in files { if f?.file_name().to_string_lossy().contains(ASIDE) { return Ok(true); } }
     Ok(false)
+}
+
+/// Every device the account has or had
+pub fn own_devices(client: &Client) -> Vec<[u8; 32]> {
+    let a = client.account();
+    // a chain that starts at a checkpoint names there whom it had before
+    a.links.iter().flat_map(|l| l.devices.iter().map(|d| d.sign)).chain(a.base().into_iter().flat_map(|c| c.devices.iter().copied())).collect()
 }
 
 /// Storage and this device's disk
@@ -122,11 +134,20 @@ impl Objects for Boxes<'_> {
     fn device(&self) -> [u8; 32] {
         self.client.device_key().public()
     }
+    fn counts(&self, device: &[u8; 32], object: &[u8]) -> bool {
+        self.client.left_counts(device, blake3::hash(object).as_bytes())
+    }
+    fn lines(&self) -> u64 {
+        self.client.left_lines() as u64
+    }
     fn chain(&self) -> Chain {
         let a = self.client.account();
         // an account that lists no device yet has this one alone
         if a.start == 0 && a.links.is_empty() { return Chain { start: 0, links: vec![vec![self.device()]] }; }
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
+    }
+    fn own(&self) -> Vec<[u8; 32]> {
+        own_devices(self.client)
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes, self.client.faults.as_deref())
@@ -175,8 +196,17 @@ impl Objects for Fetched<'_> {
     fn device(&self) -> [u8; 32] {
         self.boxes.device()
     }
+    fn counts(&self, device: &[u8; 32], object: &[u8]) -> bool {
+        self.boxes.counts(device, object)
+    }
+    fn lines(&self) -> u64 {
+        self.boxes.lines()
+    }
     fn chain(&self) -> Chain {
         self.boxes.chain()
+    }
+    fn own(&self) -> Vec<[u8; 32]> {
+        self.boxes.own()
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.boxes.keep(name, bytes)
