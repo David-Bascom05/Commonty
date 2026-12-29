@@ -53,7 +53,8 @@ const watchers = new Set();
 const changed = () => { for (const f of watchers) f(); };
 const since = () => clock((Date.now() - recording.at) / 1000);
 
-// why nothing was recorded stays up only until something is, or the speech model that was missing is here
+// why nothing was recorded stays up only until something is, or the speech model that was missing is here; what went wrong with a
+// recording that ended is told as any other error, for the next one does not mend it
 let refused = null;
 export function refuse(e) { allowed(); refused = toast(e, "error"); }
 export function allowed() { refused?.then((close) => close?.()); refused = null; }
@@ -100,10 +101,11 @@ function recordBar(redraw, more) {
   };
   button.onclick = async () => {
     button.disabled = true;
+    const tell = recording ? fail : refuse;
     try {
       if (!recording) await startRecording(mode);
       else { await stopRecording(); redraw(); }
-    } catch (e) { refuse(e); }
+    } catch (e) { tell(e); }
     button.disabled = false;
     paint();
   };
@@ -160,7 +162,8 @@ function floatingBar() {
   const mode = el("c-select", { label: "Mode", bare: true, size: "small", value: modes[0].key, options: modes.map((m) => ({ value: m.key, label: m.label })) });
   const act = el("c-button", { label: "Record", size: "small", onclick: async () => {
     act.disabled = true;
-    try { if (!recording) await startRecording(mode.value); else await stopRecording(); } catch (e) { refuse(e); }
+    const tell = recording ? fail : refuse;
+    try { if (!recording) await startRecording(mode.value); else await stopRecording(); } catch (e) { tell(e); }
     act.disabled = false;
     paint();
   } });

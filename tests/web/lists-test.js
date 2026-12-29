@@ -294,4 +294,41 @@ async function lateStyles() {
   check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
   check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
 }
-addEventListener("load", () => run().then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// The row a list goes by is taken off it, as one deleted is: it goes by another
+// at once, and nothing tells of sizes frame after frame
+async function measuredGone() {
+  const { rows } = await import("/kit/rows.js");
+  let told = 0;
+  const loops = (e) => { if (/ResizeObserver/u.test(e.message)) told++; };
+  addEventListener("error", loops);
+  for (const count of [30, 400]) {
+    const host = document.createElement("div");
+    const box = Object.assign(document.createElement("div"), { style: "position: fixed; inset: 0; overflow: auto; z-index: 99" });
+    box.append(host);
+    document.body.append(box);
+    rows(host, Array.from({ length: count }, (_, i) => i), (i) => {
+      const r = Object.assign(document.createElement("div"), { className: "row-x", textContent: `Row ${i}`, style: "height: 40px" });
+      r.dataset.id = i;
+      return r;
+    });
+    await until(`${count} rows`, () => all(".row-x").length === count);
+    await frame(); await frame();
+    // the last of the first part (rows.js)
+    for (const id of [Math.min(count, 50) - 1, Math.min(count, 50) - 2]) {
+      told = 0;
+      host.querySelector(`[data-id="${id}"]`).remove();
+      for (let i = 0; i < 6; i++) await frame();
+      check(`a list of ${count}: ${told} messages about sizes once row ${id} went`, told === 0);
+    }
+    if (count === 400) {
+      const parts = all(".rows-block"), far = parts.at(-1), room = () => parseFloat(far.style.containIntrinsicBlockSize.replace("auto", ""));
+      const was = room();
+      for (const r of all(".row-x")) r.style.height = "60px";
+      for (let i = 0; i < 6; i++) await frame();
+      check(`a list of ${count}: the parts out of sight still take ${was} px after the rows grew (${room()})`, room() > was * 1.3);
+    }
+    box.remove();
+  }
+  removeEventListener("error", loops);
+}
+addEventListener("load", () => run().then(measuredGone).then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

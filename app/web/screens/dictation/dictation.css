@@ -61,6 +61,7 @@
 
 /* its settings page */
 .dic-setting { width: 220px; }
+.dic-own { overflow-wrap: anywhere; }
 .dic-fix { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 720px) {

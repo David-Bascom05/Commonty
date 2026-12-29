@@ -5,7 +5,6 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod checks;
 pub mod folders;
-pub mod icons;
 pub mod passwords;
 mod passwords_here;
 /// Reading other managers' files, as the server does (the window walk reads one with it)
@@ -32,7 +31,7 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         passwords::left();
     }
     // after the unlock's sync, and whenever one changes: the folders shared with the member

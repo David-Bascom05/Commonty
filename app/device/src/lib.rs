@@ -33,6 +33,7 @@ pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
+pub mod invites;
 pub mod kept;
 pub mod net;
 pub mod notes;
@@ -92,6 +93,8 @@ mod e2e_recovery;
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
+#[cfg(all(test, unix))]
+mod e2e_mailkey;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
 #[cfg(all(test, unix))]
