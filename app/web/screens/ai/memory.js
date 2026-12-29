@@ -49,15 +49,17 @@ export function memoryRows() {
 }
 
 // Beside the composer: the lines that go with the next question. Those never
-// sent before are shown whole; the others behind a press. `lines()`: those,
-// in the words they have here, or null when they are left out of this chat
+// sent before are shown whole; the others behind a press. `lines()`: those that
+// were last drawn, in the words they were drawn in, whatever has come since; or
+// null when they are left out of this chat
 export function remembered(out, changed) {
   const node = el("div", { className: "ai-remembered", hidden: true });
-  let provider = false, open = false;
+  let provider = false, open = false, seen = [];
   const goes = () => { const may = mayGo("memory"); return may === "off" || (provider && may !== "all") ? [] : lines().filter((l) => l.text && (provider || l.here)); };
   const draw = () => {
     const all = goes(), fresh = all.filter((l) => !l.shown);
     node.hidden = !all.length;
+    seen = all.map(({ id, text }) => ({ id, text }));
     if (!all.length) return;
     const flip = (label, does) => el("c-button", { label, variant: "quiet", size: "tiny", onclick: () => { does(); draw(); changed(); } });
     if (out) { node.replaceChildren(el("span", { text: "What is remembered is left out of this chat" }), flip("Use it", () => { out = false; })); return; }
@@ -69,5 +71,5 @@ export function remembered(out, changed) {
       el("c-button", { label: "Edit", variant: "quiet", size: "tiny", onclick: () => go("aiSettings") }),
       ...(shown.length ? [el("ul", {}, ...shown.map((l) => el("li", { text: l.text })))] : []));
   };
-  return { el: node, lines: () => (out ? null : goes().map(({ id, text }) => ({ id, text }))), draw(to = provider) { provider = to; draw(); } };
+  return { el: node, lines: () => (out ? null : seen), draw(to = provider) { provider = to; draw(); } };
 }
