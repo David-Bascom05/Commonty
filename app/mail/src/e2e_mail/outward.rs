@@ -10,11 +10,14 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().http_status_as_error(false).build().into()
 }
 
-// what the relay took: whom each went to, and its words
+// what the relay took: whom each went to, and its words. By name: two that wait
+// together leave in either order
 fn taken(mail: &str) -> Vec<(String, String)> {
     let mut a = agent().post(&format!("{mail}/test/relay")).send_empty().unwrap();
     let v: Value = serde_json::from_str(&a.body_mut().read_to_string().unwrap()).unwrap();
-    v.as_array().unwrap().iter().map(|g| (g["to"][0].as_str().unwrap().to_string(), g["data"].as_str().unwrap().to_string())).collect()
+    let mut all: Vec<_> = v.as_array().unwrap().iter().map(|g| (g["to"][0].as_str().unwrap().to_string(), g["data"].as_str().unwrap().to_string())).collect();
+    all.sort();
+    all
 }
 
 fn line<'a>(data: &'a str, name: &str) -> &'a str {
@@ -89,7 +92,7 @@ fn people_outside_each_have_a_mail_once_and_sent_says_what_came_of_it() {
     let saved = ann.0.mail(&Mail::DraftSave { id: own.clone(), text: t.clone(), on: None, now: true }).unwrap();
     assert_eq!(ann.0.mail(&Mail::DraftOpen { id: own.clone() }).unwrap()["answers"], json!(t.answers));
     assert_eq!(go(&ann.0, &t, DraftRef { id: own, stamp: saved["stamp"].as_str().unwrap().into() }).unwrap()["ok"], true);
-    let last = taken(&real).pop().unwrap();
+    let last = taken(&real).into_iter().find(|g| g.1.contains("At ten")).unwrap();
     assert_eq!((last.0.as_str(), line(&last.1, "In-Reply-To:")), ("eve@example.org", "<e1@example.org>"));
-    assert!(last.1.contains(mid) && last.1.contains("At ten"));
+    assert!(last.1.contains(mid));
 }
