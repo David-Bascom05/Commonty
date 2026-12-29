@@ -6,6 +6,7 @@ crate: pub mod context
 crate: pub mod engine
 crate: pub mod files
 crate: pub mod keep
+crate: pub mod memory
 crate: pub mod oai
 crate: pub mod openai
 crate: pub mod project
@@ -51,6 +52,7 @@ crate::attest: pub type Measurements = BTreeMap<u64, BTreeMap<u8, String>>
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub no_memory: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub search: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub things: bool
@@ -216,6 +218,21 @@ crate::keep: impl<T> Loaded<T> :: pub fn for_view(self, default: T) -> T
 crate::keep: impl<T> Loaded<T> :: pub fn for_write(self, default: T) -> Result<T, String>
 crate::keep: pub fn load<T>(copies: &[Vec<u8>], parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T>
 crate::keep: pub fn merge_provider_keys(a: Vec<Key>, b: Vec<Key>) -> Vec<Key>
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub at: u64
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub made: u64
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub shown: bool
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub text: String
+crate::memory: impl Line
+crate::memory: impl Line :: pub fn merge(a: Line, b: Line) -> Line
+crate::memory: impl Line :: pub fn parse(bytes: &[u8]) -> Option<Line>
+crate::memory: pub const FOLDER: &str
+crate::memory: pub const HERE: usize
+crate::memory: pub const MOST_LINE: usize
+crate::memory: pub const MOST_LINES: usize
+crate::memory: pub fn fits(all: &[Line]) -> usize
+crate::memory: pub fn framed(lines: &[String]) -> Option<String>
+crate::memory: pub fn path(id: &str) -> Option<String>
 crate::oai: #[derive(Default)] pub struct Stream
 crate::oai: #[derive(Default)] pub struct Stream :: pub done: bool
 crate::oai: #[derive(Default)] pub struct Stream :: pub finish: Option<Finish>
@@ -270,6 +287,7 @@ crate::openai: pub fn parse_embeddings(body: &[u8]) -> Result<(String, Vec<Strin
 crate::openai: pub fn stream_end(id: &str, model: &str, created: u64, usage: Usage, provenance: &Value) -> String
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub files: Vec<File>
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub remembered: Vec<String>
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub told: String
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub at: u64
