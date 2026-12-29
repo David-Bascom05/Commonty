@@ -277,6 +277,8 @@ async function openNote() {
   if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
+// a text was taken from another app by Dictation's command shortcut
+window.addEventListener("commonty-selected", () => { if (status?.unlocked) go("dictationSelected"); });
 // a phone's list of them drawn over the app and one pressed there
 window.addEventListener("focus", openNote);
 
@@ -610,32 +612,36 @@ async function askLeaving(what, go) {
 }
 // "commonty-finish": what a screen left behind still has to do adds its promise.
 // What was typed (a screen's own unsaved words too) and what was changed in
-// Files is with the app, or 2 s have passed: a lock never hangs on it
+// Files is with the app, or 2 s have passed: a lock never hangs on it. What
+// could not be is still held, and asked about.
 // The page takes nothing more meanwhile: what stands in it is what was handed
 // over. `covered`: the computer locks, and nothing of it shows until the lock
-// screen does
+// screen does. `stays`: nobody is using it, and it goes on (leaving.rs)
 const still = (on) => { document.body.inert = on; };
 const cover = (on) => document.body.classList.toggle("covered", on);
 window.addEventListener("commonty-locked", () => { still(false); cover(false); });
-const sent = async (covered = false) => {
-  still(true);
+const sent = async ({ covered = false, stays = false } = {}) => {
+  if (!stays) still(true);
   if (covered) cover(true);
-  else setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
+  else if (!stays) setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
   const more = [];
   window.dispatchEvent(new CustomEvent("commonty-finish", { detail: more }));
-  await within(Promise.all([...more, current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+  const typed = Promise.all([...more, pagesScreens.sendNow(), aiScreens.sendNow(), current?.screen.flush?.()]);
+  await Promise.allSettled([within(typed, 2000), within(filesStore.settled(), 2000)]);
 };
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async ({ detail }) => {
   // asked twice (the screen locks, the computer sleeps), and locked by now
   if (detail?.covered && !status?.unlocked) return;
-  await sent(detail?.covered);
+  await sent(detail ?? {});
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
   await refresh();
 }
+// the person's lock: what was typed and changed is waited for, and what could
+// not be is asked about
 export async function lock() {
   await sent();
   if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }

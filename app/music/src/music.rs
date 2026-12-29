@@ -307,7 +307,7 @@ pub fn forget(device: &Device) {
     let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
     // the queue and the place in its song, kept as the lock begins (Music's saves work while locking)
     if let Some(q) = player.as_ref().and_then(|p| crate::music_queue::of(&p.snapshot(), now_ms() as i64)) {
-        let _ = crate::music_queue::write(device, &q, true);
+        let _ = crate::music_queue::write(device, &q);
     }
     let queued: Vec<String> = player.as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
     // the player first: the queue that plays on is the one whose token the server holds
@@ -398,7 +398,7 @@ fn save_queue_state(device: &Device, sitting: &commonty_app_device::sitting::Sit
         // one at a time, each with the queue as it is then: the last written is the newest
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         let Some(q) = crate::music_queue::of(&p.snapshot(), now_ms() as i64) else { return };
-        let done = if up { crate::music_queue::write(s.device(), &q, false) } else { crate::music_queue::keep_here(s.device(), &q) };
+        let done = if up { crate::music_queue::write(s.device(), &q) } else { crate::music_queue::keep_here(s.device(), &q) };
         if let Err(e) = done { eprintln!("music: {e}"); }
     });
 }
@@ -433,7 +433,7 @@ fn keep_while_playing(sitting: &commonty_app_device::sitting::Sitting, look_ms: 
 pub(crate) fn closing(device: &Device) {
     let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(q) = player.and_then(|p| crate::music_queue::of(&p.snapshot(), now_ms() as i64)) else { return };
-    if let Err(e) = crate::music_queue::write(device, &q, true) { eprintln!("music: {e}"); }
+    if let Err(e) = crate::music_queue::write(device, &q) { eprintln!("music: {e}"); }
 }
 
 /// This device is no longer a member of the account: a queue playing on
@@ -1079,42 +1079,42 @@ pub trait MusicExt {
 // ---- this device's storage, as the library reads and writes it -----------
 
 pub(crate) struct Store<'a>(pub(crate) &'a Device);
+impl Store<'_> {
+    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("music") }
+}
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
-    // a small file by Device::save_file, larger ones as the uploader does
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
+    // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.save_file(name, bytes);
+            return self.saves().write(name, bytes);
         }
         self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.saves().delete(name)
     }
-    // read as every device left it (conflict copies joined in), changed and written with the
-    // client held, so nothing arrives between (commonty_storage::merged::update)
+    // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| {
-            let now = commonty_storage::merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
+        self.saves().update_joined(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // the app's own names only: any other file under music/ is the person's,
         // and is never read, joined or freed as Music's
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix) && own_file(&l.name))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        let mut all = self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| own_file(&l.name))
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))?;
+        self.saves().overlay(prefix, &mut all)?;
+        Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     // asked only before something is freed: never by a person's own change
     fn age(&self) -> Option<i64> { self.0.view_age().map(|a| a as i64) }
 }
@@ -1651,7 +1651,7 @@ impl MusicExt for Device {
                 let press = shelf.press();
                 let mut dice = Dice(u64::from_le_bytes(commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?));
                 // a family's song goes on into others of its library
-                let from_lib = action["track"].as_str().map_or_else(|| Ok(o.clone()), &of)?.lib;
+                let from_lib = action["track"].as_str().map_or_else(|| Ok(o.clone()), of)?.lib;
                 let maker = || Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) };
                 let own_near = |id: &str, dice: &mut Dice| near(id, o.lib.read().unwrap_or_else(|e| e.into_inner()).tracks(), dice);
                 let own = |ids: Vec<String>| ids.into_iter().map(Pick::Own).collect::<Vec<_>>();
@@ -2141,6 +2141,85 @@ pub(crate) mod tests {
         for n in theirs { assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes(), "{n} unchanged"); }
     }
 
+    // A file changed, made and deleted, and a record changed, by an app that
+    // ends at every step; the change also while a sync has the storage
+    #[cfg(unix)]
+    #[test]
+    fn a_change_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        crate::register();
+        let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
+        let (one, gone, new) = (id(1), id(2), id(3));
+        let shows = |d: &Device| {
+            let s = Store(d);
+            let all: Vec<String> = s.list("music/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            format!("{all:?}")
+        };
+        let before = |d: &Device| {
+            Store(d).put(&one, b"one").unwrap();
+            Store(d).put(&gone, b"old").unwrap();
+        };
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+        let changes: [Step; 5] = [
+            &|d| Store(d).put(&one, b"two"),
+            &|d| { let _sync = hold_client(d); Store(d).put(&one, b"two") },
+            &|d| Store(d).put(&new, b"new"),
+            &|d| Store(d).delete(&gone),
+            &|d| Store(d).update(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop),
+        ];
+        for change in changes {
+            ended_at_every_step(&before, change, &shows);
+        }
+    }
+
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (format!("music/t/{}", "1".repeat(32)), format!("music/t/{}", "2".repeat(32)));
+        commonty_app_device::testing::a_copy_stays_beside_a_write("music", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+    }
+
+    // a playlist, a setting or a delete never waits for a sync that has the
+    // storage: kept and read back at once, and in storage after
+    #[cfg(unix)]
+    #[test]
+    fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let s = Store(&d);
+        let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        let (list, gone, new) = (id(1), id(2), id(3));
+        s.put(&list, b"one").unwrap();
+        s.put(&gone, b"old").unwrap();
+        let sync = commonty_app_device::testing::hold_client(&d);
+        s.update(&list, newest, &mut |was| { assert_eq!(was, Some(&b"one"[..])); Ok(Some(b"two".to_vec())) }).unwrap();
+        s.put(&new, b"new").unwrap();
+        s.delete(&gone).unwrap();
+        let there = || {
+            assert_eq!((s.get(&list).unwrap(), s.get(&new).unwrap()), (b"two".to_vec(), b"new".to_vec()));
+            assert!(s.get(&gone).is_err());
+            assert_eq!(s.get_range(&list, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+            assert!(s.get_range(&gone, 0, 1).is_err());
+            assert_eq!(s.list("music/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>(), [list.clone(), new.clone()]);
+        };
+        there();
+        drop(sync);
+        d.with_client_mut(|c| {
+            assert_eq!(c.get(&list).map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of(&gone).is_empty());
+            Ok(())
+        })
+        .unwrap();
+        there();
+    }
+
     #[test]
     fn an_imported_file_is_in_the_library_and_plays_through_the_player() {
         let d = tempfile::tempdir().unwrap();
@@ -2459,7 +2538,7 @@ pub(crate) mod tests {
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let (_dir, lib, backend, refs) = two_songs();
         let elsewhere = commonty_music_store::mine::Queue { tracks: vec![refs[1].clone()], index: 0, position_ms: 0, shuffle: false, repeat: Default::default(), changed: 99, device: String::new() };
-        crate::music_queue::write(&d, &elsewhere, false).unwrap();
+        crate::music_queue::write(&d, &elsewhere).unwrap();
         *player_slot().lock().unwrap() = None;
         let p = null_player(&d);
         p.set_queue(LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: None }, &refs).unwrap(), 0).unwrap();
@@ -2612,7 +2691,7 @@ pub(crate) mod tests {
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
         let refs: Vec<TrackRef> = done.added.iter().map(|i| TrackRef::new(ME, i)).collect();
         let q = commonty_music_store::mine::Queue { tracks: refs.clone(), index: 1, position_ms: 0, shuffle: false, repeat: Default::default(), changed: 1, device: String::new() };
-        crate::music_queue::write(&d, &q, false).unwrap();
+        crate::music_queue::write(&d, &q).unwrap();
         *player_slot().lock().unwrap() = None;
         let make = || player_from(&d, || Ok(Box::new(NullOutput::new(OutFormat { rate: 8000, channels: 2 }).0) as Box<dyn commonty_music_play::Output>));
         let sitting = d.this_sitting().unwrap();

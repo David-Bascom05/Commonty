@@ -284,6 +284,15 @@ pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, 
     })
 })}
 
+/// Dictation's commands on selected text, carried out by the model that answers as Monty: one app never uses another, the window puts
+/// them together
+#[tauri::command(async)]
+pub fn rewrite(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.account_key()?;
+    let sitting = device.this_sitting().ok_or("locked")?;
+    crate::rewrite::command(&*crate::rewrite::turn(&sitting)?, &crate::monty::Mine::new(&sitting), &action)
+})}
+
 /// The inbox: listing (after taking in what the boxes hold), opening,
 /// marking, labels, member mail, aliases
 /// Attaching, saving and opening a link go through the system's own
@@ -339,6 +348,29 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             };
             let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
             device.save_attachment(id, *index, &path)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        #[cfg(target_os = "android")]
+        Mail::SaveAll { id } => {
+            let (name, bytes, files) = device.zipped_attachments(id)?;
+            match commonty_app_device::android::save(&name, "application/zip", &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "files": files })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "files": 0 })),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        Mail::SaveAll { id } => {
+            let Some(place) = app.dialog().file().set_title("Where to save the attachments").blocking_pick_folder() else {
+                return Ok(serde_json::json!({ "files": 0 }));
+            };
+            let into = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+            Ok(serde_json::json!({ "files": device.save_attachments(id, &into)? }))
+        }
+        #[cfg(desktop)]
+        Mail::Print { id, when, pictures } => {
+            let s = device.this_sitting().ok_or("the app is locked")?;
+            crate::print::start(&app, device.mail_page(id, when, *pictures)?, Some(&s))?;
             Ok(serde_json::json!({ "ok": true }))
         }
         Mail::OpenLink { id, index } => {

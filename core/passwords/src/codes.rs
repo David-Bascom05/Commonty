@@ -40,6 +40,43 @@ fn base32(s: &str) -> Option<Vec<u8>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// What a site's QR picture sets up: what a login keeps for its codes, and
+/// whose they are as the picture says it, for the person to look at first
+pub struct SetUp {
+    pub keep: zeroize::Zeroizing<String>,
+    pub site: String,
+    pub account: String,
+}
+
+impl SetUp {
+    /// From a picture's dots, as the extension sends them. Only an address
+    /// that sets up codes this app can make: no other words are told
+    pub fn seen(wide: u64, high: u64, dots: &str) -> Option<SetUp> {
+        use base64::Engine;
+        // no larger than the largest picture, before anything is made of it
+        if dots.len() > crate::qr::MOST * crate::qr::MOST / 6 + 8 {
+            return None;
+        }
+        let bits = base64::engine::general_purpose::STANDARD.decode(dots).ok()?;
+        Self::of(&crate::qr::read(&crate::qr::Picture::new(usize::try_from(wide).ok()?, usize::try_from(high).ok()?, &bits)?)?)
+    }
+
+    fn of(words: &str) -> Option<SetUp> {
+        let words = words.trim();
+        if words.len() > 2000 || words.chars().any(char::is_control) || !words.get(..10)?.eq_ignore_ascii_case("otpauth://") {
+            return None;
+        }
+        Codes::read(words)?;
+        let (path, query) = words[10..].split_once('?')?;
+        let label = plain(path.split_once('/').map_or("", |(_, l)| l))?;
+        let (before, account) = label.split_once(':').unwrap_or(("", &label));
+        let issuer = query.split('#').next()?.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| k.eq_ignore_ascii_case("issuer")).and_then(|(_, v)| plain(&v.replace('+', " ")));
+        // letters and signs that are seen, so that none turns the others round
+        let shown = |s: &str| s.chars().filter(|c| c.is_alphanumeric() || c.is_ascii_graphic() || *c == ' ').take(80).collect::<String>().trim().to_string();
+        Some(SetUp { keep: words.to_string().into(), site: shown(issuer.as_deref().filter(|i| !i.trim().is_empty()).unwrap_or(before)), account: shown(account) })
+    }
+}
+
 // %20 and the like in an address
 fn plain(s: &str) -> Option<String> {
     let (b, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
@@ -132,6 +169,26 @@ impl Codes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_sets_up_codes_and_nothing_else() {
+        let of = |s: &str| SetUp::of(s).map(|s| (s.site, s.account));
+        let asks = "secret=GEZDGNBV";
+        for (words, site, account) in [
+            (format!("otpauth://totp/Shop:ana%40shop.example?{asks}&issuer=Shop"), "Shop", "ana@shop.example"),
+            (format!("OTPAUTH://TOTP/ana?{asks}"), "", "ana"),
+            (format!("otpauth://totp/Old:%20ana?{asks}&issuer=New+Bank"), "New Bank", "ana"),
+            (format!("otpauth://totp/a%E2%80%AEb:c%E2%80%8Bd?{asks}"), "ab", "cd"),
+        ] {
+            assert_eq!(of(&words), Some((site.into(), account.into())), "{words}");
+        }
+        assert_eq!(of(&format!("otpauth://totp/{}?{asks}", "x".repeat(500))).unwrap().1.len(), 80);
+        for words in ["https://shop.example/?secret=GEZDGNBV", "GEZDGNBVGY3TQOJQ", "steam://GEZDGNBV", "otpauth://hotp/x?secret=GEZDGNBV&counter=1", "otpauth://totp/x", "otpauth://totp/x?secret=1", "", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}"] {
+            assert!(of(words).is_none(), "{words}");
+        }
+        assert!(of(&format!("otpauth://totp/a\nb?{asks}")).is_none() && of(&format!("otpauth://totp/{}?{asks}", "x".repeat(2000))).is_none());
+        assert!(SetUp::seen(64, 64, "").is_none() && SetUp::seen(u64::MAX, 2, "AAAA").is_none() && SetUp::seen(64, 64, "%%").is_none());
+    }
 
     fn b32(b: &[u8]) -> String {
         let bits: String = b.iter().map(|x| format!("{x:08b}")).collect();

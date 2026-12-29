@@ -13,6 +13,7 @@ mod mail_here;
 mod old;
 mod opened;
 mod outside;
+mod pictures;
 mod folders;
 mod labels;
 mod later;

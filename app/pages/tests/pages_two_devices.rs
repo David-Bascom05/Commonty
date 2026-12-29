@@ -2,6 +2,7 @@
 // in-memory boxes, a second device joined by the first's approval): a page
 // written on one device is on the other, which never opened Pages, and what
 // cannot be taken is said, not dropped in silence
+use commonty_app_device::saves::folder;
 use commonty_app_pages::pages::Pages;
 use commonty_app_pages::pages_boxes::Boxes;
 use commonty_storage::boxes::MemStore;
@@ -42,8 +43,11 @@ fn two_devices(dir: &Path) -> (Client, Client) {
 }
 
 fn run<T>(c: &mut Client, dir: &Path, f: impl FnOnce(&mut Boxes) -> T) -> T {
-    let seal = c.device_key().seal_public();
-    f(&mut Boxes { client: c, dir, seal })
+    let (seal, saves) = (c.device_key().seal_public(), folder(c.dir()));
+    let out = f(&mut Boxes { client: c, saves: saves.clone(), dir, seal });
+    // core gives storage what waits
+    saves.give(c, true);
+    out
 }
 
 #[test]
@@ -56,9 +60,9 @@ fn a_page_written_on_one_device_is_on_another_that_never_opened_pages() {
     let blk = pa.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
     for edits in [json!([{ "do": "set_title", "title": "Trip plan" }]), json!([{ "do": "set_text", "block": blk, "text": "tickets" }]), json!([{ "do": "set_text", "block": blk, "text": "tickets, hotel" }])] {
         pa.handle(&json!({ "do": "edit", "page": page, "edits": edits })).unwrap();
-        run(&mut a, &da, |o| pa.after_edit(o, 1_000)).unwrap();
+        run(&mut a, &da, |o| pa.after_edit(o)).unwrap();
         // locked and unlocked in between: the next unlock's sync writes what was kept
-        run(&mut a, &da, |o| pa.flush_if_due(o, 1_000_000, true)).unwrap();
+        run(&mut a, &da, |o| pa.push(o)).unwrap();
     }
     a.sync().unwrap();
     // the other device syncs, as at an unlock, and has never opened Pages
@@ -82,8 +86,8 @@ fn what_cannot_be_taken_is_said() {
     let da = tmp.path().join("laptop-pages");
     let mut pa = Pages::new(a.device_key().public());
     let page = pa.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
-    run(&mut a, &da, |o| pa.after_edit(o, 1)).unwrap();
-    run(&mut a, &da, |o| pa.flush_if_due(o, 1_000_000, true)).unwrap();
+    run(&mut a, &da, |o| pa.after_edit(o)).unwrap();
+    run(&mut a, &da, |o| pa.push(o)).unwrap();
     // an object that is not a Pages object at all, where the laptop's own would be, and one from a device the account never listed
     let laptop = a.device_key().public();
     let hex = |d: &[u8]| d.iter().map(|x| format!("{x:02x}")).collect::<String>();
@@ -123,12 +127,12 @@ fn the_page_list_is_there_again_on_both_devices_after_a_lock() {
     let make = |p: &mut Pages, c: &mut Client, dir: &Path, title: &str| {
         let page = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
         p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
-        run(c, dir, |o| p.after_edit(o, 1_000)).unwrap();
+        run(c, dir, |o| p.after_edit(o)).unwrap();
     };
     make(&mut pa, &mut a, &da, "From the laptop");
     make(&mut pb, &mut b, &db, "From the phone");
     // each is locked before anything left it (or after part of it did)
-    run(&mut a, &da, |o| pa.flush_if_due(o, 1_000_000, true)).unwrap();
+    run(&mut a, &da, |o| pa.push(o)).unwrap();
     a.sync().unwrap();
     run(&mut a, &da, |o| pa.save(o, true)).unwrap();
     run(&mut b, &db, |o| pb.save(o, true)).unwrap();

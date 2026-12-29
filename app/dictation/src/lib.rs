@@ -16,6 +16,8 @@ use commonty_app_device::saves::Saves;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_voice::api::{Api, Files, Listed};
 use commonty_voice::models::{self, Role};
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+use commonty_voice_portal::Pressed;
 use commonty_voice_run::{Context, Ended, Finished, Kind, Recorder, NONE_KEPT};
 pub use commonty_voice_run::MEETING_SECONDS;
 use serde_json::{json, Value};
@@ -23,6 +25,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod command;
 #[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
@@ -76,6 +80,9 @@ struct Live {
     /// where the desktop lets no app set a shortcut (`gnome`): the key of the person's own, if one is set up
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     own_key: Option<Option<String>>,
+    /// and that of the second, for the selected text
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    own_command: Option<String>,
     /// where the desktop gives a shortcut only to an app it has a desktop file of (`known`)
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     known: Option<known::Known>,
@@ -106,6 +113,15 @@ struct Live {
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,
+    /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
+    asks: Option<u64>,
+    /// that shortcut: "on", or why it is not; None where there is none
+    command_state: Option<String>,
+    /// what was taken last from another app, and how often one was
+    #[cfg(any(windows, target_os = "linux"))]
+    taken: Option<command::Taken>,
+    #[cfg(any(windows, target_os = "linux"))]
+    takes: u64,
 }
 
 impl OfSitting for Live {
@@ -157,14 +173,14 @@ impl Files for Own<'_> {
         }
         // typed on what is there, so another device's text is kept beside, never overwritten
         let on = self.saves.read(path)?.map(|t| t.stamp);
-        self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
+        self.saves.save(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String> {
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         match self.saves.read(path)? {
-            Some(t) if t.bytes == was => self.saves.save_now(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
+            Some(t) if t.bytes == was => self.saves.save(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
             _ => Ok(false),
         }
     }
@@ -273,20 +289,32 @@ fn layout(chars: &[char]) -> Option<Vec<Vec<gnome::Sym>>> {
     LAYOUT.get().and_then(|read| read(chars))
 }
 
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+fn of_action(action: &Value) -> Pressed {
+    if action["of"] == "command" { Pressed::Command } else { Pressed::Dictate }
+}
+
 /// What the button in Settings does where the shortcut needs one, and its opposite: the shortcut of the person's own with `key`
 /// (`gnome`), or the desktop file (`known`).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
-fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, String> {
+fn set_shortcut(device: &Device, set: bool, key: Option<&str>, of: Pressed) -> Result<Value, String> {
     let s = sitting(device)?;
     let (own, known) = s.memory(|l: &mut Live| (l.own_key.is_some(), l.known)).ok_or("locked")?;
     if own {
         let key = if set { Some(key.ok_or("which key")?) } else { None };
         match key {
-            Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
-            None => gnome::remove(&gnome::Gsettings)?,
+            Some(k) => gnome::set_up(&gnome::Gsettings, of, k)?,
+            None => gnome::remove(&gnome::Gsettings, of)?,
+        }
+        // nothing answers the second without the first
+        if key.is_none() && of == Pressed::Dictate {
+            gnome::remove(&gnome::Gsettings, Pressed::Command)?;
         }
         s.memory(|l: &mut Live| {
-            l.own_key = Some(key.map(String::from));
+            match of {
+                Pressed::Dictate => l.own_key = Some(key.map(String::from)),
+                Pressed::Command => l.own_command = key.map(String::from),
+            }
             l.asked += 1;
         });
         return Ok(json!({ "key": key }));
@@ -311,7 +339,7 @@ fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, 
 fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     return match (&l.own_key, l.known) {
-        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
+        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS, "command": l.own_command }),
         (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
         (None, None) => Value::Null,
     };
@@ -360,6 +388,12 @@ fn notice_until(device: &Device, until: u64, message: String) {
 #[cfg(not(target_os = "android"))]
 fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
+}
+
+/// The same of the command shortcut
+#[cfg(any(windows, target_os = "linux"))]
+fn command_state(device: &Device, state: Option<String>) {
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.command_state = state));
 }
 
 /// Whether the person has Dictation on (Settings, Apps): nothing of it runs by itself, and it answers nobody, while it is off
@@ -640,7 +674,7 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
         while working(sitting) {
             match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
-                Some(r) if left_alone(sitting, run) || (r.is_full(run) && is_talk(sitting, run)) => return r.cancel_run(run),
+                Some(r) if left_alone(sitting, run) || (r.is_full(run) && (is_talk(sitting, run) || is_command(sitting, run))) => return r.cancel_run(run),
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
                 Some(r) if r.goes_on(run) => {}
                 _ => return,
@@ -669,6 +703,10 @@ const LEFT_ALONE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn is_talk(sitting: &Sitting, run: u64) -> bool {
     sitting.memory(|l: &mut Live| l.talk.is_some_and(|t| t.0 == run)).unwrap_or(false)
+}
+
+fn is_command(sitting: &Sitting, run: u64) -> bool {
+    sitting.memory(|l: &mut Live| l.asks == Some(run)).unwrap_or(false)
 }
 
 fn left_alone(sitting: &Sitting, run: u64) -> bool {
@@ -1089,6 +1127,15 @@ pub fn decode_with(decode: Decode) {
     let _ = DECODER.set(decode);
 }
 
+/// Brings the window forward; true: on the page that shows a text just taken from another app
+type Front = Box<dyn Fn(bool) + Send + Sync>;
+static FRONT: std::sync::OnceLock<Front> = std::sync::OnceLock::new();
+
+/// The window hands this over, before the services are registered.
+pub fn front_with(front: Front) {
+    let _ = FRONT.set(front);
+}
+
 /// Dictation, told what the device does (commonty_app_device::hooks).
 pub fn register() {
     hooks::register(APP, &Dictation);
@@ -1141,6 +1188,11 @@ impl DictationExt for Device {
                 }
                 finish_recording(self, &api, &id, None, false, Take::Talk(run))
             }
+            // its words were for another app's text, not for this window
+            Some("stop") if recorder(self)?.run().is_some_and(|r| sitting(self).is_ok_and(|s| is_command(&s, r))) => {
+                recorder(self)?.cancel();
+                Ok(json!({ "text": "" }))
+            }
             Some("stop") => finish_recording(self, &api, &id, None, false, Take::Any),
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
@@ -1183,14 +1235,43 @@ impl DictationExt for Device {
             }
             Some("keepNotes") => keep_left_over(self, &api, &own, action["id"].as_str().ok_or("which notes")?),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str()),
+            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str(), of_action(action)),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("dropShortcut") => set_shortcut(self, false, None),
+            Some("dropShortcut") => set_shortcut(self, false, None, of_action(action)),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said, own_key) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l))).unwrap_or_default();
+                let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command }))
+            }
+            // no shortcut takes one there
+            #[cfg(not(any(windows, target_os = "linux")))]
+            Some("taken") => Ok(Value::Null),
+            #[cfg(any(windows, target_os = "linux"))]
+            Some(what @ ("taken" | "leaveTaken" | "armTaken" | "writeTaken" | "writeBack")) => {
+                let s = sitting(self)?;
+                let of = action["id"].as_u64().unwrap_or(0);
+                match what {
+                    "taken" => return Ok(command::taken(&s)),
+                    "leaveTaken" => {
+                        command::leave(&s, of);
+                        return Ok(json!({}));
+                    }
+                    "armTaken" => return command::arm(&s, of, &action["then"]),
+                    _ => {}
+                }
+                #[cfg(windows)]
+                let there = windows::there(&s);
+                #[cfg(not(windows))]
+                let there = x11::there(&s);
+                let mut there = there.ok_or("Nothing can be written into other apps here")?;
+                let account = api.current()?.0;
+                let done = if what == "writeBack" { command::write_back(&s, there.as_mut(), &account, of) } else { command::write(&s, there.as_mut(), &account, of, action["text"].as_str().unwrap_or("")) };
+                // the page says why not, and the other app is in front by now
+                if let (Err(_), Some(front)) = (&done, FRONT.get()) {
+                    front(false);
+                }
+                done
             }
             Some("level") => {
                 let r = recorder(self)?;

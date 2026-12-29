@@ -269,3 +269,44 @@ fn a_record_names_only_what_its_upload_holds() {
     s.abort(&up).unwrap();
     assert_eq!(w.c.lock().unwrap().backup_list().len(), 1);
 }
+
+// Set up again, a computer writes its line before its first sync: the file it
+// makes meets the account's, and neither takes the other's place
+#[test]
+fn what_was_chosen_before_a_forgotten_pin_goes_along() {
+    use commonty_app_backup::again;
+    use commonty_app_backup::settings::{load, DeviceInfo, SettingsFile};
+    let w = world();
+    let line = |c: &mut Client, id: &str, ids: &[&str], folders: &[&str]| {
+        let (mut s, base) = load(c).unwrap();
+        let d = s.devices.entry(id.into()).or_insert_with(|| DeviceInfo { name: "laptop".into(), ..DeviceInfo::default() });
+        if !folders.is_empty() {
+            d.folders = folders.iter().map(|f| f.to_string()).collect();
+            (d.schedule.on, d.last_scheduled) = (true, 700);
+        }
+        let ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+        let went = again::goes_along(&mut s, &ids, id);
+        c.write_over(&s.bytes(), base).unwrap();
+        went
+    };
+    let mut old = w.c.lock().unwrap();
+    line(&mut old, "a1", &["a1"], &["/home/d/Docs"]);
+    old.sync().unwrap();
+
+    let d = tempfile::tempdir().unwrap();
+    let mut new = Client::create(&d.path().join("dev"), "laptop", Keys::from_master(w.master)).unwrap();
+    attach(&mut new, &w.boxes);
+    assert!(!line(&mut new, "a2", &["a1", "a2"], &[]), "nothing is here before the first sync");
+    new.sync().unwrap();
+    assert_eq!(new.heads_of(commonty_app_backup::settings::PATH).len(), 2, "written apart");
+    assert!(line(&mut new, "a2", &["a1", "a2"], &[]));
+    new.sync().unwrap();
+    old.sync().unwrap();
+    for c in [&*old, &new] {
+        let s = load(c).unwrap().0;
+        let (one, two) = (&s.devices["a1"], &s.devices["a2"]);
+        assert_eq!((two.folders.as_slice(), two.schedule.on, two.last_scheduled), (&["/home/d/Docs".to_string()][..], true, 700));
+        assert!(one.schedule.on && one.was.is_empty(), "the old line stays as it was");
+        assert_eq!(c.heads_of(commonty_app_backup::settings::PATH).len(), 1);
+    }
+}

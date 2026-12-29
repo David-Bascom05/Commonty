@@ -12,6 +12,8 @@ use commonty_pdf::{Cancel, Dict, Document, Limits, Object, Stream, StreamData};
 pub const MOST_FILE: usize = 50 << 20;
 // how many dots the window is given of one, along its longer side
 const SEEN: usize = 2000;
+// and how many of its dots a point has at most
+const MOST_SCALE: f64 = 6.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Photo {
@@ -163,7 +165,18 @@ pub(crate) fn is_ours(doc: &Document, d: &Dict) -> bool {
 pub fn pictured(doc: &Document, page: &commonty_pdf::Page, at: usize, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
     let none = Refused::OtherFile;
     let there = crate::marks::annotations(doc, page);
-    let d = doc.resolve(there.get(at).ok_or(none.clone())?);
+    let one = there.get(at).ok_or(none.clone())?;
+    let d = doc.resolve(one);
+    // one that keeps its look: the page cut to its box, with nothing else on it
+    if let Some(d) = d.as_dict().filter(|d| crate::marks::is_kept(doc, page, d)) {
+        let [a, b, c, e] = numbers(doc, d, "Rect")[..] else { return Err(none) };
+        let mut cut = page.clone();
+        cut.crop_box = [a.min(c), b.min(e), a.max(c), b.max(e)];
+        cut.dict.remove(&key("Contents"));
+        cut.dict.insert(key("Annots"), Object::Array(vec![one.clone()]));
+        let (w, h) = cut.size();
+        return Ok(doc.render_clear(&cut, (SEEN as f64 / w.max(h)).min(MOST_SCALE), cancel)?.to_png()?);
+    }
     let ap = d.as_dict().and_then(|d| doc.dict_get(d, "AP")).ok_or(none.clone())?;
     let (im, turn) = ap.as_dict().and_then(|ap| painted(doc, ap, cancel)).ok_or(none.clone())?;
     let Object::Stream(s) = &im else { return Err(none) };

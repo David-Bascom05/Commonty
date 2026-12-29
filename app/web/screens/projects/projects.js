@@ -999,6 +999,9 @@ function foldHere() {
 // them, all of them are
 function noIssues(m) {
   if (shape().filter.trim()) return el("c-empty", { quiet: true, title: "No issues match the filter", action: el("c-button", { label: "Clear filter", variant: "secondary", onclick: () => setFilter(shape(), []) }) });
+  // somebody who just joined: the issues there are, a team's, are a press away
+  const team = place.kind === "mine" && !place.scope && home?.teams[0];
+  if (team) return el("c-empty", { quiet: true, title: "Nothing assigned to you", action: el("c-button", { label: `${team.name} issues`, variant: "secondary", onclick: () => moveTo({ kind: "list", team: team.id, scope: "" }) }) });
   const makes = ["list", "project"].includes(place.kind) && m && !["read", "comment"].includes(m.rung);
   return el("c-empty", { quiet: true, title: "No issues here", action: makes ? el("c-button", { label: "New issue", variant: "secondary", onclick: () => createIssue() }) : null });
 }
@@ -2177,11 +2180,11 @@ function drawIssue() {
     ...v.relations.map((x) => el("div", { className: "pj-rel" },
       el("span", { className: "kind", text: relWord(x) }),
       el("button", { type: "button", className: "pj-link", title: `${x.key ?? ""} ${x.title ?? ""}`, onclick: () => openIssue(x.other) }, x.status ? markOfStatus(m, statusOf(m, x.status)) : null, el("span", { className: "key", text: x.key ?? "" }), el("span", { className: "t", text: x.title ?? "" })),
-      el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: () => {
+      el("c-iconbutton", { icon: "x", label: "Remove relation", size: "small", onclick: () => {
         v.relations = v.relations.filter((y) => y !== x);
         draw();
         behindPage(ask({ do: "unrelate", issue: r.id, id: x.id }));
-      } }, icon("x", 12)))),
+      } }))),
     addLine("Add relation", () => addRelation(r, v)));
   wrap.append(head, el("div", { className: "pj-issue-cols" },
     el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, ex.issueTime(v), drawThread(v)), bar));
