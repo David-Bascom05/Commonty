@@ -497,8 +497,10 @@ crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struc
 crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
 crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub texts: Vec<String>
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Add { session: u64, sheet: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Close { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Delete { session: u64, sheet: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Discard { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
@@ -508,9 +510,11 @@ crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: 
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Kept { name: String }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Move { session: u64, sheet: String, before: Option<String>, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Open { name: String, sum: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Redo { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Rename { session: u64, sheet: String, name: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Save { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 }

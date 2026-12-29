@@ -122,6 +122,12 @@ pub enum Sheet {
     Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
     /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
     Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
+    /// an empty sheet after this one
+    Add { session: u64, sheet: String, now: f64 },
+    Rename { session: u64, sheet: String, name: String, now: f64 },
+    /// to before another, or to the end
+    Move { session: u64, sheet: String, before: Option<String>, now: f64 },
+    Delete { session: u64, sheet: String, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

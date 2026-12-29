@@ -241,10 +241,12 @@ pub struct Book {
     again: Vec<Key>,
     /// what was copied: how many rows and columns, and its cells
     held: Option<Held>,
-    /// the book before rows or columns last came or went, each with what was
+    /// the book before rows, columns or sheets last came or went, each with what was
     /// done to it; and those taken back
     earlier: Vec<Book>,
     began: Option<Key>,
+    /// where to look once it is taken back, if not there
+    back: Option<Key>,
     later: Vec<Book>,
 }
 
@@ -283,7 +285,7 @@ impl Book {
                 }
             }
         }
-        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None, began: None, earlier: Vec::new(), later: Vec::new() })
+        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None, began: None, back: None, earlier: Vec::new(), later: Vec::new() })
     }
 
     /// The sheet of this name
@@ -795,7 +797,7 @@ impl Book {
 
     // another book in place of this one, which is held on the other side
     fn other(&mut self, mut b: Book, on: bool) -> Changed {
-        let at = if on { b.began } else { self.began };
+        let at = if on { b.began } else { self.back.or(self.began) };
         (b.saved, b.steps_made) = (self.saved, self.steps_made);
         (b.earlier, b.later) = (std::mem::take(&mut self.earlier), std::mem::take(&mut self.later));
         let was = std::mem::replace(self, b);
@@ -811,6 +813,9 @@ impl Book {
         new.earlier = std::mem::take(&mut self.earlier);
         let was = std::mem::replace(self, new);
         self.earlier.push(was);
+    }
+    pub(crate) fn back_at(&mut self, at: Key) {
+        self.back = Some(at);
     }
     /// All of it as it stands, for a page that shows none of it yet
     pub fn shown(&self) -> Changed {

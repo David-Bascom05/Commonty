@@ -28,6 +28,9 @@ mod size;
 mod size_tests;
 mod sort;
 mod styles;
+mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 mod tree;
 mod typed;
 mod work;
@@ -40,6 +43,7 @@ pub use find::Seek;
 pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use size::Size;
+pub use tabs::Tab;
 pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;
 

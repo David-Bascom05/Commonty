@@ -91,7 +91,7 @@ export function cellsOf(text) {
 /// `of.edit(ask)` asks the app; `ask` the worker. Of the sheet drawn `view` tells: `sheet()` what is
 /// shown, `name()`, `letters(c)`, `hit(e)` the cell under the pointer, `rect(r, c, r2, c2)` where cells stand in
 /// `over`, `reveal(r, c)`, `redraw()`, `font(r, c)`, `go(name)` another sheet
-export function editing({ of, ask, body, root, tools, over, view }) {
+export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   let at = null, session = null, summed = null, ended = false; // at: { r, c, r2, c2 }, chosen from and to
   let now = null; // what is being typed: { was, bar, moves }
   let known = { text: "", fixed: null, key: "" }, state = { undo: false, redo: false, unsaved: false, stale: 0, kept: 0 };
@@ -244,7 +244,37 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     guide.hidden = true;
     if (gives && moved) { const w = with_it(n, column); size(to < 3 ? { columns: column, sizes: [[...w, null]], hidden: true } : { columns: column, sizes: [[...w, column ? to / view.by() : to]], hidden: null }); }
   }
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, filters, lines, sizes] });
+  // the sheets of the file, by their names
+  const sheets = el("c-button", { label: "Sheets", variant: "quiet", size: "small" });
+  menuButton(sheets, () => TABS(view.name()));
+  const adds = el("c-iconbutton", { label: "Add sheet", icon: "plus", size: "small", onclick: () => tab({ do: "add", sheet: view.names().at(-1) }) });
+  function tab(what) {
+    if (!view.sheet()) return;
+    end(true);
+    changes(what);
+    over.focus({ preventScroll: true });
+  }
+  function TABS(sheet) {
+    const all = view.names(), i = all.indexOf(sheet);
+    return [{ label: "Add sheet", onpick: () => tab({ do: "add", sheet }) }, { label: "Rename…", onpick: () => rename(sheet) },
+      { label: "Move left", disabled: i === 0, onpick: () => tab({ do: "move", sheet, before: all[i - 1] }) }, { label: "Move right", disabled: i === all.length - 1, onpick: () => tab({ do: "move", sheet, before: all[i + 2] ?? null }) }, "-",
+      { label: "Delete sheet", danger: true, disabled: all.length === 1, onpick: () => tab({ do: "delete", sheet }) }];
+  }
+  function rename(sheet) {
+    const field = el("c-field", { label: "Name", value: sheet, maxlength: 31 });
+    let shown = null;
+    const give = () => {
+      const name = field.value.trim();
+      if (!name) { field.error = "A sheet needs a name."; return; }
+      shown.close();
+      if (name !== sheet) tab({ do: "rename", sheet, name });
+    };
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); give(); } });
+    shown = popover(sheets, { label: "Rename sheet", body: [field, el("c-button", { label: "Rename", variant: "primary", size: "small", onclick: give })] });
+    field.input?.select();
+  }
+  contextMenu(tabs, (e) => { const b = e.target.closest("button"), i = b ? [...tabs.querySelectorAll("button")].indexOf(b) : -1; return i < 0 || !view.sheet() || moving() ? null : TABS(view.names()[i]); });
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, filters, lines, sizes, sheets] });
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -344,14 +374,14 @@ export function editing({ of, ask, body, root, tools, over, view }) {
         if (!(await of.edit({ do: "kept" }))) return;
         await opened();
         if (!back) return;
-        const { typing, ...out } = back, sheets = view.names();
+        const { typing, ...out } = back;
         if (out.file) { const laid_out = new Promise((got) => { drawn_now = got; }); heard(out, false); await laid_out; } else { state = out; unkept = out.unkept ?? null; }
         if (out.unsaved || typing || out.short) {
           tells = out.short && !out.unsaved && !typing ? "What you did here last time could not be brought back." : out.short ? "Not all of what you did here last time could be brought back. What could is not saved yet." : out.moved ? "This file has changed since. What you did here last time is put into it as it is now, and not saved yet. Look it over first."
             : out.beside ? "What you did here last time is back, and not saved yet. This file was changed elsewhere since: Save keeps both versions." : "What you did here last time is back, and not saved yet.";
           note_stale();
         }
-        if (!typing || ended || !sheets.includes(typing.sheet)) return;
+        if (!typing || ended || !view.names().includes(typing.sheet)) return;
         if (view.name() !== typing.sheet) { const there = new Promise((got) => { drawn_now = got; }); view.go(typing.sheet); await there; }
         const { sheet, row: r, column: c, text } = typing, got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, now: moment() });
         if (ended || got.fixed || view.name() !== sheet) return;
@@ -376,8 +406,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       sent++;
       taken = words = null;
       known = { text: "", fixed: null, key: "" };
-      ask({ no: view.sheet().no, put: { file: out.file, sheets: out.sheets, styles: out.styles } });
-      if (out.at) { const [sheet, r, c] = out.at; if (go) view.go(sheet); if (go || view.name() === sheet) then = area ?? [r, c, r, c]; }
+      const on = go && out.at ? out.at[0] : view.name();
+      ask({ no: view.sheet().no, put: { file: out.file, on, sheets: out.sheets, styles: out.styles } });
+      if (out.at?.[0] === on) { const [, r, c] = out.at; then = area ?? [r, c, r, c]; }
       note_stale();
       return;
     }
@@ -503,13 +534,13 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
   function changes(what, sum = null, goes = null) {
-    const sheet = view.name(), shifting = ["lines", "sort", "filter", "size"].includes(what.do), so_far = refused;
+    const sheet = view.name(), tabbed = ["add", "rename", "move", "delete"].includes(what.do), shifting = tabbed || ["lines", "sort", "filter", "size"].includes(what.do), so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
     tells = "";
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
-    const long = shifting ? setTimeout(() => { if (!ended) note(what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
+    const long = shifting ? setTimeout(() => { if (!ended) note(tabbed ? "The sheets are being changed." : what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
     turn(async () => {
       // what was typed just before was refused and is to be put right first: nothing moves under it
       if (shifting && refused !== so_far) { clearTimeout(long); shifts--; return; }
@@ -524,7 +555,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
         if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; const out = await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) });
         // what was filled is chosen, unless something else is by now
         if (out.area && !now && at && view.name() === sheet && joined().join() === what.area.join()) { const [t, l, b, r] = out.area; at = { r: t, c: l, r2: b, c2: r }; known.key = ""; view.redraw(); }
-        heard(out, false, goes);
+        heard(out, tabbed, goes);
       } catch (e) {
         refused++;
         known.key = "";
@@ -809,7 +840,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   root.discard = () => { gone = true; };
 
   return {
-    looks, bar, said, finder, cell, guide, place,
+    looks, bar, said, finder, cell, guide, adds, place,
     /// what of the choice is drawn: [class, r, c, r2, c2]
     typing: (r, c) => Boolean(now && !now.bar && at?.r === r && at.c === c),
     marks() {

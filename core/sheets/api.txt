@@ -20,6 +20,7 @@ crate: pub use formula::Area
 crate: pub use shift::Lines
 crate: pub use size::Size
 crate: pub use styles::
+crate: pub use tabs::Tab
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub at: Option<(usize, u32, u32)>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub cells: Vec<Shown>
@@ -168,6 +169,16 @@ crate::styles: impl Look
 crate::styles: impl Styles
 crate::styles: impl<'a> List<'a>
 crate::styles: pub type Colour = [u8; 3]
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Add { after: usize }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Delete { sheet: usize }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Move { sheet: usize, to: Option<usize> }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Rename { sheet: usize, name: String }
+crate::tabs: impl Book
+crate::tabs: impl Book :: pub fn tab(&mut self, what: &Tab, now: f64) -> Result<Changed, Refused>
+crate::tabs: impl Held
+crate::tabs: impl Renames<'_>
+crate::tabs: impl Tabs<'_>
 crate::tree: impl<'a> Node<'a>
 crate::work: impl Book
 crate::work: impl Run

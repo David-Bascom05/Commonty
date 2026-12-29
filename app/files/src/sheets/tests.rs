@@ -106,6 +106,34 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
 }
 
 #[test]
+fn sheets_are_put_in_named_moved_taken_out_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let book = || Book::open(d.get_file(N).unwrap()).unwrap();
+    let does = |what: Value| { let mut a = json!({ "session": s, "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    let out = does(json!({ "do": "add", "sheet": "Budget" })).unwrap();
+    let new = out["at"][0].as_str().unwrap().to_string();
+    assert!(out["file"].is_string() && out["at"] == json!([new, 0, 0]));
+    does(json!({ "do": "rename", "sheet": new, "name": "Plan & more" })).unwrap();
+    ask(&d, json!({ "do": "set", "session": s, "sheet": "Plan & more", "cells": [[0, 0, "=Budget!H1"]], "order": "mdy", "now": 46382.5 })).unwrap();
+    does(json!({ "do": "move", "sheet": "Plan & more", "before": "Budget" })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    let b = book();
+    assert_eq!((b.sheet("Plan & more"), b.sheet("Budget"), b.sheet(&new)), (Some(0), Some(1), None));
+    assert_eq!(b.formula(0, 0, 0).as_deref(), Some("Budget!H1"));
+    // what can't be says why, and one that is not there is none
+    assert!(does(json!({ "do": "rename", "sheet": "Budget", "name": "plan & MORE" })).unwrap_err().contains("already"));
+    assert!(does(json!({ "do": "delete", "sheet": "Nowhere" })).is_err() && does(json!({ "do": "move", "sheet": "Budget", "before": "Nowhere" })).is_err());
+    does(json!({ "do": "delete", "sheet": "Plan & more" })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(book().sheet("Plan & more"), None);
+    // over the save too
+    let back = ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    assert!(back["file"].is_string() && back["at"][0] == "Plan & more" && back["unsaved"] == true);
+}
+
+#[test]
 fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
     use base64::Engine;
     let tmp = tempfile::tempdir().unwrap();

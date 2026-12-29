@@ -101,6 +101,7 @@ fn half_a_cell_every_step_and_undo_come_back() {
         json!({ "do": "dress", "area": [200, 0, 200, 0], "look": { "bold": true, "colour": "#c00000" } }),
         json!({ "do": "lines", "columns": false, "at": 100, "count": 2, "gone": false, "now": 46382.5 }),
         json!({ "do": "size", "columns": true, "sizes": [[1, 1, 140.0]], "now": 46382.5 }),
+        json!({ "do": "add", "now": 46382.5 }), json!({ "do": "move", "before": null, "now": 46382.5 }),
     ] {
         let said = ask(&d, budget(a.clone())).unwrap_or_else(|e| panic!("{a}: {e}"));
         assert!(said.get("unkept").is_none(), "{said}");
@@ -118,8 +119,8 @@ fn half_a_cell_every_step_and_undo_come_back() {
     let (s, out) = back(&d);
     assert_eq!(out["typing"], Value::Null);
     // undone as far as it goes, nothing is left to be kept
-    for i in 0..6 {
-        assert_eq!(undo(&d, s)["unsaved"], json!(i < 5), "{i}");
+    for i in 0..8 {
+        assert_eq!(undo(&d, s)["unsaved"], json!(i < 7), "{i}");
     }
     assert!(!kept(&d));
     let d = ended(d, tmp.path());

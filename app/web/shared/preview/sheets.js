@@ -40,6 +40,8 @@ adopt("preview-sheets", `
 .pv-sheet .c a { color: inherit; cursor: pointer; }
 .pv-sheets { flex: none; box-sizing: border-box; padding: 0 var(--s4); gap: var(--s5); border: 0; border-top: 1px solid var(--line); background: var(--bar); }
 .pv-sheets button { font-size: var(--t-sm); margin: 0; }
+.pv-tabs { flex: none; display: flex; align-items: center; gap: var(--s2); padding-right: var(--s3); border-top: 1px solid var(--line); background: var(--bar); }
+.pv-tabs .pv-sheets { flex: 0 1 auto; width: auto; min-width: 0; border: 0; padding-right: 0; }
 `);
 
 const count = (n, one, many) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
@@ -55,7 +57,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   const inner = el("div", { className: "in" }, ...panes.flat());
   const over = el("div", { className: "over", tabIndex: 0, role: "region", ariaLabel: of.name, onscroll: () => { edit?.place(); later(); } }, inner);
   const tabs = el("c-tabs", { className: "pv-sheets", ariaLabel: "Sheets", onchange: (e) => { edit?.left(); pick(Number(e.detail)); } });
-  const edit = of.edit && !of.change ? editing({ of, ask, body, root, tools, over, view: {
+  const edit = of.edit && !of.change ? editing({ of, ask, body, root, tools, over, tabs, view: {
     sheet: () => at, name: () => books?.[side].names[at.no], letters, redraw: () => { drawnAs = ""; later(); },
     // where it is in the window of the sheet: what stands still does not scroll
     rect(r, c, r2, c2) {
@@ -114,7 +116,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     names: () => books[side].names,
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
-  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);
+  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide), el("div", { className: "pv-tabs" }, tabs, edit.adds)] : [over, tabs]));
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last
@@ -317,8 +319,19 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         ({ files } = data.sheet);
         looks.now.clear();
         due(1);
-        if (at?.no === data.sheet.no) places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
-        if (wants !== `now ${data.sheet.no}`) { due(1); ask({ side, no: chosen[side] }); }
+        if (at) places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
+        // its sheets may be others, or in another order: each is known by its name, one named anew by its place
+        const { names, no, was } = data.sheet, old = books.now.names, now = (i) => { const k = names.indexOf(old[i]); return k < 0 && names.length === old.length ? i : k; };
+        const stood = old.map((_, i) => [now(i), places.get(`now ${i}`)]);
+        old.forEach((_, i) => places.delete(`now ${i}`));
+        for (const [i, p] of stood) if (i >= 0 && p) places.set(`now ${i}`, p);
+        // (another one was picked meanwhile)
+        const picked = wants === `now ${was}` ? no : now(chosen.now);
+        books.now.names = names;
+        chosen.now = picked < 0 ? no : picked;
+        wants = `now ${chosen.now}`;
+        taps("now");
+        if (chosen.now !== no) { due(1); ask({ side, no: chosen.now }); }
       }
       if (data.is === "sheet") { due(-1); if (wants === `${data.sheet.side} ${data.sheet.no}`) lay(data.sheet); return false; }
       books = data;

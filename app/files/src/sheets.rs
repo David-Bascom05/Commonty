@@ -8,7 +8,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::files::{Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Seek, Size, Value as Holds};
+use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Seek, Size, Tab, Value as Holds};
 use commonty_storage::client::{parse_version, show_version};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
@@ -63,7 +63,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
             let typing = text.as_ref().map(|text| Typing { sheet: sheet.clone(), row: *row, column: *column, text: text.clone() });
             Ok(json!({ "unkept": one.journal.typed(d, typing).err() }))
         }),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Add { session, .. } | Sheet::Rename { session, .. } | Sheet::Move { session, .. } | Sheet::Delete { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
             let mut out = of_book(&mut one.book, ask)?;
             if changes(ask) {
                 one.journal.add(&Line::Did(ask.clone()));
@@ -133,6 +133,10 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             book.filter(&Filter { sheet: place(book, sheet)?, area: area_of(area), column: *column, keep, hidden: hidden.clone() }, *now).map_err(|e| e.0)?
         }
         Sheet::Size { sheet, columns, sizes, hidden, now, .. } => book.size(&Size { sheet: place(book, sheet)?, columns: *columns, sizes: sizes.clone(), hidden: *hidden }, *now).map_err(|e| e.0)?,
+        Sheet::Add { sheet, now, .. } => tab(book, &Tab::Add { after: place(book, sheet)? }, *now)?,
+        Sheet::Rename { sheet, name, now, .. } => tab(book, &Tab::Rename { sheet: place(book, sheet)?, name: name.clone() }, *now)?,
+        Sheet::Move { sheet, before, now, .. } => tab(book, &Tab::Move { sheet: place(book, sheet)?, to: before.as_ref().map(|b| place(book, b)).transpose()? }, *now)?,
+        Sheet::Delete { sheet, now, .. } => tab(book, &Tab::Delete { sheet: place(book, sheet)? }, *now)?,
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
         Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } | Sheet::Kept { .. } | Sheet::Typing { .. } | Sheet::Discard { .. } => return Err("not of a book".into()),
@@ -260,6 +264,9 @@ fn with(d: &Device, session: u64, f: impl FnOnce(&mut One) -> Result<Value, Stri
     f(&mut one)
 }
 
+fn tab(book: &mut Book, what: &Tab, now: f64) -> Result<Changed, String> {
+    book.tab(what, now).map_err(|e| e.0.into())
+}
 fn place(book: &Book, sheet: &str) -> Result<usize, String> {
     book.sheet(sheet).ok_or_else(|| "This sheet can't be changed here.".into())
 }
@@ -339,7 +346,7 @@ fn told(book: &Book, c: &Changed) -> Value {
         };
         sheets.entry(book.sheet_name(x.sheet)).or_default().push(json!([x.row, x.column, holds, x.style, u8::from(x.stale) + u8::from(x.kept)]));
     }
-    // (the file to be shown anew, once rows or columns came or went)
+    // (the file to be shown anew, once rows, columns or sheets came or went)
     let file = c.file.as_ref().map(|b| base64::engine::general_purpose::STANDARD.encode(b));
     json!({ "file": file, "at": c.at.map(|(s, r, k)| json!([book.sheet_name(s), r, k])), "sheets": sheets, "styles": c.styles.iter().map(made).collect::<Vec<_>>(), "undo": c.undo, "redo": c.redo, "unsaved": c.unsaved, "stale": c.stale, "kept": c.kept })
 }

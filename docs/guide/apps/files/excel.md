@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, find and replace, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, find and replace, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, add, rename, move and delete sheets, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -66,6 +66,13 @@ Choose the cells, then use the tools above the sheet: bold, italic, underline, t
 3. Pick where the new ones go, or delete those you chose.
 
 Formulas, charts, notes and pictures move along. A formula that used only deleted cells shows `#REF!`. If something in the sheet can't move along, Commonty says why and changes nothing.
+
+## Add, rename, move or delete a sheet
+
+- To add a sheet, choose **Add sheet**, the plus sign beside the sheets' names.
+- For the rest, choose **Sheets** above the sheet, or right-click a sheet's name: **Rename…**, **Move left**, **Move right** or **Delete sheet**.
+
+Formulas follow a new name. A formula that used a deleted sheet shows `#REF!`. If you delete a sheet by mistake, choose **Undo**.
 
 ## Sort rows
 

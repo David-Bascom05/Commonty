@@ -138,6 +138,26 @@ more than four million cells).
 - As they were: what stands still on the screen, and names that say a cell from
   where they are used.
 
+## Sheets
+
+`core/sheets/src/tabs.rs` puts an empty sheet in, names one anew, moves one or
+takes one out, in the package as rows are; undo goes back to the workbook before.
+
+- A name is what Excel takes: 1 to 31 letters, none of `: \ / ? * [ ]`, no
+  apostrophe at its ends, not "History", and not that of another sheet, hidden
+  ones too.
+- Named anew: formulas on every sheet, names, charts, rules, small charts in
+  cells, links and what pivot tables are made from say the new name. A name within
+  a text, as in `INDIRECT("Budget!A1")`, stays, as in Excel, and is worked out again.
+- Taken out: what meant the sheet says `#REF!`. What only that sheet used leaves
+  the file, its words too: they are not to be found in it by whoever gets it.
+- Refused, with the reason: a file whose sheets are locked; the last sheet that
+  is shown; taking out one with a pivot table or a filter of one, with a table
+  that others use, or from a file with views of its own; and where a formula
+  spans several sheets (`Jan:Dec!A1`), all but putting one in.
+- The page is given the file, as with rows. It knows a sheet by its name, so each
+  one is still where it was scrolled to.
+
 ## Filling
 
 `core/sheets/src/series.rs` goes on from the cells chosen, one way at a time.
@@ -286,6 +306,9 @@ as any other.
 | cells are replaced that nobody saw, or that changed since they were found | the page asks for cells it shows, and each is looked at again | `what_can_t_be_replaced_stays_and_is_counted`, tests/window/previews.mjs |
 | words replaced become another value than was typed | they are typed anew by the same rules | `what_is_replaced_is_typed_anew` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
+| a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
+| a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |
+| the window gives a sheet a name that breaks the file, or that another has | it is held to Excel's rules and escaped | `a_name_that_excel_would_not_open_is_refused` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |
 | a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |

@@ -83,7 +83,10 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }),
+  // the same with a sheet more, named, moved: by the names of its tabs
+  ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
+  "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
@@ -113,7 +116,7 @@ window.show = async (name, other) => {
 // numbers are numbers, "x" can't be typed, all else is words; what stands in C is worked out of B
 const APP = `() => {
   const cells = new Map(), steps = [];
-  let done = 0, kept = 0;
+  let done = 0, kept = 0, tabs = ["Budget", "Merged"];
   const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.as ?? v?.kept ?? (v?.stale ? null : v), v?.style ?? 0, v?.kept ? 2 : v?.stale ? 1 : 0]); } return out; };
   const said = (sheets, at) => ({ sheets, at, styles: [[500, 0, { bold: true }], [501, 500, { ground: "#fff2b3" }], [502, 501, { across: "center" }]], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
   window.asked = [];
@@ -146,6 +149,14 @@ const APP = `() => {
       steps.length = done; steps.push({ at: ask.columns ? [ask.sheet, 0, ask.at] : [ask.sheet, ask.at, 0], file: "budget2.xlsx", was: "budget.xlsx" }); done++;
       return { ...said({}, steps[done - 1].at), file: window.made["budget2.xlsx"] };
     }
+    if (["add", "rename", "move", "delete"].includes(ask.do)) {
+      const i = tabs.indexOf(ask.sheet), was = tabs, to = [...tabs];
+      if (ask.name === "Budget") throw "There is a sheet of that name already, or a hidden one.";
+      if (ask.do === "add") to.splice(i + 1, 0, "Sheet1"); else if (ask.do === "rename") to[i] = ask.name; else { to.splice(i, 1); if (ask.do === "move") to.splice(ask.before === null ? to.length : to.indexOf(ask.before), 0, ask.sheet); }
+      const at = ask.do === "add" ? "Sheet1" : ask.do === "rename" ? ask.name : ask.do === "move" ? ask.sheet : to[Math.min(i, to.length - 1)];
+      steps.length = done; steps.push({ at: [ask.sheet, 0, 0], file: "tabs " + to, was: "tabs " + was, tabs: was }); done++; tabs = to;
+      return { ...said({}, [at, 0, 0]), file: window.made["tabs " + to] };
+    }
     if (ask.do === "filtering") return { area: [0, 0, 60, 4] };
     if (ask.do === "filter") {
       steps.length = done; steps.push({ at: [ask.sheet, 0, ask.column ?? 0], file: "filtered.xlsx", was: "budget.xlsx" }); done++;
@@ -165,7 +176,7 @@ const APP = `() => {
       steps.length = done; steps.push({ at: [ask.sheet, area[0], area[1]], to, from: to.map(([k]) => [k, get(k)]) }); done++;
       return { ...said(change(to), steps[done - 1].at), area };
     }
-    if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
+    if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; tabs = s.tabs ?? tabs; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
     if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
     if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
     if (ask.do === "save") { kept = done; return { beside: Boolean(window.other) }; }
@@ -429,6 +440,55 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("window.asked.at(-1).do === 'close'", "left");
   hold(await p.run("window.asked.slice(-2).map((a) => a.do).join()") === "discard,close", `let go of, it is kept no more ${at}`);
   });
+  piece("sheets changed", async (p, tab) => {
+  await p.run(`(${APP})()`);
+  await p.show("budget.xlsx");
+  await p.until("window.asked.length", "what is kept asked for");
+  const names = () => p.run("[...p.querySelectorAll('.pv-sheets [role=tab]')].map((t) => (t.ariaSelected === 'true' ? '*' : '') + t.textContent).join()");
+  const sheets = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Sheets')";
+  const pick = async (l) => { await p.until("document.querySelector('.c-menu')", "a menu"); await p.run(`[...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === '${l}').click()`); };
+  const press_on = (t) => p.run(`(() => { const b = [...p.querySelectorAll('.pv-sheets [role=tab]')].find((x) => x.textContent === '${t}'), r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
+  const now = async (want, what) => { await p.until(`p.view.still && [...p.querySelectorAll('.pv-sheets [role=tab]')].map((t) => (t.ariaSelected === 'true' ? '*' : '') + t.textContent).join() === '${want}'`, what); await p.rest(); hold(await names() === want && !(await p.run("p.querySelector('.pv-line-said').textContent")), `${what} ${at}: ${await names()}`); };
+  await p.run("p.querySelector('.over').scrollTop = 300, 0");
+  await p.run("p.querySelector('[aria-label=\"Add sheet\"]').click()");
+  await now("Budget,Merged,*Sheet1", "a sheet put in is last and shown");
+  await p.keep(`tabs-${width}`);
+  hold(await p.run("p.querySelector('.pv-line .name').textContent") === "A1" && await p.run("!p.querySelector('.over').textContent.includes('Rent')"), `its first cell is chosen ${at}`);
+  hold(await p.run("(() => { const a = p.querySelector('[aria-label=\"Add sheet\"]').getBoundingClientRect(); return a.width > 0 && a.right <= innerWidth && a.bottom <= innerHeight; })()"), `there is room for another ${at}`);
+  await p.run(`${sheets}.click()`);
+  await pick("Rename…");
+  await p.until("document.querySelector('.c-popover input')", "its name asked for");
+  await p.rest();
+  await p.keep(`tab-name-${width}`);
+  const named = (t) => p.run(`(() => { const f = document.querySelector('.c-popover input'); f.value = '${t}'; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  hold(await p.run("document.querySelector('.c-popover input').value") === "Sheet1", `the name it has stands there ${at}`);
+  await named("Budget");
+  await p.until("p.view.still && p.querySelector('.pv-line-said').textContent.includes('of that name already')", "a name there is already is refused");
+  hold(await names() === "Budget,Merged,*Sheet1", `nothing is changed then ${at}`);
+  await p.run(`${sheets}.click()`);
+  await pick("Rename…");
+  await p.until("document.querySelector('.c-popover input')", "its name asked for again");
+  await named(" Plan ");
+  await now("Budget,Merged,*Plan", "it has the name");
+  await press_on("Plan");
+  await p.until("document.querySelector('.c-menu')", "what a tab offers");
+  hold(await p.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join()") === "Add sheet,Rename…,Move left,Move right-,Delete sheet", `the last goes no further right ${at}`);
+  await pick("Move left");
+  await now("Budget,*Plan,Merged", "it is moved");
+  await tab("Budget");
+  await p.until("p.view.sheet === 0 && p.view.still", "the first");
+  hold(await p.run("Math.round(p.querySelector('.over').scrollTop)") === 300, `a sheet is where it was left ${at}`);
+  // one that is not looked at
+  await press_on("Plan");
+  await pick("Delete sheet");
+  await now("Budget,*Merged", "it is gone, and the next one shown");
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await now("Budget,*Plan,Merged", "undo brings it back");
+  const asked = await p.run("window.asked.filter((a) => ['add', 'rename', 'move', 'delete'].includes(a.do)).map(({ now, session, ...a }) => (typeof now === 'number' && session === 7 ? JSON.stringify(a) : 'bad')).join(' ')");
+  hold(asked === '{"do":"add","sheet":"Merged"} {"do":"rename","sheet":"Sheet1","name":"Budget"} {"do":"rename","sheet":"Sheet1","name":"Plan"} {"do":"move","sheet":"Plan","before":"Merged"} {"do":"delete","sheet":"Plan"}', `each is asked for by its name ${at}: ${asked}`);
+  // (what is not saved is kept for the file, and would be there in the next part)
+  await p.run("p.discard(), p.end()");
+  });
   piece("cells changed", async (p, tab) => {
   await p.run(`(${APP})()`);
   await p.show("budget.xlsx");
@@ -444,6 +504,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // where what stays in sight ends too: the corner makes no pane wider than it is
   if (!coarse) for (const [r, c] of [[1, "B"], [3, "A"], [1, "A"]]) {
     await press(r, c);
+    await p.until("p.view.still && p.querySelector('.pane > .grip')", "its corner drawn");
     hold(await p.run("(() => { const g = p.querySelector('.pane > .grip'), a = g.getBoundingClientRect(), b = g.parentElement.getBoundingClientRect(); return a.width > 0 && a.right <= b.right + 0.5 && a.bottom <= b.bottom + 0.5; })()"), `the corner of ${c}${r} is inside its pane ${at}`);
   }
   await press(3, "B");
@@ -652,7 +713,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await at_side("down", gx, gy); await at_side("move", gx + 5, gy + 50); await p.rest();
     await p.keep("cell-series");
     hold(await p.run("p.querySelectorAll('.pane > .point').length === 1") && await name() === "H3", "what would be filled is shown");
-    await p.key("Escape", 27); await at_side("up", gx + 5, gy + 50);
+    await p.key("Escape", 27); await at_side("up", gx + 5, gy + 50); await p.rest();
     hold((await drew()).length === 0 && await p.run("!p.querySelector('.pane > .point')"), "Escape gives it up");
     await at_side("down", gx, gy); await at_side("up", gx, gy);
     hold((await drew()).length === 0, "pressed once it does nothing");

@@ -132,6 +132,11 @@ impl<'a> Tag<'a> {
         self.each().find(|(n, _)| n.rsplit(':').next() == Some(key)).map(|(_, v)| plain(v))
     }
 
+    /// An attribute's name as it is written here, with what stands before its `:`
+    pub(crate) fn full(&self, key: &str) -> Option<&'a str> {
+        self.each().map(|(n, _)| n).find(|n| n.rsplit(':').next() == Some(key))
+    }
+
     pub(crate) fn num(&self, key: &str) -> Option<u32> {
         self.attr(key)?.trim().parse().ok()
     }

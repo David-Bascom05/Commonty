@@ -22,7 +22,7 @@ async function look(side, no) {
   if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
   read.set(no, had);
   const { rows, columns, shown, lefts, tops, frozen, lines, left, merged } = had;
-  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
+  return { side, no, names: book.names, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
 }
 
 // of the bytes shown: those changed must be the same (core/sheets, sum)
@@ -33,15 +33,17 @@ function sumOf(b) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-// rows or columns came or went: the file as it is now, in place of the one read
+// rows, columns or sheets came or went: the file as it is now, in place of the one read; `on`: the sheet to be shown of it
 let files = 0;
-async function anew(file, no) {
+async function anew({ file, on }, was) {
   const text = atob(file), b = Uint8Array.from({ length: text.length }, (_, i) => text.charCodeAt(i)), book = await xlsx(b, date);
+  const at = book.names.indexOf(on), no = at < 0 ? Math.min(was, book.names.length - 1) : at;
   await book.sheet(no); // read whole before the other is let go of
   Object.assign(books, { now: book });
   told.now = new Set();
   later.clear();
   files++;
+  return no;
 }
 
 // what a change came to, on every sheet; `no` is the one looked at
@@ -86,9 +88,10 @@ async function answer({ side, no, block, sum, put, words, look: style, filter, f
     postMessage({ is: "told", ...said });
     return;
   }
-  if (put?.file) await anew(put.file, no);
+  const was = no;
+  if (put?.file) no = await anew(put, no);
   if (put) { const grown = changed(no, put); if (!put.file) { tells(no, grown); return; } side = "now"; }
-  if (!block) { postMessage({ is: "sheet", sheet: await look(side, no) }); return; }
+  if (!block) { postMessage({ is: "sheet", sheet: { ...(await look(side, no)), was } }); return; }
   const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];
   for (const { look: n } of cells) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
   postMessage({ is: "cells", side, no, key: `${from} ${left}`, cells, looks });
