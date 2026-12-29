@@ -685,6 +685,7 @@ crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Res
 crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
 crate::kept: impl KeptFiles :: pub fn tidy(&self)
+crate::kept: impl KeptFiles :: pub fn why(&self, path: &str) -> Option<String>
 crate::kept: impl Read for Kept
 crate::kept: pub struct KeptFiles
 crate::kept: pub struct KeptFiles :: pub app: &'static str

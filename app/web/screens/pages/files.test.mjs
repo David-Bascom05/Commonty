@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isOwn, ownName, putEdits, said, lookOf, unseen } from "./files.js";
+import { isOwn, ownName, putEdits, said, lookOf, unseen, unstored } from "./files.js";
 
 const own = `.commonty/pages/${"ab".repeat(16)}/f/${"0".repeat(16)}/plan.pdf`;
 
@@ -44,4 +44,11 @@ test("what the others on a shared page do not see is said", () => {
 
 test("what a page shows of a file itself", () => {
   for (const [name, look] of [["a.PNG", "image"], ["b.jpeg", "image"], ["c.mov", "video"], ["d.opus", "audio"], ["e.pdf", ""], ["f.svg", ""], ["png", ""]]) assert.equal(lookOf(name), look, name);
+});
+
+test("a file that could not be stored says why, and what to do", () => {
+  assert.match(unstored({ why: "account" }), /your storage is full\. Delete/);
+  assert.match(unstored({ why: "boxes" }), /Make room/);
+  assert.match(unstored({ why: "other" }), /tries again by itself/);
+  assert.equal(unstored({ state: "here" }), "");
 });

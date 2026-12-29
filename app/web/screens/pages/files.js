@@ -14,6 +14,13 @@ export const lookOf = (name) => Object.keys(LOOKS).find((k) => LOOKS[k].test(nam
 // what a card says of a file that cannot be opened here now
 export const said = (f) => (f?.state === "coming" ? "Not on this device yet" : "");
 
+// what stands under a file that could not be stored (`why`: what "files" says)
+export const unstored = (f) => ({
+  account: "Only on this device: your storage is full. Delete something in Files, or get more storage.",
+  boxes: "Only on this device: your boxes are full. Make room on one, or add a box.",
+  other: "Only on this device: it could not be stored. Keep Commonty open, it tries again by itself.",
+}[f?.why] ?? "");
+
 const list = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 // What the others on a shared page do not see (`r`: what "files" says): one line each for what
 // is still to be sent and for what no copy went along of
@@ -152,8 +159,15 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
       if (!says.length) was?.remove();
       else if (was) { if (was.textContent !== text) was.textContent = text; }
       else body.before(el("p", { className: "punseen", role: "status", text }));
+      for (const f of r?.files ?? []) {
+        const text = unstored(f);
+        for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) {
+          const had = card.querySelector(".funstored");
+          if (!text) had?.remove(); else if (had) had.textContent = text; else card.append(el("p", { className: "funstored", role: "status", text }));
+        }
+      }
       // (gone once it was sent)
-      if (says.length) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
+      if (says.length || r?.files.some((f) => f.why)) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
       for (const f of r?.files ?? []) {
         const why = said(f);
         if (!why) continue;
