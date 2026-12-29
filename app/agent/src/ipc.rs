@@ -152,13 +152,20 @@ mod unix {
         }
     }
 
+    // both ways, each by itself: asked for both at once, a Mac shuts neither
+    // when the other end has shut its own side already
+    fn end(s: &UnixStream) {
+        let _ = s.shutdown(std::net::Shutdown::Read);
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    }
+
     /// Ends a connection from another thread
     pub struct Closer(Option<UnixStream>);
 
     impl Closer {
         pub fn close(&self) {
             if let Some(s) = &self.0 {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                end(s);
             }
         }
     }
@@ -258,9 +265,9 @@ mod unix {
         /// closed before anything is read from it, and is an error here
         pub fn accept(&self) -> io::Result<(Stream, Peer)> {
             let (s, _) = self.l.accept()?;
-            let (uid, pid) = peer_of(&s)?;
+            let (uid, pid) = peer_of(&s).inspect_err(|_| end(&s))?;
             if uid != me() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                end(&s);
                 return Err(refused(&format!("refused a connection from another user (uid {uid})")));
             }
             Ok((Stream(s), Peer { pid }))
