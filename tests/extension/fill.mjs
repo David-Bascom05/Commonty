@@ -2158,6 +2158,8 @@ test("what is stored", async () => {
   }
   // and off, nothing is left of it
   await pop.locator("#here").check(); await pop.locator("#kinds input[value=card]").check();
+  // saved before the popup goes, and what it was doing with it
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => !s.notOn && !s.notKinds)), "taken back");
   await pop.close(); await p.close();
   await setSignIn(false);
   assert.deepEqual((await kept(w)).local, {});
