@@ -49,17 +49,24 @@ const TESTS = {
     await press("Make public");
     must(p.asked("setPublic").length === 0, "made public without asking");
     const popup = document.querySelector(".c-popup");
-    for (const what of ["ann/garden", "whole history", "releases", "packages", "large files", "build caches", "check results", "CI runs stay private", "hidden while it is public"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
+    for (const what of ["ann/garden", "whole history", "issues, pull requests, earlier names", "releases", "packages", "large files", "build caches", "check results", "CI runs stay private"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
     await press("Cancel", popup);
     must(p.asked("setPublic").length === 0, "made public after Cancel");
     await press("Make public");
     await press("Make public", document.querySelector(".c-popup"));
     must(p.asked("setPublic").length === 1, "not made public after yes");
   },
-  async "making it private needs no question and says what stays"() {
+  async "making it private asks first and says what stays"() {
     const p = await page("access", { repo: { public: true } });
     await press("Make private");
-    must(p.asked("setPublic").length === 1, "not made private");
+    must(p.asked("setPublic").length === 0, "made private without asking");
+    const popup = document.querySelector(".c-popup");
+    for (const what of ["ann/garden", "issues", "what they wrote is hidden", "stay with them"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
+    await press("Cancel", popup);
+    must(p.asked("setPublic").length === 0, "made private after Cancel");
+    await press("Make private");
+    await press("Make private", document.querySelector(".c-popup"));
+    must(p.asked("setPublic").length === 1, "not made private after yes");
     must(p.toasts.some((t) => t.includes("already fetched")), `no word on copies already fetched: ${p.toasts}`);
   },
   async "a default branch that was not saved is not shown as chosen"() {
