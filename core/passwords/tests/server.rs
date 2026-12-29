@@ -1963,6 +1963,71 @@ fn shared_folders() {
     assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
 }
 
+// An app moves an entry into a shared folder with its own copy of it, and the person's own then goes:
+// only where that copy has everything the entry has
+#[test]
+fn a_move_by_an_app_loses_nothing() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let rsa = commonty_passwords::crypto::RsaKey::from_pkcs8(&user.decrypt_str(answer["PrivateKey"].as_str().unwrap()).unwrap()).unwrap();
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    let ben = sync["profile"]["organizations"].as_array().unwrap().iter().find(|o| o["name"] == "ben").unwrap();
+    let ben = SymKey::from_bytes(&rsa.decrypt(&ben["key"].as_str().unwrap().parse().unwrap()).unwrap()).unwrap();
+    let entry = |password: &str| json!({ "type": 1, "name": "Bank", "notes": "a note", "login": { "username": "ana", "password": password, "uris": [{ "uri": "https://bank.example", "match": null }] } });
+    let make = |password: &str| post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&entry(password), &user).unwrap()).1;
+    let mine = |id: &str| d.host.store.0.lock().unwrap().contains_key(&format!("items/{id}.json"));
+    let there = |id: &str| d.host.shared.0.lock().unwrap()[0].items.iter().find(|r| r["id"] == id).cloned();
+    let sent = |id: &str, item: &Value, known: Option<&str>| {
+        let mut c = cipher::seal(item, &ben).unwrap();
+        if let Some(k) = known {
+            c["lastKnownRevisionDate"] = k.into();
+        }
+        put_json(&d, &format!("/api/ciphers/{id}/share"), &token, &json!({ "cipher": c, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] })).0
+    };
+    let long_ago = "2020-01-01T00:00:00.000Z";
+
+    // an app that knew only the older version: refused, and the newer one stays
+    let made = make("newer");
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(sent(id, &entry("older"), Some(long_ago)), 400);
+    assert_eq!((mine(id), there(id)), (true, None));
+    // one that does not say which it knew: refused where anything is missing or other
+    assert_eq!(sent(id, &entry("older"), None), 400);
+    let mut less = entry("newer");
+    less.as_object_mut().unwrap().remove("notes");
+    assert_eq!(sent(id, &less, None), 400);
+    let mut less = entry("newer");
+    less["login"]["uris"] = json!([]);
+    assert_eq!(sent(id, &less, None), 400);
+    assert_eq!((mine(id), there(id)), (true, None));
+    // several at once is no call of this server: nothing is moved
+    let c = cipher::seal(&entry("older"), &ben).unwrap();
+    assert_eq!(put_json(&d, "/api/ciphers/share", &token, &json!({ "ciphers": [c], "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] })).0, 404);
+    assert!(mine(id));
+    // the whole of it, or a change made on the newest: moved
+    assert_eq!(sent(id, &entry("newer"), None), 200);
+    assert_eq!((mine(id), there(id).unwrap()["login"]["password"].clone()), (false, json!("newer")));
+    let made = make("first");
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(sent(id, &entry("second"), made["revisionDate"].as_str()), 200);
+    assert_eq!((mine(id), there(id).unwrap()["login"]["password"].clone()), (false, json!("second")));
+
+    // with a file attached it stays, file and all
+    let made = make("file");
+    let id = made["id"].as_str().unwrap();
+    let api = d.p.api().unwrap().clone();
+    api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "key.txt", "data": "dGhlIGtleQ==" })).unwrap();
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let now = list["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["revisionDate"].as_str().unwrap().to_string();
+    assert_eq!(sent(id, &entry("file"), Some(&now)), 400);
+    assert_eq!((mine(id), there(id)), (true, None));
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(commonty_passwords::vault::attachments(list["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()).len(), 1);
+}
+
 #[test]
 fn shared_folders_from_the_screen() {
     let d = device();

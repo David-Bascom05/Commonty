@@ -761,11 +761,13 @@ mod tests {
             owner: [1; 32],
             root: None,
             devices: vec![device.verifying_key().to_bytes()],
+            left: Default::default(),
         };
         let other = Signers {
             owner: [1; 32],
             root: None,
             devices: vec![[9; 32]],
+            left: Default::default(),
         };
         assert_eq!(decode(&b, "alice", &ok), Some(e.clone()));
         assert_eq!(decode(&b, "alice", &other), None);
@@ -796,6 +798,7 @@ mod tests {
                 owner: [1; 32],
                 root: None,
                 devices: vec![self.key.public()],
+                left: Default::default(),
             }
         }
         fn device_key(&self) -> Arc<dyn commonty_storage::keys::DeviceKey> {

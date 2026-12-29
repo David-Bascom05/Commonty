@@ -728,7 +728,8 @@ impl OrgExt for Device {
             match self.shared_choices(&id) {
                 Ok(choices) => {
                     let things = value["things"].as_array_mut().ok_or("invalid shared item list")?;
-                    for choice in choices {
+                    // what an app keeps among the files is its own to share (Pages' share panel)
+                    for choice in choices.into_iter().filter(|c| c["label"] != ".commonty") {
                         if let Some(old) = things.iter_mut().find(|old| old["at"] == choice["at"]) { *old = choice; }
                         else { things.push(choice); }
                     }

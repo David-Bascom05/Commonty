@@ -79,7 +79,7 @@ const BOLD: [u16; 224] = [
 
 /// The pictures the window drew, by what is on them and whether it is bold
 #[derive(Default)]
-pub struct Signs(BTreeMap<(String, bool), Sign>);
+pub struct Signs(BTreeMap<(String, bool), Sign>, BTreeMap<String, Sign>);
 // `at`: its place among them
 struct Sign { at: usize, jpeg: Vec<u8>, w: u16, h: u16, grey: bool }
 
@@ -91,6 +91,13 @@ impl Signs {
         let key = (what.to_string(), bold);
         let at = self.0.get(&key).map_or(self.0.len(), |s| s.at);
         self.0.insert(key, Sign { at, jpeg, w, h, grey: colours == 1 });
+    }
+    /// Takes a picture that stands in the page, by its name there (pages_pictures.rs)
+    pub fn picture(&mut self, key: &str, jpeg: Vec<u8>) {
+        let Some((w, h, colours)) = jpeg_size(&jpeg) else { return };
+        if w == 0 || h == 0 || !matches!(colours, 1 | 3) || self.1.contains_key(key) { return; }
+        let at = self.1.len();
+        self.1.insert(key.to_string(), Sign { at, jpeg, w, h, grey: colours == 1 });
     }
 }
 
@@ -208,28 +215,61 @@ fn add(line: &mut Vec<Part>, p: Part) {
     match (line.last_mut(), p) { (Some(Part::Words(a)), Part::Words(b)) => a.push_str(&b), (_, p) => line.push(p) }
 }
 
-// `gap`: the space above it; `beside`: it stands beside the line before it
-struct Line { size: f32, bold: bool, indent: f32, gap: f32, beside: bool, parts: Vec<Part> }
+// `gap`: the space above it; `beside`: it stands beside the line before it;
+// `rule`: what is drawn with it
+#[derive(Default)]
+struct Line { size: f32, bold: bool, indent: f32, gap: f32, beside: bool, parts: Vec<Part>, rule: Option<Rule> }
+enum Rule {
+    Across,
+    /// a line of a table's row: how many columns, whether the row ends with it,
+    /// whether it is the head, and how high the row is, at its first line
+    Row { columns: usize, last: bool, head: bool, high: f32 },
+    /// a picture: its place among them, and its size on the page
+    Picture { at: usize, wide: f32, high: f32 },
+}
+// under a picture
+const CLEAR: f32 = 4.0;
+// (one in a link's card is small)
+const CARD: (f32, f32) = (160.0, 110.0);
+
+// a picture as large as on a screen, where that has room
+fn picture(b: &Value, depth: usize, with: &With) -> Option<Line> {
+    let p = with.signs.1.get(b["picture"].as_str()?)?;
+    let indent = 14.0 * depth as f32;
+    let most = if b["type"] == "preview" { CARD } else { (W - 2.0 * MARGIN - indent, H - 2.0 * MARGIN - CLEAR - REST) };
+    let (w, h) = (f32::from(p.w), f32::from(p.h));
+    let by = match b["width"].as_u64() { Some(part) => most.0 * part as f32 / 100.0 / w, None => 0.75 };
+    let by = (most.0 / w).min(most.1 / h).min(by);
+    let indent = indent + aside(b, most.0 - w * by);
+    Some(Line { indent, gap: 6.0, rule: Some(Rule::Picture { at: p.at, wide: w * by, high: h * by }), ..Line::default() })
+}
+// how far from the left it stands, with so much room beside it
+fn aside(b: &Value, room: f32) -> f32 { match b["align"].as_str() { Some("center") => room / 2.0, Some("right") => room, _ => 0.0 } }
+// between a table's words and its lines: at the sides, and under a row
+const SIDE: f32 = 5.0;
+const UNDER: f32 = 6.0;
+const REST: f32 = 4.0;
+const LEAD: f32 = 1.35;
 
 // A table's rows in columns of one width; where those are too narrow to read, a
 // row's cells behind each other
 fn table(b: &Value, with: &With) -> Vec<Line> {
-    let rows = crate::pages_md::cells(b, |c| c["text"].as_str().unwrap_or_default().to_string());
+    let mut rows = crate::pages_md::cells(b, |c| c["text"].as_str().unwrap_or_default().to_string());
     let n = rows.first().map_or(1, Vec::len).max(1);
-    let (size, wide) = (10.0, (W - 2.0 * MARGIN) / n as f32);
+    if n > 10 { rows = rows.iter().map(|r| vec![r.join(" | ")]).collect(); }
+    let (size, columns) = (if (7..=10).contains(&n) { 8.0 } else { 10.0 }, if n > 10 { 1 } else { n });
+    let wide = (W - 2.0 * MARGIN) / columns as f32;
     let mut out = vec![];
     for (i, r) in rows.iter().enumerate() {
         let head = i == 0 && b["table"]["header"] == true;
-        if n > 6 {
-            let all = r.iter().map(String::as_str).collect::<Vec<_>>().join(" | ");
-            for (k, parts) in with.wrap(&all, size, head, W - 2.0 * MARGIN).into_iter().enumerate() { out.push(Line { size, bold: head, indent: 0.0, gap: if k == 0 { 4.0 } else { 0.0 }, beside: false, parts }); }
-            continue;
-        }
-        let bold = |j: usize| head || (j == 0 && b["table"]["side"] == true);
-        let cells: Vec<Vec<Vec<Part>>> = r.iter().enumerate().map(|(j, c)| with.wrap(c, size, bold(j), wide - 8.0)).collect();
-        for k in 0..cells.iter().map(Vec::len).max().unwrap_or(0) {
+        let bold = |j: usize| head || (j == 0 && columns == n && b["table"]["side"] == true);
+        let cells: Vec<Vec<Vec<Part>>> = r.iter().enumerate().map(|(j, c)| with.wrap(c, size, bold(j), wide - 2.0 * SIDE)).collect();
+        let most = cells.iter().map(Vec::len).max().unwrap_or(0);
+        for k in 0..most {
+            let high = if k == 0 { most as f32 * size * LEAD + UNDER } else { 0.0 };
             for (j, c) in cells.iter().enumerate() {
-                out.push(Line { size, bold: bold(j), indent: wide * j as f32, gap: if j == 0 && k == 0 { 4.0 } else { 0.0 }, beside: j > 0, parts: c.get(k).cloned().unwrap_or_default() });
+                out.push(Line { size, bold: bold(j), indent: wide * j as f32 + SIDE, gap: if i + j + k == 0 { 8.0 } else { 0.0 }, beside: j > 0, parts: c.get(k).cloned().unwrap_or_default(),
+                    rule: (j == 0).then_some(Rule::Row { columns, last: k + 1 == most, head, high }) });
             }
         }
     }
@@ -240,7 +280,7 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
     let mut lines: Vec<Line> = vec![];
     let add = |lines: &mut Vec<Line>, size: f32, bold: bool, indent: f32, gap: f32, text: String| {
         for (i, parts) in with.wrap(&text, size, bold, W - 2.0 * MARGIN - indent).into_iter().enumerate() {
-            lines.push(Line { size, bold, indent, gap: if i == 0 { gap } else { 0.0 }, beside: false, parts });
+            lines.push(Line { size, bold, indent, gap: if i == 0 { gap } else { 0.0 }, beside: false, parts, rule: None });
         }
     };
     add(&mut lines, 22.0, true, 0.0, 0.0, title.to_string());
@@ -250,6 +290,7 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
             if b["text"].as_str().is_none_or(str::is_empty) { continue; }
         }
         let (kind, text) = (b["type"].as_str().unwrap_or("text"), b["text"].as_str().unwrap_or_default());
+        if let Some(p) = picture(b, depth, with) { lines.push(p); if kind != "preview" { if let Some(c) = crate::pages_md::caption(b) { add(&mut lines, 9.0, false, 14.0 * depth as f32, 2.0, c.into()); } continue; } }
         let add = |lines: &mut Vec<Line>, size, bold, indent: f32, gap, text| add(lines, size, bold, indent + 14.0 * depth as f32, gap, text);
         match kind {
             "h1" => add(&mut lines, 18.0, true, 0.0, 10.0, text.into()),
@@ -262,12 +303,14 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
             "quote" => add(&mut lines, 11.0, false, 18.0, 4.0, text.into()),
             "code" => add(&mut lines, 10.0, false, 14.0, 4.0, text.into()),
             "callout" => add(&mut lines, 11.0, false, 14.0, 4.0, text.into()),
+            "path" => if !text.is_empty() { add(&mut lines, 11.0, false, 0.0, 5.0, text.into()) },
             "toc" => {
                 for (d, t) in crate::pages_md::headings(blocks) { add(&mut lines, 11.0, false, 14.0 * d as f32, 2.0, t); }
                 if !text.is_empty() { add(&mut lines, 11.0, false, 0.0, 5.0, text.into()); }
             }
-            "divider" => add(&mut lines, 11.0, false, 0.0, 4.0, "-----".into()),
+            "divider" => lines.push(Line { size: 11.0, rule: Some(Rule::Across), ..Line::default() }),
             "file" => add(&mut lines, 11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),
+            "photo" => add(&mut lines, 11.0, false, 0.0, 4.0, crate::pages_md::PHOTO.into()),
             _ => add(&mut lines, 11.0, false, 0.0, 5.0, text.into()),
         }
     }
@@ -290,14 +333,47 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
     let mut pages: Vec<Vec<u8>> = vec![];
     let mut cur: Vec<u8> = vec![];
     let mut y = H - MARGIN;
-    for Line { size, bold, indent, gap, beside, parts } in lines(title, blocks, with) {
-        let lead = if beside { 0.0 } else { size * 1.35 };
-        if lead > 0.0 && y - gap - lead < MARGIN && !cur.is_empty() {
+    // what is still to come under a table's row, and the columns of one that goes on
+    let (mut under, mut open) = (0.0, None);
+    let stroke = |cur: &mut Vec<u8>, x: f32, y: f32, to: (f32, f32)| cur.extend_from_slice(format!("q 0.75 G 0.5 w {x:.2} {y:.2} m {:.2} {:.2} l S Q\n", to.0, to.1).as_bytes());
+    let down = |cur: &mut Vec<u8>, columns: usize, top: f32, low: f32| for i in 0..=columns {
+        let x = MARGIN + (W - 2.0 * MARGIN) / columns as f32 * i as f32;
+        stroke(cur, x, top, (x, low));
+    };
+    for Line { size, bold, indent, gap, beside, parts, rule } in lines(title, blocks, with) {
+        let lead = match rule { _ if beside => 0.0, Some(Rule::Picture { high, .. }) => high + CLEAR, _ => size * LEAD };
+        if !beside { y -= std::mem::take(&mut under); }
+        let end = if let Some(Rule::Row { last: true, .. }) = rule { UNDER } else { 0.0 };
+        // a row stays whole where a page can hold it
+        let whole = match rule { Some(Rule::Row { high, .. }) if high <= H - 2.0 * MARGIN => high, _ => 0.0 };
+        let mut top = H - MARGIN;
+        if lead > 0.0 && y - gap - (lead + end.max(REST)).max(whole) < MARGIN && !cur.is_empty() {
+            // (a row that goes on is closed here, under its words)
+            if let Some(columns) = open {
+                stroke(&mut cur, MARGIN, y - REST, (W - MARGIN, y - REST));
+                down(&mut cur, columns, y, y - REST);
+            }
             if pages.len() + 1 >= MAX_PAGES { break; }
             pages.push(std::mem::take(&mut cur));
-            y = H - MARGIN;
+            y = top;
+        } else {
+            top = y - gap;
+            y = top;
         }
-        y -= gap + lead;
+        y -= lead;
+        match rule {
+            Some(Rule::Across) => stroke(&mut cur, MARGIN, y + 4.0, (W - MARGIN, y + 4.0)),
+            Some(Rule::Row { columns, last, head, .. }) => {
+                let low = y - end;
+                if head { cur.extend_from_slice(format!("q 0.95 g {MARGIN:.2} {low:.2} {:.2} {:.2} re f Q\n", W - 2.0 * MARGIN, top - low).as_bytes()); }
+                if gap > 0.0 || top == H - MARGIN { stroke(&mut cur, MARGIN, top, (W - MARGIN, top)); }
+                if last { stroke(&mut cur, MARGIN, low, (W - MARGIN, low)); }
+                down(&mut cur, columns, top, low);
+                (under, open) = (end, (!last).then_some(columns));
+            }
+            Some(Rule::Picture { at, wide, high }) => cur.extend_from_slice(format!("q {wide:.2} 0 0 {high:.2} {:.2} {:.2} cm /P{at} Do Q\n", MARGIN + indent, y + CLEAR).as_bytes()),
+            None => {}
+        }
         let mut x = MARGIN + indent;
         // (one that was not drawn is words like those beside it)
         let mut seen = vec![];
@@ -325,8 +401,8 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
     pages.push(cur);
     // the objects: 1 catalog, 2 pages, 3 and 4 the fonts, the pictures' names
     // and the pictures if there are any, then a page and its content each
-    let mut drawn: Vec<&Sign> = with.signs.0.values().collect();
-    drawn.sort_by_key(|s| s.at);
+    let mut drawn: Vec<(char, &Sign)> = with.signs.0.values().map(|s| ('S', s)).chain(with.signs.1.values().map(|s| ('P', s))).collect();
+    drawn.sort_by_key(|(kind, s)| (*kind, s.at));
     let first = if drawn.is_empty() { 5 } else { 6 + drawn.len() };
     let mut objs: Vec<Vec<u8>> = vec![];
     let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", first + 2 * i)).collect();
@@ -341,9 +417,9 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
         s
     };
     if !drawn.is_empty() {
-        let names: String = (0..drawn.len()).map(|i| format!("/S{i} {} 0 R ", 6 + i)).collect();
+        let names: String = drawn.iter().enumerate().map(|(i, (kind, s))| format!("/{kind}{} {} 0 R ", s.at, 6 + i)).collect();
         objs.push(format!("<< {names}>>").into_bytes());
-        for d in &drawn {
+        for (_, d) in &drawn {
             objs.push(stream(format!("/Type /XObject /Subtype /Image /Width {} /Height {} /BitsPerComponent 8 /ColorSpace /{} /Filter /DCTDecode ", d.w, d.h, if d.grey { "DeviceGray" } else { "DeviceRGB" }), &d.jpeg));
         }
     }
@@ -432,6 +508,38 @@ mod tests {
         for t in ["WWW MMM ".repeat(40), "z".repeat(500), "ill ".repeat(90)] {
             for l in wrap(&t) { assert!(l.iter().map(|p| with.wide(p, 11.0, false)).sum::<f32>() <= 100.0 + 3.1, "{l:?}"); }
         }
+    }
+
+    #[test]
+    fn a_table_has_its_lines_on_every_page() {
+        let table = |rows: usize, cols: usize, words: &str| json!({ "type": "table", "table": { "header": true, "rows": (0..rows).map(|_| json!({ "cells": vec![json!({ "text": words }); cols] })).collect::<Vec<_>>() } });
+        // each page's strokes: those across, and those down as (from, to)
+        type Drawn = (Vec<f32>, Vec<(f32, f32)>, Vec<f32>);
+        let strokes = |b: Value| -> Vec<Drawn> {
+            let pdf = export_pdf("T", &[b]);
+            text(&pdf).split("stream\n").skip(1).step_by(2).map(|s| {
+                let (mut across, mut down, mut words) = (vec![], vec![], vec![]);
+                for l in s.lines() {
+                    let n: Vec<f32> = l.split(' ').filter_map(|x| x.parse().ok()).collect();
+                    if l.ends_with("l S Q") { let n = &n[2..]; if n[1] == n[3] { across.push(n[1]); } else { assert_eq!(n[0], n[2]); down.push((n[1], n[3])); } }
+                    if l.starts_with("BT /F1 10") || l.starts_with("BT /F1 8") { words.push(n[2]); }
+                }
+                (across, down, words)
+            }).collect()
+        };
+        let one = strokes(table(2, 3, "a"));
+        assert_eq!((one.len(), one[0].0.len(), one[0].1.len()), (1, 3, 8), "a line above, between and under; four down each row");
+        assert!(one[0].0[2] < one[0].2[0], "the last is under the words");
+        for (rows, cols, words) in [(120, 3, "a".to_string()), (3, 2, "long ".repeat(400)), (2, 2, "long ".repeat(4000)), (40, 9, "many columns".into()), (40, 14, "more".into())] {
+            for (across, down, words) in strokes(table(rows, cols, &words)) {
+                let (top, low) = (across.iter().copied().fold(0.0, f32::max), across.iter().copied().fold(H, f32::min));
+                assert!(low >= MARGIN - 0.01 && top <= H - MARGIN + 0.01, "{low} {top}");
+                assert!(down.iter().all(|(a, b)| *a <= top && *b >= low), "what goes down ends at a line across");
+                assert!(words.iter().all(|y| *y < top && *y > low), "the words are in the box");
+            }
+        }
+        let rule = text(&export_pdf("T", &[json!({ "type": "divider" })]));
+        assert!(rule.matches("l S Q").count() == 1 && !rule.contains("(--"));
     }
 
     #[test]
