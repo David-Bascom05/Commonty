@@ -1430,6 +1430,11 @@ A crate's `tests/*.rs` are compiled without optimisation on every system
 (`.github/test-rustc.rs`): it was over half of their build, and they run as
 long as before, their time being that of the code under test.
 
+In tests the crates under `app/` are not optimised either, those under `core/` are:
+the app and its tests build in 6 minutes instead of 11 on four processors, and
+the 2,256 tests take as long as before (338 s, 326 s before). With `core/` not
+optimised too, tests that hold the app to a time go red.
+
 ## Merge queue of this repository
 
 GitHub's own merge queue is for organisations, so this one is ours:

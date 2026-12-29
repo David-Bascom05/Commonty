@@ -2,6 +2,7 @@
 import os
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +51,19 @@ class TestRustc(unittest.TestCase):
 
     def test_a_failed_compile_fails(self):
         self.assertEqual(subprocess.run([WRAP, "false", "--test", "tests/x.rs"]).returncode, 1)
+
+    def test_every_crate_of_the_app_is_built_as_written(self):
+        root = os.path.dirname(HERE)
+        with open(os.path.join(root, "Cargo.toml"), "rb") as f:
+            at = tomllib.load(f)["profile"]["test"]
+        own = set()
+        for d, dirs, files in os.walk(os.path.join(root, "app")):
+            dirs[:] = [x for x in dirs if x not in ("target", "node_modules")]
+            if "Cargo.toml" in files:
+                with open(os.path.join(d, "Cargo.toml"), "rb") as f:
+                    own |= {tomllib.load(f).get("package", {}).get("name")} - {None}
+        self.assertEqual(at["opt-level"], 1)
+        self.assertEqual({n for n, p in at["package"].items() if p == {"opt-level": 0}}, own, "Cargo.toml, profile.test.package")
 
     def test_both_jobs_that_build_tests_use_it(self):
         with open(os.path.join(HERE, "workflows/app.yml"), encoding="utf-8") as f:
