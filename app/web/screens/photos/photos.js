@@ -486,7 +486,7 @@ export const photos = {
       const NO_ROOM = "This device’s disk is nearly full, so adding waits for your boxes";
       const look = setInterval(() => invoke("photos", { action: { do: "importState" } }).then((s) => {
         if (s.noRoom) note.textContent = NO_ROOM; else if (note.textContent === NO_ROOM) note.textContent = "";
-      }, () => {}), 2000);
+      }, () => {}), 2000); // the adding goes on, and it is asked again in two seconds
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
       finally { clearInterval(look); if (note.textContent === NO_ROOM) note.textContent = ""; }
     } });

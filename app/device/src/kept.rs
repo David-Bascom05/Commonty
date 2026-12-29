@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const FOLDER: &str = "files";
-const PART: &str = ".part";
+const PART: &str = "part";
+// after the name of one a storage has, before that storage's number
+const IN: &str = "in-";
 // what is sealed at once, so a file larger than memory passes
 const PIECE: usize = 1 << 20;
 const SEALED_MOST: usize = PIECE + 1024;
@@ -92,7 +94,7 @@ impl Kept {
         k.piece_in()?;
         k.path = String::from_utf8(std::mem::take(&mut k.piece)).map_err(Error::other)?;
         k.at = 0;
-        let of = file.file_name().and_then(|n| n.to_str());
+        let of = file.file_name().and_then(|n| n.to_str()).map(|n| n.split_once(&format!(".{IN}")).map_or(n, |n| n.0));
         if id(&k.path).as_deref() != of { return Err(Error::other("another file's")); }
         Ok(k)
     }
@@ -159,7 +161,9 @@ impl KeptFiles {
         let dir = self.dir.join(FOLDER);
         let id = (self.id)(path).ok_or("not a file of this app")?;
         std::fs::create_dir_all(&dir).map_err(say)?;
-        let part = dir.join(format!("{id}{PART}"));
+        // its own, as the same file can be added twice at once
+        let own = commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?;
+        let part = dir.join(format!("{id}.{}.{PART}", hex::encode(own)));
         let done = write_all(&part, seal, path, from).and_then(|size| {
             std::fs::rename(&part, dir.join(id))?;
             sync_dir(&dir).map(|()| size)
@@ -218,6 +222,24 @@ impl KeptFiles {
         }
     }
 
+    /// The storage with this number has `file` now, which stays here for
+    /// another that takes its place (Forgot PIN) before a box has it: no more
+    /// listed or read. No: a person let it go before. An error where that is
+    /// not known, as its folder is gone or cannot be looked at
+    pub(crate) fn stored_in(&self, file: &Path, storage: u64) -> Result<bool, String> {
+        let error = |e: Error| format!("a file kept here, in storage now, is not marked so: {e}");
+        match std::fs::rename(file, file.with_extension(format!("{IN}{storage:016x}"))) {
+            Err(e) if e.kind() == ErrorKind::NotFound => std::fs::read_dir(self.dir.join(FOLDER)).map(|_| false).map_err(error),
+            done => done.map(|()| true).map_err(error),
+        }
+    }
+
+    /// Those a storage has, each with that storage's number
+    pub(crate) fn all_stored(&self) -> Result<Vec<(PathBuf, u64)>, Error> {
+        let of = |f: PathBuf| Some((u64::from_str_radix(f.extension()?.to_str()?.strip_prefix(IN)?, 16).ok()?, f)).map(|(n, f)| (f, n));
+        Ok(self.list()?.into_iter().filter_map(of).collect())
+    }
+
     /// The name of the one whose random part this is
     pub fn name_of(&self, id: &str, key: impl Opens + 'static) -> Result<String, String> {
         Ok(Kept::open(&self.dir.join(FOLDER).join(id), self.id, key).map_err(say)?.path)
@@ -240,7 +262,7 @@ impl KeptFiles {
         };
         for f in files {
             let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
-            if old && f.extension().is_some() { let _ = std::fs::remove_file(f); }
+            if old && f.extension().is_some_and(|e| e == PART) { let _ = std::fs::remove_file(f); }
         }
     }
 
