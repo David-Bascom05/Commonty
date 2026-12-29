@@ -3,7 +3,7 @@
 // a page, and stop and run again asking for what they say. The app is made up;
 // the verdict is the page's text
 import "./kit/late.js";
-import { render, to } from "./screens/git/git.js";
+import { onSite, render, to } from "./screens/git/git.js";
 
 const bad = [], asked = [];
 const is = (got, want, what) => { if (got !== want) bad.push(`${what}: ${got}, not ${want}`); };
@@ -73,13 +73,19 @@ try {
   is(all(".log-lines img").length, 0, "a log is text");
   is(all(".log-told li").length, 2, "what it told of");
   is(all(".log-told .words")[0].textContent, 'Beds<img src=y onerror="window.pwned=2"> too few beds\nplant moresrc/beds.js:12', "an error, as text");
-  is(all(".log-told a").map((a) => a.getAttribute("href")).join(), to.blob("david", "garden", commit, "src/beds.js"), "only a file of the repository is led to");
+  is(all(".log-told a").map((a) => a.getAttribute("href")).join(), to.blob("david", "garden", commit, "src/beds.js", 12), "only a file of the repository is led to");
   all(".log-step")[1].click();
   await press("Show in log");
   is(work.querySelector("mark.current")?.textContent, 'Error: <img src=y onerror="window.pwned=2"> too few beds', "its place in the log");
   const seen = work.querySelector("mark.current").getBoundingClientRect();
   is(seen.top >= 0 && seen.bottom <= innerHeight, true, "is in sight");
   is(all('.log-step[aria-expanded="true"]').length, 1, "with its step open");
+  const copies = () => all(".log-copy button").map((b) => b.ariaLabel).join();
+  is(copies(), "Copy the link to line 1202", "and its address");
+  // a press on a line's number
+  const numbers = all(".log-lines .n")[0], box = numbers.getBoundingClientRect();
+  numbers.dispatchEvent(new MouseEvent("click", { bubbles: true, clientY: box.top + box.height * (2.5 / 400) }));
+  is(`${work.querySelector("mark.current")?.textContent} ${copies()}`, "row 1 Copy the link to line 3", "a line marked by its number");
   const input = work.querySelector(".log-find input");
   input.value = "needle";
   input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -106,6 +112,21 @@ try {
   await press("Run all again");
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, true]), "all of it");
   is(asked.filter((a) => a[0] === "steps").length, 1, "a log is read once");
+  // an address with a line opens there, at its attempt; one that is not there opens the job
+  const lined = async (line) => { work.replaceChildren(render(to.run("david", "garden", "cd".repeat(20), workflow, "test (linux)", "r0", line), host)); await settle(); return work.querySelector("mark.current")?.textContent; };
+  is(`${await lined("2.703")} ${asked.at(-1)}`, "row 701 steps,r0", "the line of its address");
+  work.replaceChildren(render(to.run("david", "garden", "ef".repeat(20), workflow, "test (linux)", "r0", "9.9"), host));
+  await settle();
+  is(work.querySelector("mark.current"), null, "no such line");
+  answers.blob = async () => ({ id: "b", path: "a.rs", size: 9, text: Array.from({ length: 300 }, (_, i) => `let x = ${i};`).join("\n"), binary: false });
+  answers.tree = async () => ({ entries: [] });
+  work.replaceChildren(render(to.blob("ann", "garden", "main", "a.rs", 200), host));
+  await new Promise((r) => { setTimeout(r, 500); });
+  const on = work.querySelector("c-code .line.on"), where = on?.getBoundingClientRect();
+  is(on?.querySelector("a.n")?.getAttribute("href"), to.blob("ann", "garden", "main", "a.rs", 200), "a file's line");
+  is(where?.top > 0 && where?.bottom < innerHeight, true, "in sight");
+  is(onSite(`https://git.commonty.org${to.blob("ann", "garden", "main", "a.rs", 200)}`), to.blob("ann", "garden", "main", "a.rs", 200), "a copied address leads to its page");
+  is(onSite("https://git.commonty.org.evil.example/a/b"), null, "another site's does not");
   // Git draws its screen again while the page asks how the run stands: the
   // old page's answer is the new one's too, and it shows
   const usual = answers.runPage, held = [];

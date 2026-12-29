@@ -353,6 +353,9 @@ c-code .square.done { color: var(--green); }
 c-code .lines { padding: 10px 0; overflow-x: auto; font: 13px/21px var(--mono); }
 c-code .line { display: flex; min-width: max-content; }
 c-code .n { width: 56px; flex-shrink: 0; padding-right: 16px; text-align: right; color: var(--ink-4); user-select: none; }
+c-code a.n { text-decoration: none; }
+c-code a.n:hover { color: var(--ink); text-decoration: underline; }
+c-code .line.on { background: var(--mark); }
 c-code .t { white-space: pre; padding-right: 16px; color: var(--ink); }
 c-code .t.c { color: var(--green); }
 c-code .t.k { color: var(--link); }

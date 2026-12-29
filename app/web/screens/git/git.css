@@ -646,6 +646,9 @@ c-repohead .forked a { color: var(--link); }
 .git .log-lines .piece { display: flex; content-visibility: auto; }
 .git .log-lines pre { margin: 0; font: var(--t-sm)/1.5 var(--mono); white-space: pre; tab-size: 8; }
 .git .log-lines .n { flex: none; min-width: 52px; padding: 0 12px; text-align: right; color: var(--ink-4); user-select: none; }
+.git .log-lines .n[title] { cursor: pointer; }
+.git .log-lines .n[title]:hover { color: var(--ink); }
+.git .log-copy:empty { display: none; }
 .git .log-lines mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .git .log-lines mark.current { outline: 2px solid var(--focus); }
 @media (pointer: coarse) { .git .log-step, .git .run-graph .leg { min-height: 34px; } .git .log-step { min-height: 44px; } }

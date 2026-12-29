@@ -3,7 +3,7 @@
 "use strict";
 
 import { invoke, status, go, toast, fail } from "../../app.js";
-import { render, to, up, appData, redrawn } from "./git.js";
+import { render, to, up, appData, redrawn, onSite } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
@@ -67,7 +67,8 @@ export const git = {
     if (place) walked.restore(place, () => shown);
     return shown;
   },
-  onSearch(q) { go("git", { to: to.search(q), query: q }); },
+  // a copied address opens its page
+  onSearch(q) { const page = onSite(q.trim()); go("git", page ? { to: page } : { to: to.search(q), query: q }); },
   back() {
     if (shown && mayLeave(shown, () => git.back())) return true;
     const parent = walked.back() ?? up(at);
