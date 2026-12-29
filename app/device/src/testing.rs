@@ -118,6 +118,12 @@ pub fn arranging(device: &Device, on: bool) {
     device.arranges.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `device` as it is once files may go into a shared space, or before
+/// (shared.rs, SPACE_WRITES)
+pub fn space_writing(device: &Device, on: bool) {
+    device.space_writes.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
