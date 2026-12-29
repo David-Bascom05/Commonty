@@ -90,6 +90,7 @@ crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn api_keys(app: tauri::AppHandle, action: keys::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>

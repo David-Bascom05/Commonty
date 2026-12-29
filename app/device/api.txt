@@ -185,6 +185,7 @@ crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
+crate::buckets: pub use commonty_buckets::local::
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub box_key: String
 crate::control: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Added :: pub seed: String
