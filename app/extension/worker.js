@@ -309,7 +309,7 @@ async function popup(p) {
   };
   p.onMessage.addListener(async (m) => {
     if (m.do === "make") {
-      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true }),
+      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true, ...m.words && { words: Number(m.words) } }),
         site ? page({ do: "wants", fresh: true }).catch(() => null) : null]);
       say({ ...v, made: m.n, field: wants?.fresh === true });
     } else if (m.do === "copied" || m.do === "put") {

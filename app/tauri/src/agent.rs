@@ -524,7 +524,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
-        Request::PasswordsMake { length, symbols, digits } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits }),
+        Request::PasswordsMake { length, symbols, digits, words } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits, "words": words }),
         Request::PasswordsCopy { origin, id, what } => {
             let what = what.word();
             copied = Some(what);

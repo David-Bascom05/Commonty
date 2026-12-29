@@ -77,9 +77,13 @@ impl Backend for StandIn {
                 json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
             }
             // nothing of the vault, and nothing to ask
-            Request::PasswordsMake { length, symbols, digits } => {
-                println!("make {length} {symbols} {digits}");
-                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
+            Request::PasswordsMake { length, symbols, digits, words } => {
+                println!("make {length} {symbols} {digits} {}", words.unwrap_or(0));
+                let password = match words {
+                    Some(n) => commonty_passwords::made::words(n as usize, digits),
+                    None => commonty_passwords::made::password(length as usize, digits, symbols),
+                };
+                return Ok(Reply::Json(json!({ "password": password, "words": true })));
             }
             Request::PasswordsUsed { password, copy } => {
                 println!("used {password}");

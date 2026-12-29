@@ -33,6 +33,7 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
+    make: (a) => ({ password: "Made-up-words-of-" + a.words + "-words", words: true }),
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
     earlier: () => ({ versions: [{ version: "v1", at: 1766000000000 }] }), settle: (a) => { window.__items = window.__items.filter((r) => r.id !== "d"); return { id: "a" }; },
     compare: (a) => { const now = window.__items[0], other = { ...now, folderId: null, commontyAttachments: [], login: { ...now.login, username: "ana@new", password: "from the phone", fido2Credentials: [{ credentialId: "k", rpId: "bank.example" }] } };
@@ -347,6 +348,20 @@ await step("an empty section, and the settings", async (p) => {
 });
 
 // the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it
+await step("a password of words comes from the app, and only the last asked for is shown", async (p, { pick, sent, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await press("Generate");
+  const shown = () => p.run(`document.querySelector(".pw-gen").textContent`);
+  assert.equal((await shown()).length, 20);
+  await p.run(`document.querySelector(".pw-genpanel .pw-line").click()`);
+  assert.deepEqual(await sent("make"), { do: "make", words: 5, digits: true });
+  await p.until(`document.querySelector(".pw-gen").textContent === "Made-up-words-of-5-words"`, "the words");
+  assert.deepEqual(await p.run(`["Length", "Symbols", "Words", "Capital and digit"].map((w) => [...document.querySelectorAll(".pw-genpanel > *")].some((x) => x.checkVisibility() && x.innerText.includes(w)))`), [false, false, true, true]);
+  await press("Use this");
+  assert.equal((await sent("madeKeep")).password, "Made-up-words-of-5-words");
+});
+
 await step("a card, an identity and a note", async (p, { sent, press }) => {
   const section = async (label) => { await p.run(`document.querySelector(".pw-list").dataset.before = ""; [...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}" && !document.querySelector(".pw-list").matches("[data-before]")`, label); };
   const type = (label, text) => p.run(`(() => { const f = [document.querySelector(".pw-name-input"), ...document.querySelectorAll(".pw-form c-field")].find((x) => (x.label ?? x.getAttribute("label")) === ${JSON.stringify(label)}); if (!f) throw new Error("no field " + ${JSON.stringify(label)}); window.__type(f, ${JSON.stringify(text)}); })()`);

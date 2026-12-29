@@ -545,6 +545,9 @@ pub enum Request {
         symbols: bool,
         #[serde(default = "yes")]
         digits: bool,
+        /// of so many words in place of characters; `digits`: a capital and a digit too
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<u32>,
     },
     /// one just made was put in a form: the app keeps it a while on this
     /// device, for the login may never be saved. Nothing is answered
@@ -1415,7 +1418,7 @@ impl Request {
                 }
                 origin.as_deref().map_or(Ok(()), site)
             }
-            PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsUsed { password, .. } => ((8..=96).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
             PasswordsDetails { origin, .. } => site(origin),
             PasswordsDetail { origin, id, parts, inside } => {
                 site(origin)?;
@@ -1438,7 +1441,7 @@ impl Request {
                 named(display)?;
                 (challenge.len() >= 22 && handle.len() <= 88 && [challenge, handle].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
             }
-            PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
+            PasswordsMake { length, words, .. } => ((8..=64).contains(length) && words.is_none_or(|n| (3..=8).contains(&n))).then_some(()).ok_or_else(|| "a password of 8 to 64 characters, or of 3 to 8 words".into()),
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
