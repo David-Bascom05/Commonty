@@ -181,7 +181,7 @@ fn main() {
 
     let arb = LocalArbiter::from_seed([42; 32]);
     let lease = Lease::of(keys.owner(), &st, 1).unwrap();
-    assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0));
+    assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0).granted());
     let receipt = arb.commit(&lease, 1, 0).unwrap();
 
     let cases: Vec<_> = race_cases()

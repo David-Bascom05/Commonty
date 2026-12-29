@@ -7,8 +7,12 @@ const MONEY = [["usd", "US dollar"], ["eur", "Euro"], ["gbp", "Pound"], ["cad", 
 export const FORMATS = [["", "Number"], ["comma", "Number with separators"], ["percent", "Percent"], ...MONEY];
 export const SHOWN = [["", "Number"], ["bar", "Bar"], ["ring", "Ring"]];
 
+// The person's own language; a system set to none ("C") writes "$ 350", which is nobody's way
+export const spoken = (at) => (/posix|^c\b/i.test(at) ? "en-US" : undefined);
+const HERE = spoken(`${globalThis.navigator?.language ?? ""}`) ?? spoken(Intl.NumberFormat().resolvedOptions().locale);
+
 // words for a number of this column; `where`: the language, the person's own by default
-export function words(col, n, where) {
+export function words(col, n, where = HERE) {
   if (typeof n !== "number" || !Number.isFinite(n)) return "";
   const f = FORMATS.some(([k]) => k === col.format) ? col.format : "";
   if (!f) return String(n);

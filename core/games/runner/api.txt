@@ -23,6 +23,8 @@ crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool)
 crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>>
 crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn size(&self, rel: &str) -> std::io::Result<u64>
+crate::confined: impl Folder :: pub fn space(&self) -> std::io::Result<(u64, u64)>
 crate::confined: impl Folder :: pub fn sub(&self, rel: &str) -> std::io::Result<Folder>
 crate::confined: impl Folder :: pub fn top(&self) -> std::io::Result<Vec<String>>
 crate::confined: impl Folder :: pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()>
@@ -143,6 +145,7 @@ crate::mods: pub const MAX_FILE: u64
 crate::mods: pub const NO_BUILD: &str
 crate::mods: pub fn build(server: &Folder, m: &Mods) -> Option<String>
 crate::mods: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
+crate::mods: pub fn heavy(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Put>
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
@@ -184,12 +187,22 @@ crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pu
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub files: usize
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub save: u64
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub without_mods: bool
 crate::world: pub const ARCHIVE_MAX: u64
-crate::world: pub const KEEP_LOCAL: usize
-crate::world: pub fn archive<W: Write + Seek>(saves: &Folder, n: u64, out: W) -> std::io::Result<u64>
-crate::world: pub fn backups(saves: &Folder) -> std::io::Result<Vec<Backup>>
+crate::world: pub fn archive<W: Write + Seek>(game: &Game, saves: &Folder, n: u64, out: W) -> std::io::Result<u64>
+crate::world: pub fn backups(game: &Game, saves: &Folder) -> std::io::Result<Vec<Backup>>
+crate::world: pub fn can_restore(game: &Game, env: &Env, saves: &Folder, n: u64) -> std::io::Result<()>
+crate::world: pub fn fits(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<()>
+crate::world: pub fn handed_out(game: &Game, saves: &Folder) -> std::io::Result<Vec<Backup>>
 crate::world: pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>>
-crate::world: pub fn prune(saves: &Folder, keep: usize) -> std::io::Result<()>
-crate::world: pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
-crate::world: pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>
+crate::world: pub fn make_room(game: &Game, server: &Folder, saves: &Folder, also: Option<u64>) -> std::io::Result<Option<(u64, usize)>>
+crate::world: pub fn mark_played(game: &Game, env: &Env, server: &Folder) -> std::io::Result<()>
+crate::world: pub fn once(game: &Game, saves: &Folder, n: u64) -> std::io::Result<u64>
+crate::world: pub fn played(game: &Game, env: &Env, server: &Folder) -> std::io::Result<Option<(&'static str, String)>>
+crate::world: pub fn prune(game: &Game, saves: &Folder, also: Option<u64>) -> std::io::Result<()>
+crate::world: pub fn put<R: Read + Seek>(game: &Game, saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
+crate::world: pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Restored>
 crate::world: pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<(u64, usize)>
+crate::world: pub struct Restored
+crate::world: pub struct Restored :: pub aside: Vec<String>
+crate::world: pub struct Restored :: pub files: usize

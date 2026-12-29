@@ -231,6 +231,11 @@ in
       default = "/run/commonty-retention/store.sock";
       description = "Local socket of the separate committed-storage authority.";
     };
+    readers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Accounts in the socket's group that may only read the store: programs strangers talk to.";
+    };
     retentionCustodianSocket = lib.mkOption {
       type = lib.types.str;
       default = "/run/commonty-retention-custodian/sign.sock";
@@ -594,6 +599,7 @@ in
       environment.RAYON_NUM_THREADS = "2";
       # disposable accounting caches, rebuilt at start, on disk rather than in /tmp
       environment.COMMONTY_USAGE_CACHE = "/var/cache/commonty-retention";
+      environment.COMMONTY_RETENTION_READERS = lib.mkIf (cfg.readers != [ ]) (lib.concatStringsSep " " cfg.readers);
       serviceConfig = {
         Slice = lib.mkForce "commonty-storage.slice";
         MemoryMax = "20%";

@@ -137,9 +137,8 @@ impl Told for Translate {
     fn heard(&self, sound: &[i16]) {
         self.hear(sound);
     }
-    // told on the screen's thread, so the stopping is another's
     fn ended(self: Arc<Self>) {
-        self.aside(|t| t.stop());
+        self.closed();
     }
     fn playing(&self, speaker: bool, on: bool) {
         Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);
