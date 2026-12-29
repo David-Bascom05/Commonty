@@ -732,4 +732,68 @@ theorem any_order_same (l m : List Ranked) (perm : l.Perm m)
       have : x = y := one x hx y (perm.mem_iff.2 hy) own
       simp only [List.foldl_cons, take, ex, ey, this]
 
+/-! ### What of an earlier log is made again -/
+
+theorem make_again_eq (p : Past) :
+    make_again p = ok (decide (p.held = true ∧ p.counts.val ≤ p.n.val ∧ p.made = false)) := by
+  unfold make_again
+  rcases p with ⟨counts, n, held, made⟩
+  by_cases h : counts ≤ n
+  · have : counts.val ≤ n.val := h
+    cases held <;> cases made <;> simp [h, this]
+  · have : ¬ counts.val ≤ n.val := h
+    cases held <;> cases made <;> simp [h, this]
+
+/-- A batch `n` of a log its writer moved on from, through one sync after another. At the `k`th
+the first `counts k` batches of that log count, `held k` says whether the writer has this one, and
+`made k` whether it was made again, or asked about, before. `noted`: that is noted of the batches
+the rule names, and of no others. -/
+structure Syncs (n : U64) (counts : ℕ → U64) (held made : ℕ → Bool) : Prop where
+  begins : made 0 = false
+  noted : ∀ k, made (k + 1) = true ↔ made k = true ∨ make_again ⟨counts k, n, held k, made k⟩ = ok true
+
+variable {n : U64} {counts : ℕ → U64} {held made : ℕ → Bool}
+
+theorem Syncs.stays (s : Syncs n counts held made) {i j : ℕ} (h : i ≤ j) (m : made i = true) : made j = true := by
+  induction j, h using Nat.le_induction with
+  | base => exact m
+  | succ j _ ih => exact (s.noted j).2 (Or.inl ih)
+
+/-- No confirmed change of an earlier log is left behind, whatever checkpoints settle and whenever
+the batch comes to light: at a sync that has it and finds that it does not count, it is made
+again, or asked about, unless it was before. -/
+theorem counts_or_made_again (s : Syncs n counts held made) (k : ℕ) (here : held k = true)
+    (out : (counts k).val ≤ n.val) :
+    ∃ j ≤ k, make_again ⟨counts j, n, held j, made j⟩ = ok true := by
+  have back : ∀ k, made k = true → ∃ j < k, make_again ⟨counts j, n, held j, made j⟩ = ok true := by
+    intro k
+    induction k with
+    | zero => intro m; simp [s.begins] at m
+    | succ k ih =>
+      intro m
+      rcases (s.noted k).1 m with m | m
+      · obtain ⟨j, h, e⟩ := ih m
+        exact ⟨j, by omega, e⟩
+      · exact ⟨k, by omega, m⟩
+  by_cases m : made k = true
+  · obtain ⟨j, h, e⟩ := back k m
+    exact ⟨j, by omega, e⟩
+  · refine ⟨k, le_rfl, ?_⟩
+    rw [make_again_eq]
+    simp [here, out, m]
+
+/-- And never twice, so nothing counted in it counts double. -/
+theorem made_again_once (s : Syncs n counts held made) {i j : ℕ} (h : i < j)
+    (first : make_again ⟨counts i, n, held i, made i⟩ = ok true) :
+    make_again ⟨counts j, n, held j, made j⟩ = ok false := by
+  have : made j = true := s.stays h ((s.noted i).2 (Or.inr first))
+  rw [make_again_eq]
+  simp [this]
+
+/-- What counts at a sync is not made again in it. -/
+theorem what_counts_stays (p : Past) (h : p.n.val < p.counts.val) : make_again p = ok false := by
+  rw [make_again_eq]
+  simp
+  omega
+
 end RecordsRules

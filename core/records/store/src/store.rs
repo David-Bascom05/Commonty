@@ -149,6 +149,9 @@ pub struct Store {
     withheld: Option<Withheld>,
     /// a settled checkpoint came without all its pages
     short: bool,
+    /// a box has a settled checkpoint under keys that are yet to come: what of an
+    /// earlier log counts is not known
+    pub(crate) ahead: bool,
     /// changes of who may write that another box than the first told of, and
     /// the list here lacks
     lacking: Vec<Change>,
@@ -279,7 +282,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         if anew.is_err() {
@@ -917,6 +920,7 @@ impl Syncing<'_> {
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
+        self.ahead = false;
         self.sync_with(boxes, now)?;
         // the list may have told only now that this log was closed: what it
         // sent past that counts for nobody until it is made again
@@ -1084,9 +1088,10 @@ impl Syncing<'_> {
             self.close_left(first)?;
             self.drop_departed(first, &able, now)?;
         }
-        if listed {
+        if listed && !self.ahead {
             self.shut_since()?;
         }
+        self.answered()?;
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
         if self.replica.stuck() && self.tried() == 0 {
@@ -1450,15 +1455,21 @@ impl Syncing<'_> {
         // only those [`Store::settled`] believes
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
         let mut settled = self.settled(b)?;
+        let mut heads = Vec::new();
         while let Some((total, log, name)) = settled.pop() {
             // one of nothing is still what the others go on from
             if total <= have && self.replica.settled().is_some() {
                 break;
             }
-            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
-            if self.chain.signers.get(&log) != Some(&signer) {
-                continue;
+            let Some(bytes) = self.away(|| get(b, &name))? else { continue };
+            self.ahead |= self.keys.sealed_ahead(&name, &bytes).is_some_and(|signer| self.chain.signers.get(&log) == Some(&signer));
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { continue };
+            if self.chain.signers.get(&log) == Some(&signer) {
+                heads.push(plain);
             }
+        }
+        heads.sort_by_key(|head| self.standing(head));
+        for plain in heads {
             // one that counted other batches of this log than those here: a
             // copy of this device wrote them. Not taken up, or what was written
             // here would go with it
@@ -1606,13 +1617,29 @@ impl Syncing<'_> {
                 }
             }
         }
+        there.heads.sort_by_key(|head| self.standing(head));
         Ok(there)
+    }
+
+    /// Of two checkpoints side by side, all go on from the one that comes first
+    /// by this: one the list does not contradict, then the one made under more of
+    /// the list, whose makers knew what those of the other had not heard of
+    fn standing(&self, head: &[u8]) -> (bool, std::cmp::Reverse<u64>) {
+        let contradicts = self.replica.contradicts(head);
+        (contradicts, std::cmp::Reverse(if contradicts { self.replica.made_under(head) } else { 0 }))
     }
 
     /// What one box holds, but for the batches named in `held`
     fn fetch_from(&mut self, b: &dyn PieceStore, mut settled: Vec<(u64, LogId, String)>, held: &mut BTreeSet<String>, there: &mut There) -> Result<(), Error> {
+        // of those the list contradicts all, the others only as far as the last
         while let Some((_, log, name)) = settled.pop() {
-            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            let Some(bytes) = self.away(|| get(b, &name))? else { continue };
+            // what an earlier self of this folder counted may be under one that
+            // cannot be read yet: the person says
+            if self.keys.sealed_ahead(&name, &bytes).is_some_and(|signer| self.chain.signers.get(&log) == Some(&signer)) {
+                self.keep_local("uncounted", &[1])?;
+            }
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { continue };
             if self.chain.signers.get(&log) != Some(&signer) {
                 continue;
             }
@@ -1626,6 +1653,10 @@ impl Syncing<'_> {
                 if !self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page))) {
                     continue;
                 }
+            }
+            if self.replica.contradicts(&plain) {
+                there.heads.push(plain);
+                continue;
             }
             there.heads.push(plain);
             break;

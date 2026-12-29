@@ -473,8 +473,38 @@ def gives_way (a : Ranked) (b : Ranked) : Result Bool := do
     then ok false
     else stamp_before a.own b.own
 
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Past}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 287:9-287:14
+    Visibility: public -/
+def Past.Insts.CoreCloneClone.clone (self : Past) : Result Past := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Past}]
+    Source: 'core/records/rules/src/lib.rs', lines 287:9-287:14 -/
+@[reducible]
+def Past.Insts.CoreCloneClone : core.clone.Clone Past := {
+  clone := Past.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Past}]
+    Source: 'core/records/rules/src/lib.rs', lines 287:16-287:20 -/
+@[reducible]
+def Past.Insts.CoreMarkerCopy : core.marker.Copy Past := {
+  cloneInst := Past.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::make_again]:
+    Source: 'core/records/rules/src/lib.rs', lines 299:0-301:1
+    Visibility: public -/
+def make_again (p : Past) : Result Bool := do
+  if p.held
+  then if p.counts <= p.n
+       then ok (¬ p.made)
+       else ok false
+  else ok false
+
 /-- [commonty_records_rules::replaces_again]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 1:0-302:1
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-319:1
     Visibility: public -/
 @[rust_loop]
 def replaces_again_loop
@@ -502,7 +532,7 @@ def replaces_again_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::replaces_again]:
-    Source: 'core/records/rules/src/lib.rs', lines 290:0-302:1
+    Source: 'core/records/rules/src/lib.rs', lines 307:0-319:1
     Visibility: public -/
 def replaces_again
   (own : Std.U128) (there : Place) (before : Slice Place) : Result Bool := do

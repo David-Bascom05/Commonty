@@ -924,3 +924,25 @@ fn others_act_in_the_middle_of_a_sync() {
     let wrong = wrong.into_inner().unwrap();
     assert!(wrong.is_empty(), "(times, seed, what): {wrong:#?}");
 }
+
+/// A device whose log was closed may write again, and is opened anew: the app's
+/// copy, kept while it might not, shows what it wrote past that end too
+#[test]
+fn the_apps_copy_shows_its_own_once_it_may_write_again() {
+    found(81500426, &[("BETWEEN_KINDS", 0), ("BETWEEN_COPIES", 0), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}
+
+/// All but one settle a checkpoint, not yet able to read that a log was closed
+/// lower. The one that closed it goes on from theirs, or shows less for good
+#[test]
+fn who_closed_a_log_goes_on_from_the_checkpoint_all_others_have() {
+    found(81300446, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}
+
+/// Only the second box answered as a tag was sent, its log was closed unheard, and
+/// its folder was put back from before the tag. What that box had is made again
+/// though the log was gone over before the device had read it there
+#[test]
+fn what_only_the_second_box_had_is_made_again_once_it_is_read() {
+    found(82300839, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}

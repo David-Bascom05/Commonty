@@ -176,6 +176,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// Whether what this log wrote past its end is shown here
+    pub fn shows_own(&self) -> bool {
+        self.keeps_own && self.access.cut(&self.log).is_some()
+    }
+
     /// Whether the journal failed to take something: reopen before writing
     pub fn broken(&self) -> bool {
         self.broken || self.failed.load(Ordering::Relaxed)
@@ -277,6 +282,18 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
+    }
+
+    /// Whether a checkpoint counts more of a log than the list does. It settled
+    /// among devices that had not heard of that log's end: of two side by side,
+    /// all go on from the other
+    fn past_an_end(&self, cp: &Checkpoint) -> bool {
+        cp.frontier.iter().any(|(log, h)| h.count > self.access.cut(log).map_or(u64::MAX, |cut| cut.0))
+    }
+
+    /// The same of a [`Replica::settled_head`]
+    pub fn contradicts(&self, head: &[u8]) -> bool {
+        read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).is_some_and(|cp| self.past_an_end(&cp))
     }
 
     /// The version of the list such a checkpoint settled under
@@ -389,6 +406,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         };
         let part = || self.own_ops(before)?.iter().take(skip).rev().find(|o| same(o))?.value.clone();
         part().or(held).or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+    }
+
+    /// The changes of this log's own batches from `from` on, as they were written
+    pub fn own_from(&self, from: u64) -> Vec<Op> {
+        self.held.range((self.log, from)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some(self.ops(&self.log, *n, v.iter().find(|h| h.own)?).into_owned())).flatten().collect()
     }
 
     fn own_ops(&self, n: u64) -> Option<std::borrow::Cow<'_, [Op]>> {
@@ -506,8 +528,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The records written by the batches applied since `before` (the applied
     /// count of each log then). None when that cannot say what changed: a
-    /// batch of them is under a checkpoint now.
-    pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+    /// batch of them is under a checkpoint now. `base`: what was settled then
+    /// ([`Replica::settled_id`])
+    pub fn changed_since(&self, before: &Frontier, base: Option<Hash>) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+        let then = base;
         let mut out = self.again.clone();
         let logs: BTreeSet<&LogId> = self.fold.applied.keys().chain(before.keys()).collect();
         for log in logs {
@@ -526,7 +550,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 n => self.chosen(log, n - 1).is_some_and(|h| h.hash == was.last),
             };
             if !stands {
-                if was.count <= base.count {
+                // under another checkpoint, what was changed may be under it
+                if was.count <= base.count || self.base.id != then {
                     return None;
                 }
                 // all it holds: what stood there is among it
@@ -555,6 +580,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// The batches held of a closed log: before its end those that count, not
+    /// what another self of its writer has under the same numbers
+    pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)> {
+        let (end, mut last) = self.access.cut(log).unwrap_or_default();
+        let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
+        for ((_, n), v) in self.held.range((*log, 0)..=(*log, u64::MAX)).rev() {
+            let counts = v.iter().find(|h| *n < end && h.hash == last);
+            if let Some(h) = counts {
+                last = h.batch.prev;
+            }
+            out.extend(v.iter().filter(|h| counts.is_none_or(|c| c.hash == h.hash)).map(|h| (*n, h.sealed.clone())));
+        }
+        out.reverse();
+        out
+    }
+
     /// Lets go of this log's batches from `n` on, for one that reads a log
     /// only to make its changes again
     pub fn drop_own_from(&mut self, n: u64) {
@@ -572,6 +613,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// The settled checkpoint held, if any
     pub fn settled(&self) -> Option<&Checkpoint> {
         self.base.id.map(|_| &self.base.checkpoint)
+    }
+
+    pub fn settled_id(&self) -> Option<Hash> {
+        self.base.id
     }
 
     /// The batches held above the settled checkpoint, for sending on
