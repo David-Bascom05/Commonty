@@ -1040,7 +1040,7 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
   # and started on an Android TV emulator (tests/android/tv.sh)
   android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
