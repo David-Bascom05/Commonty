@@ -11,20 +11,29 @@ modes. The tile is there only on a phone with 11 GB of reported memory or
 more; a computer has none until the translator works there. On a phone with
 less it is neither on Home nor in Settings, and nothing is downloaded.
 
-- **Before a talk.** Your language and theirs, with one button to swap them;
+- **Before a talk.** The two as they sit: Them above ("Top half, turned to
+  them"), You below ("Bottom half"), each with its language, by its own name and
+  in English; one button swaps them. Under Them the list also has the languages
+  that nobody listens for yet, as "To type": picking one opens Type text with it.
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Listen only has one pane. Stop, text size, Speak; once stopped,
+  original. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
+- **Turn.** Two people opposite each other read with the top half turned round;
+  side by side, Turn makes it face the same way as the bottom half. Kept for
+  the next talk.
 - **Type text.** Text typed or pasted, up to 5,000 characters, in any
   language, into the one picked from a list of 16 (Languages for typed text).
   It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
-  translates again only the piece it is in. Copy takes the translation. The
+  translates again only the piece it is in. Copy takes the translation, Turn
+  to them turns it round for the person opposite. Swap is for their answer: the
+  translation is now the text, marked to be typed over, and goes back into the
+  first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
