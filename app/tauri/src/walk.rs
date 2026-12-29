@@ -5260,7 +5260,8 @@ fn desktop() -> Vec<Step> {
 
 fn phone() -> Vec<Step> {
     vec![
-        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
+        // from wherever the section before it ended: inside a screen the arrow is the screen's own way back
+        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => import('./app.js')).then((m) => { m.go('home'); __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
@@ -5328,6 +5329,11 @@ fn phone() -> Vec<Step> {
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        // left inside a page stepped into and opened again, Back leads to the list, not along the way of last time
+        s("PhonePagesLeft", "(async () => { const until = async (f) => { while (!f()) await new Promise((done) => setTimeout(done, 20)); }; window.__stepped = false; __w.click('.pages-side .leaf .name', 'Welcome'); await until(() => document.querySelector('.pline .pinside')); document.querySelector('.pline .pinside').click(); await until(() => !['Welcome', undefined].includes(document.querySelector('.ptitle')?.textContent)); window.__stepped = true; (await import('./app.js')).go('home'); })()", "=window.__stepped && !!document.querySelector('.home-page .apps')"),
+        s("PhonePagesAgain", "__w.home('Pages')", "=document.querySelector('.pages-side .leaf')?.checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none'"),
+        s("PhonePagesAgainOpen", "__w.click('.pages-side .leaf .name', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePagesAgainBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf')?.checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
         s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
         // a phone's screen may be 392.73 wide, of which innerWidth says 392
@@ -5501,16 +5507,20 @@ const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
-/// shell (signing up, Home, locking) and one section a service. A step is
+/// shell every walk has (signing up to Home; after its sections every app with
+/// no network, a lock, an unlock and what is drawn then), "home" (what no
+/// section changes: the help, the offline banner, Friends, "Forgot PIN?") and
+/// one section a service. A step is
 /// in the section of the last of these at or before it; the organisation
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
+pub const SECTIONS: &[&str] = &["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Login", "shell"),
+    ("Docs", "home"),
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
@@ -5519,7 +5529,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("VideoHevc", "photos"),
     ("Files", "files"),
     ("GitHome", "git"),
-    ("StateOffline", "shell"),
+    ("StateOffline", "home"),
     ("SettingsAccount", "settings"),
     ("AiHome", "ai"),
     ("GamesLibrary", "games"),
@@ -5528,7 +5538,11 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("BackupsPage", "backups"),
+    // on every machine, with what its own sections left open: every app with
+    // no network, a lock and an unlock, and what is drawn after it
     ("OfflineLast", "shell"),
+    ("ForgotPin", "home"),
+    ("UnlockSlowNetwork", "shell"),
     ("TranslateHome", "translate"),
 ];
 
@@ -5545,12 +5559,14 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePages", "pages"),
     ("PhoneTranslate", "translate"),
     ("PhoneLocked", "shell"),
+    ("PhoneFriends", "home"),
 ];
 
 /// What a section's steps find left by another's: walked with it, in the
 /// walk's order. The organisations' steps start from Settings (the phone's
-/// from its side list) and expect Home as Settings' steps arranged it
-const NEEDS: &[(&str, &str)] = &[("org", "settings")];
+/// from its side list) and expect Home as Settings' steps arranged it, and
+/// offer the friend that home's steps found, as a game server does
+const NEEDS: &[(&str, &str)] = &[("org", "settings"), ("org", "home"), ("games", "home")];
 
 /// The sections WALK_SECTIONS asks for, with what they need; None for all
 fn chosen() -> Option<Vec<&'static str>> {
@@ -5781,8 +5797,9 @@ pub fn run(app: tauri::AppHandle) {
         let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
             "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
-             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
-             window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
+             const after = () => ' (after ' + (window.__steps.at(-1)?.[0] ?? 'the start') + ')';\
+             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno + after()));\
+             window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason) + after()));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
@@ -6590,7 +6607,7 @@ mod sections {
     // the build does not list; Backups is a page of the account menu, not an app
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
-        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org", "backups"].contains(s)).collect();
+        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org", "backups"].contains(s)).collect();
         // (the walk's build lists the translator on a computer too)
         let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);

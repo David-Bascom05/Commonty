@@ -22,6 +22,8 @@ const stands = {
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
+  "photos/search.js": `export const searched = {};`,
+  "web/here.js": `export const button = () => globalThis.page.el("button", {});`,
   "photos/show.js": `export const slideshow = () => {};`,
   "video/video.js": `export const play = () => {}; export const takeHeld = () => null;`,
   "photo/viewer.js": `export const viewer = (o) => (globalThis.page.viewer = o, { root: globalThis.page.el("div"), stage: globalThis.page.el("div"),
