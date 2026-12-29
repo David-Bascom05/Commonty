@@ -1,0 +1,10 @@
+[package]
+name = "commonty-contacts"
+description = "The people a person knows: vCard files in and out, names in order, likely doubles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+base64 = "0.22"

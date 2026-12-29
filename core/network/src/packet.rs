@@ -23,6 +23,38 @@ pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)> {
     }
 }
 
+/// Where a TCP or UDP packet goes, for a rule on ports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    Tcp { from: u16, to: u16 },
+    Udp { from: u16, to: u16 },
+    /// a fragment after the first: nothing without that one, which holds the
+    /// ports
+    Later,
+}
+
+/// None for every other packet: another protocol, IPv4 options, IPv6
+/// extension headers but one fragment header, a first part without its ports
+pub fn flow(p: &[u8]) -> Option<Flow> {
+    let be = |at: usize| Some(u16::from_be_bytes([*p.get(at)?, *p.get(at + 1)?]));
+    let (proto, at, offset) = match p.first()? {
+        0x45 => (*p.get(9)?, 20, be(6)? & 0x1fff),
+        b if b >> 4 == 6 => match *p.get(6)? {
+            44 => (*p.get(40)?, 48, be(42)? >> 3),
+            n => (n, 40, 0),
+        },
+        _ => return None,
+    };
+    if proto != 6 && proto != 17 {
+        return None;
+    }
+    if offset != 0 {
+        return Some(Flow::Later);
+    }
+    let (from, to) = (be(at)?, be(at + 2)?);
+    Some(if proto == 6 { Flow::Tcp { from, to } } else { Flow::Udp { from, to } })
+}
+
 /// A UDP packet's ports and payload, if `p` is one (no IPv6 extension headers).
 pub fn udp(p: &[u8]) -> Option<(u16, u16, &[u8])> {
     let (proto, off) = match p.first()? >> 4 {

@@ -55,6 +55,11 @@ impl Server {
         std::fs::create_dir_all(&layout.server)?;
         let console = Console::with_log(layout.state.join("game.log"))?;
         let folder = Folder::open(&layout.server)?;
+        match crate::mods::undo(&folder) {
+            Ok(true) => console.push("== mods a change of a mod was cut off: the one before is back, so add the new one again"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== mods a change of a mod was cut off and is not undone: {e}")),
+        }
         Ok(Server {
             spec,
             layout,
@@ -165,8 +170,9 @@ impl Server {
             None => false,
         };
         if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
-            // the game runs next: what it makes is not a failed try's
-            shipped::play(&self.folder).map_err(|e| e.to_string())?;
+            // one the power cut short ends here: the game runs next, and what
+            // that makes is not the install's
+            shipped::end(&self.folder).map_err(|e| e.to_string())?;
             return Ok(());
         }
         self.say(Status::Installing);
@@ -180,10 +186,12 @@ impl Server {
         for r in readers {
             let _ = r.join();
         }
+        // what a failed one fetched is the install's as well
+        let noted = shipped::end(&self.folder);
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
-        shipped::end(&self.folder).map_err(|e| e.to_string())?;
+        noted.map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
         if let Some(i) = self.by_id() {
             ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
@@ -205,6 +213,12 @@ impl Server {
         }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
+        }
+        // after the settings, which name the world
+        if self.spec.game.mods.as_ref().is_some_and(|m| m.kind == commonty_games_core::catalogue::Lies::Packs) {
+            for p in crate::packs::tell(&self.folder) {
+                self.console.push(&format!("== mods {p}"));
+            }
         }
         if let Some(enable) = self.spec.game.rcon.as_ref().and_then(|r| r.enable.as_ref()) {
             for p in files::rewrite_all(&self.folder, enable, &env) {
@@ -267,6 +281,10 @@ impl Server {
         self.running.lock().unwrap().is_some()
     }
 
+    fn pid(&self) -> Option<u32> {
+        self.running.lock().unwrap().as_ref().map(|r| r.child.id())
+    }
+
     /// The game's exit, if it has exited.
     pub fn exited(&self) -> Option<String> {
         let mut r = self.running.lock().unwrap();
@@ -308,10 +326,8 @@ impl Server {
     /// then terminate, then kill.
     pub fn stop(&self) {
         *self.stopping.lock().unwrap() = true;
-        if self.exited().is_some() || self.running.lock().unwrap().is_none() {
-            self.say(Status::Stopped);
-            return;
-        }
+        self.exited();
+        let Some(going) = self.pid() else { return self.say(Status::Stopped) };
         self.say(Status::Stopping);
         let stop = self.spec.game.recipe.stop.trim().to_string();
         if stop == "^C" || stop == "^^C" || stop.is_empty() || self.send(&stop).is_err() {
@@ -320,10 +336,17 @@ impl Server {
         for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
             let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
-                if self.exited().is_some() {
-                    self.say(Status::Stopped);
-                    return;
+                // whoever saw it go: the runner's loop looks too, and one
+                // started since is not this one's to end
+                self.exited();
+                let now = self.running.lock().unwrap();
+                match now.as_ref().map(|r| r.child.id()) {
+                    Some(pid) if pid == going => {}
+                    Some(_) => return,
+                    // said with the lock held, so before a next one runs
+                    None => return self.say(Status::Stopped),
                 }
+                drop(now);
                 std::thread::sleep(Duration::from_millis(200));
             }
             self.signal(then);
@@ -483,8 +506,50 @@ mod tests {
         assert!(!new.folder.exists(".cache/Saves/Multiplayer/Pelican"));
     }
 
-    // an install that failed, one with nothing left to do, play, then a good
-    // one: what was made while playing is the world's
+    // the runner's loop looks for the game's exit too, and may see it first
+    #[test]
+    fn a_stop_ends_when_someone_else_saw_the_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let (other, over) = (s.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let done = over.clone();
+        let t = std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                other.exited();
+            }
+        });
+        let from = Instant::now();
+        s.stop();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        t.join().unwrap();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        assert_eq!(s.status(), Status::Stopped);
+    }
+
+    // one started as soon as the other had gone is left alone
+    #[test]
+    fn a_stop_leaves_the_next_game_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let next = s.clone();
+        let t = std::thread::spawn(move || {
+            while next.exited().is_none() {}
+            next.start(Duration::from_secs(20)).unwrap();
+        });
+        let from = Instant::now();
+        s.stop();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        t.join().unwrap();
+        assert!(s.up() && s.exited().is_none());
+        assert_eq!(s.status(), Status::Running);
+        s.stop();
+    }
+
+    // an update that failed half way, one with nothing left to do, play, then
+    // a good one: what was made while playing is the world's, what any of
+    // them fetched is not, before the good one too
     #[test]
     fn what_was_made_while_playing_is_backed_up_after_a_failed_install() {
         use crate::{confined::Folder, world};
@@ -503,6 +568,20 @@ mod tests {
         s.install().unwrap();
         s.folder.write("Saved/day.sav", b"played").unwrap();
         s.folder.write("Saved/base/walls.sav", b"built").unwrap();
+        s.folder.write("settings.cfg", b"mine").unwrap();
+        let held = |n: u64| {
+            let saves = Folder::open(&dir.path().join("saves")).unwrap();
+            world::save(&s.spec.game, &s.folder, &saves, n).unwrap();
+            let mut all: Vec<String> = saves.files_under(&format!("{n:012}")).unwrap().into_iter().map(|f| f.0[13..].to_string()).collect();
+            all.retain(|p| p != ".complete");
+            all.sort();
+            all
+        };
+        let played = ["Saved/base/walls.sav", "Saved/day.sav", "settings.cfg"];
+        assert_eq!(held(7), played);
+        // one that fails on a file of the server's own leaves it that
+        assert!(at(true, "echo theirs > settings.cfg; echo 4 > game.bin; exit 1").install().is_err());
+        assert_eq!(held(8), played);
         // and a good update after it, tried twice
         assert!(at(true, "echo 3 > later.bin; exit 1").install().is_err());
         let s = at(true, "echo 3 > last.bin");
@@ -517,7 +596,7 @@ mod tests {
             assert_eq!(other.read(path).unwrap(), bytes.as_bytes());
         }
         // the install's own stays out, a retry's too
-        for path in ["game.bin", "later.bin", "last.bin"] {
+        for path in ["game.bin", "new.bin", "later.bin", "last.bin"] {
             assert!(!other.exists(path), "{path}");
         }
     }

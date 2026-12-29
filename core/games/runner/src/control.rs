@@ -7,6 +7,7 @@
 use crate::confined::Folder;
 use crate::game::Server;
 use crate::rcon::Rcon;
+use crate::query::{self, Online};
 use crate::{mods, players, world};
 use commonty_games_core::idle::{AutoStop, Decision, Watch};
 use commonty_games_core::state::Status;
@@ -39,7 +40,7 @@ pub enum Request {
     Mods,
     ModInstall { name: String, bytes_b64: String },
     // one of any size, a piece at a time; the last says the whole's sha256
-    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
+    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool, #[serde(default)] over: bool },
     // one the game fetches itself, by its id at the catalogue's site; `names`
     // as its page says it goes by in the game. Not `id`: that is the request's own
     ModId { #[serde(rename = "mod")] id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
@@ -72,6 +73,8 @@ pub struct Control {
     pub want: Mutex<bool>,
     // auto-stop stopped the game: the box stops the VM, and a join wakes it
     pub asleep: AtomicBool,
+    // whether its query has counted a player since the game came up
+    counts: AtomicBool,
     lock: Mutex<()>,
     // the backup archives on their way out and in, beside the saves
     transfer: Folder,
@@ -123,6 +126,7 @@ impl Control {
             watch: Mutex::new(Watch::started(now())),
             want: Mutex::new(true),
             asleep: AtomicBool::new(false),
+            counts: AtomicBool::new(false),
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
@@ -153,10 +157,21 @@ impl Control {
         Ok(self.server.console.since(at).0.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n"))
     }
 
-    pub fn players(&self) -> Option<Vec<String>> {
-        let list = self.server.spec.game.commands.list.clone()?;
-        let answer = self.game_command(&list).ok()?;
-        players::parse(&self.server.spec.game, &answer)
+    /// Who is on: by the game's own list, else by the query Steam games
+    /// answer; None where it tells neither way
+    pub fn players(&self) -> Option<Online> {
+        self.who().map(|w| w.0)
+    }
+
+    // and whether it was the game's own list that said it
+    fn who(&self) -> Option<(Online, bool)> {
+        let game = &self.server.spec.game;
+        if let Some(list) = &game.commands.list {
+            if let Some(names) = self.game_command(list).ok().and_then(|a| players::parse(game, &a)) {
+                return Some((Online { on: names.len() as u32, names }, true));
+            }
+        }
+        query::ports(game, &self.server.spec.env).into_iter().find_map(query::ask).map(|o| (o, false))
     }
 
     fn templated(&self, which: Option<&String>, name: Option<&str>, text: Option<&str>) -> Result<String, String> {
@@ -301,8 +316,9 @@ impl Control {
     }
 
     /// A piece of a mod coming in at `offset`; the last one, with the whole's
-    /// sha256, puts it in the mod folder.
-    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: bool) -> Result<Value, String> {
+    /// sha256, puts it in the mod folder. `replace`: one added here, and one
+    /// a person laid there themselves
+    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: (bool, bool)) -> Result<Value, String> {
         let io = |e: std::io::Error| e.to_string();
         let m = self.mods_of()?;
         let _one = self.incoming.lock().unwrap();
@@ -318,7 +334,7 @@ impl Control {
                 return Err("the mod did not come whole: its hash is another".to_string());
             }
             f.rewind().map_err(io)?;
-            mods::install_from(&self.server.folder, m, name, f, replace).map_err(io)
+            mods::install_over(&self.server.folder, m, name, f, replace.0, replace.1).map_err(io)
         })();
         let _ = self.transfer.remove(MOD);
         let put = put?;
@@ -342,7 +358,10 @@ impl Control {
                 json!({"lines": lines, "next": next})
             }
             Request::Command { line } => json!({"answer": self.game_command(&line)?}),
-            Request::Players => json!({"players": self.players()}),
+            Request::Players => {
+                let p = self.players();
+                json!({"players": p.as_ref().map(|p| &p.names), "on": p.as_ref().map(|p| p.on)})
+            }
             Request::Kick { name } => json!({"answer": self.templated(game.commands.kick.as_ref(), Some(&name), None)?}),
             Request::Ban { name } => json!({"answer": self.templated(game.commands.ban.as_ref(), Some(&name), None)?}),
             Request::Say { text } => json!({"answer": self.templated(game.commands.say.as_ref(), None, Some(&text))?}),
@@ -382,7 +401,7 @@ impl Control {
             // `pieces`: it takes mods with mod-write; `files`: as the
             // catalogue says they lie, those a person puts in too; `ids`: mod-id
             Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true, "ids": true}),
-            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
+            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace, over } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), (replace, over))?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
                 let _one = self.incoming.lock().unwrap();
@@ -422,7 +441,13 @@ impl Control {
         if self.server.status() != Status::Running {
             return false;
         }
-        let n = self.players().map(|p| p.len() as u32);
+        // a query's nobody counts once it has counted somebody since the game
+        // came up: some games answer it and always say none
+        let who = self.who();
+        if who.as_ref().is_some_and(|w| w.0.on > 0) {
+            self.counts.store(true, Ordering::SeqCst);
+        }
+        let n = who.filter(|(o, listed)| o.on > 0 || *listed || self.counts.load(Ordering::SeqCst)).map(|w| w.0.on);
         let rule = *self.auto.lock().unwrap();
         self.watch.lock().unwrap().look(now(), n, rule) == Decision::BackUpAndStop
     }
@@ -443,7 +468,10 @@ impl Control {
                     self.server.start(Duration::from_secs(30 * 60))
                 });
                 match up {
-                    Ok(()) => *self.watch.lock().unwrap() = Watch::started(now()),
+                    Ok(()) => {
+                        self.counts.store(false, Ordering::SeqCst);
+                        *self.watch.lock().unwrap() = Watch::started(now());
+                    }
                     Err(why) => {
                         self.server.stop();
                         if self.server.failed_try(&why) {
@@ -522,6 +550,10 @@ mod tests {
     }
 
     fn control_with(dir: &std::path::Path, rcon_port: Option<u16>, list: &str) -> Arc<Control> {
+        control_of(dir, rcon_port, list, |_| {})
+    }
+
+    fn control_of(dir: &std::path::Path, rcon_port: Option<u16>, list: &str, change: impl FnOnce(&mut commonty_games_core::catalogue::Game)) -> Arc<Control> {
         let mut game = bundled().game("minecraft").unwrap().clone();
         game.recipe.install = "mkdir -p world; echo v1 > world/level.dat".into();
         game.recipe.startup = format!("echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo '{list}';; stop) exit 0;; *) echo \"? $l\";; esac; done");
@@ -539,6 +571,7 @@ mod tests {
             }
             None => game.rcon = None,
         }
+        change(&mut game);
         let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
@@ -558,7 +591,7 @@ mod tests {
         let sum: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
         let (a, b) = file.split_at(file.len() / 2);
         let put = |offset: usize, bytes: &[u8], end: bool, sha256: &str| {
-            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
+            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true, over: false })
         };
         let on = || c.handle(Request::Mods).unwrap();
         assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true, "ids": true}));
@@ -590,7 +623,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(c.players().unwrap(), ["sam"]);
+        assert_eq!(c.players().unwrap().names, ["sam"]);
         // saves while the life loop looks: still one game, never a second copy
         for _ in 0..3 {
             c.handle(Request::Save).unwrap();
@@ -609,12 +642,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "v1\n");
     }
 
+    // the page's Stop stops the game first (app/games): the box then finds
+    // nobody to tell, and its order waits for no one
+    #[test]
+    fn a_stopped_game_has_nobody_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        c.handle(Request::Stop).unwrap();
+        assert_eq!(c.handle(Request::Players).unwrap()["players"], Value::Null);
+    }
+
     #[test]
     fn commands_go_over_rcon_when_the_game_has_it() {
         let addr = crate::rcon::fake::serve("pw", |c| if c == "list" { "There are 2 of a max of 5 players online: a, b".into() } else { format!("ran {c}") });
         let tmp = tempfile::tempdir().unwrap();
         let c = control(tmp.path(), Some(addr.port()));
-        assert_eq!(c.players().unwrap(), ["a", "b"]);
+        assert_eq!(c.players().unwrap().names, ["a", "b"]);
         assert_eq!(c.handle(Request::Ban { name: "a".into() }).unwrap()["answer"], "ran ban a");
     }
 
@@ -785,6 +828,34 @@ mod tests {
         }
         assert!(c.server.failed_try("x"), "its tries are counted anew");
         c.handle(Request::Stop).unwrap();
+    }
+
+    // a game with no list of its own is counted by its query; one that has only
+    // ever said nobody is never stopped for it, one that counted somebody is
+    #[test]
+    fn a_query_stops_a_server_only_once_it_has_counted_somebody() {
+        let said = Arc::new(Mutex::new((0u8, vec![])));
+        let port = crate::query::fake::serve(said.clone());
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control_of(tmp.path(), None, "", |g| {
+            g.commands.list = None;
+            g.ports.insert("QUERY_PORT".into(), port);
+        });
+        *c.auto.lock().unwrap() = AutoStop { enabled: true, after_secs: 0 };
+        c.server.install().unwrap();
+        c.server.start(Duration::from_secs(30)).unwrap();
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": [], "on": 0 }));
+        assert!(!c.idle_look(), "it has never counted anybody");
+        *said.lock().unwrap() = (2, vec!["ana"]);
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": ["ana"], "on": 2 }));
+        assert!(!c.idle_look(), "somebody plays");
+        *said.lock().unwrap() = (0, vec![]);
+        assert!(c.idle_look(), "they left");
+        c.server.stop();
+        // nothing answers: not known, never a reason to stop
+        let quiet = tempfile::tempdir().unwrap();
+        let c = control_of(quiet.path(), None, "", |g| g.commands.list = None);
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": null, "on": null }));
     }
 
     #[test]

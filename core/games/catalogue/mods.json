@@ -47,7 +47,7 @@
   "kind": "package",
   "players": "some"
  },
- "counter-strike-2": {},
+ "counter-strike-2": {"folder": "game/csgo/maps", "kind": "whole", "ext": ["vpk"], "players": "same", "say": "Maps go in here. To play one, set World in Settings to its name. Each player needs the same file in their own maps folder."},
  "counter-strike-source": {
   "ext": [
    "bsp",
@@ -201,7 +201,17 @@
   "players": "none",
   "say": "Data packs go in here. For mods or plugins, make a Minecraft server with Fabric, Forge, NeoForge or Paper."
  },
- "minecraft-bedrock": {},
+ "minecraft-bedrock": {
+  "ext": [
+   "mcaddon",
+   "mcpack",
+   "zip"
+  ],
+  "folder": "behavior_packs",
+  "kind": "packs",
+  "players": "sent",
+  "say": "Add-ons bought in the game's Marketplace, and ones that need experiments, do not work here."
+ },
  "minecraft-fabric": {
   "ext": [
    "jar"
@@ -296,7 +306,7 @@
   "kind": "package",
   "players": "sent"
  },
- "palworld": {},
+ "palworld": {"folder": "Pal/Content/Paks/~mods", "kind": "files", "ext": ["pak", "ucas", "utoc"], "players": "some", "say": "Mods that are .pak files go in here. Those made for UE4SS do not work yet."},
  "pavlov-vr": {"players": "some", "say": "A mod that is a map goes into MapRotation in the server's Game.ini instead.", "ids": {"site": "modio", "tell": [{"as": "lines", "file": "Pavlov/Saved/Config/LinuxServer/Game.ini", "line": "AdditionalMods=UGC{id}", "under": "[/Script/Pavlov.DedicatedServer]"}]}},
  "pixark": {},
  "plains-of-pain": {},
@@ -424,7 +434,7 @@
   "kind": "files",
   "players": "some"
  },
- "stationeers": {},
+ "stationeers": {"say": "Mods need BepInEx: make a Stationeers (BepInEx) server for them."},
  "stationeers-bepinex": {
   "ext": [
    "dll"
@@ -439,7 +449,7 @@
  },
  "subsistence": {"players": "some", "ids": {"site": "steam", "tell": [{"as": "var", "var": "MODS", "sep": ","}]}},
  "supertuxkart": {"folder": ".local/share/supertuxkart/addons/tracks", "players": "same", "say": "Tracks go in here, each in a folder of its own."},
- "sven-co-op": {},
+ "sven-co-op": {"folder": "svencoop_addon/maps", "kind": "files", "ext": ["bsp", "cfg", "res"], "players": "sent", "say": "Maps go in here: a map that brings sounds or models of its own does not fit yet. To play one, set Default Map in Settings to its name."},
  "swords-n-magic-and-stuff": {},
  "team-fortress-2-classic": {
   "ext": [

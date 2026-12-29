@@ -24,11 +24,15 @@ struct Server {
     asleep: bool,
     // its runner is of box release 0.48
     old: bool,
+    // its system never answered since its start
+    stuck: bool,
     // its game gave up; a runner up to 0.49 starts one only after a stop
     failed: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
+    // its planned stops, where its box knows of such (`gamesPlan`)
+    plan: Option<Value>,
 }
 
 #[derive(Default)]
@@ -48,11 +52,13 @@ struct World {
 
 fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
     Server {
+        plan: None,
         game: game.into(),
         settings: json!({ "SERVER_NAME": "Midgard", "WORLD": "Midgard" }),
         vm: true,
         asleep: false,
         old: false,
+        stuck: false,
         failed: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
@@ -70,6 +76,13 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     })
 }
 
+static AGREED: AtomicBool = AtomicBool::new(false);
+
+fn harbor() -> Invited {
+    const KIM: [u8; 32] = [9; 32];
+    Invited { node: "harbor.kim".into(), name: "harbor".into(), owner: "kim".into(), owner_key: KIM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&KIM, "harbor"), place: Place::Player }
+}
+
 fn world() -> std::sync::MutexGuard<'static, World> {
     static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, dropped: vec![], chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
@@ -79,6 +92,9 @@ fn world() -> std::sync::MutexGuard<'static, World> {
         w.boxes.insert("midgard.david".into(), server("valheim-bepinex", &["ana"], vec![json!({ "name": "Jotunn.dll", "on": true })]));
         let mut craft = server("minecraft", &[], vec![]);
         craft.settings = json!({});
+        let mut harbor = server("minecraft", &[], vec![]);
+        harbor.settings = json!({});
+        w.boxes.insert("harbor.kim".into(), harbor);
         w.boxes.insert("craft.sam".into(), craft);
         // two backups of Midgard kept in storage, and a world of a Valheim
         // server deleted since
@@ -105,18 +121,33 @@ fn put(w: &mut World, path: &str, bytes: Vec<u8>) -> String {
     v
 }
 
+// what is next of a plan, as the box says it: here the first of each kind,
+// at a time that never comes
+fn planned(plan: &Value) -> Value {
+    let next = match (&plan["down"][0], &plan["restarts"][0]) {
+        (d, _) if d.is_object() => json!({ "kind": "down", "at": d["from"], "until": d["until"], "why": d["why"] }),
+        (_, r) if r.is_object() => json!({ "kind": "restart", "at": 4_102_444_800u64 }),
+        _ => Value::Null,
+    };
+    json!({ "next": next, "off": null, "failed": null })
+}
+
 pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
 static SILENT: AtomicBool = AtomicBool::new(false);
 // or nothing to anyone, not even how it is (`gamesMute`)
 static MUTE: AtomicBool = AtomicBool::new(false);
+// quiet's game answers the query: three play, and it names one
+static COUNTED: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
 // the controller answers as those up to 0.48 do (`gamesOld`)
 static OLD: AtomicBool = AtomicBool::new(false);
 // no box has made its games image yet (`gamesNoImage`)
 static NO_IMAGE: AtomicBool = AtomicBool::new(false);
+// a game that only a strong password keeps guests from is without one (`gamesGuestsClosed`)
+static CLOSED: AtomicBool = AtomicBool::new(false);
 static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
@@ -165,14 +196,27 @@ pub fn set(value: &Value) {
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
+    // Midgard started, and its system never answering (`gamesStuck`)
+    if value["gamesStuck"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+        // as after any start, what was heard of it before is gone
+        let _ = games(&json!({ "do": "start", "id": "00000000000000a1" }));
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+    }
+    if value["gamesPlan"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.plan = Some(json!({ "restarts": [], "down": [], "warn": [30, 10, 1], "zone": [] })); }
+    }
     // Midgard's game gives up (`gamesFailed`)
     if value["gamesFailed"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.failed = true; }
     }
+    if let Some(on) = value["gamesHeard"].as_bool() { GUS.store(if on { 2 } else { 0 }, Ordering::SeqCst); }
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesCounted"].as_bool() { COUNTED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesGuestsClosed"].as_bool() { CLOSED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
     // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
     let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
@@ -182,6 +226,7 @@ pub fn set(value: &Value) {
 
 fn shown(s: &Server) -> Value {
     json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Server password", "value": "walk-only-not-a-secret" }],
+        "guests_closed": CLOSED.load(Ordering::SeqCst).then_some("Guests can't join yet."),
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 
@@ -219,6 +264,9 @@ impl Source for Stand {
                 s.settings = json!({});
                 s.console.clear();
                 w.boxes.insert(format!("{name}.david"), s);
+                // under way when it is answered, as the controller says it: the
+                // app asks for the list again within seconds, not a minute
+                e["pending"] = json!("create");
                 Ok(e)
             }
             "game-change" => {
@@ -246,6 +294,7 @@ impl Source for Stand {
                 let node = format!("{}.david", e["name"].as_str().unwrap_or_default());
                 if let Some(s) = w.boxes.get_mut(&node) {
                     s.vm = e["running"] == true;
+                    s.stuck = false;
                     s.asleep = false;
                 }
                 Ok(e)
@@ -283,6 +332,14 @@ impl Source for Stand {
         if !s.vm && ask["req"].is_object() && ask["req"]["do"] != "status" {
             return Err(if s.asleep { "the server is asleep" } else { "the server is not running" }.into());
         }
+        // the box's own answers for one that has not come up
+        if s.stuck && ask["req"].is_object() {
+            return match ask["req"]["do"].as_str() {
+                Some("status") => Ok(json!({ "vm": true, "spec": false, "status": null, "want_running": true, "asleep": false, "silent": 312, "game": s.game })),
+                Some("console") => Ok(json!({ "lines": [[0, "[\u{1b}[0;1;31mFAILED\u{1b}[0m] Failed to mount /home."], [1, "You are in emergency mode."]], "next": 2, "boot": true })),
+                _ => Err("the server has not come up yet".into()),
+            };
+        }
         if let Some(v) = ask.get("box") {
             return match v["do"].as_str() {
                 Some("configure") => {
@@ -294,6 +351,11 @@ impl Source for Stand {
                     Ok(shown(s))
                 }
                 Some("settings") => Ok(shown(s)),
+                Some("plan") if s.plan.is_some() => Ok(json!(s.plan)),
+                Some("plan-set") if s.plan.is_some() => {
+                    s.plan = Some(v["plan"].clone());
+                    Ok(json!(s.plan))
+                }
                 Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": if node == "county.david" { 3_200_000_000u64 } else { 14 }, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
                 Some("rebuild") if s.old => {
@@ -315,8 +377,9 @@ impl Source for Stand {
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
-            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david" }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david", "planned": s.plan.as_ref().map(planned) }),
             // a game that does not say who is on
+            "players" if node == "quiet.david" && COUNTED.load(Ordering::SeqCst) => json!({ "players": ["ana"], "on": 3 }),
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
             "mods" if s.old => return Err("this game takes no mods".into()),
@@ -340,6 +403,10 @@ impl Source for Stand {
             }
             // it comes in pieces; the last says the whole's hash
             "mod-write" => {
+                // one laid in its folder by hand is asked about
+                if req["end"] == true && req["name"] == "Laid.pak" && req["over"] != true {
+                    return Err(format!("Laid.pak {}", commonty_games_core::catalogue::NOT_OURS));
+                }
                 if req["end"] == true {
                     let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
                     s.mods.retain(|m| m["name"] != name);
@@ -382,7 +449,22 @@ impl Source for Stand {
 
     fn invited(&self) -> Vec<Invited> {
         let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
-        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
+        let craft = Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place };
+        if AGREED.load(Ordering::SeqCst) { vec![craft, harbor()] } else { vec![craft] }
+    }
+
+    // kim is no friend: asked about first
+    fn offers(&self) -> Vec<Invited> {
+        if AGREED.load(Ordering::SeqCst) { vec![] } else { vec![harbor()] }
+    }
+
+    fn agree(&self, _: &str) -> Result<(), String> {
+        AGREED.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        if crate::walk_people::blocked("sam") { vec![SAM] } else { vec![] }
     }
 
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -402,6 +484,8 @@ impl Source for Stand {
     fn members(&self) -> BTreeMap<String, String> {
         let mut m = self.names();
         m.insert(hex::encode([9u8; 32]), "kim".into());
+        // walk_people.rs's cleo
+        m.insert("cc".repeat(32), "cleo".into());
         m
     }
 
@@ -413,8 +497,10 @@ impl Source for Stand {
         Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
     }
 
-    fn sign_invites(&self, _: &str, invited: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
-        world().added = invited.iter().filter(|k| **k != ANA).copied().collect();
+    fn change_invites(&self, _: &str, who: [u8; 32], stand: commonty_app_device::invites::Stand) -> Result<(), String> {
+        let added = &mut world().added;
+        added.retain(|k| *k != who);
+        added.extend((stand == commonty_app_device::invites::Stand::Invited && who != ANA).then_some(who));
         Ok(())
     }
 
@@ -434,8 +520,14 @@ impl Source for Stand {
 
     fn rebuilds(&self) -> bool { true }
     fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
+    fn ask_first(&self, _: &str, paths: Vec<std::path::PathBuf>) { world().dropped = paths; }
+    fn asked(&self, _: &str) -> Vec<std::path::PathBuf> { self.dropped() }
     fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())
+    }
+
+    fn mods_share(&self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(br#"{"key":"0190a1b2-0000-7000-8000-000000000001"}"#.to_vec())
     }
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -543,6 +635,9 @@ fn games_of_walk() -> &'static Games {
     G.get_or_init(Games::default)
 }
 
+/// Gus on Midgard: on, on his way off, or off
+static GUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// The guests command as the walk's member sees it: one guest, Sam's friend
 /// Gus, on Midgard, and a made-up link for each invite
 pub fn guests(action: &Value) -> Result<Value, String> {
@@ -558,7 +653,17 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": ["sam"], "mods": [],
                 "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
         }
-        Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
+        // taken off, he stays on the page until the box has heard (`gamesHeard`)
+        Some(what @ ("list" | "revoke" | "told")) => {
+            if what == "revoke" { GUS.store(1, Ordering::SeqCst); }
+            let mut all = gus();
+            match GUS.load(Ordering::SeqCst) {
+                0 => {}
+                1 => all[0]["leaving"] = json!(true),
+                _ => all = json!([]),
+            }
+            Ok(json!({ "guests": if action.to_string().contains("midgard") { all } else { json!([]) } }))
+        }
         // what a guest's own app asks: the servers they reach, and one's page
         Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
         _ => Err("not a guest step".into()),
@@ -619,7 +724,8 @@ mod tests {
         let name = s["name"].as_str().unwrap();
         assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
-        assert_eq!(full["state"]["state"], "running", "{full}");
+        // made just now, it is under way (pending "create"), so it is said to be starting
+        assert_eq!(full["state"]["state"], "starting", "{full}");
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);

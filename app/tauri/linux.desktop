@@ -3,12 +3,10 @@ Categories={{categories}}
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Exec={{exec}}{{exec_arg}}
+Exec={{exec}} %u
 StartupWMClass={{exec}}
 Icon=org.commonty.app
 Name={{name}}
 Terminal=false
 Type=Application
-{{#if mime_type}}
-MimeType={{mime_type}}
-{{/if}}
+MimeType=x-scheme-handler/commonty;

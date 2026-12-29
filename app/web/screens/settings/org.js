@@ -8,9 +8,10 @@
 import "../../kit/choice.js";
 import "../../kit/chips.js";
 import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
+import { picker } from "../../shared/people/picker.js";
 
 let list = null;
 const views = new Map();
@@ -153,9 +154,7 @@ function settingsPart(v, tab) {
     }
     return section(title, body);
   };
-  return el("div", { className: "org-pair" },
-    part("Storage", storage, "storage", "box"),
-    part("A leaver's things", leaving, "leaving", "folder"));
+  return [part("Storage", storage, "storage", "box"), part("A leaver's things", leaving, "leaving", "folder")];
 }
 
 function leaveRow(v) {
@@ -230,7 +229,7 @@ function orgPage(v) {
     teams.length || v.can.teams
       ? section("Teams", teams.length ? rows(...teams) : rows(empty("No teams yet")), v.can.teams ? button("New team", () => go("orgTeam", { org: v.id })) : null)
       : null,
-    settingsPart(v, tab),
+    ...settingsPart(v, tab),
     v.role !== "owner" && v.can.leave ? leaveRow(v) : null];
 }
 
@@ -310,7 +309,7 @@ function personPage(v, key) {
 
 // one organisation's page: from what was last read, then read again
 function orgTab(id, p) {
-  const box = el("div", { className: "tab org-tab" });
+  const box = el("c-sections", { className: "tab org-tab" });
   let shown = views.get(id);
   const draw = (v) => box.replaceChildren(...(p.person ? personPage(v, p.person) : orgPage(v)).filter(Boolean));
   if (shown) draw(shown);
@@ -323,28 +322,56 @@ function orgTab(id, p) {
   return box;
 }
 
+// one somebody added this person to, waiting for their own yes
+// (accounts.md, Organisations)
+function invitation(o) {
+  const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
+    meta: "Accept to join its private network and game servers", badge: roleLabel[o.role] ?? "Grants", badgeTone: roleTone[o.role] ?? "grey",
+    action2: "Accept", action: "Leave", danger: true, confirm: `Leave ${o.title}?` });
+  row.onaction2 = async () => {
+    try {
+      await invoke("people", { action: { do: "acceptOrg", org: o.id } });
+      toast(`You joined ${o.title}`);
+      loadSpaces();
+      await loadOrgs();
+    } catch (e) { fail(e); }
+  };
+  row.onaction = async () => {
+    try {
+      await act(o.id, { do: "leave" });
+      views.delete(o.id);
+      toast(`You left ${o.title}`);
+      loadSpaces();
+      await loadOrgs();
+    } catch (e) { fail(e); }
+  };
+  return row;
+}
+
 // Settings, Organisations: the families, then the other organisations,
 // each group with its own New and left out when the person has none (its
 // New then waits below); one opened is its own page (`p.org`), a person in
 // it `p.person`
 export function orgsTab(p) {
   if (p.org) return orgTab(p.org, p);
-  const box = el("div", { className: "tab org-list" });
+  const box = el("c-sections", { className: "tab org-list" });
   const group = (title, l, kind) => section(title, rows(...l.map((o) => {
     const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
       badge: o.role ? roleLabel[o.role] : "Grants", badgeTone: roleTone[o.role] ?? "grey", action2: "Open" });
     row.onaction2 = () => go("settings", tabOf(o.id));
     // a record other than the one first seen: said, never opened
-    if (o.error) row.update({ meta: o.error, badge: undefined, action2: undefined });
+    if (o.error) row.update({ meta: String(failure(o.error)), badge: undefined, action2: undefined });
     return row;
   })), button("New", () => go("orgFound", { kind })));
   watch(box, () => {
     if (!list) { box.replaceChildren(rows(empty("Loading…"))); return; }
+    const asked = list.filter((o) => o.asked);
     const families = list.filter((o) => o.kind === "family");
     const work = list.filter((o) => o.kind !== "family");
     const missing = [!families.length ? button("New family", () => go("orgFound", { kind: "family" })) : null,
       !work.length ? button("New organisation", () => go("orgFound", { kind: "work" })) : null].filter(Boolean);
-    box.replaceChildren(...[families.length ? group("Family", families, "family") : null,
+    box.replaceChildren(...[asked.length ? section("Invitations", rows(...asked.map(invitation))) : null,
+      families.length ? group("Family", families, "family") : null,
       work.length ? group("Organisations", work, "work") : null,
       missing.length ? el("div", { className: "org-new" }, ...missing) : null].filter(Boolean));
   });
@@ -445,7 +472,7 @@ const orgAdd = {
       const tab = tabOf(v.id);
       const who = p.person ? v.people.find((x) => x.key === p.person) : null;
       const back = who ? { label: who.username, go: () => go("settings", { ...tab, person: who.key }) } : { label: v.title, go: () => go("settings", tab) };
-      const username = who ? null : el("c-field", { id: "org-username", label: "Username", placeholder: "ravi", autofocus: true });
+      const username = who ? null : picker({ people: (action) => invoke("people", { action }), id: "org-username", label: "Username", without: v.people.map((x) => x.key), autofocus: true });
       const wh = whatHow(v, { roles: !who, at: p.at, rung: p.rung, fixed: Boolean(p.at) });
       const title = who ? (p.at ? `${who.username}'s grant` : `Add a grant for ${who.username}`) : `Add a person to ${v.title}`;
       return flow(back, title, form(async () => {
@@ -455,7 +482,7 @@ const orgAdd = {
           toast("Saved");
           go("settings", { ...tab, person: who.key });
         } else {
-          const name = username.value.trim().toLowerCase();
+          const { name } = await username.pick();
           await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
           toast(`${name} added`);
           go("settings", tab);

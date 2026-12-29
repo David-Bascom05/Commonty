@@ -61,9 +61,11 @@ fn answers(k: &Value, a: &Asked) -> bool {
 }
 
 /// Where a PIN given for one request counts (rush.rs): on that site, for that
-/// request's own challenge. Another request asks for it again
-pub fn once(host: &str, challenge: &str) -> String {
-    format!("{host} {challenge}")
+/// request's own challenge, and for what the person was asked: to make one or
+/// to sign in with one (`what`, the question's own name). Another request asks
+/// for it again, one with the same challenge too
+pub fn once(what: &str, host: &str, challenge: &str) -> String {
+    format!("{what} {host} {challenge}")
 }
 
 /// The ids a request names, in bytes; what is no id is none of ours
@@ -413,10 +415,10 @@ mod tests {
     #[test]
     fn a_pin_is_for_one_request() {
         let (mut rush, t) = (crate::rush::Rush::default(), std::time::Instant::now());
-        let at = |c| once("library.test", c);
+        let at = |c| once("passkey", "library.test", c);
         rush.given(t, "i1", &at(CHALLENGE));
-        // not another request's, nor another site's, nor a form's
-        for (host, what) in [(at("b3RoZXItY2hhbGxlbmdlLTEyMw"), "passkey"), ("library.test".into(), "fill"), (once("evil.test", CHALLENGE), "passkey")] {
+        // not another request's, nor another site's, nor a form's, nor to make one
+        for (host, what) in [(at("b3RoZXItY2hhbGxlbmdlLTEyMw"), "passkey"), ("library.test".into(), "fill"), (once("passkey", "evil.test", CHALLENGE), "passkey"), (once("newPasskey", "library.test", CHALLENGE), "makePasskey")] {
             rush.given(t, "i1", &at(CHALLENGE));
             assert!(!rush.take(t, "i1", &host, what), "{host}");
         }

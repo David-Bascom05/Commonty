@@ -14,6 +14,11 @@
 //   says auto-stop stopped the game (`asleep`), the box copies its newest
 //   backup out, shuts the VM down and marks it asleep: still the owner's
 //   running, so it keeps its room, but off until a player wakes it.
+// - From a VM's start until its runner first answers, the box keeps what the
+//   guest prints on its console, in memory and only the last of it. Until
+//   then its status says for how long nothing was heard (`silent`), its
+//   console is the guest's (`boot`), and nothing else is asked of it: no
+//   game runs before its runner has its spec.
 // - `wake.sock`: the network's word that a packet came for an asleep
 //   server's node; it is started once, however many words come.
 // - `game.sock`: the app's requests for a server, passed by the storage
@@ -22,21 +27,22 @@
 //   sealed (XChaCha20-Poly1305) under a key derived from the computer's own
 //   disk key, opened only to make a spec or serve a piece.
 
+use commonty_compute_box::attach;
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Record, State};
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
-use commonty_games_core::catalogue::Catalogue;
+use commonty_games_core::catalogue::{Catalogue, Game};
 use commonty_games_core::spec::{self, Kept, Settings};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{Read, Seek, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -50,6 +56,7 @@ pub const PIECE: u64 = 4 << 20;
 pub const COPY_MAX: u64 = 2 << 30;
 /// how often each running server's status is read
 pub const WATCH_EVERY: Duration = Duration::from_secs(5);
+pub const OPEN_EVERY: Duration = Duration::from_secs(30);
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// a server whose status keeps failing is looked at less often, up to this
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
@@ -62,6 +69,14 @@ pub const AT_ONCE: usize = 8;
 const STATUS_CAP: u64 = 64 << 10;
 /// how long a request waits for the one before it on the same server
 const QUEUE_WAIT: Duration = Duration::from_secs(20);
+/// what a guest printed as it started, at most: lines, and bytes in each
+const BOOT_LINES: usize = 500;
+const BOOT_LINE: usize = 1000;
+/// how long a guest that never answers is listened to
+const BOOT_FOR: Duration = Duration::from_secs(3600);
+/// what a server not up yet answers to anything asked of its game; the app
+/// knows by it that there is nothing to save (app/games, NONE_RUNS)
+pub const NOT_UP: &str = "the server has not come up yet";
 /// answers passed over before the one asked for, at most
 const SKIPPED_MAX: usize = 64;
 
@@ -98,6 +113,69 @@ impl OneAtATime {
     }
 }
 
+/// The last lines a guest printed as it started, numbered from 0
+#[derive(Default)]
+struct Printed {
+    lines: VecDeque<String>,
+    next: u64,
+}
+
+impl Printed {
+    fn add(&mut self, raw: &[u8]) {
+        self.lines.push_back(plain(raw));
+        self.next += 1;
+        if self.lines.len() > BOOT_LINES {
+            self.lines.pop_front();
+        }
+    }
+
+    /// The lines from number `after` on, as the runner gives its console
+    fn after(&self, after: u64) -> Value {
+        let first = self.next - self.lines.len() as u64;
+        let lines: Vec<Value> = self.lines.iter().zip(first..).filter(|(_, n)| *n >= after).map(|(l, n)| json!([n, l])).collect();
+        json!({"lines": lines, "next": self.next, "boot": true})
+    }
+}
+
+/// A console line as text and colours: every other escape and control
+/// character is left out, and what is too long
+fn plain(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = String::new();
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        if out.len() >= BOOT_LINE {
+            break;
+        }
+        if c == '\x1b' {
+            if it.next_if_eq(&'[').is_none() {
+                it.next();
+                continue;
+            }
+            let mut args = String::new();
+            while let Some(a) = it.next_if(|a| a.is_ascii_digit() || matches!(a, ';' | '?')) {
+                args.push(a);
+            }
+            if it.next() == Some('m') && args.len() <= 20 && !args.contains('?') {
+                out.push_str(&format!("\x1b[{args}m"));
+            }
+        } else if !c.is_control() || c == '\t' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A VM from its start: which one it is (its QEMU makes its sockets anew),
+/// and, until its runner answers, what its guest prints
+struct Boot {
+    vm: (u64, i64, i64),
+    since: Instant,
+    answered: bool,
+    printed: Arc<Mutex<Printed>>,
+    listening: Option<qmp::Ends>,
+}
+
 pub struct Games {
     pub catalogue: Catalogue,
     pub channels: Arc<OneAtATime>,
@@ -110,6 +188,10 @@ pub struct Games {
     // why a server's last rebuild failed, until the next one or a restart of
     // this service
     not_rebuilt: Mutex<BTreeMap<String, String>>,
+    boots: Mutex<BTreeMap<String, Boot>>,
+    // when this service started: of a VM older than it, it can't say
+    // whether the runner ever answered
+    born: i64,
 }
 
 impl Default for Games {
@@ -122,6 +204,8 @@ impl Default for Games {
             running: Default::default(),
             failing: Default::default(),
             not_rebuilt: Default::default(),
+            boots: Default::default(),
+            born: host::now() as i64,
         }
     }
 }
@@ -191,6 +275,36 @@ impl Games {
         self.not_rebuilt.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned()
     }
 
+    /// A VM that runs, by its sockets: a new one is waited for, unless it is
+    /// older than this service. True when it is new
+    fn runs(&self, id: &str, vm: (u64, i64, i64), now: Instant) -> bool {
+        let mut b = self.boots.lock().unwrap_or_else(|p| p.into_inner());
+        if b.get(id).is_some_and(|b| b.vm == vm) {
+            return false;
+        }
+        let answered = vm.1 <= self.born;
+        b.insert(id.into(), Boot { vm, since: now, answered, printed: Default::default(), listening: None });
+        // it is looked at at once, however long the one before it failed
+        self.failing.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+        !answered
+    }
+
+    /// Its runner answered: its console is its game's from now on
+    fn answered(&self, id: &str) {
+        if let Some(b) = self.boots.lock().unwrap_or_else(|p| p.into_inner()).get_mut(id) {
+            b.answered = true;
+            b.listening = None;
+            b.printed = Default::default();
+        }
+    }
+
+    /// For how long nothing was heard of a server since its VM started, and
+    /// what its guest printed; None once its runner has answered
+    fn silent(&self, id: &str, now: Instant) -> Option<(Duration, Arc<Mutex<Printed>>)> {
+        let b = self.boots.lock().unwrap_or_else(|p| p.into_inner());
+        b.get(id).filter(|b| !b.answered).map(|b| (now.saturating_duration_since(b.since), b.printed.clone()))
+    }
+
     /// Whether a server's status is due a look now
     fn due(&self, id: &str, now: Instant) -> bool {
         self.failing.lock().unwrap_or_else(|p| p.into_inner()).get(id).is_none_or(|(_, at)| now >= *at)
@@ -207,6 +321,30 @@ impl Games {
         let n = f.get(id).map_or(1, |(n, _)| n.saturating_add(1));
         let wait = (WATCH_EVERY * 2u32.saturating_pow(n.min(8) - 1)).min(BACKOFF_MAX);
         f.insert(id.to_string(), (n, now + wait));
+    }
+}
+
+/// Each VM's start noticed, and a new one's console listened to. One passed
+/// over while an order is under way stays the VM it was
+fn boots(c: &Config, games: &Arc<Games>, list: &[Record]) {
+    for r in list {
+        let (id, d) = (&r.settings.id, host::dirs(c, &r.settings.id));
+        let Ok(m) = fs::symlink_metadata(d.game()) else { continue };
+        if !games.runs(id, (m.ino(), m.mtime(), m.mtime_nsec()), Instant::now()) {
+            continue;
+        }
+        let Ok(mut line) = qmp::pipe(&d.console(), r.uid, BOOT_FOR) else { continue };
+        let printed = {
+            let mut b = games.boots.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(b) = b.get_mut(id) else { continue };
+            b.listening = Some(line.ends());
+            b.printed.clone()
+        };
+        std::thread::spawn(move || {
+            while let Ok(l) = line.read_capped(STATUS_CAP) {
+                printed.lock().unwrap_or_else(|p| p.into_inner()).add(&l);
+            }
+        });
     }
 }
 
@@ -573,10 +711,104 @@ fn asleep_piece(c: &Config, id: &str, save: u64, offset: u64) -> Result<Value, S
 }
 
 /// A running server's runner told its spec, when it says it has none
+// the ports the running game's guests reach, as its spec had them: settings
+// saved since count from the next start, like the rest of them
+fn ports_path(c: &Config, id: &str) -> PathBuf {
+    host::dirs(c, id).disks.join("game-ports")
+}
+
+type Ports = (Vec<u16>, Vec<u16>);
+
+fn ports_given(c: &Config, id: &str, game: &Game, env: &commonty_games_core::settings::Env) -> Result<(), String> {
+    let ports: Ports = if game.guests_closed(env).is_some() { Default::default() } else { game.open_ports() };
+    host::replace_file(&ports_path(c, id), json!(ports).to_string().as_bytes(), host::own_uid(), 0o600)
+}
+
+/// TCP and UDP; None for a server with no settings yet
+fn ports_now(c: &Config, id: &str, catalogue: &Catalogue) -> Result<Option<Ports>, String> {
+    match fs::read(ports_path(c, id)) {
+        Ok(b) => return serde_json::from_slice(&b).map(Some).map_err(|e| format!("game-ports: {e}")),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    // started before its ports were noted
+    let Some(k) = kept(c, id)? else { return Ok(None) };
+    let game = spec::game_of(catalogue, &k.settings.game)?;
+    Ok(Some(if game.admin_where_players_join() { Default::default() } else { game.open_ports() }))
+}
+
 fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String> {
     let Some(k) = kept(c, &r.settings.id)? else { return Ok(()) };
     let spec = spec::spec(catalogue, &k, memory_mib(r))?;
+    // no game runs in it while it waits for this
+    ports_given(c, &r.settings.id, &spec.game, &spec.env)?;
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
+}
+
+/// How long whoever is on has, once told their server stops
+pub const WARN_TIME: Duration = Duration::from_secs(30);
+
+/// Whoever is on a server about to stop told so. True if they were: with
+/// nobody on, or a game that cannot list them or say a thing, there is nothing
+/// to wait for
+pub fn warn(c: &Config, r: &Record) -> bool {
+    // asked while the box's order waits to be answered: briefly
+    warn_through(|req, limit| ask(c, r, req, limit.min(WARN_ASK), LINE_MAX))
+}
+
+const WARN_ASK: Duration = Duration::from_secs(5);
+
+fn warn_through(mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> bool {
+    let on = fetch(&json!({"do": "players"}), STATUS_WAIT).is_ok_and(|p| p["players"].as_array().is_some_and(|l| !l.is_empty()) || p["on"].as_u64().is_some_and(|n| n > 0));
+    on && fetch(&json!({"do": "say", "text": "This server stops in 30 seconds. Get to a safe place."}), STATUS_WAIT).is_ok()
+}
+
+/// What a person's ask of the runner says of the game staying stopped over a
+/// boot: a stop holds it, a start or a roll back lets it go
+fn holds(verb: Option<&str>) -> Option<bool> {
+    match verb {
+        Some("stop") => Some(true),
+        Some("start" | "rollback") => Some(false),
+        _ => None,
+    }
+}
+
+/// A person's ask of the runner, with the hold it sets or lets go: a stop
+/// holds only once taken. A start or a roll back lets go before it is asked,
+/// so that an answer lost on the way never has the game stopped again, and
+/// holds as before where the runner says it still would not run it
+fn asked(host: &Mutex<Host>, id: &str, req: &Value, mut ask: impl FnMut(&Value) -> Result<Value, String>) -> Result<Value, String> {
+    let holds = holds(req["do"].as_str());
+    let was = host::lock(host).state.computers.get(id).is_some_and(|r| r.held);
+    if holds == Some(false) {
+        host::lock(host).hold(id, false)?;
+    }
+    match ask(req) {
+        Ok(v) => {
+            if holds == Some(true) {
+                host::lock(host).hold(id, true)?;
+            }
+            Ok(v)
+        }
+        Err(e) => {
+            if holds == Some(false) && was && ask(&json!({"do": "status"})).is_ok_and(|s| s["want_running"] == false) {
+                host::lock(host).hold(id, true)?;
+            }
+            Err(e)
+        }
+    }
+}
+
+/// The game held stopped, stopped again in a runner that would run it
+fn keep_stopped(host: &Mutex<Host>, c: &Config, r: &Record) {
+    let id = &r.settings.id;
+    if !host::lock(host).state.computers.get(id).is_some_and(|r| r.held) {
+        return;
+    }
+    let stop = json!({"do": "stop"});
+    if let Err(e) = ask(c, r, &stop, deadline(&stop), STATUS_CAP) {
+        eprintln!("game server {id}: not stopped again: {e}");
+    }
 }
 
 /// Copied out, then off, marked asleep
@@ -612,8 +844,10 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
             .filter(|r| r.settings.os == Os::Games && r.running && !r.asleep && r.trashed.is_none() && !h.is_busy(&r.settings.id))
             .cloned()
             .collect();
+        games.boots.lock().unwrap_or_else(|p| p.into_inner()).retain(|id, _| h.state.computers.get(id).is_some_and(|r| r.running));
         (h.config.clone(), list)
     };
+    boots(&c, games, &list);
     let (host, g) = (host.clone(), games.clone());
     each_alone(games, list, move |r, _held| {
         let id = r.settings.id.clone();
@@ -624,10 +858,14 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
         let st = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP);
         g.looked(&id, st.is_ok(), Instant::now());
         let Ok(st) = st else { return };
+        g.answered(&id);
         if st["spec"] == false {
-            if let Err(e) = give_spec(&c, &r, &g.catalogue) {
-                eprintln!("game server {id}: its spec: {e}");
+            match give_spec(&c, &r, &g.catalogue) {
+                Ok(()) => keep_stopped(&host, &c, &r),
+                Err(e) => eprintln!("game server {id}: its spec: {e}"),
             }
+        } else if st["want_running"] == true && r.held {
+            keep_stopped(&host, &c, &r);
         } else if st["asleep"] == true {
             put_to_sleep(&host, &c, &r);
         }
@@ -649,7 +887,40 @@ fn each_alone(games: &Games, list: Vec<Record>, f: impl Fn(Record, Held) + Send 
     }
 }
 
+/// Each game server's open ports said to the box's network, which closes the
+/// rest to guests (games.md, How a guest's device reaches its server). Said
+/// again every OPEN_EVERY: that service may have started since. The faults, in
+/// words
+pub fn say_ports(host: &Mutex<Host>, catalogue: &Catalogue) -> Vec<String> {
+    let (c, list) = {
+        let h = host.lock().unwrap_or_else(|p| p.into_inner());
+        let list: Vec<Record> = h.state.computers.values().filter(|r| r.settings.os == Os::Games && r.running && r.trashed.is_none()).cloned().collect();
+        (h.config.clone(), list)
+    };
+    let one = |r: &Record| -> Result<(), String> {
+        let Some((tcp, udp)) = ports_now(&c, &r.settings.id, catalogue)? else { return Ok(()) };
+        for n in &r.settings.networks {
+            attach::open(&c.attach, n, &tcp, &udp)?;
+        }
+        Ok(())
+    };
+    list.iter().filter_map(|r| one(r).err().map(|e| format!("game server {}: its ports for guests: {e}", r.settings.id))).collect()
+}
+
 pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>) {
+    // on a thread of its own: a slow network service holds up no server
+    let (h, g) = (host.clone(), games.clone());
+    std::thread::spawn(move || {
+        let mut before = vec![];
+        loop {
+            let faults = say_ports(&h, &g.catalogue);
+            if faults != before {
+                faults.iter().for_each(|f| eprintln!("{f}"));
+                before = faults;
+            }
+            std::thread::sleep(OPEN_EVERY);
+        }
+    });
     loop {
         look(&host, &games);
         std::thread::sleep(WATCH_EVERY);
@@ -747,8 +1018,23 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             (h.config.clone(), r, busy)
         };
         let id = r.settings.id.clone();
-        let _places = games.places(&id, QUEUE_WAIT)?;
         let up = !busy && host::running(&c, &id);
+        // not up yet: said from what the box knows, nothing waited for
+        if up {
+            boots(&c, games, std::slice::from_ref(&r));
+        }
+        if let (Some(req), true, Some((since, printed))) = (&a.req, up, games.silent(&id, Instant::now())) {
+            return match req["do"].as_str() {
+                Some("status") => {
+                    let k = kept(&c, &id)?;
+                    Ok(json!({"vm": true, "spec": false, "status": null, "want_running": true, "asleep": false, "silent": since.as_secs(), "game": game_of(k.as_ref()),
+                        "renew": host::behind(&c.images, &r), "rebuildFailed": games.not_rebuilt(&id)}))
+                }
+                Some("console") => Ok(printed.lock().unwrap_or_else(|p| p.into_inner()).after(req["after"].as_u64().unwrap_or(0))),
+                _ => Err(NOT_UP.into()),
+            };
+        }
+        let _places = games.places(&id, QUEUE_WAIT)?;
         match (a.verb, a.req) {
             (Some(Verb::Configure { settings, number }), _) => {
                 // one form at a time: its number is compared and kept with it
@@ -801,7 +1087,8 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             }
             (None, Some(req)) if up => {
                 let plays = || Ok(kept(&c, &id)?.and_then(|k| spec::world_played(&k)));
-                let v = with_a_world(&req, plays, |req| ask(&c, &r, req, deadline(req), LINE_MAX))?;
+                // one refused for its world leaves the hold as it was
+                let v = with_a_world(&req, plays, |req| asked(host, &id, req, |q| ask(&c, &r, q, deadline(q), LINE_MAX)))?;
                 if req["do"] == "status" {
                     let k = kept(&c, &id)?;
                     let waiting = v["spec"] == false && k.is_none();
@@ -832,6 +1119,109 @@ mod tests {
     use super::*;
     use commonty_compute_box::games::{forget, FILES};
     use commonty_compute_box::computer::{Computer, Nic, Where, GIB};
+
+    #[test]
+    fn a_stop_holds_the_game_and_a_start_or_roll_back_lets_it_go() {
+        assert_eq!(holds(Some("stop")), Some(true));
+        assert_eq!(holds(Some("start")), Some(false));
+        assert_eq!(holds(Some("rollback")), Some(false));
+        for other in ["status", "save", "restore", "say", "console"] {
+            assert_eq!(holds(Some(other)), None, "{other}");
+        }
+    }
+
+    // the hold as a watcher would find it while a person's ask is under way,
+    // after it, and while the watcher is kept off the server
+    #[test]
+    fn a_start_lets_the_hold_go_before_it_is_asked() {
+        let dir = std::env::temp_dir().join(format!("compute-games-hold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": dir.join("state"), "run": dir.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc",
+            "cpu_millis": 3000, "memory": 5u64 << 30,
+        }))
+        .unwrap();
+        let mut h = Host::open(cfg).unwrap();
+        let id = "1111111111111111";
+        h.state.computers.insert(id.into(), record(id, Os::Games, "craft.dana"));
+        let host = Mutex::new(h);
+        let held = || host::lock(&host).state.computers[id].held;
+        let run = |verb: &str, answer: Result<(), &str>, wanted: bool| {
+            let mut seen = vec![];
+            let _ = asked(&host, id, &json!({"do": verb}), |q| {
+                if q["do"] == "status" {
+                    return Ok(json!({ "want_running": wanted }));
+                }
+                seen.push(held());
+                answer.map(|()| json!({})).map_err(String::from)
+            });
+            seen
+        };
+        // a stop holds once taken, not before and not where refused
+        assert_eq!(run("stop", Err("refused"), true), [false]);
+        assert!(!held());
+        assert_eq!(run("stop", Ok(()), false), [false]);
+        assert!(held());
+        // a start or roll back the runner did not take holds as before
+        assert_eq!(run("start", Err("the server has no spec yet"), false), [false], "let go while asked");
+        assert!(held());
+        assert_eq!(run("rollback", Err("no complete save"), false), [false]);
+        assert!(held());
+        // one taken whose answer was lost leaves it let go
+        run("start", Err("timed out"), true);
+        assert!(!held());
+        // and one that was never held is not held by a refusal
+        run("start", Err("refused"), false);
+        assert!(!held());
+        // the watcher passes over a server whose ask is under way
+        let games = Games::default();
+        let asking = games.places(id, Duration::ZERO).unwrap();
+        let (looked, seen) = std::sync::mpsc::channel();
+        each_alone(&games, vec![record(id, Os::Games, "craft.dana")], move |_, _| looked.send(()).unwrap());
+        assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(asking);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_vm_is_silent_until_its_runner_answers() {
+        let g = Games::default();
+        let (t, at) = (Instant::now(), g.born + 1);
+        assert!(g.silent("a", t).is_none(), "nothing known of it");
+        g.looked("a", false, t);
+        assert!(g.runs("a", (1, at, 0), t));
+        assert!(g.due("a", t), "a new one is looked at at once");
+        assert!(!g.runs("a", (1, at, 0), t + Duration::from_secs(5)), "the same one");
+        let (since, printed) = g.silent("a", t + Duration::from_secs(200)).unwrap();
+        assert_eq!(since.as_secs(), 200);
+        printed.lock().unwrap().add(b"Failed to mount /home.\r\n");
+        assert_eq!(printed.lock().unwrap().after(0), json!({"lines": [[0, "Failed to mount /home."]], "next": 1, "boot": true}));
+        g.answered("a");
+        assert!(g.silent("a", t).is_none());
+        // started again: waited for anew, and what the one before printed is gone
+        assert!(g.runs("a", (2, at, 0), t));
+        assert_eq!(g.silent("a", t).unwrap().1.lock().unwrap().after(0)["next"], 0);
+        // one from before this service may have answered the service before it
+        assert!(!g.runs("b", (3, at - 1, 0), t));
+        assert!(g.silent("b", t).is_none());
+    }
+
+    #[test]
+    fn a_guests_console_is_text_and_colours_and_only_its_last() {
+        assert_eq!(plain(b"[\x1b[0;32m  OK  \x1b[0m] Mounted\r\n"), "[\x1b[0;32m  OK  \x1b[0m] Mounted");
+        assert_eq!(plain(b"\x1b[2J\x1b[?25l\x1bc\x07a\x1b[1;1Hb\x1b"), "ab");
+        assert!(plain(&[b'x'; 5000]).len() <= BOOT_LINE);
+        let mut p = Printed::default();
+        for n in 0..BOOT_LINES + 3 {
+            p.add(format!("{n}\n").as_bytes());
+        }
+        let all = p.after(0);
+        assert_eq!((all["lines"].as_array().unwrap().len(), &all["lines"][0]), (BOOT_LINES, &json!([3, "3"])));
+        assert_eq!(p.after(BOOT_LINES as u64 + 2)["lines"], json!([[BOOT_LINES + 2, format!("{}", BOOT_LINES + 2)]]));
+    }
 
     // a form kept by a device and given again late never goes over a newer one
     #[test]
@@ -871,6 +1261,7 @@ mod tests {
             trashed: None,
             events: vec![],
             asleep: true,
+            held: false,
             closing_start: None,
         }
     }
@@ -1209,6 +1600,29 @@ mod tests {
         assert!(g.due("a", t));
     }
 
+    // whoever is on is told; with nobody on, no list, or no way to say it,
+    // the stop waits for nothing
+    #[test]
+    fn players_are_told_before_their_server_stops() {
+        for (players, says, told) in [(json!(["ana"]), true, true), (json!(["ana"]), false, false), (json!([]), true, false), (Value::Null, true, false)] {
+            let mut asked = vec![];
+            let waits = warn_through(|req, _| {
+                let verb = req["do"].as_str().unwrap().to_string();
+                asked.push(verb.clone());
+                match verb.as_str() {
+                    "say" if !says => Err("this game has no such command".into()),
+                    "say" => {
+                        assert!(!req["text"].as_str().unwrap().contains("saved"), "nothing is saved yet");
+                        Ok(json!({}))
+                    }
+                    _ => Ok(json!({"players": players})),
+                }
+            });
+            assert_eq!(waits, told, "{players} {says}");
+            assert_eq!(asked.contains(&"say".to_string()), players.as_array().is_some_and(|l| !l.is_empty()));
+        }
+    }
+
     fn scratch_config(name: &str) -> Config {
         let dir = std::env::temp_dir().join(format!("compute-games-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1350,6 +1764,44 @@ mod tests {
         assert!(e.contains("changed"), "{e}");
         assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // guests' ports are those of the game that runs, not of settings saved
+    // while it does
+    #[test]
+    fn guests_ports_are_the_running_games() {
+        let c = scratch_config("ports");
+        let g = commonty_games_core::catalogue::bundled();
+        let id = "g1";
+        fs::create_dir_all(host::dirs(&c, id).disks).unwrap();
+        fs::create_dir_all(c.state.join("keys")).unwrap();
+        fs::write(c.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        assert_eq!(ports_now(&c, id, &g).unwrap(), None);
+        let save = |game: &str, env: &[(&str, &str)]| {
+            let mut k = spec::configure(&g, None, serde_json::from_value(json!({ "game": { "catalogue": game }, "settings": {}, "update_on_start": false })).unwrap(), &mut random).unwrap();
+            k.env.extend(env.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+            keep(&c, id, &k).unwrap();
+            k
+        };
+        let start = |k: &Kept| {
+            let s = spec::spec(&g, k, 1024).unwrap();
+            ports_given(&c, id, &s.game, &s.env).unwrap();
+        };
+        let now = || ports_now(&c, id, &g).unwrap().unwrap();
+        // one that runs since before: its game's ports, or closed where only a password guards it
+        save("valheim", &[]);
+        assert!(now().1.contains(&2456));
+        save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        let weak = save("sven-co-op", &[("RCON_PASSWORD", "hunter2")]);
+        start(&weak);
+        assert_eq!(now(), (vec![], vec![]));
+        // a strong one saved, the game not started again: still the weak one's
+        let strong = save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        start(&strong);
+        assert!(now().1.contains(&27015));
+        fs::remove_dir_all(c.state.parent().unwrap()).unwrap();
     }
 
     #[test]
