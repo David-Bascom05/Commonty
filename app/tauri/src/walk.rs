@@ -1760,6 +1760,9 @@ const HELPERS: &str = "window.__w = {\
   popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title; },\
   /* a click on something that comes in its own time: waited for, then clicked */\
   async press(sel, text) { for (let i = 0; i < 1000 && ![...document.querySelectorAll(sel)].some((x) => !text || x.textContent.includes(text)); i++) await new Promise((done) => setTimeout(done, 20)); this.click(sel, text); },\
+  /* scrolled to once it is there; the step's check asks for `__seen`, so that nothing is left to come when the walk goes on */\
+  async see(sel, how) { window.__seen = ''; for (let i = 0; i < 1000 && !document.querySelector(sel); i++) await new Promise((done) => setTimeout(done, 20));\
+    const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: nothing to see: ' + sel); return; } e.scrollIntoView(how); window.__seen = sel; },\
   homeWithout(...off) { return window.__home.filter((n) => !off.includes(n)).join(); },\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
@@ -5215,10 +5218,10 @@ fn phone() -> Vec<Step> {
         s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
         // the longest name and username there are, and a picture: read whole
         // wherever a friend stands, since a phone has nothing to point with
-        s("PhoneFriendsFaces", "__w.world({ friendsLong: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } }))).then(() => setTimeout(() => document.querySelector('.friends [data-part=friends]').scrollIntoView(), 600))", "=(() => { const r = document.querySelector('.friends [data-part=friends] [data-person^=aa]'); return r.querySelector('.people-face').naturalWidth === 96 && r.querySelector('.name').textContent.length === 40 && [...r.querySelectorAll('.name, .meta')].every((e) => e.scrollWidth <= e.clientWidth); })()"),
+        s("PhoneFriendsFaces", "window.__seen = ''; __w.world({ friendsLong: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } }))).then(() => setTimeout(() => __w.see('.friends [data-part=friends]'), 600))", "=window.__seen === '.friends [data-part=friends]' && (() => { const r = document.querySelector('.friends [data-part=friends] [data-person^=aa]'); return r.querySelector('.people-face').naturalWidth === 96 && r.querySelector('.name').textContent.length === 40 && [...r.querySelectorAll('.name, .meta')].every((e) => e.scrollWidth <= e.clientWidth); })()"),
         s("PhoneFriendsMe", "document.querySelector('.friends [data-part=me]').scrollIntoView()", "=document.querySelector('#friend-my-name input').value.length === 40 && ((top) => top >= 0 && top < innerHeight / 2)(document.querySelector('.friends [data-part=me]').getBoundingClientRect().top)"),
         s("PhoneFriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'hohenz'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const [b, s] = document.querySelectorAll('.results .hit.person .what > *'); return b.textContent.startsWith('Maximiliana A') && s.textContent.endsWith('mm1 · Your friend') && [b, s].every((e) => e.scrollWidth <= e.clientWidth); })()"),
-        s("PhoneFriendsInvite", "__w.menu('Friends'); setTimeout(() => __w.click('.friends [data-part=friends] c-button button', 'Game server'), 500); setTimeout(() => __w.click('.games-page .server', 'midgard'), 1000); setTimeout(() => document.querySelector('.addmember').scrollIntoView({ block: 'center' }), 1300)", "=(() => { const o = [...document.querySelectorAll('.addmember .people-offers button')].find((b) => b.querySelector('.people-face')); return o.querySelector('.aka').textContent.length === 40 && [...o.querySelectorAll('.pname, .aka')].every((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().bottom <= o.getBoundingClientRect().bottom); })()"),
+        s("PhoneFriendsInvite", "window.__seen = ''; __w.menu('Friends'); setTimeout(async () => { await __w.press('.friends [data-part=friends] c-button button', 'Game server'); await __w.press('.games-page .server', 'midgard'); await __w.see('.addmember', { block: 'center' }); }, 500)", "=window.__seen === '.addmember' && (() => { const o = [...document.querySelectorAll('.addmember .people-offers button')].find((b) => b.querySelector('.people-face')); return o.querySelector('.aka').textContent.length === 40 && [...o.querySelectorAll('.pname, .aka')].every((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().bottom <= o.getBoundingClientRect().bottom); })()"),
     ]
 }
 
@@ -5259,7 +5262,11 @@ fn android() -> Vec<Step> {
         "DocsSearchKeys" => s("DocsSearchKeys", "__w.click('.doc-main .doc-all button'); { const i = document.querySelector('.doc-side input'); i.focus(); const key = (k) => i.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); __w.type('.doc-side input', 'recovery key'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); window.__second = document.querySelectorAll('.doc-found')[1].dataset.page; key('Enter'); }", "=document.querySelector('.doc-found.at')?.dataset.page === window.__second && document.querySelector('.doc-found.on')?.dataset.page === window.__second && !document.querySelector('.doc-side').checkVisibility() && (() => { const text = document.querySelector('.doc-main').getBoundingClientRect(); return text.left === 0 && Math.abs(text.right - innerWidth) < 2; })()"),
         _ => st,
     }));
-    steps.extend(phone());
+    // the guides' last step leaves on Home, where the computer's phone walk comes from another screen
+    steps.extend(phone().into_iter().map(|st| match st.name {
+        "PhoneHome" => still(st.name, st.act, st.expect, "the guides' last step left on Home, and a press on its name stays there"),
+        _ => st,
+    }));
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
     steps.push(s("ScanCode", "__w.click('.flow c-button button', 'Scan its code')", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"));
