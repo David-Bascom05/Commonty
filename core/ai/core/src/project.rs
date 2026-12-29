@@ -4,6 +4,7 @@
 //! its `folder`; deleted, a project leaves its chats as they are.
 use crate::chat::{id_ok, Chat};
 use crate::files::{self, File};
+use crate::memory;
 use commonty_ai_runtime::backend::{Message, Role};
 use serde::{Deserialize, Serialize};
 
@@ -38,11 +39,12 @@ impl About {
     }
 }
 
-/// What a project gives each of its chats
+/// What goes with each question of a chat besides the chat itself: what its project gives it, and the lines remembered
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Project {
     pub told: String,
     pub files: Vec<File>,
+    pub remembered: Vec<String>,
 }
 
 impl Project {
@@ -54,8 +56,10 @@ impl Project {
             first.files.splice(0..0, self.files.iter().cloned());
         }
         let mut out = files::messages(&branch.iter().collect::<Vec<_>>(), budget);
-        if !self.told.trim().is_empty() {
-            out.insert(0, Message::text(Role::System, self.told.trim()));
+        let told = Some(self.told.trim().to_string()).filter(|t| !t.is_empty());
+        let first: Vec<String> = told.into_iter().chain(memory::framed(&self.remembered)).collect();
+        if !first.is_empty() {
+            out.insert(0, Message::text(Role::System, first.join("\n\n")));
         }
         out
     }
@@ -80,7 +84,7 @@ mod tests {
         c.add(rec(2, Some(1), Role::Assistant, "80 cm", vec![]));
         c.add(rec(3, Some(2), Role::User, "And high?", vec![]));
         let leaf = format!("{:032x}", 3);
-        let p = Project { told: " Answer in centimetres \n".into(), files: vec![file("plan.txt", "of the project")] };
+        let p = Project { told: " Answer in centimetres \n".into(), files: vec![file("plan.txt", "of the project")], remembered: vec![] };
         let m = p.messages(&c, &leaf, None);
         assert_eq!((m.len(), m[0].role, m[0].joined().as_str()), (4, Role::System, "Answer in centimetres"));
         let first = m[1].joined();
@@ -88,7 +92,7 @@ mod tests {
         assert_eq!(m[3].joined(), "And high?");
         // too long for the person's own hardware: a later question has the parts that fit it
         let long = (0..400).map(|i| format!("Line {i} says nothing of note here.\n")).collect::<String>() + "The shelf is 211 cm high.\n";
-        let p = Project { told: String::new(), files: vec![file("plan.txt", &long)] };
+        let p = Project { told: String::new(), files: vec![file("plan.txt", &long)], remembered: vec![] };
         let m = p.messages(&c, &leaf, Some(600));
         assert!(m[0].role == Role::User && m[2].joined().contains("…]"));
         // no project: as the chat alone

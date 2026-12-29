@@ -11,6 +11,7 @@
 //! A lock ends every answer being written, and the engine's process with the
 //! words in it. What was written by then is saved, sealed; an answer by this
 //! device's own model goes on from there after the unlock.
+use memory::Seen;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::{NotSaved, Stamp};
@@ -42,6 +43,7 @@ pub mod boxes;
 pub mod files;
 mod keys;
 mod local;
+pub mod memory;
 pub mod projects;
 pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
@@ -472,6 +474,8 @@ fn clear_chats(d: &Device) -> Result<(), String> {
         let id = n.strip_prefix(DRAFTS).or_else(|| n.strip_prefix(chat::FOLDER)?.split('/').next()).unwrap_or_default().to_string();
         if gone.contains(&id) {
             left.entry(id).or_default().push(n);
+        } else if let Some(id) = n.strip_prefix(commonty_ai::memory::FOLDER).filter(|id| gone.contains(*id)) {
+            left.entry(id.into()).or_default().push(n);
         } else if let Some(id) = n.strip_prefix(project::FOLDER).and_then(|p| p.split('/').find(|id| gone.contains(*id))) {
             left.entry(id.into()).or_default().push(n);
         }
@@ -570,7 +574,7 @@ fn go_on(d: &Device) {
         let Ok(ch) = d.ai_chat(&chat_id) else { continue };
         let Some(r) = ch.records.get(&id).filter(|r| r.unfinished).cloned() else { continue };
         let meta = d.ai_meta(&chat_id);
-        if let Err(e) = projects::of(d, &meta).and_then(|p| write(d, &chat_id, &ch, &meta, &p, r, Instant::now())) {
+        if let Err(e) = inside(d, &meta).and_then(|p| write(d, &chat_id, &ch, &meta, &p, r, Instant::now())) {
             eprintln!("AI: an answer did not go on: {e}");
         }
     }
@@ -688,6 +692,7 @@ impl AiDevice for Device {
             Some("state") => {
                 Ok(json!({
                     "settings": self.ai_settings(),
+                    "memory": memory::view(self).unwrap_or(Value::Null),
                     "monty": by::choice_view(self),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
@@ -826,6 +831,7 @@ impl AiDevice for Device {
                 stop_answers(|w| held(&w.record).id == id);
                 Ok(json!({ "ok": true }))
             }
+            Some(what) if what.starts_with("memory") => memory::handle(self, what, action),
             Some(what) if what.starts_with("project") => projects::handle(self, what, action),
             Some("rename") | Some("pin") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
@@ -910,7 +916,7 @@ impl AiDevice for Device {
         begun_in(&mut meta, action);
         let settings = self.ai_settings();
         let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
-        local::read(self, projects::of(self, &meta)?.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+        local::read(self, Project { remembered: memory::texts(&memory::of(self, &settings, &Limit::default(), &seen(action))?), ..projects::of(self, &meta)? }.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -962,7 +968,10 @@ impl AiDevice for Device {
             projects::there(self, &meta.folder)?;
         }
         // before the question is kept: one that cannot be read refuses it
-        let project = projects::of(self, &meta)?;
+        let seen = seen(action);
+        meta.no_memory = seen == Seen::LeftOut;
+        let go = memory::of(self, &self.ai_settings(), &meta.pin, &seen)?;
+        let project = Project { remembered: memory::texts(&go), ..projects::of(self, &meta)? };
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
@@ -993,6 +1002,7 @@ impl AiDevice for Device {
             ch.add(q.clone());
             q.id
         };
+        memory::were_shown(self, &go)?;
         if meta.title.is_empty() {
             meta.title = ch.title();
         }
@@ -1012,6 +1022,18 @@ impl AiDevice for Device {
 /// The same for a message read before it is sent and for its answer: the room left for one decides what is read
 fn limits() -> Limits {
     Limits { max_output: 16_000, ..Default::default() }
+}
+
+/// The remembered lines that go with a question, as the page has them; none given: they are left out of the chat
+fn seen(action: &Value) -> Seen {
+    let Some(all) = action["memory"].as_array() else { return Seen::LeftOut };
+    Seen::Beside(all.iter().filter_map(|l| Some((str_of(l, "id")?, str_of(l, "text")?))).collect())
+}
+
+/// What goes with an answer gone on with: as it was asked
+fn inside(d: &Device, meta: &Meta) -> Result<Project, String> {
+    let seen = if meta.no_memory { Seen::LeftOut } else { Seen::Before };
+    Ok(Project { remembered: memory::texts(&memory::of(d, &d.ai_settings(), &meta.pin, &seen)?), ..projects::of(d, meta)? })
 }
 
 /// A chat not begun yet is in the project it is written in. True: it was put into one
@@ -1082,7 +1104,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
         }
     }
     let begun = (!so_far.is_empty()).then(|| r.message());
-    let (ch, project) = (ch.clone(), project.clone());
+    let (ch, mut project) = (ch.clone(), project.clone());
     let name = chat::record_path(chat_id, &r.id).ok_or("not a chat")?;
     let on = copies(d, &name)?.1;
     let sitting = Begun::now(d)?;
@@ -1123,6 +1145,9 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
         let settings = if own_things { d.ai_settings() } else { settings };
         let allowed = |app: &str| things::may_go(&settings, &pin, search, app);
         let (ch, mut from, left) = ch.only(&question, &allowed);
+        if !allowed(memory::NAME) {
+            project.remembered.clear();
+        }
         let mut messages: Vec<Message> = project.messages(&ch, &question, room(&pin));
         messages.extend(begun);
         // before anything is asked: an answer cut short holds them too
@@ -1130,6 +1155,10 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
             if !from.contains(&p.service) {
                 from.push(p.service.clone());
             }
+        }
+        // an answer can say a line again
+        if !project.remembered.is_empty() && !from.iter().any(|a| a == memory::NAME) {
+            from.push(memory::NAME.into());
         }
         let without = (!left.is_empty()).then_some(Without { apps: left, search: search && pin.provider.is_some() });
         if without.is_some() {

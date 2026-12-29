@@ -17,6 +17,7 @@ struct World {
     chats: Vec<Value>,
     /// each as its page has it: id, name, told, files
     projects: Vec<Value>,
+    memory: Vec<Value>,
     records: Vec<(String, Value)>,
     port: Option<u16>,
     drafts: std::collections::BTreeMap<String, (String, u64)>,
@@ -66,6 +67,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
                 json!({ "id": hex(2), "title": "Trip to Lisbon", "folder": "", "at": 1_797_100_000, "pin": { "provider": hex(9), "model": "claude-opus-5-5" } }),
             ],
             projects: vec![],
+            memory: vec![],
             records: vec![
                 (c1.clone(), json!({ "id": hex(3), "parent": null, "role": "user", "parts": [{ "type": "text", "text": "How do I descale a kettle?" }], "at": 1_797_200_000 })),
                 (c1.clone(), json!({ "id": hex(4), "parent": hex(3), "role": "assistant", "parts": [{ "type": "text", "text": "Fill it halfway with equal parts water and white vinegar, boil, leave it an hour, then rinse twice." }], "provenance": prov, "at": 1_797_200_005 })),
@@ -226,7 +228,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         }
         Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
-            "settings": w.settings, "monty": w.monty, "keys": w.keys, "apps": w.apps,
+            "memory": w.memory, "settings": w.settings, "monty": w.monty, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p), "search": commonty_ai::search::has(p.id) })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
@@ -347,6 +349,16 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.records.retain(|(c, _)| json!(c) != id);
             Ok(json!({ "ok": true }))
         }
+        Some(what) if what.starts_with("memory") => {
+            match what {
+                "memoryAdd" => w.memory.insert(0, json!({ "id": next(), "text": action["text"], "shown": false, "here": true })),
+                "memoryEdit" => w.memory.iter_mut().filter(|l| l["id"] == action["id"]).for_each(|l| l["text"] = action["text"].clone()),
+                "memoryDelete" => w.memory.retain(|l| l["id"] != action["id"]),
+                "memoryClear" => w.memory.clear(),
+                _ => w.settings["services"]["memory"] = json!(commonty_app_ai::things::routes(&action["to"])?),
+            }
+            Ok(json!({ "memory": w.memory, "settings": w.settings }))
+        }
         Some(what) if what.starts_with("project") => {
             if what == "projectSet" && action["id"].is_null() {
                 w.projects.push(json!({ "id": next(), "name": action["name"], "told": "", "files": [] }));
@@ -396,6 +408,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             meta["thorough"] = action["thorough"].clone();
             meta["search"] = action["search"].clone();
             meta["things"] = action["things"].clone();
+            for l in w.memory.iter_mut().filter(|l| action["memory"].as_array().is_some_and(|m| m.iter().any(|m| m["id"] == l["id"] && m["text"] == l["text"]))) {
+                l["shown"] = json!(true);
+            }
             let things = action["things"] == true;
             let search = action["search"] == true;
             let busy = action["text"] == "Is it busy?";

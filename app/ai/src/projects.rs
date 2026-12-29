@@ -42,7 +42,7 @@ pub fn of(d: &Device, meta: &Meta) -> Result<Project, String> {
         Loaded::Missing => return Ok(Project::default()),
         Loaded::Unreadable => return Err(UNREAD.into()),
     };
-    Ok(Project { told, files: files_of(d, id).map_err(|_| UNREAD)?.into_iter().map(|f| f.1).collect() })
+    Ok(Project { told, remembered: vec![], files: files_of(d, id).map_err(|_| UNREAD)?.into_iter().map(|f| f.1).collect() })
 }
 
 /// For a chat that is put into one: it is there

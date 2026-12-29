@@ -135,6 +135,9 @@ pub struct Meta {
     /// the person's own things are looked through for it
     #[serde(default)]
     pub things: bool,
+    /// what the person has remembered is left out of it
+    #[serde(default)]
+    pub no_memory: bool,
     pub at: u64,
 }
 
