@@ -2442,7 +2442,9 @@ function drawThread(v) {
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
 
   function one(c, answers = null) {
-    const saved = c.id !== "new" && !c.deleted, done = Boolean(answers && c.resolved && !c.deleted), shut = done && !unfolded.has(c.id);
+    const saved = c.id !== "new" && !c.deleted, done = Boolean(answers && c.resolved && !c.deleted);
+    if (done && !news?.shown && [c, ...answers].some((a) => isNew(v.issue.id, a))) unfolded.add(c.id);
+    const shut = done && !unfolded.has(c.id);
     const fold = () => { if (shut) unfolded.add(c.id); else unfolded.delete(c.id); draw(); };
     return el("li", { className: `pj-comment${done ? " done" : ""}${isNew(v.issue.id, c) ? " new" : ""}`, dataset: { id: c.id } },
       // (written by another in the team it came from: on the word of who moved it)

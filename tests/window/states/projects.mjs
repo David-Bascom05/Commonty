@@ -1118,11 +1118,12 @@ async function told(p) {
     const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("told: " + what); };
     const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); }, at = Math.floor(Date.now() / 1000) - 3600, was = window.__said;
     window.__said = "A line\\n\\n".repeat(40);
+    const settle = async () => { $('.pj-comment[data-id="c"] .pj-settle').click(); await wait(); }; await go({ kind: "issue", id: "i2" }); await settle(); // (its thread is resolved: opened too)
     window.__more = [{ id: "t1", issue: "i2", key: "HM-2", title: "Hang it", kind: "status", what: "passed", teamName: "House", detail: "", byName: "Bo", at: at + 3700, read: false }, { id: "t2", issue: "i2", key: "HM-2", title: "Hang it", kind: "comments", what: "comment", teamName: "House", detail: "Which", byName: "Bo", at, read: false }]; await go({ kind: "inbox" });
     const row = $('.pj-note-row[data-note="t1"]'); no("handed back is not said: " + row?.textContent, row?.textContent.includes("Bo handed it back"));
     row.click(); await wait();
     const c = $('.pj-comment.new'), r = c?.getBoundingClientRect(); no("the new answer is not marked", c?.dataset.id === "c2" && document.querySelectorAll(".pj-comment.new").length === 1); no("it is not opened there: " + r?.top, r?.top > 0 && r?.bottom <= innerHeight);
-    window.__more = undefined; window.__said = was; await go({ kind: "issue", id: "i2" }); no("marked with nothing new", !$(".pj-comment.new"));
+    window.__more = undefined; window.__said = was; await go({ kind: "issue", id: "i2" }); no("marked with nothing new", !$(".pj-comment.new")); await settle();
     await go({ kind: "mine" }); return found; })()`);
 }
 // A thread is settled to one line that opens, and is open again by a press or
