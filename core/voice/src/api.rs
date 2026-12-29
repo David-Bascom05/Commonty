@@ -39,6 +39,9 @@ const MOST_VOCAB: usize = 5000;
 pub struct Api<'a> {
     pub files: &'a dyn Files,
     pub now: u64,
+    /// The time, where it is confirmed (not by this device's clock alone, which may be a year off). Only by this one is a
+    /// dictation past its time: without it none is deleted or hidden for its age
+    pub sure: Option<u64>,
     /// this device, as a short hex name, for its own settings file
     pub device: &'a str,
     pub mac: bool,
@@ -102,7 +105,7 @@ impl Api<'_> {
     // what is due is not shown, also before `expire` has come to it
     fn history(&self) -> Vec<Record> {
         let keeping = self.keeping();
-        self.files.list(HISTORY).names.iter().filter_map(|p| read::<Record>(self.files, p).ok().flatten()).filter(|r| keeping.is_none_or(|k| !r.expired(self.now, k))).collect()
+        self.files.list(HISTORY).names.iter().filter_map(|p| read::<Record>(self.files, p).ok().flatten()).filter(|r| keeping.is_none_or(|k| !self.over(r, k))).collect()
     }
 
     fn apps(&self, account: &Account) -> Vec<Value> {
@@ -146,7 +149,7 @@ impl Api<'_> {
     /// The text of a dictation that was kept, tidied since. False: the person deleted it meanwhile, or keeps none any more, and
     /// it does not come back.
     pub fn keep_tidied(&self, was: &Record, text: String) -> Result<bool, String> {
-        if self.keeping().is_none_or(|k| was.expired(self.now, k)) {
+        if self.keeping().is_none_or(|k| self.over(was, k)) {
             return Ok(false);
         }
         let bytes = |r: &Record| serde_json::to_vec(r).map_err(|e| e.to_string());
@@ -158,7 +161,8 @@ impl Api<'_> {
     #[must_use]
     pub fn expire(&self) -> bool {
         let Some(keep) = self.keeping() else { return false };
-        if keep == Retention::Forever {
+        // (nor is anything old before the time is confirmed: that is waited for, and nothing to tell of)
+        if keep == Retention::Forever || (keep != Retention::Off && self.sure.is_none()) {
             return true;
         }
         self.remove_where(|path| match self.files.get(path)? {
@@ -168,12 +172,17 @@ impl Api<'_> {
         .1
     }
 
+    // whether none of it is kept any longer: history off, or past its time by a time that is sure
+    fn over(&self, r: &Record, keep: Retention) -> bool {
+        keep == Retention::Off || self.sure.is_some_and(|now| r.expired(now, keep))
+    }
+
     // one whose words make no sense does not say when it was: an error, but where none is kept
     fn due(&self, bytes: &[u8], keep: Retention) -> Result<bool, String> {
         if keep == Retention::Off {
             return Ok(true);
         }
-        serde_json::from_slice::<Record>(bytes).map(|r| r.expired(self.now, keep)).map_err(|e| e.to_string())
+        serde_json::from_slice::<Record>(bytes).map(|r| self.over(&r, keep)).map_err(|e| e.to_string())
     }
 
     // deletes every dictation that can be named and is meant; how many, and whether that was all of them
@@ -374,7 +383,7 @@ pub mod tests {
     }
 
     fn api(m: &Mem, now: u64) -> Api<'_> {
-        Api { files: m, now, device: "ab12", mac: false }
+        Api { files: m, now, sure: Some(now), device: "ab12", mac: false }
     }
 
     fn entry(id: &str, kind: &str, folder: &str, title: &str, text: &str) -> Value {
@@ -406,7 +415,7 @@ pub mod tests {
             assert!(api(&m, 100).current().is_err() && api(&m, 100).run(&set).is_err(), "{name}");
             assert_eq!(*m.0.lock().unwrap(), was, "{name}");
             let l = Shows(m);
-            let a = Api { files: &l, now: 100, device: "ab12", mac: false };
+            let a = Api { files: &l, now: 100, sure: None, device: "ab12", mac: false };
             assert!(a.current().is_err() && a.run(&set).is_err(), "{name}");
             assert_eq!(*l.0.0.lock().unwrap(), was, "{name}");
         }
@@ -511,6 +520,33 @@ pub mod tests {
         m.put(&format!("{DIR}/account"), b"not settings").unwrap();
         assert!(!later.expire());
         assert_eq!(m.list(HISTORY).names.len(), 1);
+    }
+
+    // The same dictations under a clock that is a year behind, a year ahead, right but not confirmed, and right
+    #[test]
+    fn without_a_confirmed_time_nothing_is_old_whatever_the_clock_says() {
+        let (day, now) = (86_400, 1_800_000_000);
+        for (clock, sure) in [(now - 365 * day, None), (now + 365 * day, None), (now, None), (now, Some(now))] {
+            let m = Mem::default();
+            for (id, at) in [("old", now - 40 * day), ("new", now - day), ("ahead", now + 365 * day)] {
+                m.put(&record(id, at).path(), &serde_json::to_vec(&record(id, at)).unwrap()).unwrap();
+            }
+            m.put(&record("torn", now).path(), b"{ torn").unwrap();
+            let a = Api { sure, ..api(&m, clock) };
+            let shown = || a.run(&json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().len();
+            let all = sure.is_none();
+            assert_eq!(shown(), if all { 3 } else { 2 }, "{clock} {sure:?}");
+            assert_eq!(a.expire(), all, "waiting for the time is nothing to tell of: {clock} {sure:?}");
+            // chosen anew: the same rule
+            let mut set = a.run(&json!({ "do": "state" })).unwrap()["account"].clone();
+            set["history"] = json!("month");
+            assert_eq!(a.run(&json!({ "do": "setAccount", "account": set })).is_ok(), all);
+            assert_eq!((m.list(HISTORY).names.len(), shown()), if all { (4, 3) } else { (3, 2) }, "{clock} {sure:?}");
+            // none kept, or all cleared, needs no clock
+            set["history"] = json!("off");
+            a.run(&json!({ "do": "setAccount", "account": set })).unwrap();
+            assert!(m.list(HISTORY).names.is_empty(), "{clock} {sure:?}");
+        }
     }
 
     // One save does not open: all the others go all the same, and the person hears of it

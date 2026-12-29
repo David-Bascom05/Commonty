@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 fn keep_everything(d: &Device) {
     let id = device_id(d).unwrap();
     let own = Own::new(d);
-    let api = Api { files: &own, now: now(), device: &id, mac: false };
+    let api = Api { files: &own, now: now(), sure: None, device: &id, mac: false };
     let state = api.run(&json!({ "do": "state" })).unwrap();
     api.run(&json!({ "do": "setAccount", "account": state["account"] })).unwrap();
     api.run(&json!({ "do": "setDevice", "device": state["device"] })).unwrap();
@@ -58,7 +58,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
 
     // cleared, and the person's own is neither read nor touched
     let own = Own::new(&d);
-    let api = Api { files: &own, now: now(), device: "ab12", mac: false };
+    let api = Api { files: &own, now: now(), sure: None, device: "ab12", mac: false };
     let before = api.run(&json!({ "do": "state" })).unwrap();
     assert_eq!((&before["counts"]["history"], &before["counts"]["library"]), (&json!(1), &json!(2)));
     api.run(&json!({ "do": "clearHistory" })).unwrap();
@@ -278,7 +278,7 @@ fn hears(d: &Device, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend:
 
 fn begin_as(d: &Device, kind: Kind) -> u64 {
     let id = device_id(d).unwrap();
-    begin_recording(d, &Api { files: &Own::new(d), now: now(), device: &id, mac: false }, kind, None).unwrap()
+    begin_recording(d, &Api { files: &Own::new(d), now: now(), sure: None, device: &id, mac: false }, kind, None).unwrap()
 }
 
 fn ask(d: &Device, action: Value) -> Result<Value, String> {
@@ -407,7 +407,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     assert_eq!(meetings(&d)["left"], json!([]), "a meeting going on is not left over");
     // Record pressed again, in another window: refused, and it takes nothing
     let id = device_id(&d).unwrap();
-    assert!(begin_recording(&d, &Api { files: &Own::new(&d), now: now(), device: &id, mac: false }, Kind::Meeting, None).is_err());
+    assert!(begin_recording(&d, &Api { files: &Own::new(&d), now: now(), sure: None, device: &id, mac: false }, Kind::Meeting, None).is_err());
     ask(&d, json!({ "do": "note", "text": "and Kim" })).unwrap();
     let text = ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().to_string();
     assert!(there.load(Ordering::SeqCst), "kept until the meeting is saved");
@@ -644,8 +644,12 @@ fn a_dictation_deleted_while_it_is_tidied_stays_deleted_and_so_when_history_is_t
 
 #[test]
 fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
+    register();
     let tmp = tempfile::tempdir().unwrap();
-    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    drop(alone(tmp.path()));
+    let d = commonty_app_device::testing::told_the_time(tmp.path(), Arc::new(std::sync::Mutex::new(Some(0))));
+    d.unlock(Some(PIN)).unwrap();
+    hears(&d, 1, Arc::new(Hears(|| {})));
     let old = |id: &str| {
         let r = Record { id: id.into(), text: "old".into(), raw: "old".into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: "x".into(), at: now() - 40 * 86_400 };
         Own::new(&d).put(&r.path(), &serde_json::to_vec(&r).unwrap()).unwrap();
@@ -663,6 +667,34 @@ fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
     d.lock(commonty_app_core::lock::Why::Asked);
 }
 
+// This device's clock a year behind, a year ahead, nobody to ask, and right: only by the last is a dictation old. The list
+// shows all the others meanwhile, and nobody is told of anything
+#[test]
+fn a_wrong_clock_neither_deletes_nor_hides_a_dictation() {
+    const YEAR: i64 = 365 * 86_400;
+    for (ahead, left) in [(Some(YEAR), 3), (Some(-YEAR), 3), (None, 3), (Some(0), 2)] {
+        let tmp = tempfile::tempdir().unwrap();
+        drop(alone(tmp.path()));
+        let d = commonty_app_device::testing::told_the_time(tmp.path(), Arc::new(std::sync::Mutex::new(ahead)));
+        d.unlock(Some(PIN)).unwrap();
+        let own = Own::new(&d);
+        // by the right time: forty days old, a day old, and dated ahead by another device
+        let right = now().checked_add_signed(ahead.unwrap_or(0)).unwrap();
+        for (id, at) in [("old", right - 40 * 86_400), ("new", right - 86_400), ("ahead", right + 86_400)] {
+            let r = Record { id: id.into(), text: id.into(), raw: id.into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: "x".into(), at };
+            own.put(&r.path(), &serde_json::to_vec(&r).unwrap()).unwrap();
+        }
+        let shown = || ask(&d, json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().len();
+        // the look at an unlock and once a day, the one after a dictation, and a time chosen anew
+        expire(&sitting(&d).unwrap());
+        let account = ask(&d, json!({ "do": "state" })).unwrap()["account"].clone();
+        ask(&d, json!({ "do": "setAccount", "account": account })).unwrap();
+        assert_eq!((own.list(commonty_voice::api::HISTORY).names.len(), shown()), (left, left), "{ahead:?}");
+        assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["notice"], Value::Null, "{ahead:?}");
+        d.lock(commonty_app_core::lock::Why::Asked);
+    }
+}
+
 #[test]
 fn a_dictation_that_cannot_be_read_now_is_not_said_to_be_deleted() {
     use std::os::unix::fs::PermissionsExt;
@@ -673,7 +705,7 @@ fn a_dictation_that_cannot_be_read_now_is_not_said_to_be_deleted() {
     keep_everything(&d);
     let id = device_id(&d).unwrap();
     let own = Own::new(&d);
-    let api = Api { files: &own, now: now(), device: &id, mac: false };
+    let api = Api { files: &own, now: now(), sure: None, device: &id, mac: false };
     // every save waiting here, as it is while the disk gives none of them
     let mut files = vec![];
     let mut folders = vec![tmp.path().to_path_buf()];

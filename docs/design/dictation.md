@@ -528,7 +528,9 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Auto-delete after the member's period (Dictation settings, "Keep
   history": off, 1 day, 7 days, 30 days (default), 1 year, forever).
   Each device deletes expired records at an unlock, after a dictation is kept and once a day, and shows none that is due, so the deletion holds
-  even if one device is lost; storage's history of deleted files is not
+  even if one device is lost. Only by a time the users service confirmed in this sitting (`Device::confirmed_now`): offline, or with a
+  clock that is off, none is old, deleted or hidden, until a later look. A record dated ahead waits for its date, and one dated ten years
+  back was dated by a clock that had stopped and stays; "off" and clearing need no clock; storage's history of deleted files is not
   kept for these (they are written with a no-history flag, Open, 3).
 - History off: no record is written; the last dictation stays in memory
   for "Correct last dictation" until the next one.

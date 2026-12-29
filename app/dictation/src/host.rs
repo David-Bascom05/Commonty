@@ -31,7 +31,7 @@ pub(crate) struct Hosted<'a, P: Platform> {
 impl<P: Platform> Hosted<'_, P> {
     fn with_api<R>(&self, f: impl FnOnce(&Api) -> R) -> R {
         let own = Own::new(self.sitting.device());
-        let api = Api { files: &own, now: now(), device: self.id, mac: cfg!(target_os = "macos") };
+        let api = Api { files: &own, now: now(), sure: sure(self.sitting.device()), device: self.id, mac: cfg!(target_os = "macos") };
         f(&api)
     }
 }

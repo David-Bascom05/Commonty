@@ -112,7 +112,7 @@ fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
     while working(sitting) {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let own = Own::new(sitting.device());
-        let now_chord = Api { files: &own, now: now(), device: id, mac: false }.current().map(|c| c.1.hotkey);
+        let now_chord = Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().map(|c| c.1.hotkey);
         if now_chord.is_ok_and(|c| c != chord) {
             return true;
         }
@@ -126,7 +126,7 @@ fn run(sitting: &Sitting) {
     while working(sitting) {
         let chord = {
             let own = Own::new(device);
-            Api { files: &own, now: now(), device: &id, mac: false }.current().map(|c| c.1.hotkey)
+            Api { files: &own, now: now(), sure: None, device: &id, mac: false }.current().map(|c| c.1.hotkey)
         };
         let Ok(chord) = chord else {
             std::thread::sleep(std::time::Duration::from_secs(1));

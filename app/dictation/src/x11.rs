@@ -63,7 +63,7 @@ fn run(sitting: &Sitting) {
     let mut dictator = Dictator::default();
     while working(sitting) {
         let chord = Own::new(device);
-        let Ok((_, settings, _)) = Api { files: &chord, now: now(), device: &id, mac: false }.current() else {
+        let Ok((_, settings, _)) = Api { files: &chord, now: now(), sure: None, device: &id, mac: false }.current() else {
             // not readable now: the shortcut that is held stays
             std::thread::sleep(Duration::from_secs(1));
             continue;

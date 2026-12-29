@@ -39,7 +39,7 @@ impl Platform for Mac {
 /// None: it cannot be read now
 fn chord_of(device: &Device, id: &str) -> Option<String> {
     let own = Own::new(device);
-    Api { files: &own, now: now(), device: id, mac: true }.current().ok().map(|c| c.1.hotkey)
+    Api { files: &own, now: now(), sure: None, device: id, mac: true }.current().ok().map(|c| c.1.hotkey)
 }
 
 pub(crate) fn run(sitting: &Sitting) {

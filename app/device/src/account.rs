@@ -182,6 +182,12 @@ impl Device {
         (commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW).then_some(theirs)
     }
 
+    /// This device's time, put right by what the boxes said of its clock when they refused it: a date for what is made now,
+    /// never a reason to delete
+    pub fn likely_now(&self) -> u64 {
+        now().saturating_add_signed(commonty_storage_net::remote::clock_off().unwrap_or(0))
+    }
+
     pub fn users(&self) -> Result<Arc<Users>, String> {
         let mut slot = self.users.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(u) = slot.as_ref() {

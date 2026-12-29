@@ -49,6 +49,7 @@ crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
 crate::account: impl Device :: pub fn learn_boxes(&self, c: &mut Client)
+crate::account: impl Device :: pub fn likely_now(&self) -> u64
 crate::account: impl Device :: pub fn manage(&self, m: &Manage) -> Result<Step, String>
 crate::account: impl Device :: pub fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String>
 crate::account: impl Device :: pub fn pending_view(&self) -> (Option<Holding>, Option<Joining>)

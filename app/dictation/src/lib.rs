@@ -80,6 +80,8 @@ struct Live {
     with: Option<(commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary)>,
     /// see `Own::turn`
     turn: Arc<std::sync::Mutex<()>>,
+    /// a time the users service confirmed in this sitting, and when that was (`sure`)
+    confirmed: Option<(u64, std::time::Instant)>,
     /// how often `expire_daily` was begun
     expiring: u64,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
@@ -333,7 +335,7 @@ fn model_state(device: &Device) -> Result<Value, String> {
     // the large Whisper is shown only where the person's language needs it, the small one only until a better one is here
     let own = Own::new(device);
     let id = device_id(device)?;
-    let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current()?.1.languages;
+    let languages = Api { files: &own, now: now(), sure: None, device: &id, mac: cfg!(target_os = "macos") }.current()?.1.languages;
     let wants_whisper = models::needs_whisper(&languages);
     let hears = models::hears(&store, &languages);
     let shown = |r: &Role| match r {
@@ -543,7 +545,7 @@ fn left_alone(sitting: &Sitting, run: u64) -> bool {
 /// and typed nowhere, and the person is told, until they record again
 fn end_full(device: &Device, id: &str, run: u64, kind: Kind) {
     let own = Own::new(device);
-    let api = Api { files: &own, now: now(), device: id, mac: cfg!(target_os = "macos") };
+    let api = Api { files: &own, now: now(), sure: sure(device), device: id, mac: cfg!(target_os = "macos") };
     let ended = match kind {
         Kind::Dictation => format!("Dictation stopped after {} minutes, the longest it lasts.", commonty_voice::audio::MAX_SECONDS / 60),
         Kind::Meeting => format!("The meeting's recording stopped after {} hours, the longest it lasts.", MEETING_SECONDS / 3600),
@@ -610,11 +612,24 @@ fn said(device: &Device) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.said += 1));
 }
 
-/// The dictations whose keeping time is over, deleted
+/// The time as it was confirmed in this sitting, and what has passed since; None: not confirmed yet
+fn sure(device: &Device) -> Option<u64> {
+    let (then, since) = sitting(device).ok()?.memory(|l: &mut Live| l.confirmed)??;
+    Some(then + since.elapsed().as_secs())
+}
+
+/// The dictations whose keeping time is over, deleted. By a confirmed time alone, asked for once a day (never on the window's
+/// thread): offline or with a clock that is off none is old, until a later look
 fn expire(sitting: &Sitting) {
     if working(sitting) {
+        let known = sitting.memory(|l: &mut Live| l.confirmed).flatten().is_some_and(|(_, t)| t.elapsed().as_secs() < 86_400);
+        if !known {
+            if let Some(now) = sitting.device().confirmed_now() {
+                let _ = sitting.memory(|l: &mut Live| l.confirmed = Some((now, std::time::Instant::now())));
+            }
+        }
         let own = Own::new(sitting.device());
-        if !(Api { files: &own, now: now(), device: "", mac: false }).expire() && working(sitting) {
+        if !(Api { files: &own, now: now(), sure: sure(sitting.device()), device: "", mac: false }).expire() && working(sitting) {
             // until the next look, or the next recording
             notice_until(sitting.device(), now() + 86_400, format!("{}, past the time you keep them.", commonty_voice::api::LEFT));
         }
@@ -626,11 +641,17 @@ fn expire_daily(sitting: &Sitting) {
     // one of these goes on, however often it is begun
     let Some(mine) = sitting.memory(|l: &mut Live| { l.expiring += 1; l.expiring }) else { return };
     let mut last = 0;
+    // not confirmed: again soon, then more and more rarely
+    let (mut tried, mut again) = (None::<std::time::Instant>, 5);
     while working(sitting) && sitting.memory(|l: &mut Live| l.expiring) == Some(mine) {
         // by the clock: a computer that slept for days does it when it wakes
-        if now().abs_diff(last) >= 86_400 {
-            last = now();
+        if now().abs_diff(last) >= 86_400 && tried.is_none_or(|t| t.elapsed().as_secs() >= again) {
             expire(sitting);
+            if sure(sitting.device()).is_some() {
+                last = now();
+            } else {
+                (tried, again) = (Some(std::time::Instant::now()), (again * 2).min(900));
+            }
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
@@ -644,7 +665,9 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     if as_heard {
         account.clean_up = false;
     }
-    let title = meeting_title(now());
+    // a date to go by later: the confirmed time, or what the boxes say of this clock
+    let at = api.sure.unwrap_or_else(|| device.likely_now());
+    let title = meeting_title(at);
     let own = Own::new(device);
     let s = sitting(device)?;
     let meeting = s.memory(|l: &mut Live| l.meeting.clone()).flatten();
@@ -654,7 +677,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
-    let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: now(), notes: &notes };
+    let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
     let rec = recorder(device)?;
     if matches!(take, Take::Kept) && !rec.has_kept() {
         return Err("There is no recording to try again".into());
@@ -703,7 +726,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                     }
                     let device = sitting.device();
                     let own = Own::new(device);
-                    let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
+                    let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
                     // not if the person deleted it meanwhile
                     if api.keep_tidied(&r, cleaned) == Ok(true) {
                         said(device);
@@ -795,7 +818,7 @@ fn auto_pass(sitting: &Sitting, decode: Decode) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let own = Own::new(device);
-    let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
+    let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
     let Ok((account, _, _)) = api.current() else { return };
     let listing: Vec<(String, u64)> = device
         .with_client(|c| Ok(c.list().into_iter().filter(|l| !l.conflict).map(|l| (l.path.clone(), l.time)).collect()))
@@ -892,7 +915,7 @@ impl DictationExt for Device {
             return Err(OFF.into());
         }
         let id = device_id(self)?;
-        let api = Api { files: &Own::new(self), now: now(), device: &id, mac: cfg!(target_os = "macos") };
+        let api = Api { files: &Own::new(self), now: now(), sure: sure(self), device: &id, mac: cfg!(target_os = "macos") };
         let (_, settings, vocab) = api.current()?;
         recorder(self)?.transcribe(&models_dir(self), pcm, &settings, &vocab, still)
     }
@@ -903,7 +926,7 @@ impl DictationExt for Device {
         }
         let id = device_id(self)?;
         let own = Own::new(self);
-        let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
+        let api = Api { files: &own, now: now(), sure: sure(self), device: &id, mac: cfg!(target_os = "macos") };
         match action["do"].as_str() {
             Some("models") => model_state(self),
             Some("pause") => model_pause(self),

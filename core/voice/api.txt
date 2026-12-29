@@ -41,6 +41,7 @@ crate::api: pub struct Api<'a> :: pub device: &'a str
 crate::api: pub struct Api<'a> :: pub files: &'a dyn Files
 crate::api: pub struct Api<'a> :: pub mac: bool
 crate::api: pub struct Api<'a> :: pub now: u64
+crate::api: pub struct Api<'a> :: pub sure: Option<u64>
 crate::api: pub trait Files
 crate::api: pub trait Files :: fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>
 crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Listed
