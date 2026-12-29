@@ -1598,6 +1598,7 @@ dependencies = [
  "commonty-projects",
  "commonty-shapes",
  "commonty-shared-pdf",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1757,6 +1758,7 @@ dependencies = [
  "commonty-feed",
  "commonty-held",
  "commonty-network",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1900,6 +1902,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-mail-core",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -1958,24 +1961,33 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-loopback",
  "commonty-music-cast",
  "commonty-music-core",
  "commonty-music-play",
  "commonty-music-store",
  "commonty-music-subsonic",
+ "commonty-shared-take",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
  "hex",
  "serde",
  "serde_json",
  "tauri",
  "tempfile",
+ "tokio",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
 ]
 
@@ -2085,6 +2097,7 @@ dependencies = [
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-ffmpeg",
  "commonty-storage-net",
@@ -3158,6 +3171,17 @@ dependencies = [
  "commonty-pdf",
  "commonty-pdf-edit",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-shared-take"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@
 //! controls, a decoding thread per track, the next track opened and
 //! decoded ahead for gapless play, and the output pulling from it all.
 use crate::decode::Decoder;
+use crate::equalizer::{Curve, Equalizer};
 use crate::gain::{self, Gain};
 use crate::output::{OutFormat, Output};
 use crate::quality::{self, Network, Version};
@@ -13,7 +14,7 @@ use commonty_music_core::source::RangeSource;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -32,6 +33,26 @@ pub const LOCKED_MOST_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// A clock set back by up to this does not end a locked queue (a correction)
 pub const CLOCK_BACK_MS: u64 = 5 * 60 * 1000;
+
+/// The longest fade from one song to the next
+pub const FADE_MOST_MS: u64 = 12_000;
+/// What must be decoded of the next song before it fades in
+const FADE_READY_MS: u64 = 500;
+/// How long the sleep timer takes to go quiet once its minutes are over
+pub const SLEEP_FADE_MS: u64 = 5000;
+
+/// When play stops by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sleep {
+    #[default]
+    Off,
+    /// at this time of the player's clock
+    At(u64),
+    /// once the song that plays has ended
+    Song,
+    /// once the last song in a row of the album that plays has ended
+    Album,
+}
 
 /// The time in milliseconds, for the bound on a locked queue: the wall
 /// clock, which goes on while the computer sleeps (0: it cannot be read);
@@ -147,6 +168,9 @@ pub struct Status {
     pub length_ms: Option<u64>,
     pub playing: bool,
     pub locked: bool,
+    pub sleep: Sleep,
+    /// how long until a timer of minutes ends
+    pub sleep_left_ms: Option<u64>,
     /// decoded and waiting, current and next track together
     pub buffered_ms: u64,
     /// the next track's decoded lead, once it has been opened
@@ -179,6 +203,9 @@ struct Stream {
     /// frames sent and not yet played
     queued: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
+    /// opened ahead: of the album of the song before it, and straight after it there
+    of_album: bool,
+    follows: bool,
 }
 
 impl Stream {
@@ -209,7 +236,7 @@ impl Stream {
             Ok(t) => (Some(rx), Some(t), false, None),
             Err(e) => (None, None, true, Some(e.to_string())),
         };
-        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread }
+        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread, of_album: false, follows: false }
     }
 
     /// Copy what is decoded into `out`; with `wait`, wait for the decoder
@@ -357,6 +384,14 @@ fn decode(
     }
 }
 
+/// The song before, going quiet while the next one comes.
+struct Fade {
+    stream: Stream,
+    /// frames of the fade, and those that have passed
+    of: u64,
+    done: u64,
+}
+
 /// Seconds from silence to full volume.
 const VOLUME_RAMP: f32 = 0.05;
 
@@ -385,6 +420,15 @@ struct Inner {
     original_on_data: bool,
     current: Option<Stream>,
     next: Option<Stream>,
+    /// how long one song fades into the next (0: not), and the fade that goes on
+    fade_ms: u64,
+    fade: Option<Fade>,
+    /// room for the song that goes, kept so that the output's thread makes none
+    under: Vec<f32>,
+    equalizer: Equalizer,
+    sleep: Sleep,
+    /// the timer's own volume, on its way down once its minutes are over
+    drowsy: f32,
     /// where the current stream began, and what has played of it
     start_ms: u64,
     played: u64,
@@ -394,6 +438,17 @@ struct Inner {
     heard: Vec<Heard>,
     /// streams let go of, to be joined outside the lock
     dead: Vec<Stream>,
+    /// as it was when whoever looks on was last told (`on_change`)
+    told: Option<Look>,
+}
+
+/// What the system's own controls show, all but the place that goes on by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Look {
+    queue: usize,
+    song: Option<usize>,
+    from_ms: u64,
+    playing: bool,
 }
 
 impl Inner {
@@ -407,6 +462,11 @@ impl Inner {
         let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
         let factor = gain::factor(self.gain, &item.track.tags());
         Some(Stream::spawn(at, item, version, start_ms, self.out, factor))
+    }
+
+    fn look(&self) -> Look {
+        let queue = self.queue.as_ref().map_or(0, |_| Arc::as_ptr(&self.alive.0) as usize);
+        Look { queue, song: self.order.get(self.at).copied(), from_ms: self.start_ms, playing: self.playing }
     }
 
     fn position_ms(&self) -> u64 {
@@ -462,6 +522,113 @@ impl Inner {
         self.alive = Alive::new(self.clock.clone(), true);
     }
 
+    /// Whether the songs at `a` and `b` of the play order are of one album: with
+    /// `row`, also straight after one another there.
+    fn one_album(&self, a: usize, b: usize, row: bool) -> bool {
+        let (Some(a), Some(b)) = (self.item(a), self.item(b)) else { return false };
+        let (a, b) = (a.track.tags(), b.track.tags());
+        if a.album.is_none() || a.album != b.album || a.album_artists != b.album_artists {
+            return false;
+        }
+        if !row {
+            return true;
+        }
+        let (d, e) = (a.disc.unwrap_or(1), b.disc.unwrap_or(1));
+        match (a.track, b.track) {
+            (Some(x), Some(y)) => (d == e && x.checked_add(1) == Some(y)) || (d.checked_add(1) == Some(e) && y == 1),
+            // no numbers to tell by: their album's songs stay together
+            _ => true,
+        }
+    }
+
+    /// Whether play stops when the song that plays ends.
+    fn sleeps_after(&self) -> bool {
+        match self.sleep {
+            Sleep::Song => true,
+            Sleep::Album => !self.after(self.at).is_some_and(|n| {
+                n > self.at && self.next.as_ref().filter(|s| s.index == n).map_or_else(|| self.one_album(self.at, n, false), |s| s.of_album)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Frames until the song that plays begins to go, none when it does not
+    /// fade; at 0, how long the fade is.
+    fn before_fade(&self) -> Option<(u64, u64)> {
+        if self.fade_ms == 0 || self.fade.is_some() || self.repeat == Repeat::One || self.sleeps_after() {
+            return None;
+        }
+        let (c, n) = (self.current.as_ref()?, self.next.as_ref()?);
+        if Some(n.index) != self.after(self.at) || n.follows {
+            return None;
+        }
+        let frames = |ms: u64| ms * u64::from(self.out.rate) / 1000;
+        let length = |at: usize| self.item(at).and_then(|i| i.track.length_ms);
+        // no more than a third of either: a short song is heard too
+        let third = length(self.at).unwrap_or(u64::MAX).min(length(n.index).unwrap_or(u64::MAX)) / 3;
+        let fade = frames(self.fade_ms.min(third));
+        // what is decoded to its end is known to the frame
+        let left = if c.finishing.load(Ordering::Acquire) { c.queued_frames() } else { frames(length(self.at)?).saturating_sub(self.start_ms * u64::from(self.out.rate) / 1000 + self.played) };
+        Some((left.saturating_sub(fade), left.min(fade)))
+    }
+
+    /// The song that plays begins to go, and the next one, open and ready, to come.
+    fn begin_fade(&mut self, of: u64) {
+        let (Some(next), Some(stream)) = (self.next.take(), self.current.take()) else { return };
+        self.at = next.index;
+        self.start_ms = 0;
+        self.played = 0;
+        self.current = Some(next);
+        self.fade = Some(Fade { stream, of: of.max(1), done: 0 });
+    }
+
+    /// The song that goes, under `out`, which holds the one that comes: as
+    /// loud together as one alone.
+    fn mix(&mut self, out: &mut [f32], wait: bool) {
+        let Some(f) = &mut self.fade else { return };
+        let ch = usize::from(self.out.channels);
+        self.under.clear();
+        self.under.resize(out.len(), 0.0);
+        f.stream.take(&mut self.under, wait, ch);
+        for (new, old) in out.chunks_mut(ch).zip(self.under.chunks(ch)) {
+            let x = (f.done as f32 / f.of as f32).min(1.0) * std::f32::consts::FRAC_PI_2;
+            let (up, down) = x.sin_cos();
+            for (n, o) in new.iter_mut().zip(old) {
+                *n = (*n * up + *o * down).clamp(-1.0, 1.0);
+            }
+            f.done += 1;
+        }
+        if f.done >= f.of {
+            self.dead.extend(self.fade.take().map(|f| f.stream));
+        }
+    }
+
+    /// The timer's minutes, once they are over: quieter, then paused. Over
+    /// while nothing played, it is only off.
+    fn drowse(&mut self, out: &mut [f32]) {
+        let Sleep::At(t) = self.sleep else { return };
+        if (self.clock)() < t {
+            return;
+        }
+        let step = 1000.0 / (self.out.rate as f32 * SLEEP_FADE_MS as f32);
+        for frame in out.chunks_mut(usize::from(self.out.channels)) {
+            self.drowsy = (self.drowsy - step).max(0.0);
+            for s in frame {
+                *s *= self.drowsy;
+            }
+        }
+        if !self.playing || self.drowsy == 0.0 {
+            self.playing = false;
+            self.waits = None;
+            self.wake();
+        }
+    }
+
+    fn wake(&mut self) {
+        self.sleep = Sleep::Off;
+        self.drowsy = 1.0;
+    }
+
     /// The current track has ended: on to the next, gaplessly when it was
     /// opened ahead.
     fn advance(&mut self) {
@@ -474,10 +641,15 @@ impl Inner {
         }
         self.start_ms = 0;
         self.played = 0;
+        let sleeps = self.sleeps_after();
+        if sleeps {
+            self.wake();
+        }
         match self.after(self.at) {
             Some(n) => {
                 self.at = n;
                 self.current = self.opened(n).or_else(|| self.spawn(n, 0));
+                self.playing = !sleeps;
             }
             None => {
                 self.drop_next();
@@ -497,7 +669,8 @@ impl Inner {
     /// one is decoded to its end or is near it by the entry's length.
     fn prefetch(&mut self) {
         let Some(c) = &self.current else { return };
-        if self.next.is_some() {
+        // in a fade two are open already
+        if self.next.is_some() || self.fade.is_some() {
             return;
         }
         let left = self.item(self.at).and_then(|i| i.track.length_ms).map(|l| l.saturating_sub(self.position_ms()));
@@ -506,22 +679,43 @@ impl Inner {
             return;
         }
         if let Some(n) = self.after(self.at) {
+            let (of_album, follows) = (self.one_album(self.at, n, false), self.one_album(self.at, n, true));
             self.next = self.spawn(n, 0);
+            if let Some(s) = &mut self.next {
+                (s.of_album, s.follows) = (of_album, follows);
+            }
         }
     }
 
     fn fill(&mut self, out: &mut [f32], wait: bool) {
         let ch = usize::from(self.out.channels);
+        let rate = u64::from(self.out.rate);
         let mut i = 0;
         while i < out.len() {
             if !self.playing {
                 break;
             }
-            let Some(cur) = self.current.as_mut() else {
+            let fade = self.before_fade();
+            if self.current.is_none() {
                 self.playing = false;
                 break;
-            };
-            let n = cur.take(&mut out[i..], wait, ch);
+            }
+            let ready = |s: &Stream| wait || s.queued_frames() * 1000 >= FADE_READY_MS * rate;
+            let mut most = out.len();
+            match fade {
+                // the next song is not ready yet: this one goes on, and the fade is shorter
+                Some((0, of)) if of > 0 && self.next.as_ref().is_some_and(ready) => {
+                    self.begin_fade(of);
+                    continue;
+                }
+                Some((until, _)) if until > 0 => most = most.min(i + (until as usize).saturating_mul(ch)),
+                _ => {}
+            }
+            if let Some(f) = &self.fade {
+                most = most.min(i + ((f.of - f.done) as usize).saturating_mul(ch));
+            }
+            let n = self.current.as_mut().map_or(0, |c| c.take(&mut out[i..most], wait, ch));
+            self.mix(&mut out[i..i + n], wait);
             i += n;
             self.played += (n / ch) as u64;
             if let Some((jump, since)) = self.waits.take_if(|_| n > 0) {
@@ -529,7 +723,7 @@ impl Inner {
                     self.heard.push(Heard { jump, ms: since.elapsed().as_millis() as u64 });
                 }
             }
-            if cur.done() {
+            if self.current.as_ref().is_some_and(Stream::done) {
                 self.advance();
                 continue;
             }
@@ -540,6 +734,8 @@ impl Inner {
             }
         }
         out[i..].fill(0.0);
+        self.equalizer.run(&mut out[..i]);
+        self.drowse(&mut out[..i]);
         self.loud(&mut out[..i]);
         self.prefetch();
     }
@@ -561,6 +757,7 @@ impl Inner {
     /// so a decoder busy in a slow read never holds up the player.
     fn drop_current(&mut self) {
         self.dead.extend(self.current.take());
+        self.dead.extend(self.fade.take().map(|f| f.stream));
     }
 
     fn drop_next(&mut self) {
@@ -633,11 +830,69 @@ impl Inner {
 
 struct Shared {
     inner: Mutex<Inner>,
+    onlooker: Arc<Onlooker>,
+}
+
+/// Who is told when something else plays: on the output's own thread, which
+/// has nothing else to do while the system asks for samples elsewhere
+/// (`Feed::attend`).
+#[derive(Default)]
+struct Onlooker {
+    said: Mutex<Said>,
+    came: Condvar,
+}
+
+#[derive(Default)]
+struct Said {
+    /// something changed since it was last told
+    news: bool,
+    /// the player is gone
+    over: bool,
+    who: Option<Box<dyn FnMut() + Send>>,
+}
+
+impl Onlooker {
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn news(&self) {
+        self.said().news = true;
+        self.came.notify_one();
+    }
+    fn over(&self) {
+        let who = {
+            let mut s = self.said();
+            s.over = true;
+            s.who.take()
+        };
+        self.came.notify_all();
+        drop(who);
+    }
+    fn attend(&self) {
+        let mut s = self.said();
+        while !s.over {
+            let Some(mut who) = s.news.then(|| s.who.take()).flatten() else {
+                s = self.came.wait(s).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            s.news = false;
+            drop(s);
+            // may be the last to let go of the player: then it is over
+            who();
+            s = self.said();
+            if s.over {
+                // what it held goes outside the lock
+                drop(s);
+                return;
+            }
+            s.who = Some(who);
+        }
+    }
 }
 
 impl Shared {
     fn lock(&self) -> Guard<'_> {
-        let mut g = Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())));
+        let mut g = Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())), &self.onlooker);
         g.expire();
         g
     }
@@ -647,7 +902,7 @@ impl Shared {
 /// it was held, after the mutex is free: their file handles (and keys) are
 /// gone when the call that dropped them returns, and nobody waits on the
 /// lock meanwhile.
-struct Guard<'a>(Option<MutexGuard<'a, Inner>>);
+struct Guard<'a>(Option<MutexGuard<'a, Inner>>, &'a Onlooker);
 
 impl std::ops::Deref for Guard<'_> {
     type Target = Inner;
@@ -665,7 +920,14 @@ impl std::ops::DerefMut for Guard<'_> {
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
         let dead = self.0.as_mut().map(|g| std::mem::take(&mut g.dead));
+        let news = self.0.as_mut().is_some_and(|g| {
+            let now = g.look();
+            g.told.as_mut().is_some_and(|t| std::mem::replace(t, now) != now)
+        });
         self.0 = None;
+        if news {
+            self.1.news();
+        }
         drop(dead);
     }
 }
@@ -679,6 +941,12 @@ impl Feed {
     /// is not decoded yet is silence. For a device's callback.
     pub fn fill(&self, out: &mut [f32]) {
         self.0.lock().fill(out, false);
+    }
+
+    /// Keep the output's thread here until the player is gone: it tells
+    /// whoever looks on (`Player::on_change`).
+    pub fn attend(&self) {
+        self.0.onlooker.attend();
     }
 
     /// Fill `out`, waiting for the decoder: for virtual clocks only.
@@ -720,6 +988,12 @@ impl Player {
             original_on_data: false,
             current: None,
             next: None,
+            fade_ms: 0,
+            fade: None,
+            under: Vec::new(),
+            equalizer: Equalizer::new(out.rate, usize::from(out.channels)),
+            sleep: Sleep::Off,
+            drowsy: 1.0,
             start_ms: 0,
             played: 0,
             last_error: None,
@@ -727,10 +1001,31 @@ impl Player {
             // whole from the start: the output's thread only fills it
             heard: Vec::with_capacity(HEARD_MOST),
             dead: Vec::new(),
+            told: None,
         };
-        let shared = Arc::new(Shared { inner: Mutex::new(inner) });
+        let shared = Arc::new(Shared { inner: Mutex::new(inner), onlooker: Arc::default() });
         output.start(Feed(shared.clone()))?;
         Ok(Player { shared, output: Mutex::new(Some(output)) })
+    }
+
+    /// `f` once now, and each time another song plays, or play stops, goes on
+    /// or jumps: on the output's thread, until the player is gone. One only.
+    pub fn on_change(&self, f: impl FnMut() + Send + 'static) {
+        {
+            let mut g = self.inner();
+            if g.told.is_some() {
+                return;
+            }
+            g.told = Some(g.look());
+        }
+        self.shared.onlooker.said().who = Some(Box::new(f));
+        self.shared.onlooker.news();
+    }
+
+    /// The tags of the song that plays, held with the queue, locked or not.
+    pub fn tags(&self) -> Option<commonty_music_core::tags::Tags> {
+        let g = self.inner();
+        g.item(g.at).map(|i| i.track.tags())
     }
 
     fn inner(&self) -> Guard<'_> {
@@ -1064,6 +1359,30 @@ impl Player {
         Ok(())
     }
 
+    /// How long one song fades into the next, 0 for not at all. Songs of an
+    /// album in its order never do.
+    pub fn set_fade(&self, ms: u64) {
+        self.inner().fade_ms = ms.min(FADE_MOST_MS);
+    }
+
+    pub fn set_equalizer(&self, curve: Curve) {
+        self.inner().equalizer.set(curve);
+    }
+
+    /// When play stops by itself. The one set last counts.
+    pub fn set_sleep(&self, sleep: Sleep) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        g.wake();
+        g.sleep = sleep;
+        Ok(())
+    }
+
+    /// The sleep timer after `ms` from now.
+    pub fn sleep_in(&self, ms: u64) -> Result<(), Refused> {
+        let now = (self.inner().clock)();
+        self.set_sleep(Sleep::At(now.saturating_add(ms)))
+    }
+
     /// How loud, 0 to 1 of the samples; what plays goes there at once. Also
     /// while locked: it gives nothing away.
     pub fn set_volume(&self, to: f32) {
@@ -1077,16 +1396,20 @@ impl Player {
     /// The setting "original on mobile data".
     pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
-        g.original_on_data = on;
-        g.drop_next();
+        if g.original_on_data != on {
+            g.original_on_data = on;
+            g.drop_next();
+        }
         Ok(())
     }
 
     /// The system's network changed; tracks opened from now follow it.
     pub fn set_network(&self, network: Network) {
         let mut g = self.inner();
-        g.network = network;
-        g.drop_next();
+        if g.network != network {
+            g.network = network;
+            g.drop_next();
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -1100,6 +1423,8 @@ impl Player {
             length_ms: item.and_then(|i| i.track.length_ms),
             playing: g.playing,
             locked: g.locked,
+            sleep: g.sleep,
+            sleep_left_ms: if let Sleep::At(t) = g.sleep { Some(t.saturating_sub((g.clock)())) } else { None },
             buffered_ms: (g.current.as_ref().map_or(0, Stream::queued_frames) + g.next.as_ref().map_or(0, Stream::queued_frames)) * 1000
                 / u64::from(g.out.rate),
             next_ready_ms: g.next.as_ref().map(|s| s.queued_frames() * 1000 / u64::from(g.out.rate)),
@@ -1153,6 +1478,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         // quitting: the queue's keys go before the output stops
         self.inner().clear();
+        self.shared.onlooker.over();
         *self.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

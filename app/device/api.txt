@@ -110,6 +110,10 @@ crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
+crate::android: pub fn media_cover(art: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn media_look() -> bool
+crate::android: pub fn media_queue<K: MediaKeys>(songs: &str) -> Result<Vec<String>, String>
+crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -119,7 +123,8 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
+crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -130,6 +135,9 @@ crate::android: pub fn testing() -> bool
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub trait MediaKeys
+crate::android: pub trait MediaKeys :: fn now() -> String
+crate::android: pub trait MediaKeys :: fn press(op: &str, ms: u64)
 crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>
@@ -849,7 +857,9 @@ crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Nam
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Drop for PendingFile
 crate::shared: impl Speaker for Way
+crate::shared: pub const MUSIC: commonty_accounts_core::access::Service
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service>
 crate::shelf: #[derive(Clone)] pub struct Shelf
 crate::shelf: impl Shelf
 crate::shelf: impl Shelf :: pub fn each(&self, part: usize, f: &mut dyn FnMut(&Arc<str>, &str)) -> Option<()>

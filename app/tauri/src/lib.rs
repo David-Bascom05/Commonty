@@ -523,14 +523,15 @@ pub fn run() {
             } else {
                 commonty_app_files::start(&app.state::<Device>());
             }
-            // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs), and an import that did not finish
+            // Photos' and Music's watched folders, looked through every few minutes while
+            // unlocked (photos_backup.rs, music_folders.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
+                    device.music_folders_look();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
                 });

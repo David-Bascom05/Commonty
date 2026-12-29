@@ -149,6 +149,7 @@ fn kind(t: &Track) -> (&'static str, &'static str) {
         (Codec::Flac, _) => ("flac", "audio/flac"),
         (Codec::Opus, _) => ("opus", "audio/ogg"),
         (Codec::Vorbis, _) => ("ogg", "audio/ogg"),
+        (Codec::Aac, Container::Unknown) => ("aac", "audio/aac"), // with no container (tags/adts.rs)
         (Codec::Aac | Codec::Alac, _) => ("m4a", "audio/mp4"),
         (_, Container::Wav) => ("wav", "audio/wav"),
         (_, Container::Aiff) => ("aif", "audio/aiff"),

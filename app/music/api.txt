@@ -71,6 +71,7 @@ crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
 crate::music: impl commonty_app_device::sitting::OfSitting for Going
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
+crate::music: impl commonty_app_device::sitting::OfSitting for NetworkNow
 crate::music: impl commonty_app_device::sitting::OfSitting for PlayingFrom
 crate::music: impl commonty_app_device::sitting::OfSitting for QueueKept
 crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
@@ -78,10 +79,13 @@ crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
 crate::music: pub fn revoked()
 crate::music: pub trait MusicExt
+crate::music: pub trait MusicExt :: #[cfg(target_os = "android")] fn music_import_files(&self, picked: Vec<Picked>, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::music: pub trait MusicExt :: fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
-crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_folders_look(&self)
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_library(&self, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
@@ -108,13 +112,30 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_family: impl Blobs for InShared<'_, '_>
+crate::music_family: impl Blobs for Lazy<'_>
+crate::music_family: impl Blobs for Nothing
+crate::music_family: impl OfSitting for Mem
+crate::music_family: impl Record
+crate::music_family: impl<'a> InShared<'_, 'a>
+crate::music_folders: impl OfSitting for Folders
+crate::music_folders: impl Take for Taking<'_>
+crate::music_keys::system: impl App
+crate::music_keys::system: impl Controls
+crate::music_keys::system: impl Keys
 crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
+crate::music_phone::phone: impl OfSitting for Told
+crate::music_phone::phone: impl android::MediaKeys for Keys
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
 crate::music_podcast: impl Readied
 crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
+crate::music_podcast: impl Told
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
+crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Told
+crate::music_podcast: impl<T: Clone> Lately<T>
+crate::music_podcast: impl<T> Default for Lately<T>
 crate::music_remote: impl Drop for Feeding
 crate::music_remote: impl Drop for OnItsWay
 crate::music_remote: impl Feeding
@@ -132,4 +153,6 @@ crate::music_server: impl Handle
 crate::music_server: impl Library for Handle
 crate::music_server: impl Reach for DeviceReach
 crate::music_servers: impl Ask for Web
+crate::music_servers: impl commonty_app_device::sitting::OfSitting for Lines
+crate::music_sound: impl commonty_app_device::sitting::OfSitting for Turn
 crate::prelude: pub use crate::music::MusicExt

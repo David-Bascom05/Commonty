@@ -105,7 +105,7 @@ Version one backs up from Android and from computers. iPhone comes later.
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
   last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/tauri/src/photos_backup.rs`).
+  again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
