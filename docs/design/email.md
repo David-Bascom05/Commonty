@@ -249,6 +249,49 @@ joined by group and by person: whom one added is in it, whom one took out is
 not, and a group deleted on one and changed on the other stays. An older app
 leaves the file alone.
 
+**Holiday notice.** While a person is away, whoever writes to them is told, their
+devices being off too.
+
+- Who answers: the mail service, in the person's hold. A box cannot: it holds
+  sealed mail and does not see who wrote it, and mail from outside is only
+  open while the service seals it.
+- What it must be able to read: the notice itself, its days, and whether it is
+  for people outside too. It reads no mail for it. Whoever writes gets the
+  same words, so they are no secret from it; the settings are the only place
+  where they are written.
+- What it keeps: that notice, and a keyed hash and a time for each sender
+  answered (at most 1,000), gone after four days or with the notice.
+- A member is told beside the answer to their app's delivery, with a signature
+  over the notice by one of the person's devices. Their app checks it against
+  the users log and puts it into their inbox as mail from that member. The
+  service can hold a notice back, and cannot make one.
+- Somebody outside is told with Cloudflare's reply to their mail, and only once
+  mail to people outside is switched on. It costs nothing of the relay's plan.
+- Once per sender in four days, and once more for a new notice. That a sender was
+  answered is written down first: an answer that fails is not tried again.
+- Not answered: what a list or a machine sends (`Auto-Submitted`, `List-*`,
+  `Precedence`, `Feedback-ID`, no-reply and bounce addresses, an empty
+  envelope sender), mail whose From fails DMARC or differs from its envelope
+  sender, and mail that names the person in neither To nor Cc.
+- Mail to one of the person's other addresses is not answered: the words may
+  say whose it is.
+- Nor is somebody outside whose mail the person has in Spam, or whom they
+  blocked: an answer tells a spammer that the address is read. The spam filter
+  is on the devices alone, so the service cannot ask it: whoever writes for the
+  first time is answered even if a device then puts the mail in Spam. The
+  devices leave those senders (at most 1,000) beside the notice, as hashes over
+  the account and the address. That is no list to read, but of somebody who
+  writes the service can tell that they are on it.
+- The device that left the notice must still be the person's when it is
+  answered with, by the names table of that moment. One removed says nothing any
+  more, and any device that is there may put its own in that place, which each
+  does after its next sync.
+- `mail/holiday.json`, sealed and synced, has it for all their devices; of two
+  written at once the later stands. Each device tells the service the newest it
+  knows, and the service keeps the newest it was told. It ends by the
+  service's clock, with no device there. An older app leaves the file alone; an
+  older mail service knows no notices, and the app then offers none.
+
 **Filters.** What a person has done with mail as it comes in: for mail from
 somebody, to one of their addresses, with words in it or with a file, into a
 folder, the archive or the Trash, a label, marked read, never in Spam. A filter

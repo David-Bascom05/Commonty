@@ -16,6 +16,9 @@ ALWAYS = ["the scripts' tests", "api.txt"]
 DOOR, LINUX, WINDOWS, ANDROID = "a locked app's calls (doortest.rs)", "Linux' lint", "Windows' lint", "Android's lint"
 
 
+SETTINGS = "every app's settings"
+
+
 def names(*files):
     return [c[0] for group in ready.checks(list(files)) for c in group]
 
@@ -24,7 +27,7 @@ class Ready(unittest.TestCase):
     def test_only_what_the_change_touches(self):
         for files, more in (
             (["docs/design/app.md"], []),
-            (["app/web/app.js"], ["the pages' tests", DOOR]),  # a page sends an action the table lacks
+            (["app/web/app.js"], ["the pages' tests", SETTINGS, DOOR]),  # a page sends an action the table lacks
             (["app/device/src/device.rs"], [DOOR, LINUX, WINDOWS, ANDROID]),
             (["core/git/view/src/lib.rs"], [DOOR, LINUX, WINDOWS, ANDROID]),  # the window reads it
             (["core/storage/store/Cargo.toml"], ["Cargo.nix", DOOR, LINUX, WINDOWS, ANDROID]),
@@ -33,7 +36,10 @@ class Ready(unittest.TestCase):
             (["Cargo.nix"], ["Cargo.nix"]),
             ([".github/runner/setup.sh"], ["the tests of .github/runner"]),
         ):
-            self.assertCountEqual(names(*files), ALWAYS + more, files)
+            with mock.patch.object(ready.shutil, "which", lambda b: b):
+                self.assertCountEqual(names(*files), ALWAYS + more, files)
+            with mock.patch.object(ready.shutil, "which", lambda b: None):
+                self.assertNotIn(SETTINGS, names(*files))
 
     def test_a_changed_crate_of_core_is_linted_itself(self):
         # what the window's own lint did not say of core/git/remote turned a group red

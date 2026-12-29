@@ -3,13 +3,15 @@
 //! any thread, and nothing here writes sound or words anywhere.
 
 use crate::listen::Recogniser;
-use crate::talk::{caught, Running};
+use crate::talk::{caught, Answer, Running};
 use crate::tongues::Tongue;
 use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// Memory that stays free for the rest of the device
 const LEFT_MB: u64 = 300;
@@ -42,12 +44,17 @@ pub enum Event {
         /// new solid words: how long ago the first sound since the solid
         /// words before them was fed. Else 0
         after_ms: u64,
+        /// `solid` and `open` are the translation of all that is heard of the
+        /// line, not only as far as it is made
+        whole: bool,
     },
     /// the line is over: all of it is solid, and no more events have its number
     Done { line: u64 },
     /// translations come this long after the words; 0: caught up again.
     /// `lost_ms`: sound that found no room any more and was not heard at all
     Behind { ms: u64, lost_ms: u64 },
+    /// voices hardly stand out from the place, and much is misheard; or do again
+    Noisy { on: bool },
     /// the talk broke off, and this is its last event
     Failed { error: Error, say: String },
 }
@@ -174,6 +181,24 @@ impl Shared {
     }
 }
 
+/// How soon a talk whose translator is done already is asked for again
+const SOON: Duration = Duration::from_millis(20);
+
+// a talk's answers to one written piece; none, if it ended before the last
+fn hear_out(wanted: &AtomicBool, answers: &Receiver<Answer>, made: &mut dyn FnMut(&str) -> bool) -> Option<Result<String, Error>> {
+    for answer in answers {
+        match answer {
+            Answer::Made(so_far) => {
+                if !made(&so_far) {
+                    wanted.store(false, Ordering::Relaxed);
+                }
+            }
+            Answer::Whole(written) => return Some(written),
+        }
+    }
+    None
+}
+
 pub struct Engine {
     shared: Arc<Shared>,
     free_mb: fn() -> Option<u64>,
@@ -224,13 +249,26 @@ impl Engine {
         Ok(events)
     }
 
-    /// Translates one of the `pieces` of a written text, on this thread, while
-    /// no talk is on. `made` is told beginnings of it while the rest is made.
+    /// Translates one of the `pieces` of a written text: on this thread, or in
+    /// a talk that is on, between two of its translations. `made` is told beginnings of it while the rest is made.
     /// It answers whether the rest is wanted: where not, this stops there and
     /// gives the models back.
     /// Waits for a talk that is ending, and the next `start` for this.
-    pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+    pub fn write(&self, to: &'static Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         let mut state = self.shared.ended(self.state());
+        while let State::Talking(running) = &*state {
+            let answers = running.ask(to, piece);
+            drop(state);
+            if let Some(written) = answers.and_then(|(wanted, answers)| hear_out(&wanted, &answers, made)) {
+                return written;
+            }
+            // the talk ended first: its models come back, or are gone
+            state = self.state();
+            if matches!(&*state, State::Talking(_)) {
+                state = self.shared.stopped.wait_timeout(state, SOON).unwrap_or_else(PoisonError::into_inner).0;
+            }
+            state = self.shared.ended(state);
+        }
         match &*state {
             State::Talking(_) | State::Stopping => return Err(Error::Busy),
             State::Unloaded => return Err(Error::NotLoaded),

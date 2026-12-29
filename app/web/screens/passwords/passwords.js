@@ -363,7 +363,10 @@ function dropDraft(name) {
 // after an unlock: what was typed is back where it was, with "Not saved yet"; more than one is listed as Unfinished
 async function readDrafts(page) {
   let found;
-  try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
+  let said = [];
+  try { ({ drafts: found = [], said = [] } = await draftCalls.run(() => ask({ do: "draftRead" }))); } catch { return; }
+  // a change its shared folder refused: once, and what was typed is among the unfinished
+  said.forEach((why) => toast(why, "error"));
   const list = reconcile(found, everyItem(), data?.shared);
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
@@ -390,7 +393,7 @@ async function doSaveEntry(page, r) {
   const sent = structuredClone(r);
   let saved;
   try {
-    const { _shared, _was, _gone, ...plain } = sent;
+    const { _shared, _was, _gone, _why, ...plain } = sent;
     saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
   picked = keyOf({ id: saved.beside ?? saved.id, _shared: sent._shared });
@@ -398,7 +401,7 @@ async function doSaveEntry(page, r) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
     r.id = saved.id;
-    delete r._was; delete r._gone;
+    delete r._was; delete r._gone; delete r._why;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
     // the version it is now, which the next save is made on
     if (saved.version) r.version = saved.version;
@@ -406,7 +409,7 @@ async function doSaveEntry(page, r) {
   } else if (editing === r) endEdit("item");
   // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
   if (sent._shared && sent.id && saved.id !== sent.id) toast("Somebody else changed it meanwhile: yours is kept beside it");
-  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", "long");
   else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
@@ -682,7 +685,7 @@ function editor(page, r) {
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
   const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
   return el("div", { className: "pw-item", oninput: typed, onchange: typed },
-    r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    r._why && r._gone !== "folder" ? el("div", { className: "pw-note", text: `Not saved: ${r._why}` }) : r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
     el("div", { className: "pw-ihead" }, tile(r), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),

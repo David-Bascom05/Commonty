@@ -276,6 +276,8 @@ pub fn projects(action: &Value) -> Result<Value, String> {
             return Ok(json!({ "url": ".commonty/projects/walk/f/1" }));
         }
         Some("pictureShow") => return Ok(json!({ "mime": "image/png", "base64": *picture })),
+        // every team here is in its maker's list
+        Some("aside") => return Ok(json!({ "teams": [] })),
         _ => drop(picture),
     }
     if let Some(two) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {

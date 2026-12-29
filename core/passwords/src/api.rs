@@ -199,6 +199,13 @@ fn form(body: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The person's own folders, by name, for a new login to go into
+fn named(v: &Vault) -> Value {
+    let mut all: Vec<Value> = v.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+    all.into()
+}
+
 // logins kept from a browser: so many in a minute, and no more
 fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
     kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
@@ -468,8 +475,8 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
-    // The screen's writes into the shared folders, which wait for a box: nothing
-    // else of Passwords waits with them
+    // The screen's writes into the shared folders. A move waits for a box: nothing
+    // else of Passwords waits with it
     fn shared_screen(&self, action: &Value) -> Result<Value, String> {
         let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
         let sh = self.host.shared().ok_or("no folders are shared with you")?;
@@ -533,7 +540,7 @@ impl Api {
                 r["folderId"] = Value::Null;
                 r["favorite"] = false.into();
                 crate::sharing::check(&r)?;
-                let there = sh.put(&f.id, &r, None)?;
+                let there = sh.move_in(&f.id, &r)?;
                 let mut i = self.inner();
                 let o = i.open.as_mut().ok_or("Passwords is closed")?;
                 if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
@@ -797,6 +804,14 @@ impl Api {
                 }
                 return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
             }
+            // the same folders for a login typed in the browser's popup
+            Some("folders") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "folders": named(&o.vault) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
@@ -808,9 +823,7 @@ impl Api {
                 let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
                 // where a new one may go: the person's own folders, by name
                 if v["state"] == "new" {
-                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
-                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
-                    v["folders"] = all.into();
+                    v["folders"] = named(&o.vault);
                 }
                 return Ok(v);
             }
@@ -827,7 +840,7 @@ impl Api {
                     }
                     None => {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
-                            return Err("this login is saved already".into());
+                            return Err(if user.trim().is_empty() { "this login is saved already" } else { "there is a login for this user name already: look at it in Commonty" }.into());
                         }
                         let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
                         // one deleted since it was named: saved all the same, in none
@@ -1648,7 +1661,7 @@ impl Api {
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
                     crate::sharing::check(&r).map_err(|e| error(400, &e))?;
-                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
+                    let r = sh.move_in(&f.id, &r).map_err(|e| error(503, &e))?;
                     o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)

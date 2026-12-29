@@ -53,6 +53,18 @@ pub fn tell_ai(app: tauri::AppHandle) {
     }));
 }
 
+/// The window brought forward for Dictation's command shortcut
+pub fn front_dictation(app: tauri::AppHandle) {
+    commonty_app_dictation::front_with(Box::new(move |new| {
+        use commonty_app_passwords::passwords::Shell;
+        let shell = PasswordsShell(app.clone());
+        if new {
+            shell.tell("window.dispatchEvent(new Event('commonty-selected'));");
+        }
+        shell.show();
+    }));
+}
+
 /// The window, as Passwords' server sees it: the device, events to the page,
 /// and the window brought forward with a PIN step
 pub struct PasswordsShell(pub tauri::AppHandle);

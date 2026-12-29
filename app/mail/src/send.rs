@@ -2,12 +2,13 @@
 //! them on this device and handed to their hold. A draft sent again, from
 //! here or another device, reaches nobody twice.
 use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
-use crate::{drafts, later, lists, outside, records, words};
+use crate::{drafts, holiday, later, lists, outside, records, words};
 use commonty_accounts::users::Users;
 use commonty_accounts_core::log::Key;
 use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
 use commonty_app_core::message::{self, Attached, Called, MOST_PEOPLE};
 use commonty_app_device::device::Device;
+use commonty_mail::index::Entry;
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::member::seal_for_member_as;
 use commonty_mail::open::{open_mail, Me, Origin};
@@ -102,7 +103,7 @@ fn named(d: &Device, all: &[(String, Role)], reader: &str) -> People {
     People { to: of(Role::To), cc: of(Role::Cc), bcc: if is_outside(reader) { vec![] } else { of(Role::Bcc) } }
 }
 
-fn full(d: &Device, name: &str) -> String {
+pub(crate) fn full(d: &Device, name: &str) -> String {
     if is_outside(name) { name.to_string() } else { format!("{name}@{}", d.cfg.domain) }
 }
 
@@ -152,6 +153,7 @@ struct Post<'a> {
     d: &'a Device,
     account: &'a Key,
     signer: &'a Signer,
+    st: &'a State,
     agent: ureq::Agent,
 }
 
@@ -187,14 +189,14 @@ impl Post<'_> {
             .send(bytes);
         let mut a = sent.map_err(|e| Went::Unknown(format!("the mail service: {e}")))?;
         let status = a.status().as_u16();
-        Ok((status, if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() }))
+        Ok((status, a.body_mut().read_to_string().unwrap_or_default()))
     }
 
     // Sealed to one person's mail key, signed by this device, and handed to
     // their hold. `again`: the id is the draft's, so one that is there is it
-    fn deliver(&self, p: &Person, id: Id, again: bool, summary: &Summary, raw: &[u8]) -> Went {
-        let summary = Summary { to: p.name.clone(), ..summary.clone() };
-        let bytes = match seal_for_member_as(id, &p.key, p.gen, self.account, self.signer, summary, raw) {
+    fn deliver(&self, p: &Person, id: Id, again: bool, summary: &Summary, called: &str, raw: &[u8]) -> Went {
+        let theirs = Summary { to: p.name.clone(), ..summary.clone() };
+        let bytes = match seal_for_member_as(id, &p.key, p.gen, self.account, self.signer, theirs, raw) {
             Ok(sealed) => sealed.encode(),
             Err(e) => return Went::Refused(format!("{e:?}")),
         };
@@ -205,6 +207,12 @@ impl Post<'_> {
         };
         // the hold has this very message: an earlier try arrived
         if status == 200 || (again && status == 409 && answer == "already here") {
+            // they are away: said once, and the mail is there whatever comes of it
+            // (an alias says nothing of whose it is)
+            let away = serde_json::from_str::<Value>(&answer).ok().map(|mut v| v["away"].take()).filter(|a| a.is_object() && !p.name.contains('.'));
+            if let Some(Err(e)) = away.map(|a| holiday::came(self.d, self.st, self.account, (&p.account, &p.name), (&summary.subject, called), &a)) {
+                eprintln!("mail: a holiday notice is not shown: {e}");
+            }
             return Went::Arrived;
         }
         let why = format!("the mail service refused it: {answer}");
@@ -468,9 +476,9 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .build()
         .into();
-    let post = Post { d, account, signer: &signer, agent };
     let summary = Summary { subject: l.subject.to_string(), date: date.to_string(), received: date, ..Summary::default() };
     let st = d.fresh_state()?;
+    let post = Post { d, account, signer: &signer, st: &st, agent };
     // the sender's copy, naming who has it; why it was not kept, if it was not
     let keep = |id: Id, had: &[(String, Role)]| -> Option<String> {
         let sent_to = had.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
@@ -487,8 +495,9 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     let Some(draft) = draft else {
         let p = &people[0];
         let random = || commonty_mail::sealed::random_id().map_err(|e| format!("{e:?}"));
-        let raw = compose(&named(d, &all, &p.name), &named_here(random()?))?;
-        return match post.deliver(p, random()?, false, &summary, &raw) {
+        let called = named_here(random()?);
+        let raw = compose(&named(d, &all, &p.name), &called)?;
+        return match post.deliver(p, random()?, false, &summary, &called.id, &raw) {
             Went::Arrived => Ok(Sent::Done(keep(random()?, &all))),
             Went::Refused(why) | Went::Full(why) | Went::Unknown(why) => Err(why),
         };
@@ -571,7 +580,7 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
         let went = if is_outside(&p.name) {
             post.outside(p, id_for("outside", draft, &[&whom]), &called, &raw)
         } else {
-            post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw)
+            post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &called.id, &raw)
         };
         match went {
             Went::Arrived => {
@@ -775,8 +784,12 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
         }
         Ok(opened)
     })?;
-    let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
-    let said = [(entry.id.clone(), message::searched(&opened.raw))].into();
+    file(d, account, entry_of(&spam::Filter::default(), &opened, Some(me), account), &opened.raw)
+}
+
+/// A message written here put into this account's own mail and its list, once
+pub(crate) fn file(d: &Device, account: &Key, mut entry: Entry, raw: &[u8]) -> Result<(), String> {
+    let said = [(entry.id.clone(), message::searched(raw))].into();
     // a send tried again: the copy is there
     if lists::here(d, &last_list(d, account)).is_ok_and(|(index, _)| index.all().iter().any(|e| e.id == entry.id)) {
         return Ok(());
@@ -787,7 +800,7 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
     let there = drafts::saves(d).names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
     match there {
         Some(hash) => entry.hash = hash,
-        None => drafts::keep_whole(d, &message_file(&entry), &opened.raw)?,
+        None => drafts::keep_whole(d, &message_file(&entry), raw)?,
     }
     words::seen(d, said);
     lists::change(d, |index| {

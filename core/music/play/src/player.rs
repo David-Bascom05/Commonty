@@ -6,8 +6,9 @@ use crate::equalizer::{Curve, Equalizer};
 use crate::gain::{self, Gain};
 use crate::output::{OutFormat, Output};
 use crate::quality::{self, Network, Version};
-use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
+use crate::queue::{self, Item, Library, LockedQueue, Of, Repeat, State};
 use crate::resample::{self, Resampler};
+use crate::stretch::{Stretch, SPEED_LEAST, SPEED_MOST};
 use crate::Error;
 use commonty_music_core::entry::TrackRef;
 use commonty_music_core::source::RangeSource;
@@ -156,7 +157,7 @@ pub struct Heard {
 
 /// A song that played and is over, was left or gave way: for the person's
 /// own history. A jump inside it and a pause leave it one; a repeat is another.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Listened {
     pub track: TrackRef,
     /// when its first sound came, in milliseconds since 1970
@@ -165,6 +166,10 @@ pub struct Listened {
     pub secs: u32,
     /// how long it is, when its entry says
     pub length_ms: Option<u64>,
+    /// the place in it when it was over or left
+    pub to_ms: u64,
+    /// what the app knows of it (`FileHandle::of`)
+    pub of: Of,
 }
 
 /// How many of those are kept until `Player::listened` takes them
@@ -182,6 +187,8 @@ pub struct Status {
     pub by_hand: bool,
     pub position_ms: u64,
     pub length_ms: Option<u64>,
+    /// how fast it is said, in hundredths
+    pub speed: u32,
     pub playing: bool,
     pub locked: bool,
     pub sleep: Sleep,
@@ -206,6 +213,8 @@ type Reads = Arc<Mutex<Option<Arc<dyn RangeSource>>>>;
 /// One track being decoded on its own thread.
 struct Stream {
     index: usize,
+    /// how fast it is said, in hundredths
+    speed: u32,
     rx: Option<Receiver<Msg>>,
     buf: Vec<f32>,
     off: usize,
@@ -225,7 +234,7 @@ struct Stream {
 }
 
 impl Stream {
-    fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
+    fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32, speed: u32) -> Stream {
         // one chunk more is being played and one is held by the decoder until
         // there is room: they are of the three seconds too
         let cap = (AHEAD_MS as usize * out.rate as usize / 1000 / CHUNK).saturating_sub(2).max(1);
@@ -238,7 +247,7 @@ impl Stream {
         let thread = std::thread::Builder::new().name("music-decode".into()).spawn(move || {
             let txe = tx.clone();
             // a broken or hostile file ends its own track, never the app
-            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q, &o)));
+            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, speed, &tx, &s, &f, &q, &o)));
             let end = match r {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
@@ -252,7 +261,7 @@ impl Stream {
             Ok(t) => (Some(rx), Some(t), false, None),
             Err(e) => (None, None, true, Some(e.to_string())),
         };
-        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread, of_album: false, follows: false }
+        Stream { index, speed, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread, of_album: false, follows: false }
     }
 
     /// Copy what is decoded into `out`; with `wait`, wait for the decoder
@@ -330,6 +339,7 @@ fn decode(
     start_ms: u64,
     out: OutFormat,
     factor: f32,
+    speed: u32,
     tx: &SyncSender<Msg>,
     stop: &Arc<AtomicBool>,
     finishing: &AtomicBool,
@@ -356,7 +366,8 @@ fn decode(
     let ch = dec.channels();
     let och = usize::from(out.channels);
     let mut rs = Resampler::needed(rate, out.rate).then(|| Resampler::new(rate, out.rate, och));
-    let (mut raw, mut mapped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
+    let mut stretch = (speed != 100).then(|| Stretch::new(speed, out.rate, och));
+    let (mut raw, mut mapped, mut said, mut ready) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let send = |ready: &mut Vec<f32>, all: bool| -> bool {
         while ready.len() >= CHUNK * och || (all && !ready.is_empty()) {
             let k = ready.len().min(CHUNK * och);
@@ -381,12 +392,22 @@ fn decode(
         }
         match &mut rs {
             Some(r) => {
-                r.process(&mapped, &mut ready);
+                r.process(&mapped, &mut said);
                 if !more {
-                    r.flush(&mut ready);
+                    r.flush(&mut said);
                 }
             }
-            None => ready.append(&mut mapped),
+            None => said.append(&mut mapped),
+        }
+        match &mut stretch {
+            Some(s) => {
+                s.process(&said, &mut ready);
+                said.clear();
+                if !more {
+                    s.flush(&mut ready);
+                }
+            }
+            None => ready.append(&mut said),
         }
         if !more {
             finishing.store(true, Ordering::Release);
@@ -434,6 +455,8 @@ struct Inner {
     level: f32,
     network: Network,
     original_on_data: bool,
+    /// how fast what is of this space is said, in hundredths: podcasts, never songs
+    speed: Option<(String, u32)>,
     current: Option<Stream>,
     next: Option<Stream>,
     /// how long one song fades into the next (0: not), and the fade that goes on
@@ -453,7 +476,7 @@ struct Inner {
     waits: Option<(bool, Instant)>,
     heard: Vec<Heard>,
     /// the song that sounds, since when, its length and the frames of it so far; and those before it
-    sounds: Option<(TrackRef, u64, Option<u64>)>,
+    sounds: Option<(TrackRef, u64, Option<u64>, Of)>,
     sounded: u64,
     listened: Vec<Listened>,
     /// streams let go of, to be joined outside the lock
@@ -480,8 +503,18 @@ impl Inner {
     fn spawn(&self, at: usize, start_ms: u64) -> Option<Stream> {
         let item = self.item(at)?;
         let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
-        let factor = gain::factor(self.gain, &item.track.tags());
-        Some(Stream::spawn(at, item, version, start_ms, self.out, factor))
+        let factor = gain::factor(self.gain, &item.track.level());
+        let speed = self.speed_of(&item.track_ref);
+        Some(Stream::spawn(at, item, version, start_ms, self.out, factor, speed))
+    }
+
+    fn speed_of(&self, r: &TrackRef) -> u32 {
+        self.speed.as_ref().filter(|(space, _)| *space == r.space).map_or(100, |(_, speed)| *speed)
+    }
+
+    /// How far into its file `frames` that sounded go.
+    fn sounded_ms(&self, frames: u64) -> u64 {
+        frames * 10 * u64::from(self.current.as_ref().map_or(100, |c| c.speed)) / u64::from(self.out.rate.max(1))
     }
 
     fn look(&self) -> Look {
@@ -490,7 +523,7 @@ impl Inner {
     }
 
     fn position_ms(&self) -> u64 {
-        self.start_ms + self.played * 1000 / u64::from(self.out.rate.max(1))
+        self.start_ms + self.sounded_ms(self.played)
     }
 
     /// The stream opened ahead, when it is of place `at`. One that failed
@@ -508,10 +541,11 @@ impl Inner {
     /// The song that sounded is over or left: it is one that was listened to.
     fn ends(&mut self) {
         let frames = std::mem::take(&mut self.sounded);
-        let Some((track, at_ms, length_ms)) = self.sounds.take() else { return };
+        let Some((track, at_ms, length_ms, of)) = self.sounds.take() else { return };
+        let to_ms = self.position_ms();
         let secs = u32::try_from(frames / u64::from(self.out.rate.max(1))).unwrap_or(u32::MAX);
         if secs > 0 && self.listened.len() < LISTENED_MOST {
-            self.listened.push(Listened { track, at_ms, secs, length_ms });
+            self.listened.push(Listened { track, at_ms, secs, length_ms, to_ms, of });
         }
     }
 
@@ -521,7 +555,7 @@ impl Inner {
             return;
         }
         if self.sounds.is_none() {
-            self.sounds = self.item(self.at).map(|i| (i.track_ref.clone(), (self.clock)(), i.track.length_ms));
+            self.sounds = self.item(self.at).map(|i| (i.track_ref.clone(), (self.clock)(), i.track.length_ms, i.original.of()));
         }
         self.sounded += n;
     }
@@ -613,7 +647,7 @@ impl Inner {
         let third = length(self.at).unwrap_or(u64::MAX).min(length(n.index).unwrap_or(u64::MAX)) / 3;
         let fade = frames(self.fade_ms.min(third));
         // what is decoded to its end is known to the frame
-        let left = if c.finishing.load(Ordering::Acquire) { c.queued_frames() } else { frames(length(self.at)?).saturating_sub(self.start_ms * u64::from(self.out.rate) / 1000 + self.played) };
+        let left = if c.finishing.load(Ordering::Acquire) { c.queued_frames() } else { frames(length(self.at)?.saturating_sub(self.position_ms()) * 100 / u64::from(c.speed)) };
         Some((left.saturating_sub(fade), left.min(fade)))
     }
 
@@ -1036,6 +1070,7 @@ impl Player {
             level: 1.0,
             network: Network::default(),
             original_on_data: false,
+            speed: None,
             current: None,
             next: None,
             fade_ms: 0,
@@ -1258,6 +1293,38 @@ impl Player {
         g.locked = true;
     }
 
+    /// Commonty locks: the queue goes on if every song of it can (`library`
+    /// has those kept on this device), and what sounds is not interrupted
+    /// where nothing of it had to be opened anew. Else it is refused, and
+    /// the caller locks the player out.
+    pub fn lock_on(&self, library: &dyn Library) -> Result<(), Refused> {
+        let state = self.snapshot();
+        if state.queue.is_empty() {
+            return Err(Refused::Empty);
+        }
+        // the library is asked with the player free
+        let was = self.unlocked()?.queue.as_ref().map(LockedQueue::copy).ok_or(Refused::Empty)?;
+        if !was.plays_on() {
+            let queue = was.locked(library).ok_or(Refused::NotInQueue)?;
+            self.restore(queue, &state)?;
+        }
+        drop(was);
+        let mut g = self.unlocked()?;
+        // another queue came in between
+        if !g.queue.as_ref().is_some_and(LockedQueue::plays_on) {
+            return Err(Refused::Mismatch);
+        }
+        let now = (g.clock)();
+        g.alive.locked_at(now);
+        g.locked = true;
+        Ok(())
+    }
+
+    /// What the app knows of the queue's songs, each where it has said it.
+    pub fn known(&self) -> Vec<(TrackRef, Of)> {
+        self.inner().queue.as_ref().map(LockedQueue::known).unwrap_or_default()
+    }
+
     /// Commonty unlocked; the open library is the proof.
     pub fn unlock(&self, _library: &dyn Library) {
         let mut g = self.inner();
@@ -1418,6 +1485,22 @@ impl Player {
         Ok(())
     }
 
+    /// How fast what is of `space` is said, in hundredths, at its own pitch.
+    /// What plays goes on from where it is.
+    pub fn set_speed(&self, space: &str, speed: u32) {
+        let mut g = self.inner();
+        g.speed = Some((space.into(), speed.clamp(SPEED_LEAST, SPEED_MOST)));
+        let now = |s: &Option<Stream>| s.as_ref().and_then(|s| Some(s.speed != g.speed_of(&g.item(s.index)?.track_ref))).unwrap_or(false);
+        let (current, next) = (now(&g.current), now(&g.next));
+        if next {
+            g.drop_next();
+        }
+        if current {
+            let (at, ms) = (g.at, g.position_ms());
+            g.go(at, ms);
+        }
+    }
+
     /// How long one song fades into the next, 0 for not at all. Songs of an
     /// album in its order never do.
     pub fn set_fade(&self, ms: u64) {
@@ -1475,6 +1558,7 @@ impl Player {
         let g = self.inner();
         let item = g.item(g.at);
         Status {
+            speed: item.as_ref().map_or(100, |i| g.speed_of(&i.track_ref)),
             track: item.as_ref().map(|i| i.track_ref.clone()),
             at: g.at,
             by_hand: g.order.get(g.at).is_some_and(|&i| g.queue.as_ref().is_some_and(|q| q.by_hand(i))),

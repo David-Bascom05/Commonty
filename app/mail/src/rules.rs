@@ -223,6 +223,13 @@ fn does(r: &MailRule) -> bool {
 }
 
 /// All of them, a folder by the name it has now
+/// Whose mail goes to the Trash whatever it is (Block sender): an address, or
+/// "@example.org"
+pub(crate) fn blocked(d: &Device) -> Result<Vec<String>, String> {
+    let any = |r: &MailRule| r.to.is_some() || r.subject.is_some() || r.words.is_some() || r.file;
+    Ok(read(d)?.rules.values().filter(|r| r.trash && !any(r)).filter_map(|r| r.from.as_deref()).filter(|f| f.contains('@')).map(str::to_lowercase).collect())
+}
+
 pub(crate) fn all(d: &Device) -> Result<Vec<RuleKept>, String> {
     let there = folders::settled(d);
     let named = |r: &MailRule| MailRule { folder: r.folder.as_deref().and_then(|f| there.now(f)), ..r.clone() };

@@ -12,7 +12,7 @@ const APP = `(() => {
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, archiveMonths: full() ? 4 : 3, cycleStart: full() ? day(-30) : null, guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
     projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], projectTemplates: some([{ id: "pt", name: "A move", icon: "", issues: 12, milestones: 1, target: 60 }]), issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
-  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
+  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, drafts: window.__drafts ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }, ...(window.__garden ? [{ id: "G", name: "Garden", prefix: "GD", triage: 0, open: 0, cycle: null, views: [], version: 1 }] : [])] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
   const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
@@ -39,7 +39,7 @@ const APP = `(() => {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
     here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "projects", id: "all", title: "Projects", files: 2, bytes: 1300, have: 1300 }]), busy: false }),
-    projects: (a) => ({ home, team, moveTeam: () => ({ id: "T" }),
+    projects: (a) => ({ home, team: () => (a.team === "G" ? { ...team(), id: "G", name: "Garden", prefix: "GD", rung: window.__garden } : team()), moveTeam: () => ({ id: "T" }),
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
       pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
@@ -48,16 +48,22 @@ const APP = `(() => {
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
+      draft: () => { const at = ((window.__drafts ??= {})[a.of]?.[0] ?? 100) + 1; window.__drafts[a.of] = [at, a.words]; return { at }; },
       setTeam: () => team(),
-      issue: () => ({ issue: issues[1], description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      resolve: () => { said.find((x) => x.id === a.id).resolved = a.on ? "Ann" : null; return {}; },
+      remind: () => { window.__remind = a.at; return { at: a.at }; },
+      // (__went: what an issue is called in the team it moved to)
+      moveIssue: () => { (window.__went ??= {})[a.id] = "g9"; return { id: "g9", key: "GD-9", team: a.team }; }, undo: () => { window.__went = {}; return { keys: [] }; },
+      issue: () => ({ issue: { ...issues[1], id: window.__went?.[a.id] ?? a.id }, ...(window.__went?.[a.id] || a.id === "g9" ? { came: { key: "HM-2", name: "Bo", at: now - 9e6 } } : {}), description: window.__said ?? "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint for the door and the frame, and two brushes that keep their hairs", status: "s2" }], reminder: window.__remind ?? null, comments: a.id === "g9" || window.__went?.[a.id] ? [...said, { id: "c3", text: "The blue one", by: "ann", name: "Ann", at: now - 30, mine: true, to: null, copied: "Bo", reactions: [] }] : said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: some([{ repo: "ann/a-repository-of-the-house", number: 14, title: "Paint the door in the colour of the wall beside it, twice", state: "open" }]), rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
-      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
-      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
+      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, kind: "comments", what: "comment", teamName: "House", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), later: window.__later ?? [], unread: 1 }),
+      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
+      aside: () => ({ teams: window.__aside ?? [] }), putBack: () => { window.__aside = window.__aside.filter((t) => t.id !== a.team); return {}; },
       guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
       create: () => ({ id: "i99", key: "HM-99" }),
       saveView: () => { const v = window.__views?.find((x) => x.id === a.id); if (v) Object.assign(v, { name: a.name, mine: a.mine, filter: a.filter, group: a.group, swimlane: a.lanes, order: a.order, layout: a.layout, hide: a.hide }); return {}; },
@@ -195,7 +201,7 @@ async function newcomer(p, width) {
     b("New project", $(".pj-projects"))?.click(); await wait(); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait();
     // somebody who just joined: nothing is theirs yet, and the team's issues are a press away
     await go({ kind: "mine", team: undefined }); no("nothing assigned says " + $(".pj-main c-empty")?.innerText, $(".pj-main c-empty")?.innerText.includes("Nothing assigned to you"));
-    b("House issues")?.click(); await wait(200); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
+    b("House issues")?.click(); await wait(); no("no way from there to the team's issues", $(".pj-title")?.textContent === "House · Issues");
     await go({ kind: "cycles" }); no("a browser's own date field", !$(".pj-main input[type=date]"));
     window.__sent.length = 0; b("Turn on cycles").click(); await wait();
     const sent = window.__sent.filter((a) => a.do === "setTeam"), first = new Date(sent[0]?.value + "T12:00"), ago = (Date.now() - first) / 864e5;
@@ -442,7 +448,14 @@ async function document_(p) {
       { const own = () => u("u").querySelector(":scope > .pj-reacts button"); no("a reaction to an update is not shown", own()?.title === "Bo" && own().ariaPressed === "false"); own().click(); await wait();
         no("a reaction to an update is not given", sent({ do: "react", update: "u", id: "u", emoji: "🎉", on: true }) && own().ariaPressed === "true"); await wait();
         const chip = () => u("u").querySelector('.pj-comment[data-id="a"] > .pj-reacts button'); chip().click(); await wait(); no("a reaction to an answer is not taken back", sent({ do: "react", update: "u", id: "a", emoji: "👍", on: false }) && !chip()); await wait();
-        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick")); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
+        u("v").querySelector(":scope > .who .pj-react button").click(); await wait(); no("no emoji can be chosen for an update", $(".icopick"));
+        // the page drawn anew under it, as another device's change does: Esc closes it, and nothing else
+        const was = u("v"), anew = async () => { (await import("./screens/projects/projects.js")).screens.projects.changed(["projects"]); await wait(); }, find = () => u("v").querySelector(":scope > .who .pj-react");
+        key("ArrowDown", document.activeElement); await anew(); no("the page is not drawn anew", !was.isConnected && $(".icopick") && document.activeElement.matches(".ico"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); no("Esc does not close the emoji alone", !$(".icopick") && $(".pj-doc"));
+        // drawn anew while the emoji are on their way: they open at the button that is there now
+        const gone = was.querySelector(":scope > .who .pj-react"); await (await import("./shared/emoji/picker.js")).pickEmoji({ anchor: gone, find, used: () => [], choose: () => {} }); await wait(); no("no emoji open once the page was drawn anew", $(".icopick"));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
       u("u").querySelector(".who > .pj-edit button").click(); await wait(); no("a change does not begin with what it says", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "On the way");
       put('.pj-update[data-id="u"] .pj-update-new', "Half way"); u("u").querySelector("[data-prop=Health]").click(); await wait(); key("2", $(".c-picker input")); await wait();
       no("half a change is lost with its health", $('.pj-update[data-id="u"] .pj-update-new .etext').text.me.value === "Half way");
@@ -518,7 +531,8 @@ async function displayed(p) {
       $('.pj-layout button').click(); await wait(); await to({ kind: "gantt", team: "T" }); await press("ArrowDown"); await press("s"); no("s sets nothing in the Gantt chart", menu() === "Status"); await press("Escape");
       await to({ kind: "inbox" }); await press("ArrowDown"); no("an arrow in the inbox opens nothing", $(".pj-issue") && (innerWidth < 900 || $(".pj-note-row.on"))); await press("Escape"); no("Esc does not go back to the inbox", $(".pj-title")?.textContent === "Inbox");
       await to({ kind: "issue", id: "i2" }); const said = $(".pj-comment-in .txt"); said.focus(); for (const k of ["s", "c", "x", "ArrowDown"]) await press(k); no("a key in a comment is taken for the page's", !menu() && !$(".c-veil") && $(".pj-issue") && document.activeElement === said); said.blur(); }
-    // the find field while issues are picked in a narrow window: a symbol, a field again once it is pressed
+    // the find field: a symbol, a field once it is pressed, also while issues are picked in a narrow window
+    { m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(); const f = $(".pj-filter"), wide = () => f.getBoundingClientRect().width; no("the find field is no symbol", wide() === 32 && getComputedStyle(f).backgroundImage.includes("search.svg") && f.title); f.focus(); await wait(); no("the find field is too small to write in", wide() >= 200); f.blur(); f.value = "door"; no("the find field hides what it finds by", wide() >= 200); f.value = ""; const c = $(".pj-row .cycle, .pj-card .cycle"); no("a row says Cycle in words", !c || (c.textContent === "2" && c.title === "Cycle: Cycle 2")); }
     if (innerWidth > 860 && innerWidth <= 1000) { m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(); $(".pj-row .pj-pick-box").click(); await wait(); const f = $(".pj-filter"), wide = () => f.getBoundingClientRect().width; no("the find field goes away", wide() === 32 && getComputedStyle(f).backgroundImage.includes("search.svg")); f.focus(); await wait(); no("the find field stays a symbol when it is written in", wide() >= 60); f.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(); }
     // the parts of a team's issues a press away, shown as the list was; the bar on one line; the layouts symbols with their names
     { const all = (q) => [...document.querySelectorAll(q)]; m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(); const part = async (word) => { all(".pj-which button").find((b) => b.textContent === word).click(); await wait(); }, layout = async (word) => { all(".pj-layout button").find((b) => b.textContent === word).click(); await wait(); }, keys = () => all(".pj-list:not(.away) .pj-row, .pj-board:not(.away) .pj-card").map((r) => r.dataset.id).sort().join();
@@ -606,13 +620,38 @@ async function beside(p, width) {
     const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
-    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
+    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", kind: what, teamName: "House", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false, status: { name: "In progress", kind: "started" } });
     window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
     m.go("projects", { place: { kind: "inbox" } }); await wait();
+    no("an issue has a row for each thing said of it", document.querySelectorAll('.pj-note-row[title*="HM-9"]').length === 1 && $('.pj-note-row[data-note="a"] .more')?.textContent === "2");
+    no("a row does not show how the issue stands", $('.pj-note-row[data-note="a"] .pj-dot.k-started') && $(".pj-due-row .pj-dot"));
     no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
+    { const mid = [...$(".pj-inbox > .pj-bar").children].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).map((r) => r.top + r.height / 2); no("the inbox's head takes two lines", Math.max(...mid) - Math.min(...mid) < 12); }
+    // filtered as a list is: by what was said, and what is done is done to that
+    const pick = async (t) => { const o = [...document.querySelectorAll(".c-picker [role=option]")].find((x) => x.textContent.trim() === t); o?.click(); await wait(); return Boolean(o); };
+    await key("f"); no("the inbox has no filter", await pick("Type") && await pick("Mentions")); await key("Escape"); await wait();
+    const ids = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join();
+    no("the filter does not keep to mentions", ids() === "b" && !$(".pj-due-row") && $(".pj-by .v")?.textContent === "Mentions");
+    no("the inbox's filter is not kept", window.__sent.some((a) => a.do === "shape" && a.place === "inbox" && a.shape.filter === "type:mentioned"));
+    $(".pj-inbox .all-read button")?.click(); await wait(); no("all read reads what the filter hides", sent("read", "b"));
+    $(".pj-chips-clear button")?.click(); await wait(); no("Clear does not bring all back", ids() === "a,n" && $(".pj-due-row"));
+    // the unread first, where one read stays until the inbox is left; the snoozed under their own head
+    window.__more.unshift({ ...note("r", "i8", "assigned"), key: "HM-8", read: true }); window.__later = [{ ...note("z", "i7", "assigned"), key: "HM-7", snoozed: Date.now() / 1000 + 9e4 }];
+    m.go("projects", { place: { kind: "mine" } }); await wait(); m.go("projects", { place: { kind: "inbox" } }); await wait();
+    const rows = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join(), open = async () => { $(".pj-inbox .pj-display button").click(); await wait(); }, shut = async () => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(); };
+    no("the newest are not first", rows() === "r,a,n");
+    await open(); $(".pj-display-panel [data-choice=Order]")?.click(); await wait(); no("no unread first", await pick("Unread first")); await shut();
+    no("the unread are not first", rows() === "a,n,r");
+    const read = (on) => window.__more.forEach((n) => { if (n.issue === "i9") n.read = on; });
+    read(true); $('.pj-note-row[data-note="a"] .read button')?.click(); await wait(); no("one read goes from under the reader", rows() === "a,n,r" && !$('.pj-note-row[data-note="a"].unread'));
+    if (!$(".pj-display-panel")) await open(); $(".pj-display-panel c-toggle button")?.click(); await wait(); await shut();
+    no("the snoozed are not shown", rows() === "a,n,r,z"); $('.pj-note-row[data-note="z"] .back button')?.click(); await wait(); no("a snoozed one does not come back", sent("unsnooze", "z"));
+    read(false); window.__later = []; window.__more = window.__more.filter((n) => n.id !== "r"); m.go("projects", { place: { kind: "mine" } }); await wait(); m.go("projects", { place: { kind: "inbox" } }); await wait();
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
     no("what is opened is not read", sent("read", "a,b"));
+    if (wide) no("the page scrolls beside what scrolls in it", $(".pj-main").scrollHeight <= $(".pj-main").clientHeight);
+    { const c = $(".pj-issue-head > .pj-crumb"), k = $(".pj-issue-head .pj-crumb .key"); no("the key of the open issue is cut", c.scrollWidth <= c.clientWidth && (k ?? c).getBoundingClientRect().right <= c.getBoundingClientRect().right + 1); }
     const at = () => $(".pj-note-row.on")?.dataset.note;
     if (at() === "n") await key("k"); no("K does not go back", at() === "a" || $(".pj-due-row.on"));
     while (at() !== "a" && !found.length) { await key("j"); if (!at()) break; }
@@ -1035,10 +1074,145 @@ async function onPhone(p, width) {
     window.__many = 0; (await import("./screens/projects/projects.js")).forgetSession();
     return found; })()`);
 }
+// What is begun and not sent is stored: at a pause, and with a key pressed just
+// before a lock too; it is there again afterwards, as is what another device
+// has, and nothing of it is once it is sent
+async function begun(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("begun: " + what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(); }, issue = { kind: "issue", id: "i2" }, list = { kind: "list", team: "T", scope: "" }, project = { kind: "project", team: "T", project: "Q" };
+    const sent = () => window.__sent.filter((a) => a.do === "draft"), last = () => JSON.stringify(sent().at(-1)?.words ?? null);
+    const key = (k, on = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    // the app asks for the last words, and then forgets all of it
+    const lock = async () => { const d = []; dispatchEvent(new CustomEvent("commonty-finish", { detail: d })); await Promise.all(d); m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await wait(); };
+    const put = async (q, words) => { const e = $(q + " .etext") ?? $(q); if (e.text) { e.text.me.focus(); document.execCommand("selectAll"); document.execCommand("insertText", false, words); } else { e.focus(); e.value = words; e.dispatchEvent(new Event("input", { bubbles: true })); } await Promise.resolve(); };
+    const box = ".pj-thread > .pj-comment-box", says = (q) => ($(q + " .etext") ?? $(q))?.text?.me.value;
+    window.__drafts = {}; await lock(); await go(issue);
+    await put(box, "Both hin"); await put(box, "Both hinges"); await lock();
+    no("a comment's last words before a lock are not stored: " + last(), last() === '"Both hinges"');
+    await go(issue); no("a comment begun is gone after a lock: " + says(box), says(box) === "Both hinges");
+    // a pause stores it, once
+    const n = sent().length; await put(box, "Both hinges, oiled"); no("each key is stored", sent().length === n);
+    await new Promise((ok) => setTimeout(ok, 1100)); await wait(); no("a pause stores nothing", sent().length === n + 1 && last() === '"Both hinges, oiled"');
+    [...$(box).querySelectorAll(".foot c-button")].at(-1).querySelector("button").click(); await wait(); await lock(); await go(issue);
+    no("a comment that was sent is there again: " + says(box), !says(box) && window.__drafts["say i2"][1] === null);
+    // refused, it is there again and stored
+    await put(box, "Not yet"); window.__gone = "i2"; [...$(box).querySelectorAll(".foot c-button")].at(-1).querySelector("button").click(); await wait(); window.__gone = null; await lock();
+    no("a comment that was refused is lost", window.__drafts["say i2"][1] === "Not yet");
+    // a new issue, with its properties; its team gone meanwhile it goes to this one
+    await go(list); key("c"); await wait(); await put(".pj-in-title", "Hang the door"); await put(".pj-create .pj-in-desc", "Two people"); await lock();
+    no("a new issue begun is not stored: " + last(), sent().at(-1)?.of === "new " && sent().at(-1).words.title === "Hang the door" && sent().at(-1).words.description === "Two people");
+    window.__drafts["new "] = [900, { ...window.__drafts["new "][1], title: "Hang both doors", team: "gone" }];
+    await go(list); key("c"); await wait(); no("a new issue begun is gone after a lock", $(".pj-in-title")?.value === "Hang both doors" && says(".pj-create .pj-in-desc") === "Two people");
+    // another device's words never come under the hands of somebody who writes
+    $(".pj-in-title").focus(); window.__drafts["new "] = [901, null]; dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["projects"] } })); await wait();
+    no("another device's change takes what is being written", $(".pj-in-title")?.value === "Hang both doors"); window.__back(); await wait();
+    // an answer and an update stand where they were begun
+    window.__drafts = { "say u": [950, "Which one?"], "update Q": [951, { health: "atRisk", text: "Two rooms left" }] }; await lock(); await go(project);
+    no("an answer begun is not shown", says('.pj-update[data-id="u"] > .pj-comment-box') === "Which one?"); no("an update begun is not shown", says(".pj-updates > .pj-update-new") === "Two rooms left");
+    window.__drafts = {}; await lock();
+    return found; })()`);
+}
+// A team that fell out of the list is offered with a way back, and nothing is
+// put back before the person says so
+async function putBack(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), space = await import("./space.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("put back: " + what); };
+    const go = async () => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "mine" } }); await wait(); };
+    const id = "ab".repeat(32), said = () => window.__sent.filter((a) => a.do === "putBack");
+    await go(); no("offered with none", !$(".pj-aside"));
+    window.__spaces = { current: null, spaces: [{ id: null, name: "ann", title: "ann", kind: "person", sections: ["files"] }, { id, name: "lakehouse", title: "lakehouse", kind: "family", sections: ["files"] }] }; await space.loadSpaces();
+    window.__aside = [{ id: "B", name: "A boat with a name that is a good deal longer than a menu is wide", space: id }, { id: "S", name: "Shed", space: id }]; await go();
+    const nav = $(".pj-nav"), rows = [...document.querySelectorAll(".pj-aside")];
+    no("not offered: " + nav.textContent, nav.textContent.includes("Teams not in your list") && rows.length === 2);
+    const wide = nav.getBoundingClientRect(), b = rows[0].querySelector("c-button").getBoundingClientRect(); no("its button is cut off", nav.scrollWidth <= nav.clientWidth && b.right <= wide.right + 1);
+    rows[0].querySelector("c-button button").click(); await wait();
+    const veil = $(".c-veil"); no("it does not say who will see it: " + veil?.textContent, veil?.textContent.includes("Everyone in lakehouse will see")); no("put back unasked", !said().length);
+    [...veil.querySelectorAll("button")].find((x) => x.textContent.trim() === "Put back").click(); await wait();
+    no("not put back", said().length === 1 && said()[0].team === "B" && document.querySelectorAll(".pj-aside").length === 1 && !$(".c-veil"));
+    delete window.__aside; delete window.__spaces; await space.loadSpaces(); await go(); return found; })()`);
+}
+// An issue opened from the inbox is opened at what was said there, which is
+// marked; opened again there is nothing new. An issue handed back says so
+async function told(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("told: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); }, at = Math.floor(Date.now() / 1000) - 3600, was = window.__said;
+    window.__said = "A line\\n\\n".repeat(40);
+    const settle = async () => { $('.pj-comment[data-id="c"] .pj-settle').click(); await wait(); }; await go({ kind: "issue", id: "i2" }); await settle(); // (its thread is resolved: opened too)
+    window.__more = [{ id: "t1", issue: "i2", key: "HM-2", title: "Hang it", kind: "status", what: "passed", teamName: "House", detail: "", byName: "Bo", at: at + 3700, read: false }, { id: "t2", issue: "i2", key: "HM-2", title: "Hang it", kind: "comments", what: "comment", teamName: "House", detail: "Which", byName: "Bo", at, read: false }]; await go({ kind: "inbox" });
+    const row = $('.pj-note-row[data-note="t1"]'); no("handed back is not said: " + row?.textContent, row?.textContent.includes("Bo handed it back"));
+    row.click(); await wait();
+    const c = $('.pj-comment.new'), r = c?.getBoundingClientRect(); no("the new answer is not marked", c?.dataset.id === "c2" && document.querySelectorAll(".pj-comment.new").length === 1); no("it is not opened there: " + r?.top, r?.top > 0 && r?.bottom <= innerHeight);
+    window.__more = undefined; window.__said = was; await go({ kind: "issue", id: "i2" }); no("marked with nothing new", !$(".pj-comment.new")); await settle();
+    await go({ kind: "mine" }); return found; })()`);
+}
+// A thread is settled to one line that opens, and is open again by a press or
+// an answer; an answer has no such button of its own
+async function settled(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("settled: " + what); };
+    const press = async (q) => { $(q).querySelector("button").click(); await wait(); }, c = '.pj-comment[data-id="c"]', words = () => Boolean($(c + " > .pj-written"));
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
+    no("an answer can be settled", !$(c + " .pj-answers .pj-settle") && $(c + " .pj-settle"));
+    const tall = $(c).offsetHeight; await press(c + " .pj-settle");
+    no("not sent", window.__sent.some((a) => a.do === "resolve" && a.id === "c" && a.on === true)); no("not folded: " + $(c).textContent, !words() && !$(c + " .pj-answers") && $(c).offsetHeight < tall);
+    no("nobody is named: " + $(c + " .settled")?.textContent, $(c + " .settled")?.textContent.startsWith("Resolved by Ann · "));
+    await press(c + " .pj-unfold"); no("not opened to read", words() && $(c + " .pj-answers") && $(c + " .settled")); await press(c + " .pj-unfold"); no("not shut again", !words());
+    await press(c + " .pj-settle"); no("not open again", words() && !$(c + " .settled") && window.__sent.findLast((a) => a.do === "resolve").on === false);
+    m.go("home"); await wait(); return found; })()`);
+}
+// A reminder of the person's own: set by its key or menu, shown among the
+// properties, changed and taken back there, and its row in the inbox
+async function reminded(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push("reminded: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); };
+    const options = () => all(".c-picker [role=option]"), pick = async (word) => { options().find((o) => o.textContent.includes(word))?.click(); await wait(); };
+    window.__remind = null; await go({ kind: "issue", id: "i2" }); no("shown before there is one", !$(".pj-remind"));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "H", shiftKey: true, bubbles: true, cancelable: true })); await wait();
+    no("its times are not offered: " + options().map((o) => o.textContent), options().length === 4); await pick("Tomorrow morning");
+    const at = new Date(window.__remind * 1000), then = new Date(); then.setDate(then.getDate() + 1); no("not nine tomorrow: " + at, at.getHours() === 9 && at.getDate() === then.getDate());
+    no("not among the properties: " + $(".pj-remind")?.textContent, $(".pj-remind")?.textContent.includes("Tomorrow"));
+    $(".pj-remind").click(); await wait(); await pick("Another day"); no("no day is asked for", $(".c-popup input[type=date]")); $(".c-popup input[type=date]").value = "2099-05-04"; $(".c-popup-foot button").click(); await wait();
+    no("another day is not set: " + window.__remind, new Date(window.__remind * 1000).getFullYear() === 2099);
+    $(".pj-remind").click(); await wait(); await pick("No reminder"); no("it is not taken back", window.__remind === null && !$(".pj-remind"));
+    window.__more = [{ id: "r1", issue: "i1", key: "HM-1", title: "Paint the door", kind: "due", what: "reminder", teamName: "House", detail: "", byName: "Ann", at: Math.floor(Date.now() / 1000), read: false }]; await go({ kind: "inbox" });
+    const row = $('.pj-note-row[data-note="r1"]'); no("the inbox says it as another's: " + row?.querySelector(".what").textContent, row?.querySelector(".what").textContent === "Reminder" && !row.title.includes("Ann"));
+    window.__more = undefined; window.__remind = undefined; await go({ kind: "mine" });
+    return found; })()`);
+}
+// An issue goes to another team from its menu, by its key and from its page,
+// which is then the new one's; another's words on it are named as theirs
+async function moved(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push("moved: " + what); };
+    const go = async (place) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place }); await wait(); }, list = { kind: "list", team: "T", scope: "" }, issue = { kind: "issue", id: "i2" };
+    const key = (k, more = {}, on = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more })), chord = () => key("M", { ctrlKey: true, shiftKey: true });
+    const open = async () => { $(".pj-issue-more button").click(); await wait(); const e = all(".c-menu button").find((b) => b.textContent.includes("Move to team")); return e; };
+    window.__garden = null; await go(issue); no("offered with no other team", !(await open())); key("Escape", {}, $(".c-menu button")); await wait();
+    window.__garden = "read"; await go(issue); no("offered where the person may only read", !(await open())); key("Escape", {}, $(".c-menu button")); await wait();
+    window.__garden = "write"; await go(list);
+    $('.pj-row[data-id="i2"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); await wait();
+    const from = all(".c-menu button").find((b) => b.textContent.includes("Move to team")); no("not in a row's menu", from); from?.click(); await wait();
+    no("the teams are not offered: " + all(".c-picker [role=option]").map((o) => o.textContent), all(".c-picker [role=option]").length === 1 && $(".c-picker [role=option]").textContent.includes("Garden"));
+    $(".c-picker [role=option]")?.click(); await wait();
+    no("it is not sent", window.__sent.some((a) => a.do === "moveIssue" && a.id === "i2" && a.team === "G")); no("not said: " + all(".c-toast").at(-1)?.textContent, all(".c-toast").at(-1)?.textContent.startsWith("HM-2 is now GD-9"));
+    // an old address leads on, and Back does not come to it again
+    await go(issue); no("the old address does not lead on", window.__sent.findLast((a) => a.do === "issueLinks")?.id === "g9");
+    no("nothing says where it came from", all(".pj-act-line").some((l) => l.textContent.includes("moved it here from HM-2")) && $(".pj-props").textContent.includes("Bo,"));
+    { const c = $('.pj-comment[data-id="c3"]'); no("another's words are not named as theirs: " + c?.querySelector(".who").textContent, c?.querySelector(".who strong").textContent === "Bo" && c.querySelector(".copied")?.textContent === "copied by Ann"); no("another's words can be changed", c && !c.querySelector(".pj-edit") && c.querySelector(".pj-drop-it")); }
+    // from its page, and undone there
+    window.__went = {}; window.__drafts = { "say i2": [5, "And the frame"] }; await go(issue); chord(); await wait(); $(".c-picker [role=option]")?.click(); await wait();
+    no("the page does not go with it", window.__sent.findLast((a) => a.do === "issue")?.id === "g9"); no("a comment begun does not go with it", $(".pj-thread > .pj-comment-box .etext")?.text.me.value === "And the frame");
+    all(".c-toast").at(-1)?.querySelectorAll("button").forEach((b) => b.textContent === "Undo" && b.click()); await wait(); no("undone, the page is not the old one's", window.__sent.findLast((a) => a.do === "issue")?.id === "i2");
+    window.__garden = null; window.__went = {}; window.__drafts = {}; await go(list);
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled, told, putBack] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

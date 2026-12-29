@@ -25,6 +25,9 @@ pub struct Correction {
     pub edited: u64,
     #[serde(default)]
     pub deleted: bool,
+    /// from a text the person put right, after their yes (`learn`), and not entered as a rule
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub learnt: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +38,7 @@ pub struct Vocabulary {
     pub corrections: Vec<Correction>,
 }
 
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
@@ -214,7 +217,7 @@ mod tests {
             words: words.iter().map(|w| Word { text: w.to_string(), edited: 0, deleted: false }).collect(),
             corrections: corr
                 .iter()
-                .map(|(h, w)| Correction { heard: h.to_string(), written: w.to_string(), edited: 0, deleted: false })
+                .map(|(h, w)| Correction { heard: h.to_string(), written: w.to_string(), edited: 0, deleted: false, learnt: false })
                 .collect(),
         }
     }

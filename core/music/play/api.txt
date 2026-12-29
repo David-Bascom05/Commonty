@@ -13,6 +13,7 @@ crate: pub mod decode
 crate: pub mod encode
 crate: pub mod equalizer
 crate: pub mod gain
+crate: pub mod loudness
 crate: pub mod ogg
 crate: pub mod output
 crate: pub mod player
@@ -20,6 +21,7 @@ crate: pub mod quality
 crate: pub mod queue
 crate: pub mod resample
 crate: pub mod source
+crate: pub mod stretch
 crate: pub use encode::
 crate: pub use gain::Gain
 crate: pub use output::
@@ -64,6 +66,14 @@ crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Des
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Off
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Track
 crate::gain: pub fn factor(mode: Gain, tags: &Tags) -> f32
+crate::loudness: impl Filter
+crate::loudness: impl Meter
+crate::loudness: impl Meter :: pub fn add(&mut self, samples: &[f32])
+crate::loudness: impl Meter :: pub fn loud(&self) -> Option<Loud>
+crate::loudness: impl Meter :: pub fn loudness(&self) -> Option<f64>
+crate::loudness: impl Meter :: pub fn new(rate: u32, channels: usize) -> Meter
+crate::loudness: pub fn measure(track: &Track, src: Arc<dyn RangeSource>) -> Result<Option<Loud>, Error>
+crate::loudness: pub struct Meter
 crate::ogg: #[derive(Clone, Debug)] pub struct Page
 crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub at: u64
 crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub data: Vec<u8>
@@ -143,11 +153,13 @@ crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: 
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub jump: bool
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub ms: u64
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub at_ms: u64
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub length_ms: Option<u64>
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub secs: u32
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub track: TrackRef
+crate::player: #[derive(Clone, Debug)] pub struct Listened
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub at_ms: u64
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub length_ms: Option<u64>
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub of: Of
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub secs: u32
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub to_ms: u64
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub track: TrackRef
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
@@ -160,6 +172,7 @@ crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub p
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub position_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub sleep: Sleep
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub sleep_left_ms: Option<u64>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub speed: u32
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub track: Option<TrackRef>
 crate::player: impl Alive
 crate::player: impl Alive :: pub fn is(&self) -> bool
@@ -178,8 +191,10 @@ crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
 crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
 crate::player: impl Player :: pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn known(&self) -> Vec<(TrackRef, Of)>
 crate::player: impl Player :: pub fn listened(&self) -> Vec<Listened>
 crate::player: impl Player :: pub fn lock(&self)
+crate::player: impl Player :: pub fn lock_on(&self, library: &dyn Library) -> Result<(), Refused>
 crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
@@ -203,6 +218,7 @@ crate::player: impl Player :: pub fn set_queue_since(&self, queue: LockedQueue, 
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_sleep(&self, sleep: Sleep) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_speed(&self, space: &str, speed: u32)
 crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn sleep_in(&self, ms: u64) -> Result<(), Refused>
 crate::player: impl Player :: pub fn snapshot(&self) -> State
@@ -242,12 +258,17 @@ crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub queue: Vec<TrackRef>
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub repeat: Repeat
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub shuffle: bool
+crate::queue: #[derive(Clone, Default)] pub struct Of(pub Option<Arc<dyn std::any::Any + Send + Sync>>)
+crate::queue: impl Item
 crate::queue: impl LockedQueue
 crate::queue: impl LockedQueue :: pub fn build(library: &dyn Library, refs: &[TrackRef]) -> Result<LockedQueue, Error>
 crate::queue: impl LockedQueue :: pub fn index_of(&self, r: &TrackRef) -> Option<usize>
 crate::queue: impl LockedQueue :: pub fn is_empty(&self) -> bool
 crate::queue: impl LockedQueue :: pub fn len(&self) -> usize
 crate::queue: impl LockedQueue :: pub fn refs(&self) -> Vec<TrackRef>
+crate::queue: impl Of
+crate::queue: impl Of :: pub fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>>
+crate::queue: impl std::fmt::Debug for Of
 crate::queue: pub struct Item
 crate::queue: pub struct Item :: pub original: Arc<dyn FileHandle>
 crate::queue: pub struct Item :: pub small: Option<Arc<dyn FileHandle>>
@@ -255,7 +276,9 @@ crate::queue: pub struct Item :: pub track: Track
 crate::queue: pub struct Item :: pub track_ref: TrackRef
 crate::queue: pub struct LockedQueue
 crate::queue: pub trait FileHandle: Send + Sync
+crate::queue: pub trait FileHandle: Send + Sync :: fn of(&self) -> Of
 crate::queue: pub trait FileHandle: Send + Sync :: fn open(&self) -> io::Result<Arc<dyn RangeSource>>
+crate::queue: pub trait FileHandle: Send + Sync :: fn plays_on(&self) -> bool
 crate::queue: pub trait Library
 crate::queue: pub trait Library :: fn item(&self, r: &TrackRef) -> Result<Item, Error>
 crate::resample: impl Resampler
@@ -274,3 +297,10 @@ crate::source: impl symphonia::core::io::MediaSource for Cursor
 crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
 crate::source: pub fn tag_len(head: &[u8]) -> u64
 crate::source: pub use commonty_music_core::source::RangeSource
+crate::stretch: impl Stretch
+crate::stretch: impl Stretch :: pub fn flush(&mut self, out: &mut Vec<f32>)
+crate::stretch: impl Stretch :: pub fn new(speed: u32, rate: u32, channels: usize) -> Stretch
+crate::stretch: impl Stretch :: pub fn process(&mut self, sound: &[f32], out: &mut Vec<f32>)
+crate::stretch: pub const SPEED_LEAST: u32
+crate::stretch: pub const SPEED_MOST: u32
+crate::stretch: pub struct Stretch

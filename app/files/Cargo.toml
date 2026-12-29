@@ -15,7 +15,9 @@ commonty-storage = { path = "../../core/storage/store" }
 commonty-sheets = { path = "../../core/sheets" }
 # the words in a file, for the search (search.rs)
 commonty-words = { path = "../../core/words" }
+base64 = "0.22"
 hex = "0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]

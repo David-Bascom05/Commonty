@@ -85,8 +85,8 @@ Today. Each is in the tables below.
 | Search over all items; what fits this site first | **Built** for logins; one of another site opens it and is filled there | The other kinds | M | 1 |
 | Shows an item; copies a field; reveals one | **Built** for logins: copies user name, password, code and own fields, shows the note; changing it is in the app | The other kinds | S | 1 |
 | Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
-| Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |
-| New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | "Open in Commonty" in round 1; then here | M | 2 |
+| Shortcuts for opening, copying, locking, filling | **Built**: opening, copying and filling | Locking is in the app | S | 1 |
+| New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | **A new login built**, for the site open and into a folder; the rest in Commonty | M | 2 |
 | Kinds and folders, favourites, large letters, its own window | Mostly in the app | Views | S | 2 |
 | Dark look, languages, screen readers, less motion | Light, English | From the kit; screen readers and less motion from round 1 | M | 3 |
 | Several accounts at once | The app's account | Follows the app | M | 4 |

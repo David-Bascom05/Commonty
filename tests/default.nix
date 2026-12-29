@@ -714,7 +714,7 @@ in
       gib = 1024 * 1024 * 1024;
       boxOf =
         memory: system:
-        (self.lib.mkBox {
+        ((self.lib.mkBox {
           name = "box";
           fleet = {
             adminKeys = [ "ssh-ed25519 AAAA test" ];
@@ -746,6 +746,9 @@ in
               images = [ "nixos" ];
             };
           };
+        }).extendModules {
+          # the scripts only name the job program, which the CI tests check: made quickly
+          modules = [ { commonty.ci.package = pkgs.callPackage ../core/ci/package.nix { quick = true; }; } ];
         }).config;
       settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
       big = boxOf (16 * gib) "x86_64-linux";
@@ -895,8 +898,10 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/away.js} mail/away.js
         cp ${../workers/mail/outside.js} mail/outside.js
         cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
+        cp ${../workers/mail/away.test.mjs} mail/away.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
@@ -914,7 +919,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs mail/away.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -1128,6 +1133,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the Files folder's core: the tree, names, changes held until they are sent
+  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # calendar: times over every zone, repeats, calendar files, reminders
   calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
   # contacts: vCard files in and out, names in order, likely doubles
@@ -1144,6 +1151,12 @@ in
   # of a real Chromium's window (tests/window/popups.mjs)
   popups-window = inBrowser "popups-window" [ ] ''
     node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # sizes watched without an error of the page, on a slowed processor too
+  sizes-window = inBrowser "sizes-window" [ ] ''
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
   '';

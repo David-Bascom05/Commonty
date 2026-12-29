@@ -22,6 +22,14 @@ crate::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType,
 crate::fs: impl Fs :: pub fn release(&self, ino: u64)
 crate::fs: impl Held
 crate::fs: impl OfSitting for Held
+crate::kept: impl Journal
+crate::kept: impl Journal :: pub fn add(&mut self, line: &Line)
+crate::kept: impl Journal :: pub fn again(found: &Found, lines: usize) -> Journal
+crate::kept: impl Journal :: pub fn keep(&mut self, d: &Device, unsaved: bool) -> Result<(), String>
+crate::kept: impl Journal :: pub fn let_go(&mut self, d: &Device) -> Result<(), String>
+crate::kept: impl Journal :: pub fn new(name: &str, base: Option<VersionId>) -> Journal
+crate::kept: impl Journal :: pub fn stands(&mut self, d: &Device, unsaved: bool, short: bool, typing: Option<Typing>) -> Result<(), String>
+crate::kept: impl Journal :: pub fn typed(&mut self, d: &Device, typing: Option<Typing>) -> Result<(), String>
 crate::mount: impl Here
 crate::search: impl OfSitting for Last
 crate::search: impl OfSitting for List
@@ -29,6 +37,8 @@ crate::search: impl OfSitting for Reading
 crate::search: impl Shelved for Files
 crate::search: pub fn search(d: &Device, typed: &str) -> Result<Value, String>
 crate::sheets: impl OfSitting for Open
+crate::sheets: pub fn back(book: &Book, typing: Value) -> Value
+crate::sheets: pub fn new_sheet(d: &Device, name: &str) -> Result<Value, String>
 crate::sheets: pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String>
 crate::sheets: pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String>
 crate::tree: impl Tree

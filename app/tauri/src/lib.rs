@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod agent;
 mod monty;
+mod rewrite;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -21,6 +22,7 @@ mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
+mod live;
 mod frametest;
 mod headless;
 mod leaving;
@@ -34,6 +36,7 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+mod policy;
 #[cfg(desktop)]
 mod print;
 mod smoke;
@@ -130,6 +133,7 @@ fn handler() -> Handler {
         commands::manage,
         commands::mail,
         commands::monty,
+        commands::rewrite,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -331,7 +335,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a chat of AI's, its files.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -342,6 +346,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     movies::dropped(&device, paths.clone());
                     commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    commonty_app_ai::files::dropped(&device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
                 }
@@ -419,6 +424,7 @@ pub fn run() {
     tvtest::start();
     livecheck::start();
     frametest::start();
+    live::allow(&mut context);
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
@@ -439,6 +445,8 @@ pub fn run() {
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
+        // a website the person asked to see in a page: the app's page around it (live.rs)
+        .register_uri_scheme_protocol(live::SCHEME, |ctx, request| live::answer(ctx.app_handle(), request.uri().path()))
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -501,8 +509,9 @@ pub fn run() {
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games_covers.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs); a UI
+                // test's are made up, as Home asks for them in every one
+                let found = if kind == "gc" { if commonty_app_device::outside::is_shut() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
@@ -537,6 +546,9 @@ pub fn run() {
     let builder = builder.plugin(updater::plugin());
     builder
         .setup(move |app| {
+            if !tv::may_be_one() {
+                tv::window(app, None)?;
+            }
             titlebar::buttons();
             let dir = match own {
                 Some(d) => d,
@@ -589,6 +601,7 @@ pub fn run() {
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
+            services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -822,9 +835,8 @@ pub fn run() {
         .on_window_event(window_event)
         .invoke_handler(handler())
         .build({
-            if tv::may_be_one() {
-                context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
-            }
+            // the app makes it itself (tv.rs, `window`)
+            context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
             context
         })
         .expect("the app could not start")

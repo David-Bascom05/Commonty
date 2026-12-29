@@ -35,6 +35,22 @@ pub(super) fn found(d: &Device, name: &str) {
     made.unwrap_or_else(|e| panic!("{name}'s repository: {e}"));
 }
 
+// yes to every space this person is invited to
+pub(super) fn agrees(d: &Device) {
+    for i in org(d, json!({ "do": "spaces" }))["invited"].as_array().unwrap() {
+        org(d, json!({ "do": "answer", "id": i["id"], "shown": i["shown"], "yes": true }));
+    }
+}
+
+// the founder's app takes in who said yes
+pub(super) fn all_in(d: &Device, name: &str) {
+    let space = spaces(d)[name].clone();
+    until("not everybody who said yes is in", || {
+        let _ = d.shared_maintenance();
+        org(d, json!({ "do": "read", "id": space }))["people"].as_array().unwrap().len() == PEOPLE.len()
+    });
+}
+
 // one person's own of everything, in every space
 pub(super) fn adds(d: &Device, who: &str, shade: u8, at: &Path) {
     let picture = id(&d.photos_add(vec![(format!("{who}.jpg"), jpeg(shade), 1_700_000_000 + shade as i64)]).unwrap()[0]);
@@ -157,6 +173,10 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
     let _ = d.shared_maintenance();
     match part {
         "founds" => found(&d, SPACES[0]),
+        "agrees" => {
+            agrees(&d);
+            all_in(&d, SPACES[0]);
+        }
         "adds" => adds(&d, "ann", 10, at),
         "new-adds" => {
             let picture = id(&d.photos_add(vec![("again.jpg".into(), jpeg(77), 1_700_000_500)]).unwrap()[0]);
@@ -181,6 +201,7 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
 fn seen() -> &'static [Value; 4] {
     static SEEN: OnceLock<Result<[Value; 4], String>> = OnceLock::new();
     once(&SEEN, || {
+        let _one = here();
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path();
         // two pieces and one to spare, each on a disk of its own
@@ -201,6 +222,9 @@ fn seen() -> &'static [Value; 4] {
         }
         ann("founds");
         found(&others[0], SPACES[1]);
+        others.iter().for_each(|d| agrees(d));
+        ann("agrees");
+        all_in(&others[0], SPACES[1]);
         ann("adds");
         for (n, d) in others.iter().enumerate() {
             let _ = d.shared_maintenance();

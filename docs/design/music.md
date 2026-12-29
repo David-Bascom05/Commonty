@@ -604,6 +604,8 @@ the tracks most likely next, downloads and the smart cache.
 - The next track is opened and its first second decoded before the
   current one ends; MP3 and MP4 encoder delays are read from their tags
   and cut, so albums play without gaps. ReplayGain by track or album.
+  A file whose tags do not say how loud it is, is measured as it is added
+  (BS.1770, to -18 LUFS), and its entry keeps that (`Track::loud`).
 - Reads go by range from storage, the whole of each chunk, in parallel
   ahead of the play head, decrypted in memory; nothing plaintext is
   written to disk.
@@ -626,6 +628,15 @@ Commonty is unlocked. The keys go when the queue ends or is cleared, when
 the app quits, or when the device is locked out or removed. Unlocking
 returns to full use; a new queue made after unlocking replaces the old
 one's keys.
+
+An episode or a catalogue's song is a public file of the web and has no key
+of the person's: it plays on too, read by the player as it goes, some
+seconds ahead. Whose it is goes with it in the queue (`FileHandle::of`) and
+is gone with it. Nothing sounds different at the
+lock: it is not opened anew. A song of a server the person added
+stops, as its address lets in whoever has it. A queue goes on only if every
+song of it can. After the unlock an episode's place is kept, also of one that
+ended meanwhile (`music_history.rs`).
 
 ## Media controls, the car and Bluetooth
 
@@ -669,7 +680,19 @@ As Movies' TMDB, from the device only:
   with the edit right; others keep theirs on the device.
 - Each look-up service learns, from the device's address, what it was
   asked. Off until the person turns it on, where the first songs are added
-  or in Music settings; off, nothing is asked.
+  or in Music settings; off, nothing is asked. Covers and lyrics are two
+  choices. While albums without a picture are there and nothing was chosen
+  for covers, Home asks in one line: "Look up missing covers? MusicBrainz and
+  the Cover Art Archive learn which albums they are.", Yes or No; the answer
+  is kept on all devices and never asked for again. It is a record of its own
+  (`music/p/covers`): an app from before the question writes the settings
+  without it and so cannot drop it. No record is never a yes, whatever is
+  chosen for lyrics. A version from before the question knows one choice for
+  both and goes by the one for lyrics.
+- One run asks for up to 150 covers, then for the lyrics of up to 40 songs,
+  and each cover is shown as it comes. That a service has nothing is
+  remembered; that it did not answer is not, and it is asked at the next
+  visit.
 
 ## History
 
@@ -692,8 +715,7 @@ As Movies' TMDB, from the device only:
   play, a repeat is another. It is written behind the page the next time
   the window asks how the player is, so what played with the window closed or the app
   locked waits in memory and is lost if the app ends first. Of a catalogue's
-  song its name is kept beside those of playlists; one that was over before
-  a lock and not yet written is not counted. An episode is not in it.
+  song its name is kept beside those of playlists. An episode is not in it.
 - Shown: Your listening (this month, a year, ever; songs, artists, how much),
   opened from Home, and Most played on an artist's page.
 
@@ -739,6 +761,13 @@ As Movies' TMDB, from the device only:
   would learn every subscription. RSS read with `quick-xml` (no DTDs, no
   entities, size capped), Podcasting 2.0 chapters and transcripts kept.
   Episode places synced in the person's storage; OPML import and export.
+  Built: a description is shown as plain lines (its tags left out, no
+  picture or address in it asked), two lines of it in the list and the whole
+  on the episode's own page. Home has "New episodes": up to three of each
+  podcast followed, none older than 30 days or heard to its end. It is drawn
+  from what the device kept, sealed; a feed is asked behind it when that is
+  three hours old, and one that does not answer at a visit ten minutes
+  later (`podcast_news.rs`).
 - **Free catalogues.** Jamendo (stream only, credit and link per track;
   the client id handed by the users Worker), the Internet Archive with the
   Live Music Archive (search and metadata, honouring stream-only files),
@@ -832,7 +861,10 @@ in the file's tag. The first 8 KB name where the sound begins behind a picture
 longer than that answer: that place is asked for at once, and the rest of the
 picture is let go. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
-of the three songs before it plays: a press then waits for nothing. The last
+of the three songs before it plays: a press then waits for nothing. The first
+eight songs and records on the screen are made ready too, once the page stands
+still for 400 ms: one after the other, behind what plays, no more of them when
+the page shows others, and none on a metered network. The last
 40 such starts are kept in memory. The next song, whatever its source, is also
 opened as soon as the one before it plays with half its buffer behind it, and
 Next plays what was opened. A record's songs are asked for once, however many
@@ -1214,8 +1246,8 @@ T17 A podcast feed attacks the parser.
 T18 Mobile data spent on originals against the setting.
     Test: a metered network plays the small copy unless the toggle is on.
 T19 Lock-time playback widens what a stolen locked phone reveals.
-    Met: only the current queue's file keys are held, never the space's
-    key; locked, the controls move only within that queue (David,
+    Met: only the current queue's file keys, and the addresses of its public
+    files, are held, never the space's key nor a server's password; locked, the controls move only within that queue (David,
     2026-12-20: no unlock after any pause). Accepted: a thief holding the
     locked phone can play the queue's songs.
     Test: locked, nothing outside the queue opens (browse, search, another
@@ -1226,7 +1258,7 @@ T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
     the device's address, the words searched, what is played and what is
-    asked for ahead (opened, touched or pointed at).
+    asked for ahead (opened, touched, pointed at or on the screen).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.
@@ -1361,6 +1393,15 @@ pull request), **in main**.
      - In the access record Music is the kind `kind-5` (accounts.md, Kinds of
        things). "Start the library" is offered once every app and box of
        the record's people knows it (`Device::takes_kind`), by itself.
+     - A change there (tags, Trash, putting back, emptying) is kept with core's
+       saves on this device (`Saves::keep_here`) and shown at once; no network
+       is asked. It goes out behind that, after each unlock and after each
+       sync, joined with what the others changed meanwhile. Taken off the
+       library, or allowed only to read, the person is told once which songs
+       were not changed, and sees the library as the others have it. With no room on
+       the boxes it is said once, and the change waits. A song added is the same:
+       its files are kept with `KeptFiles` until the boxes have them, and play
+       from there (`music_family.rs`, `change`, `add` and `send`).
      - A song is in a queue or a playlist with the library it is in, so those
        of both libraries play in one queue. The playlist stays the person's.
      - Where a writer stood is folded from the access record at the position
@@ -1434,7 +1475,7 @@ pull request), **in main**.
    - How: looked through after each unlock and every few minutes; a file still
      being written waits, and what was taken is remembered, sealed on this
      device (`music_folders.rs`). A file whose very bytes are a song in the
-     library already is not added again; one deleted in Music does not come
+     library already is not added again, nor is one added by hand; one deleted in Music does not come
      back. The folders are chosen in Music's settings.
    - Stands on: the apps' shared watcher (`app/shared/take`, `watched.rs`,
      `app/web/shared/take/watched.js`), as Photos' backup.
@@ -1483,11 +1524,18 @@ Beside Spotify alone, looked at as a new person with no music of their own
 12. **Nothing empty at the first visit.**
     - Does: the side offers what is popular, or what begins each kind, until
       something is saved. Without a network at the very first opening there is
-      only "Add your music": nothing to play is on the device.
+      only "Add your music": nothing to play is on the device. While Music is
+      open a catalogue that did not answer is asked again by itself, every 20
+      seconds and later once a minute, not before the time it named itself,
+      and as soon as the network is back; Home fills while it is looked at.
     - State: built.
 13. **Podcasts as Spotify has them**: speed, chapters, an episode's
     description, new episodes on Home.
-    - State: not begun. A podcast is found by its name or followed by its address, and goes on where it was left.
+    - State: built. The speed (0.5 to 3) is this device's, for all episodes and
+      never for songs, at the voice's own pitch (`play/src/stretch.rs`).
+      Chapters come from the feed (Podlove) or the file it names (Podcasting
+      2.0), asked when the episode's page or the player is opened; those
+      written into the sound's own file are not read. A podcast is found by its name or followed by its address, and goes on where it was left.
 14. **Finding and sorting within a playlist.** State: not begun.
 15. **A playlist several people add to.**
     - Stands on: shared content, as the family library.
@@ -1517,7 +1565,8 @@ Settings with its way back), and Music in Settings, Apps and on Home.
 
 Not yet, and what each waits for:
 
-- **Playing while locked** is built for what is kept whole on this device.
+- **Playing while locked** is built for what is kept whole on this device
+  and for the web's public files (podcasts, catalogues).
   Each stored object's parts are sealed under a key of their own (made from
   the cache key and the object's name); the app keeps the queue in the smart
   cache behind the window, and at a lock a queue every track of which is

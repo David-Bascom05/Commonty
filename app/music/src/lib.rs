@@ -19,6 +19,7 @@ mod music_network;
 #[cfg(any(test, target_os = "android"))]
 mod music_phone;
 mod music_podcast;
+mod podcast_news;
 mod music_queue;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
@@ -54,6 +55,11 @@ impl Service for Music {
     fn after_unlock(&self, device: &Device) {
         music_folders::look(device);
         music_here::read_again(device);
+        music_family::send_all(device);
+    }
+    // after each sync: what waits for a family
+    fn records_changed(&self, device: &Device) {
+        music_family::send_all(device);
     }
     // the queue and the place in its song go up with the last send
     fn closing(&self, device: &Device) {

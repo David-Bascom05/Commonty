@@ -1,4 +1,4 @@
-// The mail service (docs/design/email.md). Five jobs:
+// The mail service (docs/design/email.md). Six jobs:
 //
 // - Receiving: Cloudflare Email Routing hands every message for the domain
 //   to email(). The address is looked up in the directory; mail to an
@@ -19,6 +19,7 @@
 //   asked for by the users Worker (USERS_KEY), sent through Cloudflare to
 //   addresses Cloudflare has verified.
 // - Mail to people outside Commonty, given to a relay: outside.js.
+// - A member's holiday notice, answered with while they are away: away.js.
 //
 // The address rules are commonty-mail-core's (core/mail/core), copied here
 // and checked against the Rust in worker.test.mjs with fixture.json.
@@ -40,6 +41,7 @@
 // device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
+import { answerMail, fromAPerson, onceEach, readNotice, readSkip, skipped } from './away.js';
 import { Outside } from './outside.js';
 import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
@@ -991,7 +993,7 @@ export class Hold {
     const fetchers = (await this.storage.get('fetchers')) ?? [];
     const [msg, refused] = await checkSigned(this.storage, body, async (key, m) => {
       if (m.account !== account.id) return false;
-      if (m.op === 'fetchers' || m.op === 'push') return account.devices.includes(key);
+      if (['fetchers', 'push', 'away'].includes(m.op)) return account.devices.includes(key);
       return account.devices.includes(key) || fetchers.includes(key);
     });
     if (refused) return refused;
@@ -1001,6 +1003,7 @@ export class Hold {
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
     if (msg.op === 'push') return this.setPush(msg);
+    if (msg.op === 'away') return this.setAway(msg, account.devices);
     return text(404, 'no such action');
   }
 
@@ -1162,6 +1165,63 @@ export class Hold {
     await Promise.all(gone);
   }
 
+  // The holiday notice left, taken away (null), or with neither read: as the
+  // device that wrote last has it, whatever order they come in. One of a device
+  // since removed stands for nothing: any device there now may replace it, but
+  // with an end of it only by something newer
+  async setAway({ key, notice, sig, made, skip }, devices) {
+    const had = await this.storage.get('away');
+    if (notice !== undefined) {
+      if (!Number.isSafeInteger(made) || made < 0 || made > now() + SKEW) return text(400, 'made: when it was written');
+      let read;
+      let skips;
+      try {
+        read = readNotice({ notice, sig });
+        skips = readSkip(skip);
+      } catch (e) {
+        return text(400, `not a notice: ${e.message}`);
+      }
+      const orphan = had?.notice && !devices.includes(had.key);
+      if (made > (had?.made ?? -1) || orphan) {
+        // the same words again are no new notice
+        await Promise.all([this.keep('away', { made, ...(read && { notice, sig, key, skip: skips }) }), had?.notice !== notice && this.storage.delete('away-had')]);
+      } else if (read && made === had.made && notice === had.notice) await this.keep('away', { ...had, skip: skips });
+    }
+    const is = await this.storage.get('away');
+    return json({ outside: Boolean(this.env.OUTSIDE_LOGIN), made: is?.made ?? null, notice: is?.notice ?? null, key: is?.key ?? null });
+  }
+
+  // The notice, if mail to `to` from `whom` is answered with it now; that it
+  // was is kept first, so none is answered twice. `account`: whose hold this
+  // is, with its devices as they are now: one no longer theirs says nothing
+  async answers(to, whom, outside, account) {
+    const is = await this.storage.get('away');
+    // an alias says nothing of whose it is, and nor does its silence
+    if (!is?.notice || kind(to) !== 'username' || !(account?.devices ?? []).includes(is.key)) return null;
+    const read = readNotice(is);
+    if (now() < read.from || now() >= read.until || (outside && !read.outside)) return null;
+    if (outside && is.skip?.length) {
+      const its = await Promise.all([whom, whom.slice(whom.lastIndexOf('@'))].map((w) => skipped(account.id, w)));
+      if (its.some((n) => is.skip.includes(n))) return null;
+    }
+    const had = await onceEach(this.env.WORKER_SEED, await this.storage.get('away-had'), whom, now());
+    if (!had) return null;
+    await this.keep('away-had', had);
+    return { ...is, text: read.text };
+  }
+
+  async answerOutside(summary, fields, id, account) {
+    const from = `${summary.to}@${String(this.env.DOMAIN).toLowerCase()}`;
+    const sender = lower(summary.sender);
+    const ids = (fields ?? []).filter(([n]) => n.toLowerCase() === 'message-id').map(([, v]) => v.trim());
+    // (a sender's own address, which their server vouches for: else the
+    // answer would go to somebody whose address was only written there)
+    if (!this.env.OUTSIDE_LOGIN || summary.checks?.dmarc !== 'pass' || lower(summary.from_address) !== sender) return null;
+    if (ids.length !== 1 || !/^<[^<>\s]{1,900}>$/.test(ids[0]) || !fromAPerson(fields, sender, [from])) return null;
+    const is = await this.answers(summary.to, sender, true, account);
+    return is && { from, to: summary.sender, raw: answerMail({ from, to: summary.sender, subject: summary.subject, inReplyTo: ids[0], text: is.text, id: `away.${id}`, at: now() }) };
+  }
+
   // A message streaming in from Email Routing, sealed piece by piece. It is
   // listed only once its last piece is stored; one cut off is swept.
   async receive(request) {
@@ -1180,6 +1240,7 @@ export class Hold {
     let head = [];
     let headLength = 0;
     let body = null;
+    let fields = null;
     try {
       const reader = request.body.getReader();
       for (;;) {
@@ -1204,7 +1265,7 @@ export class Hold {
         body = new RelaxedBody();
       }
       // one reading of the header block, for what is shown and what is checked
-      const fields = head ? parseHead(head) : null;
+      fields = head ? parseHead(head) : null;
       const from = fields ? fromOf(fields) : null;
       const one = (name) => {
         const f = (fields ?? []).filter(([n]) => n.toLowerCase() === name);
@@ -1234,9 +1295,12 @@ export class Hold {
     meta.size = s.size;
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
-    await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
-    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
-    return json({ id });
+    const account = JSON.parse(request.headers.get('x-account') ?? 'null');
+    await this.wakeBoxes(account?.devices);
+    await this.later(this.wakeDevices(account?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
+    // the message is here: what becomes of the answer changes nothing of that
+    const away = await this.answerOutside(summary, fields, id, account).catch(() => null);
+    return json({ id, ...(away && { away }) });
   }
 
   // A member's app drops mail it sealed to this member: kept as it came.
@@ -1285,7 +1349,8 @@ export class Hold {
     await Promise.all([this.keep(`m:${id}`, meta), this.keep(`from:${account.member}`, others + 1)]);
     await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
-    return json({ id });
+    const away = await this.answers(lower(String(msg.to ?? '')), account.member, false, account).catch(() => null);
+    return json({ id, ...(away && { away: { notice: away.notice, sig: away.sig, key: away.key } }) });
   }
 
   // MOST_LISTED at most, the oldest first: a box takes no answer longer than
@@ -1455,6 +1520,15 @@ export async function receive(message, env) {
   }
   // anything else is Cloudflare's to retry: the sender sees a delay, not a bounce
   if (!answer.ok) throw new Error(`the hold refused: ${answer.status}`);
+  // the holiday notice: one that cannot go is let go, or the mail would come again
+  try {
+    const { away } = await answer.json();
+    if (!away) return;
+    const Mail = env.EMAIL_MESSAGE ?? (await import('cloudflare:email')).EmailMessage;
+    await message.reply(new Mail(away.from, away.to, away.raw));
+  } catch {
+    // (nothing is logged of whose mail it was)
+  }
 }
 
 // a box's socket on an account's hold: signed as the hold's other requests,
@@ -1495,7 +1569,7 @@ async function accountOf(env, account) {
   return a;
 }
 
-const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
+const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push', 'away'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
 const OUTSIDE_OPS = ['outside-send', 'outside-state', 'outside-drop'];
@@ -1581,7 +1655,7 @@ export default {
       if (!a) return text(404, 'no such account');
       // Existing downloads and their fetcher/push setup stay available during
       // export. Acknowledgement can erase retained mail, so it needs write.
-      if (!policyAllows(a.policy, op === 'ack' ? 'write' : 'read', now(), a.issued)) return text(403, 'mail operation refused');
+      if (!policyAllows(a.policy, op === 'ack' || op === 'away' ? 'write' : 'read', now(), a.issued)) return text(403, 'mail operation refused');
       return hold(env, account).fetch(new Request(request.url, {
         method: 'POST',
         body,

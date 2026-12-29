@@ -63,3 +63,9 @@ test("columns held in sight, as far as there is room", () => {
   assert.equal(heldOf(columns, { freeze: "b" }, wides, 450), 2);
   assert.equal(heldOf(columns, { freeze: "gone" }, wides, 1000), 1);
 });
+
+test("the times rows were made at have an earliest and a latest", () => {
+  const col = { id: "t", type: "text", as: "madeat" }, day = 86_400_000, rows = [3, 1].map((n) => ({ cells: { t: { date: n * day, moment: n * day + 5 } } }));
+  assert.deepEqual(summed("min", col, rows).value, { date: day });
+  assert.equal(summed("range", col, rows).value, 2);
+});

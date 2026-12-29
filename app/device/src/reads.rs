@@ -34,6 +34,8 @@ pub const MAIL_LATER: &str = "mail/later.json";
 pub const MAIL_SIGNATURE: &str = "mail/signature.json";
 /// and the groups of people a mail goes to
 pub const MAIL_GROUPS: &str = "mail/groups.json";
+/// and the holiday notice
+pub const MAIL_HOLIDAY: &str = "mail/holiday.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -47,6 +49,7 @@ pub const KEPT: &[&str] = &[
     MAIL_LABELS,
     MAIL_SIGNATURE,
     MAIL_GROUPS,
+    MAIL_HOLIDAY,
     MAIL_LATER,
     "photos/state",
     "photos/settings",

@@ -12,14 +12,18 @@ crate::checks: pub fn of(items: &Value) -> Value
 crate::folders: impl Folders
 crate::folders: impl OfSitting for Mem
 crate::folders: impl Shared for Folders
+crate::folders: pub fn any_waiting(d: &Device) -> bool
 crate::folders: pub fn ask(d: &Device, action: &Value) -> Option<Result<Value, String>>
+crate::folders: pub fn carry(d: &Device) -> Result<bool, String>
 crate::folders: pub fn drop_all(dir: &Path)
 crate::folders: pub fn forget(d: &Device)
+crate::folders: pub fn give_back(d: &Device, mut take: impl FnMut(Option<(&str, Value)>) -> bool) -> Result<Vec<String>, String>
 crate::folders: pub fn is_one(ns: &Namespace) -> bool
 crate::folders: pub fn kept(d: &Device) -> Vec<Kept>
 crate::folders: pub fn places(d: &Device) -> Result<Value, String>
 crate::folders: pub fn refresh(d: &Device) -> Result<bool, String>
 crate::folders: pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String>
+crate::folders: pub fn shown(d: &Device) -> Vec<Kept>
 crate::folders: pub struct Folders(pub Arc<dyn Shell>)
 crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened
 crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: AsItWas

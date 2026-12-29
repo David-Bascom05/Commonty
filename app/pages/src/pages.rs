@@ -32,6 +32,9 @@ pub struct Pages {
     device: DeviceKey,
     // every device the account ever had, as storage's last read knew them: whose a comment is
     own: HashSet<DeviceKey>,
+    // the devices of the people here, each with its account, and the comments that count by that
+    whose: whose::People,
+    judged: HashMap<DocId, whose::Kept>,
     sidebars: BTreeMap<String, Doc>,
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
@@ -46,6 +49,8 @@ pub struct Pages {
     pub prefs: Prefs,
     // each page's dates that remind, as of that version of it
     reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
+    // when each table's rows were made and changed, as of that version of it
+    stamped: HashMap<DocId, stamps::Read>,
     last: Option<String>,
     // the lines copied last in the window, for one paste after another
     kept: Option<moving::Kept>,
@@ -53,6 +58,8 @@ pub struct Pages {
     touched: Vec<DocId>,
     // shared with this person to read only: nothing is written there of itself
     pub(crate) reads_only: bool,
+    // the pages here are another person's, or a space's
+    pub(crate) others: bool,
     sync: Syncing,
 }
 
@@ -132,8 +139,8 @@ struct View {
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, reads_only: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), reminds: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
+        Pages { device, reads_only: false, others: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
+            prefs: Prefs::default(), reminds: HashMap::new(), stamped: HashMap::new(), whose: Default::default(), judged: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -212,13 +219,14 @@ impl Pages {
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
+            Some("line_name") => self.line_name(action),
             Some("undo") => self.back(action, true),
             Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
             Some("export_signs") => self.export_signs(action),
             // what the file is called: asked before it is made
             Some("export_place") => {
-                let title = self.read(action["page"].as_str().ok_or("no page")?)?["title"].as_str().unwrap_or_default().to_string();
+                let title = self.find(action["page"].as_str().ok_or("no page")?).ok_or("no such page")?.1.title;
                 Ok(json!({ "name": export_name(&title, action["format"].as_str())? }))
             }
             Some("import") => self.import(action),
@@ -230,7 +238,7 @@ impl Pages {
             Some("import_page") => self.import_page(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
-            Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
+            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "comment_react") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("open_row") => self.open_row(action),
             Some("form_add") => self.form_add(action),
@@ -241,7 +249,8 @@ impl Pages {
             Some("db_read") => self.db_read(action),
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
-            Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
+            Some("search") => self.search(action),
+            Some("edited") => self.edited(action["page"].as_str().ok_or("no page")?),
             Some("reminders") => Ok(self.reminders()),
             Some("links_to") => Ok(self.links_to(action["page"].as_str().ok_or("no page")?)),
             Some("move_page") => self.move_page(action),
@@ -559,6 +568,9 @@ impl Pages {
     // the page's title and lines as a file has them
     fn exports(&mut self, a: &Value) -> Result<(String, Vec<Value>), String> {
         let page = a["page"].as_str().ok_or("no page")?;
+        // a database is its table, all of it
+        let (_, node) = self.find(page).ok_or("no such page")?;
+        if node.kind == "database" { return Ok((node.title, self.rows_as_table(page)?.split_off(1))); }
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
@@ -608,6 +620,12 @@ impl Pages {
     }
 
     fn export(&mut self, a: &Value) -> Result<Value, String> {
+        if a["format"] == "csv" {
+            let page = a["page"].as_str().ok_or("no page")?;
+            let (_, node) = self.find(page).ok_or("no such page")?;
+            if node.kind != "database" { return Err("only a table is exported as csv".into()); }
+            return Ok(json!({ "name": export_name(&node.title, Some("csv"))?, "text": import::written(&self.rows_as_table(page)?[1]) }));
+        }
         let (title, mut blocks) = self.exports(a)?;
         let name = export_name(&title, a["format"].as_str())?;
         let pictures = crate::pages_pictures::given(&a["pictures"])?;
@@ -652,7 +670,10 @@ impl Pages {
     // a database as a table of words, below its title
     fn rows_as_table(&mut self, page: &str) -> Result<Vec<Value>, String> {
         let t = self.handle(&json!({ "do": "db_read", "page": page }))?;
-        let columns = t["columns"].as_array().cloned().unwrap_or_default();
+        // (as the person ordered them in the first view)
+        let mut columns = t["columns"].as_array().cloned().unwrap_or_default();
+        let order: Vec<&Value> = t["views"][0]["order"].as_array().into_iter().flatten().collect();
+        columns.sort_by_key(|c| if c["id"] == "name" { 0 } else { order.iter().position(|o| **o == c["id"]).map_or(usize::MAX, |i| i + 1) });
         let row = |of: &dyn Fn(&Value) -> String| json!({ "cells": columns.iter().map(|c| json!({ "text": of(c) })).collect::<Vec<_>>() });
         let mut rows = vec![row(&|c| c["name"].as_str().unwrap_or_default().to_string())];
         rows.extend(t["rows"].as_array().into_iter().flatten().map(|r| row(&|c| {
@@ -724,12 +745,22 @@ impl Pages {
     /// A Markdown text made into a new page
     fn import(&mut self, a: &Value) -> Result<Value, String> {
         let text = a["markdown"].as_str().ok_or("no text")?;
-        let (title, blocks) = crate::pages_md::import_markdown(text)?;
+        // a file by its name: a table, a web page or Markdown
+        let name = a["name"].as_str().unwrap_or_default();
+        let (stem, end) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, e.to_lowercase()));
+        if end == "csv" {
+            let mut id = [0u8; 16];
+            getrandom::getrandom(&mut id).map_err(err)?;
+            return self.import_table(&hex(&id), a["section"].as_str().unwrap_or(PRIVATE), a["parent"].as_str(), &clean_name(stem), text, false);
+        }
+        let web = matches!(end.as_str(), "html" | "htm");
+        let (mut title, blocks) = if web { crate::pages_md::import_html(text) } else { crate::pages_md::import_markdown(text)? };
+        if title.is_empty() { title = clean_name(stem); }
         // its pictures are kept for the page before it is there: the window asks again with both
         let mut id = [0u8; 16];
         match a["page"].as_str() { Some(p) => id = unhex(p).ok_or("not a page")?, None => getrandom::getrandom(&mut id).map_err(err)? }
         let page = hex(&id);
-        let found = crate::pages_md::found(text, "");
+        let found = crate::pages_md::found(text, if web { ".html" } else { "" });
         if !found.is_empty() && !a["files"].is_object() { return Ok(json!({ "id": page, "wants": found })); }
         if self.every_page().iter().any(|(p, _)| *p == page) { return Err("that page is there already".into()); }
         self.add_page_as(id, &json!({ "section": a["section"], "parent": a["parent"] }))?;
@@ -800,25 +831,39 @@ impl Pages {
 
     /// Pages whose title or text holds every word of the query, titles first,
     /// each with a short piece of the text around the first hit
-    fn search(&mut self, query: &str) -> Result<Value, String> {
+    /// Words in quotes stand together, in one line. `titles`: only in those. `since`:
+    /// changed at or after it. `sort`: "changed" or "made", the newest first
+    fn search(&mut self, a: &Value) -> Result<Value, String> {
+        let query = a["query"].as_str().ok_or("no query")?;
         if query.chars().count() > 200 { return Err("that search is too long".into()); }
-        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
-        if words.is_empty() { return Ok(json!({ "hits": [] })); }
-        let mut hits: Vec<(bool, Value)> = vec![];
+        let terms = terms(query);
+        if terms.is_empty() { return Ok(json!({ "hits": [] })); }
+        let (titles, since, sort) = (a["titles"] == true, a["since"].as_i64(), a["sort"].as_str());
+        let mut hits: Vec<((bool, i64), Value)> = vec![];
         for (section, n, _) in self.all_nodes() {
-            let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
-            let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
-                Some(d) => d.blocks().iter().flat_map(table::words).collect(),
-                None => vec![],
-            };
-            let whole = format!("{} {}", n.title, body.join(" ")).to_lowercase();
-            if !words.iter().all(|w| whole.contains(w)) { continue; }
-            let snippet = body.iter().find(|t| t.to_lowercase().contains(&words[0])).map(|t| snippet(t, &words[0])).unwrap_or_default();
-            hits.push((in_title, json!({ "id": n.page, "title": n.title, "section": section, "snippet": snippet })));
-            if hits.len() >= 500 { break; }
+            let title = n.title.to_lowercase();
+            let in_title = terms.iter().all(|t| title.contains(t.as_str()));
+            if titles && !in_title { continue; }
+            let d = unhex(&n.page).and_then(|id| self.pages.get(&id));
+            let body: Vec<String> = d.map(|d| d.blocks().iter().flat_map(table::words).collect()).unwrap_or_default();
+            let low: Vec<String> = body.iter().map(|t| t.to_lowercase()).collect();
+            if !terms.iter().all(|t| title.contains(t.as_str()) || low.iter().any(|l| l.contains(t.as_str()))) { continue; }
+            let ends = d.and_then(|d| d.ends());
+            let (at, made) = ends.map_or((0, 0), |(v, made)| (v.at, made));
+            if since.is_some_and(|s| at < s) { continue; }
+            let snippet = low.iter().position(|t| t.contains(terms[0].as_str())).map(|i| snippet(&body[i], &terms[0])).unwrap_or_default();
+            let by = match sort { Some("changed") => at, Some("made") => made, _ => 0 };
+            hits.push(((sort.is_none() && in_title, by), json!({ "id": n.page, "title": n.title, "section": section, "snippet": snippet, "at": at, "made": made })));
         }
-        hits.sort_by_key(|(t, _)| !*t);
+        hits.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
         Ok(json!({ "hits": hits.into_iter().take(50).map(|(_, h)| h).collect::<Vec<_>>() }))
+    }
+
+    /// When a page was changed last, and on which device
+    fn edited(&mut self, page: &str) -> Result<Value, String> {
+        if self.find(page).is_none() { return Err("no such page".into()); }
+        let d = self.page_doc(page)?;
+        Ok(d.ends().map_or(Value::Null, |(v, made)| json!({ "peer": v.peer, "at": v.at, "made": made, "mine": v.peer == d.peer() })))
     }
 
     /// A page under another (or at the top of its section), at a place among its
@@ -1037,7 +1082,7 @@ impl Pages {
             Some("link") => {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
                 let b = text_of(self, s("block")?)?;
-                self.link(page, &b, start, end, s("page")?)?;
+                self.link(page, &b, start, end, s("page")?, e["line"].as_str())?;
             }
             Some("set_type") => {
                 let b = text_of(self, s("block")?)?;
@@ -1049,11 +1094,12 @@ impl Pages {
                 let key = s("key")?;
                 // (a page's line can stand deeper too)
                 if key == "inline" && (!e["value"].is_boolean() || Self::line_of(s("block")?).is_none()) { return Err("only a page's line stands open".into()); }
-                let b = if matches!(key, "depth" | "column" | "inline") { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
+                let b = if matches!(key, "depth" | "column" | "inline" | COLWIDTH) { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
+                if key == COLWIDTH && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| WIDTHS.contains(&n)) { return Err("not a column's width".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", COLWIDTH, "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 if key == "language" && !of(pictures::a_language) { return Err("not a language".into()); }
@@ -1180,7 +1226,7 @@ fn own_emoji(blocks: &mut [Value]) -> Vec<(String, String)> {
 }
 
 fn export_name(title: &str, format: Option<&str>) -> Result<String, String> {
-    let ending = match format { Some("pdf") => "pdf", Some("html") => "html", Some("markdown") | None => "md", Some(_) => return Err("export as pdf, markdown or html".into()) };
+    let ending = match format { Some("pdf") => "pdf", Some("html") => "html", Some("csv") => "csv", Some("markdown") | None => "md", Some(_) => return Err("export as pdf, markdown, html or csv".into()) };
     Ok(format!("{}.{ending}", file_stem(title)))
 }
 
@@ -1201,6 +1247,14 @@ pub fn clean_name(name: &str) -> String {
     n.to_string()
 }
 
+// what is looked for: words, and those between quotes as they stand together
+fn terms(query: &str) -> Vec<String> {
+    let clean = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    query.replace(['\u{201c}', '\u{201d}', '\u{201e}'], "\"").split('"').enumerate()
+        .flat_map(|(i, part)| if i % 2 == 1 { vec![clean(part)] } else { part.split_whitespace().map(clean).collect() })
+        .filter(|t| !t.is_empty()).collect()
+}
+
 // about 80 characters of `text` around the word's first place in it
 fn snippet(text: &str, word: &str) -> String {
     let lower = text.to_lowercase();
@@ -1218,6 +1272,10 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_kinds.rs"]
 mod kinds;
+#[path = "pages_stamps.rs"]
+mod stamps;
+#[path = "pages_whose.rs"]
+mod whose;
 #[path = "pages_stand.rs"]
 mod pictures;
 pub(crate) use pictures::a_language;
@@ -1233,6 +1291,7 @@ mod synced;
 mod views;
 #[path = "pages_comments.rs"]
 mod comments;
+pub(crate) use comments::Named;
 #[path = "pages_lines.rs"]
 mod lines;
 use lines::LINE;
@@ -1328,13 +1387,21 @@ pub const DEEPEST: u64 = 8;
 // which of the columns side by side a line stands in, from 1 (shared/editor/nest.js)
 const COLUMNS: u64 = 4;
 fn column(b: &Block) -> Option<u64> { b.props.get("column")?.as_u64().filter(|n| (1..=COLUMNS).contains(n)) }
+// how much of the page's width its column takes, beside the others' (docs/design/pages.md, Lines side by side)
+const COLWIDTH: &str = "colwidth";
+const WIDTHS: std::ops::RangeInclusive<u64> = 5..=95;
+fn in_column(b: &Block, v: &mut Value) {
+    let Some(n) = column(b) else { return };
+    v["column"] = json!(n);
+    if let Some(w) = b.props.get(COLWIDTH).and_then(|w| w.as_u64()).filter(|w| WIDTHS.contains(w)) { v[COLWIDTH] = json!(w); }
+}
 
 fn depth(b: &Block) -> Option<u64> { b.props.get("depth")?.as_u64().filter(|d| (1..=DEEPEST).contains(d)) }
 
 fn block_json(b: &Block) -> Value {
     let mut v = drawn_json(b);
     if let Some(d) = depth(b) { v["depth"] = json!(d); }
-    if let Some(n) = column(b) { v["column"] = json!(n); }
+    in_column(b, &mut v);
     v
 }
 
@@ -1357,7 +1424,11 @@ fn drawn_json(b: &Block) -> Value {
         let mut s = json!({ "text": sp.text, "marks": marks });
         // (one another device wrote is looked at too: this one is what opens it)
         for k in VALUED { if let Some(x) = sp.marks.get(*k).and_then(|x| x.as_str()).filter(|x| fits(k, x)) { any = true; s[*k] = json!(x); } }
-        if let Some(p) = sp.marks.get(links::LINK).filter(|p| p.is_string()) { any = true; s["page"] = p.clone(); }
+        if let Some(p) = sp.marks.get(links::LINK).filter(|p| p.is_string()) {
+            any = true;
+            s["page"] = p.clone();
+            if let Some(l) = sp.marks.get(links::LINE).and_then(|l| l.as_str()).filter(|l| links::a_line(l)) { s["line"] = json!(l); }
+        }
         s
     }).collect();
     if any { v["spans"] = json!(spans); }
@@ -4109,6 +4180,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn search_takes_quotes_titles_and_times() {
+        assert_eq!(terms("a \"b  C\" d\"e\" \"\" \"open  end"), ["a", "b c", "d", "e", "open end"]);
+        let mut p = pages();
+        let made: Vec<(String, String)> = (0..3).map(|_| first(&mut p)).collect();
+        for (i, (title, text)) in [("Blue door", "red house"), ("House", "the blue old door"), ("Red blue", "door")].iter().enumerate() {
+            edit(&mut p, &made[i].0, json!([{ "do": "set_title", "title": title }, { "do": "set_text", "block": made[i].1, "text": text }]));
+        }
+        let find = |p: &mut Pages, a: Value| -> Vec<String> {
+            let mut all = json!({ "do": "search" });
+            all.as_object_mut().unwrap().extend(a.as_object().unwrap().clone());
+            p.handle(&all).unwrap()["hits"].as_array().unwrap().iter().map(|h| h["title"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(find(&mut p, json!({ "query": "blue door" })).len(), 3);
+        assert_eq!(find(&mut p, json!({ "query": "\"blue door\"" })), ["Blue door"], "together, and not from a title into a text");
+        assert_eq!(find(&mut p, json!({ "query": "house", "titles": true })), ["House"]);
+        // the page changed on another device an hour from now is the newest, wherever its words are
+        let now = p.handle(&json!({ "do": "edited", "page": made[0].0 })).unwrap();
+        assert_eq!(now["mine"], true);
+        let at = now["at"].as_i64().unwrap();
+        assert!(at > 0 && now["made"].as_i64().unwrap() <= at);
+        assert_eq!(find(&mut p, json!({ "query": "blue", "since": at + 1000 })), Vec::<String>::new());
+        assert_eq!(find(&mut p, json!({ "query": "blue", "since": now["made"] })).len(), 3);
+        p.edited_elsewhere(&made[2].0, [9; 32], &json!([{ "do": "set_text", "block": made[2].1, "text": "doors" }])).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "edited", "page": made[2].0 })).unwrap()["mine"], false);
+        let order = p.handle(&json!({ "do": "search", "query": "blue", "sort": "changed" })).unwrap()["hits"].as_array().unwrap().iter().map(|h| h["at"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(order.windows(2).all(|w| w[0] >= w[1]));
+    }
+
+    #[test]
     fn a_page_is_copied_beside_itself() {
         let mut p = pages();
         let (a, ab) = first(&mut p);
@@ -4749,6 +4849,31 @@ pub(crate) mod tests {
         assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
         assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
+    }
+
+    #[test]
+    fn a_link_leads_to_one_line() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let (to, l) = first(&mut p);
+        edit(&mut p, &to, json!([{ "do": "set_title", "title": "Tiles" }, { "do": "add_block", "after": l, "new": "n", "type": "text" }]));
+        // the window's own name for a new line becomes its lasting one
+        let line = p.handle(&json!({ "do": "line_name", "page": to, "block": "n" })).unwrap()["line"].clone();
+        assert!(links::a_line(line.as_str().unwrap()), "{line}");
+        edit(&mut p, &page, json!([{ "do": "link", "block": b, "start": 0, "end": 0, "page": to, "line": line }]));
+        let s = spans(&mut p, &page, 0)[0].clone();
+        assert_eq!((&s["page"], &s["line"], &s["title"]), (&json!(to), &json!("n"), &json!("Tiles")), "by the name the window knows");
+        // one put into it leads to the page alone
+        edit(&mut p, &page, json!([{ "do": "link", "block": b, "start": 2, "end": 2, "page": to }]));
+        let n = spans(&mut p, &page, 0).as_array().unwrap().iter().filter(|s| s["page"].is_string() && s["line"].is_null()).count();
+        assert_eq!(n, 1);
+        // a copy of the page that has it leads there too
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(spans(&mut p, &copy, 0)[0]["line"], "n");
+        assert!(p.handle(&json!({ "do": "line_name", "page": to, "block": "none" })).is_err());
+        for bad in ["n", "1", "1@", "@1", "1@2@3", "1@x"] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "link", "block": b, "start": 0, "end": 0, "page": to, "line": bad }] })).is_err(), "{bad}");
+        }
     }
 
     #[test]

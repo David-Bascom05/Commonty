@@ -26,6 +26,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = "1"
 
 [dev-dependencies]
+commonty-app-org = { path = "../org", features = ["testing"] }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-authn = { path = "../authn" }
 commonty-app-keystore = { path = "../keystore" }

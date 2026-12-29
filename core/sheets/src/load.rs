@@ -3,7 +3,7 @@ use crate::book::{Cell, Column, Formula, Sheet, Table};
 use crate::formula::{self, Area, Expr, COLUMNS, ROWS};
 use crate::package::Package;
 use crate::styles::Styles;
-use crate::xml::{cell_said, Tags};
+use crate::xml::{cell_said, Tag, Tags};
 use crate::{Refused, Value, DAMAGED};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -115,11 +115,16 @@ pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
                         "table" if tag.open => {
                             let area = tag.attr("ref").and_then(|r| Area::read(&r)).ok_or(DAMAGED)?;
                             let name = tag.attr("displayName").or_else(|| tag.attr("name")).unwrap_or_default().to_lowercase();
-                            table = Some(Table { name, sheet: out.sheets.len(), area, head: tag.num("headerRowCount").unwrap_or(1).min(1), foot: tag.num("totalsRowCount").unwrap_or(0).min(1), columns: Vec::new() });
+                            table = Some(Table { name, sheet: out.sheets.len(), area, head: tag.num("headerRowCount").unwrap_or(1).min(1), foot: tag.num("totalsRowCount").unwrap_or(0).min(1), columns: Vec::new(), filter: None });
                         }
                         "tableColumn" if tag.open => {
                             if let Some(t) = &mut table {
                                 t.columns.push(cell_said(tag.attr("name").unwrap_or_default().to_string()).to_lowercase());
+                            }
+                        }
+                        "autoFilter" if tag.open => {
+                            if let Some(t) = &mut table {
+                                t.filter = filter(&xml, &tag)?;
                             }
                         }
                         "location" if tag.open => s.pivots.extend(tag.attr("ref").and_then(|r| Area::read(&r))),
@@ -132,6 +137,19 @@ pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
         out.sheets.push(s);
     }
     Ok(out)
+}
+
+// what a filter is over, and whether it is on
+fn filter(xml: &str, tag: &Tag) -> Result<Option<(Area, bool)>, Refused> {
+    let mut t = Tags::new(xml);
+    t.at = tag.to;
+    let to = Tags { s: xml, at: tag.to }.past(tag)?;
+    let mut on = false;
+    while let Some(x) = t.next()?.filter(|x| !tag.close && x.from < to) {
+        // one that only hides its button filters nothing
+        on = on || (x.open && !matches!(x.name, "filterColumn" | "extLst" | "ext"));
+    }
+    Ok(tag.attr("ref").and_then(|r| Area::read(&r)).map(|a| (a, on)))
 }
 
 // whether an expression means the same cells wherever it is used
@@ -254,6 +272,9 @@ fn cells(xml: &str, shared: &[Arc<str>], from_1904: bool, s: &mut Sheet, formula
                     s.column_looks.push((a.saturating_sub(1), b.saturating_sub(1), n));
                 }
             }
+            // (a view of its own someone made has its own)
+            "customSheetViews" => drop(t.past(&tag)?),
+            "autoFilter" => s.filter = filter(xml, &tag)?,
             "mergeCell" => s.merged.extend(tag.attr("ref").and_then(|r| Area::read(&r))),
             "sheetProtection" => s.locked = tag.on("sheet").unwrap_or(false),
             _ => {}
