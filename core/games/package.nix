@@ -16,7 +16,8 @@ if runTests then
   pkgs.linkFarm "commonty-games-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      # the start line's own programs, and what stands for a game
+      path = ((rust.tested m).override { testInputs = [ pkgs.python3 pkgs.procps ]; }).test;
     }) members
   )
 else if runner then
