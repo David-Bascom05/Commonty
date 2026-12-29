@@ -217,8 +217,8 @@ MAY = {
     "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "in_packs move_to_with pack_reached transfer_lfs",
-        ASKED: "delete rename_with",
-        SPENT: "send try_history try_purge",
+        ASKED: "delete_now delete_with rename_with",
+        SPENT: "finish_delete send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
