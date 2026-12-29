@@ -306,7 +306,7 @@ fn read_or_none(read: io::Result<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
 fn other_record(held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> Option<(Stripe, Stripe)> {
     let (named, held) = (parse_stripe_name(inner)?, held.as_ref().ok()?);
     let (held, new) = (Stripe::decode(held).ok()?, Stripe::decode(body).ok()?);
-    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer] };
+    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer], left: Default::default() };
     let other = (held.bundle, held.k, held.m) == named && held.valid(&itself) && held.content_commitment() != new.content_commitment();
     other.then_some((held, new))
 }
@@ -729,7 +729,7 @@ impl PieceServer {
         // a disk that did not answer says nothing of the account: nobody
         // signs this time, and it is read again the next
         let Ok(found) = crate::service::signers_read(&space, owner) else {
-            return Signers { owner: *owner, root: None, devices: vec![] };
+            return Signers { owner: *owner, root: None, devices: vec![], left: Default::default() };
         };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
