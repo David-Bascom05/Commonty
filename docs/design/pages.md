@@ -1863,28 +1863,38 @@ Built:
 Not yet: everything from step 2 of the build plan on (storage and sync in
 the app, the `live` frame, boundaries as namespaces, the window).
 
-Not yet: Delete for good, for a page in Deleted. The words, the files and
-their space go, or the button does not say so. What it takes:
+### Delete for good (design, nothing of it built)
 
-1. Storage erases a list of paths at once, with every version of each.
-2. It keeps to storage's rule on how long what is deleted can be recovered
-   (storage.md, Deletion-recovery requirement): where that holds, the page is
-   said to be gone from a day on, not at once.
-3. Storage says when every box has erased its pieces, a box that was off
-   too. Until then the page is shown as being deleted.
-4. All that holds the page goes: its updates and snapshots, its comments,
-   its files, and the same for every page in it. A file that another page
-   shows stays.
-5. The sidebar document, which has titles and icons in its history, is
-   written anew without them, and every device goes over to the new one.
-6. A lasting mark says that the page is gone: no device takes it in or sends
-   it again.
-7. Copies are pages of their own, and exports are the person's files: they
-   stay, and the question says so.
-8. Each device lets go of what it holds, in memory, on its disk and in
-   storage's cache, at its next sync. A device that never syncs again keeps
-   its own, and the question says so.
-9. Words written on another device that knew nothing of it are shown to the
-   person there before they go, never dropped unsaid.
-10. Every device of the account runs an app that knows the mark, before it is
-    offered.
+For a page in Deleted, and all the pages in it. It frees their space; a page that is
+only deleted keeps all of its own, so that it can be put back.
+
+1. **The question** names the page and how many are in it, and says what stays: copies,
+   exports, and what a device that never syncs again holds. There is no Undo.
+2. **The mark.** The section's list of pages gets `gone/<page>`: the day, and the device
+   that asked. Optional and never taken back. An older app keeps it and goes on showing
+   the page in Deleted; so the button is there only once every device of the person (in a
+   shared space: of everybody who may write there) runs an app that knows the mark.
+3. **From the mark on** the page is in no list, search or link. Nothing more is taken in
+   for it and nothing sent. Words a device wrote before it heard are shown to the person
+   there, who may keep them as a new page.
+4. **Taking it out.** Updates, snapshots, comments and the page's own files go, and a file
+   another page names stays. The proof is that of a covered update (Storage and sync): the
+   mark stands in the list as read back from the boxes, and opened as a new device opens it,
+   it names this page. In a space of the person's own any of their devices does it. In a
+   shared one each device takes out its own writer's objects only, in its next turn; those
+   of somebody who left are the owner's to take out.
+5. **When there is room.** In a shared space's list at once, as each object goes. In
+   storage once the time is over in which what is deleted can be recovered (storage.md),
+   and a box that was off then erases it when it is back. The app names that day, not
+   "deleted".
+6. **The title** is in the history of the list of pages. It goes when that history is
+   trimmed, after 30 days.
+7. **Who may:** in a shared space the owner, and whoever has full access. Whoever may only
+   edit can delete a page as today, and it can be put back.
+
+Tests: a device that was away with unsent words; two devices, one putting the page back while
+the other deletes it for good (it stays, unless the mark was first in the list); a file two
+pages name; a writer who left; the app closed in the middle of 4; 0.14 and main keep the mark.
+
+To be decided: whether pages leave Deleted by themselves after 30 days, as in Notion. The
+proposal is no, unless the person turns it on.
