@@ -397,6 +397,9 @@ that made them).
   jump inside what is loaded. It is asked for at the click, while the picture
   before the jump is made to stand: its copy lies under the film, seen until the
   new one covers it (PlayerJumpHolds).
+  Not in the app: where no graphics chip draws, taking and showing the copy made far
+  jumps up to 30 ms slower, and one frame (17 ms) is the most allowed (2026-12-29;
+  not measured with a graphics chip).
 - Two conversions are kept, so a jump on another's heels ends the older. Its
   refusal ("no such session") is not the film's end, which only "the end" is:
   taken for it, the film's length was cut to what was loaded and the jump landed
