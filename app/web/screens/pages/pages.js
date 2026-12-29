@@ -1665,18 +1665,21 @@ async function deletedInTable(page, redraw, at) {
   } catch (e) { fail(e); }
 }
 
-// a Markdown file, a folder of them or an Evernote export made into new pages
+const USED = "pages.used";
+function usedLast() { try { const l = JSON.parse(localStorage.getItem(USED)); return Array.isArray(l) ? l.filter((x) => typeof x === "string") : []; } catch { return []; } }
+
+// Markdown, web pages and tables, a folder of them or an Evernote export made into new pages
 function importMenu(section, anchor) {
-  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
+  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,.html,.htm,.csv,text/markdown,text/plain,text/html,text/csv", multiple: true, hidden: true, ariaLabel: "Files",
     onchange: async () => {
-      const f = pick.files[0];
-      if (!f) return;
+      const list = [...pick.files];
+      pick.value = "";
+      if (!list.length) return;
       try {
-        if (f.size > 5_000_000) throw new Error("That file is too large for a page");
-        const { withPictures } = await import("./import.js"), out = [];
-        const r = await withPictures(ask, base64, { do: "import", section, markdown: await f.text() }, new Map(), f.name, out);
-        go("pages", { page: r.id });
-        if (out.length) fail(`${out.length} ${out.length === 1 ? "picture" : "pictures"} did not come in: a file beside the text comes in with its folder`);
+        await flush();
+        const { bringFiles } = await import("./import.js"), { first, said } = await bringFiles(list, section, { ask, base64 });
+        if (first) go("pages", { page: first });
+        if (said) fail(said);
       } catch (e) { fail(e); }
     } });
   // a folder of pages, pictures and tables (Obsidian, Logseq, an unzipped Notion export)
@@ -1700,7 +1703,7 @@ function importMenu(section, anchor) {
       enex.value = "";
     } });
   openMenu(anchor, [
-    { label: "Markdown file", icon: "file", onpick: () => pick.click() },
+    { label: "Files", hint: "Markdown, HTML, CSV", icon: "file", onpick: () => pick.click() },
     { label: "Folder", hint: "Obsidian, Logseq, Notion", icon: "folder", onpick: () => folder.click() },
     { label: "Evernote export", hint: ".enex", icon: "file", onpick: () => enex.click() }], { label: "Import", align: "end" });
 }
@@ -2270,6 +2273,9 @@ const hostOf = (v, aside) => ({
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
+  // the commands of "/", the one used last first: this device's own, only their names
+  used: usedLast,
+  uses(label) { try { localStorage.setItem(USED, JSON.stringify([label, ...usedLast().filter((l) => l !== label)].slice(0, 8))); } catch { /* not kept */ } },
   // (a line made in this window has its lasting name at the next read)
   folded(now) {
     const kept = [...now].filter((id) => !id.startsWith("new-")).slice(-500);

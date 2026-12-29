@@ -144,7 +144,7 @@ impl Pages {
         if there { self.restore_page(&page)?; }
         if there && (kind == "folder" || self.filled(&page)) { return Ok(json!({ "id": page, "had": true })); }
         let (section, over) = self.find(&parent).ok_or("the page it stands in is not here")?;
-        if kind == "table" { return self.import_table(&page, &section, &parent, title, text, there); }
+        if kind == "table" { return self.import_table(&page, &section, Some(&parent), title, text, there); }
         let lower = a["path"].as_str().unwrap_or_default().to_lowercase();
         let mut parsed = if kind == "folder" { Default::default() } else if lower.ends_with(".html") || lower.ends_with(".htm") { crate::pages_md::import_html(text) } else { crate::pages_md::import_markdown(text)? };
         if parsed.0.is_empty() { parsed.0 = title.to_string(); }
@@ -182,7 +182,7 @@ impl Pages {
         Ok(json!({ "id": id, "had": false }))
     }
 
-    fn import_table(&mut self, page: &str, section: &str, parent: &str, title: &str, text: &str, there: bool) -> Result<Value, String> {
+    pub(super) fn import_table(&mut self, page: &str, section: &str, parent: Option<&str>, title: &str, text: &str, there: bool) -> Result<Value, String> {
         let mut lines = csv(text).into_iter();
         let head = lines.next().ok_or("it is empty")?;
         if head.len() > db::MAX_COLUMNS { return Err(format!("it has more than {} columns", db::MAX_COLUMNS)); }
@@ -296,6 +296,23 @@ pub(super) mod tests {
         let name = |id: &Value| t.iter().find(|n| n["id"] == *id).map_or(String::new(), |n| n["title"].as_str().unwrap().to_string());
         t.iter().map(|n| (n["title"].as_str().unwrap().to_string(), name(&n["parent"]))).collect()
     }
+    #[test]
+    fn a_file_alone_is_a_page_or_a_table_by_its_name() {
+        let mut p = Pages::new([7; 32]);
+        let mut take = |name: &str, text: &str| act(&mut p, json!({ "do": "import", "section": "private", "name": name, "markdown": text }));
+        let table = take("Costs of it.CSV", "Name,Cost\nTiles,350\nPaint,40\n")["id"].as_str().unwrap().to_string();
+        let web = take("trip.html", "<body><p>Pack the <b>tent</b></p></body>")["id"].as_str().unwrap().to_string();
+        let text = take("Notes.txt", "one line")["id"].as_str().unwrap().to_string();
+        let tree = act(&mut p, json!({ "do": "open" }))["tree"].clone();
+        let of = |id: &str| tree.as_array().unwrap().iter().find(|n| n["id"] == id).map(|n| (n["title"].clone(), n["kind"].clone(), n["parent"].clone())).unwrap();
+        assert_eq!(of(&table), (json!("Costs of it"), json!("database"), json!(null)));
+        assert_eq!(of(&web).0, "trip");
+        assert_eq!(of(&text).0, "Notes");
+        let rows = act(&mut p, json!({ "do": "export", "page": table, "format": "csv" }))["text"].as_str().unwrap().to_string();
+        assert_eq!(csv(&rows), [["Name", "Cost"], ["Tiles", "350"], ["Paint", "40"]]);
+        assert!(p.handle(&json!({ "do": "import", "section": "private", "name": "none.csv", "markdown": "" })).is_err());
+    }
+
     #[test]
     fn a_database_goes_out_as_csv_and_comes_in_again() {
         let mut p = Pages::new([7; 32]);

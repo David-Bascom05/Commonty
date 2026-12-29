@@ -1561,7 +1561,7 @@ then the rest from the top.
 | Ctrl+D duplicates the line | same |  |
 | Ctrl+Shift+arrow moves the line | same |  |
 | Ctrl+Shift+0 to 9 turn the line into a kind | same |  |
-| Ctrl+/ opens the line's menu, with a search field | differs | without the field |
+| Ctrl+/ opens the line's menu, with a search field | same |  |
 | Ctrl+Enter ticks, opens a page or folds a toggle | differs | opens no page |
 | Ctrl+Alt+T folds or opens all toggles | same |  |
 | Ctrl+Z, Ctrl+Shift+Z | same |  |
@@ -1593,7 +1593,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Opens at "/" and finds as one types | same |  |
-| Used last and most stand first | missing |  |
+| Used last and most stand first | same | the four used last on this device |
 | "/" with a colour's name | same |  |
 | "/turn" and a kind | same |  |
 | Duplicate, Delete, Move to, Comment | same |  |
@@ -1679,7 +1679,7 @@ then the rest from the top.
 | Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
 | Copy link to the line | same |  |
-| Search field in the menu | missing |  |
+| Search field in the menu | same |  |
 | Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
 
@@ -1723,7 +1723,7 @@ then the rest from the top.
 | Count of words of the page | same |  |
 | Present | missing |  |
 | Archive | missing |  |
-| Search field in the menu | missing |  |
+| Search field in the menu | same |  |
 
 ### Export and import
 
@@ -1735,8 +1735,8 @@ then the rest from the top.
 | Comments in the HTML | missing |  |
 | All pages at once | missing |  |
 | Import of Markdown, a folder, Evernote | same |  |
-| Import of CSV, Word, HTML, PDF, Google Docs | missing |  |
-| Import of a Notion export | differs | its Markdown is taken, its databases become no tables |
+| Import of CSV, Word, HTML, PDF, Google Docs | differs | CSV and HTML |
+| Import of a Notion export | differs | its pages, pictures and tables; relations and rollups come in as text |
 
 ### The sidebar
 
@@ -1829,7 +1829,7 @@ then the rest from the top.
 | Dependencies | missing |  |
 | Automations | missing |  |
 | Forms | missing |  |
-| CSV brought in | missing |  |
+| CSV brought in | same | as a new database |
 | Limit on properties, rows shown in steps | same |  |
 
 ### Views

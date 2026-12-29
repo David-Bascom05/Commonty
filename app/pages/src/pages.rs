@@ -732,12 +732,22 @@ impl Pages {
     /// A Markdown text made into a new page
     fn import(&mut self, a: &Value) -> Result<Value, String> {
         let text = a["markdown"].as_str().ok_or("no text")?;
-        let (title, blocks) = crate::pages_md::import_markdown(text)?;
+        // a file by its name: a table, a web page or Markdown
+        let name = a["name"].as_str().unwrap_or_default();
+        let (stem, end) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, e.to_lowercase()));
+        if end == "csv" {
+            let mut id = [0u8; 16];
+            getrandom::getrandom(&mut id).map_err(err)?;
+            return self.import_table(&hex(&id), a["section"].as_str().unwrap_or(PRIVATE), a["parent"].as_str(), &clean_name(stem), text, false);
+        }
+        let web = matches!(end.as_str(), "html" | "htm");
+        let (mut title, blocks) = if web { crate::pages_md::import_html(text) } else { crate::pages_md::import_markdown(text)? };
+        if title.is_empty() { title = clean_name(stem); }
         // its pictures are kept for the page before it is there: the window asks again with both
         let mut id = [0u8; 16];
         match a["page"].as_str() { Some(p) => id = unhex(p).ok_or("not a page")?, None => getrandom::getrandom(&mut id).map_err(err)? }
         let page = hex(&id);
-        let found = crate::pages_md::found(text, "");
+        let found = crate::pages_md::found(text, if web { ".html" } else { "" });
         if !found.is_empty() && !a["files"].is_object() { return Ok(json!({ "id": page, "wants": found })); }
         if self.every_page().iter().any(|(p, _)| *p == page) { return Err("that page is there already".into()); }
         self.add_page_as(id, &json!({ "section": a["section"], "parent": a["parent"] }))?;

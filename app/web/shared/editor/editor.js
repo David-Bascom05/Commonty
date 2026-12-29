@@ -10,7 +10,7 @@ import { el, icon } from "../../kit/dom.js";
 import "../kit/tick.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
 import { ownImage } from "../emoji/own.js";
-import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
+import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found as foundBy, inCell, shortcut, withUsed } from "./kinds.js";
 import { reminds, say } from "./dates.js";
 import { address, addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
 import { moved, parted } from "./take.js";
@@ -1084,6 +1084,8 @@ export function editor(host) {
 
   // ---- the slash menu ----
 
+  // (which were used last is the host's to keep)
+  const found = (query) => (query ? foundBy(query) : withUsed(foundBy(query), host.used?.() ?? []));
   let menu = null;
   let menuAt = 0;
   let menuState = null;
@@ -1194,6 +1196,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
+    if ((k.type || k.does) && !k.bare && !k.link && !k.person && !k.hosts) host.uses?.(k.label);
     if (k.link || k.person || k.hosts) { host.choose(k, b, mirror); return; } // (`hosts`: another thing only the host can do)
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }

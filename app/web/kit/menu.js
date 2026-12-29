@@ -5,7 +5,8 @@
 // An item: { label, icon, tint (the icon's own colour), hint, danger, disabled, onpick, checked } (`checked`
 // true or false makes it a choice, `many` one of several that can be on),
 // "-" a line between, { heading } a group's name.
-// Up, Down, Home, End, a letter, Enter; Esc and Tab close it
+// Up, Down, Home, End, a letter, Enter; Esc and Tab close it. `search`: the name of a
+// field on top that leaves only what has the words typed
 "use strict";
 
 import { el, icon } from "./dom.js";
@@ -25,20 +26,22 @@ adopt("menu", `
 .c-menu .danger .icon { color: inherit; }
 .c-menu .tick { width: 16px; flex: none; display: flex; }
 .c-menu .tick .icon { color: var(--accent); }
+.c-menu input { flex: none; height: 38px; margin: 0 0 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 500 var(--t-sm) var(--sans); }
+.c-menu [hidden] { display: none; }
 .c-menu .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-menu .hint { font-weight: 400; color: var(--ink-4); }
 .c-menu hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--line-soft); }
 .c-menu .group { padding: 8px 12px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
-@media (pointer: coarse) { .c-menu button { min-height: 46px; font-size: var(--t); } }
+@media (pointer: coarse) { .c-menu button, .c-menu input { min-height: 46px; font-size: var(--t); } }
 @media (forced-colors: active) { .c-menu button:focus { outline: 2px solid Highlight; } }
 `);
 
 // `anchor`: the element it belongs to, focused again afterwards; `at`: a
 // point to open at instead, as a context menu does
-export function menu(anchor, items, { label = "", at = null, side, align, onclose = null } = {}) {
+export function menu(anchor, items, { label = "", at = null, side, align, onclose = null, search = "" } = {}) {
   const ticks = items.some((i) => i.checked !== undefined);
   let close = null;
-  const buttons = [];
+  let buttons = [];
   const panel = el("div", { className: "c-menu", role: "menu", ariaLabel: label || null }, items.map((i) => {
     if (i === "-") return el("hr");
     if (i.heading) return el("span", { className: "group", role: "presentation", text: i.heading });
@@ -53,10 +56,11 @@ export function menu(anchor, items, { label = "", at = null, side, align, onclos
     if (!i.disabled) buttons.push(b);
     return b;
   }));
+  const all = [...buttons], field = search ? searchIn(panel, search, () => { buttons = all.filter((b) => !b.hidden); }, () => buttons[0]?.click()) : null;
   let typed = "", typedAt = 0;
   panel.addEventListener("keydown", (e) => {
     const now = buttons.indexOf(document.activeElement), n = buttons.length;
-    if (!n) return;
+    if (!n || (document.activeElement === field && !["ArrowDown", "ArrowUp"].includes(e.key))) return;
     let to = { ArrowDown: now + 1, ArrowUp: now < 0 ? n - 1 : now - 1, Home: 0, End: n - 1 }[e.key];
     if (to === undefined) {
       if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -72,8 +76,28 @@ export function menu(anchor, items, { label = "", at = null, side, align, onclos
     buttons[(to + n) % n].focus();
   });
   close = open(panel, { anchor, at, side, align, tabCloses: true, onclose });
-  (buttons.find((b) => b.ariaChecked === "true") ?? buttons[0])?.focus({ preventScroll: true });
+  // (a finger's keyboard would lie over it)
+  (field && !matchMedia("(pointer: coarse)").matches ? field : buttons.find((b) => b.ariaChecked === "true") ?? buttons[0])?.focus({ preventScroll: true });
   return { el: panel, close };
+}
+
+// the words as a menu's line is found by them: every one begins a word of it
+export function has(line, typed) {
+  const words = line.toLowerCase().split(/\s+/);
+  return typed.toLowerCase().split(/\s+/).filter(Boolean).every((t) => words.some((w) => w.startsWith(t)));
+}
+// a field on top of a menu's lines; what is no button, a rule or a group's name, is there
+// only while nothing is typed. `enter`: the first that is left is meant
+export function searchIn(list, name, changed, enter) {
+  const field = el("input", { type: "search", placeholder: name, ariaLabel: name, autocomplete: "off", spellcheck: false,
+    oninput: () => {
+      const q = field.value.trim();
+      for (const x of list.children) if (x !== field) x.hidden = Boolean(q) && !(x.matches("button") && has(x.querySelector(".words")?.textContent ?? x.textContent, q));
+      changed?.();
+    },
+    onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); } } });
+  list.prepend(field);
+  return field;
 }
 
 // `host`, a button or a kit button, opens a menu of `items` (a list, or what
