@@ -424,6 +424,8 @@ impl Queue {
     }
 }
 
+fn is_zero(n: &i64) -> bool { *n == 0 }
+
 /// Settings, Music (`music/p/settings`), the same on every device.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -441,6 +443,9 @@ pub struct Settings {
     pub lookups: bool,
     #[serde(default)]
     pub history_paused: bool,
+    /// what was listened to before this is cleared, on every device (seconds since 1970)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub history_from: i64,
     #[serde(default)]
     pub changed: i64,
 }

@@ -102,10 +102,12 @@ test("Markdown's marks around words are taken once the last letter closes them",
   assert.deepEqual(got("*so*"), ["italic", "so", 0]);
   assert.deepEqual(got("_so_ far", 4), ["italic", "so", 0]);
   assert.deepEqual(got("~~old~~"), ["strike", "old", 0]);
+  assert.deepEqual(got("so ~old~"), ["strike", "old", 3]);
+  assert.deepEqual(got("~~old~"), null);
   assert.deepEqual(got("run `ls -l`"), ["code", "ls -l", 4]);
   assert.deepEqual(got("[here](example.com)"), ["link", "here", 0]);
   assert.equal(around("[here](example.com)", 19).to, "https://example.com");
-  for (const t of ["2 * 3 *", "a_b_", "my_long_", "****", "**", "``", "* a*", "[x](not an address)", "__init__".slice(0, 7)]) assert.equal(got(t), null, t);
+  for (const t of ["2 * 3 *", "about ~5 or ~", "a_b_", "my_long_", "****", "**", "``", "* a*", "[x](not an address)", "__init__".slice(0, 7)]) assert.equal(got(t), null, t);
 });
 
 test("an address in the words is seen as a link, and none in code or in a link", () => {

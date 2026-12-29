@@ -3,6 +3,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
+import { shortDate } from "./symbols.js";
 import { writingIn } from "./written.js";
 
 // a small action in a row or a bar
@@ -19,8 +21,9 @@ export function backLink(label, onclick) {
 }
 
 // one of a few ways to look at the same thing
-export function seg(ariaLabel, options, active, onpick) {
-  return el("c-tabs", { className: "pj-seg", ariaLabel, tabs: options.map(([key, label]) => ({ key, label })), active, onchange: (e) => onpick(e.detail) });
+// `options`: [key, label, icon]; with an icon only that is seen
+export function seg(ariaLabel, options, active, onpick, cls = "") {
+  return el("c-tabs", { className: `pj-seg ${cls}`.trim(), ariaLabel, tabs: options.map(([key, label, ic]) => ({ key, label, ...(ic ? { icon: ic, only: true } : {}) })), active, onchange: (e) => onpick(e.detail) });
 }
 
 export const field = (label, props = {}) => el("c-field", { label, ...props });
@@ -76,10 +79,50 @@ export function drawIdle(root, draw) {
   at.addEventListener("blur", later, { once: true });
 }
 
-// a list row whose action does `run`: the kit's row takes it as a property,
-// where el() would only listen for an event of that name
-export function actRow(props, run) {
-  const r = el("c-row", props);
-  r.onaction = run;
-  return r;
+// how long a team's cycles are
+export const CYCLE_LENGTHS = [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]];
+
+// A day as a symbol that asks for another. `ask`: projects.js's askDay; `word`:
+// what stands before the day, where nothing beside it says what it is
+export function dayChoice(label, value, ask, on, { disabled = false, word = "" } = {}) {
+  const b = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", disabled, dataset: { choice: label }, onclick: () => ask(value, (d) => { if (d) { show(d); on(d); } }, label) }); // as every symbol of Projects (symbols.js)
+  const show = (d) => {
+    value = d;
+    b.ariaLabel = b.title = `${label}: ${d ? shortDate(d) : "none"}`;
+    b.replaceChildren(icon("calendar", 16), el("span", { className: "w", text: d ? word + shortDate(d) : "Pick a day" }));
+  };
+  show(value);
+  return b;
+}
+
+// One of a few, as a symbol that opens its list. `options`: [value, words,
+// mark], the mark an icon's name or what makes one. Its `value` is what is
+// chosen. `on(value)`: it was changed, shown already
+export function choice(label, value, options, on, { disabled = false, cls = "" } = {}) {
+  const b = el("button", { type: "button", className: `pj-sym pj-chooser ${cls}`.trim(), ariaHasPopup: "dialog", disabled, dataset: { choice: label } }); // as every symbol of Projects (symbols.js)
+  const made = (m) => (typeof m === "function" ? m() : m ? icon(m, 16) : null);
+  const show = (v) => {
+    const o = options.find((x) => x[0] === v) ?? options[0];
+    b.value = o[0];
+    b.ariaLabel = b.title = `${label}: ${o[1]}`;
+    b.replaceChildren(...[made(o[2]), el("span", { className: "w", text: o[1] }), icon("down", 12)].filter(Boolean));
+    value = o[0];
+  };
+  // a page drawn anew under the list has another of the same name
+  const here = () => (b.isConnected ? b : [...document.querySelectorAll("[data-choice]")].find((x) => x.dataset.choice === label));
+  b.addEventListener("click", async () => {
+    const { picker } = await import("../../kit/picker.js");
+    if (here()) picker(here(), { label, find: here, value, items: options.map(([v, words, m]) => ({ value: v, label: words, ...(typeof m === "function" ? { mark: m } : { icon: m }) })), onpick: (v) => { show(v); on?.(v); } });
+  });
+  show(value);
+  return b;
+}
+
+// One thing of a list in Settings on one line: its mark, its name, more of it,
+// and what can be done to it as a symbol. `sure`: asked first, with that button
+export function item({ mark, title, meta = "", change = null, act = null, label = "", run = null, sure = null }) {
+  const does = sure ? () => confirmPopup({ title: `${label}?`, text: sure[0], yes: sure[1], onyes: run }) : run;
+  return el("div", { className: "pj-set-row pj-item" }, el("span", { className: "name" }, typeof mark === "string" ? icon(mark, 16) : mark, el("span", { className: "title", text: title, title }), meta ? el("span", { className: "meta", text: meta, title: meta }) : null),
+    change ? el("c-iconbutton", { icon: "pen", label: change[0], size: "small", onclick: change[1] }) : null, // beside what is done to it
+    act ? el("c-iconbutton", { icon: act, label, size: "small", onclick: does }) : null);
 }
