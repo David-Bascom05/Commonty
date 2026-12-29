@@ -240,6 +240,11 @@ crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Ar
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Ellipse
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Line
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Rect
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stays
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stays :: File
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stays :: Grouped
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stays :: Locked
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stays :: Redaction
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Answer(usize, String)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
@@ -249,6 +254,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Figure { figure: Figure, from: [f64; 2], to: [f64; 2], width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Kept(Kept)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Line { boxes: Vec<Bounds>, through: bool }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Picture { from: [f64; 2], to: [f64; 2], photo: Option<Arc<Photo>> }
@@ -263,6 +269,15 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub at: usize
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub by: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mark: Mark
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub stays: Option<Stays>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub from: [f64; 2]
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub grows: bool
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub kind: &'static str
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub lines: Vec<Vec<[f64; 2]>>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub mixed: bool
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub to: [f64; 2]
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Kept :: pub worded: bool
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub color: [u8; 3]
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub shape: Shape
@@ -292,7 +307,7 @@ crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
 crate::marks: pub fn stamped(text: &str, size: f64) -> Result<Stamped, Refused>
 crate::marks: pub fn tall(lines: usize, size: f64) -> f64
-crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
+crate::marks: pub fn unmarked(doc: &Document, page: &Page, gone: &[usize]) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
 crate::mended: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Lost

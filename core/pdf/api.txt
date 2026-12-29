@@ -545,6 +545,7 @@ crate::raster: pub type Poly = Vec<Point>
 crate::render: impl Cs
 crate::render: impl Document
 crate::render: impl Document :: pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes>
+crate::render: impl Document :: pub fn render_clear(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl R<'_>
 crate::render: impl Shading

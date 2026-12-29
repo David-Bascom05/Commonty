@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod agent;
 mod monty;
+mod rewrite;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -130,6 +131,7 @@ fn handler() -> Handler {
         commands::manage,
         commands::mail,
         commands::monty,
+        commands::rewrite,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -590,6 +592,7 @@ pub fn run() {
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
+            services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());

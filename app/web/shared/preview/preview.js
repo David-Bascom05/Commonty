@@ -5,6 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 
 // a change is as high as the window it is read in, but for this above and below:
@@ -63,7 +64,7 @@ const fitAll = () => {
   for (const p of kept.values()) p.fit();
   brought?.p.bring();
 };
-const rooms = new ResizeObserver(fitAll);
+const rooms = watchSizes(fitAll);
 window.addEventListener("resize", fitAll);
 
 class Preview extends HTMLElement {
