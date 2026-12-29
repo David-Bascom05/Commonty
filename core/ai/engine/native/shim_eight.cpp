@@ -19,17 +19,23 @@ const ggml_type FIVE = GGML_TYPE_Q5_1, EIGHT = GGML_TYPE_Q8_0;
 struct Eight {
     std::ifstream file;
     int threads;
+    // bytes of the file not read yet: no room is made for more, whatever a size in it says
+    uint64_t left = 0;
     // what was made and not read yet, from `at`
     std::vector<char> made;
     size_t at = 0;
-    bool over = false;
+    int tensors = 0;
+    // read to its end, or to damage: whisper.cpp is told of an end either way, and takes a file without weights for one
+    bool over = false, damaged = false;
 
     bool take(void * to, size_t n) {
         file.read((char *) to, (std::streamsize) n);
+        left -= n;
         return file.gcount() == (std::streamsize) n;
     }
     // copies the next n bytes of the file as they are
     bool copy(size_t n) {
+        if (n > left) return false;
         const size_t from = made.size();
         made.resize(from + n);
         return take(made.data() + from, n);
@@ -71,6 +77,7 @@ struct Eight {
         if (ggml_blck_size(is) == 0 || ne[0] % ggml_blck_size(is) != 0) return false;
         const size_t row = ggml_row_size(is, ne[0]);
         if (is != FIVE) return copy(row * rows);
+        if (uint64_t(row) * rows > left) return false;
         instead(2 * sizeof kind, EIGHT);
         std::vector<char> five(row * rows);
         if (!take(five.data(), five.size())) return false;
@@ -95,9 +102,10 @@ struct Eight {
     size_t read(char * to, size_t n) {
         size_t done = 0;
         while (done < n) {
-            if (at == made.size() && !over && !tensor()) {
-                over = true;
-                made.clear();
+            if (at == made.size() && !over) {
+                over = left == 0 || !tensor();
+                damaged = damaged || (over && (left > 0 || at < made.size() || tensors == 0));
+                if (over) made.clear(); else ++tensors;
             }
             if (over) {
                 // whisper.cpp asks for the end only after it has read past it, and then counts its tensors
@@ -119,12 +127,19 @@ whisper_context * ce_whisper_eight(const char * path, whisper_context_params p, 
     Eight e;
     e.threads = std::max(1, std::min(threads, 16));
     e.file.open(std::filesystem::u8path(path), std::ios::binary);
-    five = e.file && e.head();
+    std::error_code none;
+    e.left = std::filesystem::file_size(std::filesystem::u8path(path), none);
+    five = e.file && !none && e.head();
     if (!five) return nullptr;
     whisper_model_loader l = {};
     l.context = &e;
     l.read = [](void * e, void * to, size_t n) { return ((Eight *) e)->read((char *) to, n); };
     l.eof = [](void * e) { return ((Eight *) e)->over; };
     l.close = [](void *) {};
-    return whisper_init_with_params(&l, p);
+    whisper_context * c = whisper_init_with_params(&l, p);
+    if (c && e.damaged) {
+        whisper_free(c);
+        return nullptr;
+    }
+    return c;
 }

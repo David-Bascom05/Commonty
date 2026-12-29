@@ -36,12 +36,7 @@ fn with_five_bits(file: &[u8]) -> Vec<u8> {
     let mut out = file[..44].to_vec();
     out.extend((2000 + 9i32).to_le_bytes());
     // the filters, and the words
-    let mut at = 48 + 8 + 4 * (number(48) * number(52)) as usize;
-    let words = number(at);
-    at += 4;
-    for _ in 0..words {
-        at += 4 + number(at) as usize;
-    }
+    let mut at = weights(file);
     out.extend(&file[48..at]);
     let half = |b: &[u8]| {
         let h = u16::from_le_bytes([b[0], b[1]]) as u32;
@@ -98,6 +93,65 @@ fn a_file_with_five_bits_a_weight_hears_the_same_and_a_damaged_one_is_refused() 
         std::fs::write(&at, &five[..end]).unwrap();
         assert!(Whisper::open(&at, false).is_err(), "cut at {end}");
     }
+    // whisper.cpp takes a file without weights for an empty model, which hears nothing and says nothing of it: neither a file that
+    // ends there nor one whose first weights are damaged may be taken for one
+    let first = weights(&five);
+    let refused = |file: &[u8], what: &str| {
+        std::fs::write(&at, file).unwrap();
+        assert!(Whisper::open(&at, false).is_err(), "{what}");
+    };
+    refused(&five[..first], "no weights");
+    refused(&five[..first + 6], "the first weights' sizes cut short");
+    for (what, field, value) in [("dimensions", 0, 9i32), ("name", 4, -1), ("kind", 8, 99), ("size", 12, 1 << 30)] {
+        let mut file = five.clone();
+        file[first + field..][..4].copy_from_slice(&value.to_le_bytes());
+        refused(&file, what);
+    }
+    // and something after the last
+    refused(&[five.as_slice(), &[1; 40]].concat(), "more than the weights");
+}
+
+/// Where a file's weights begin
+fn weights(file: &[u8]) -> usize {
+    let number = |at: usize| i32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+    let mut at = 48 + 8 + 4 * (number(48) * number(52)) as usize;
+    let words = number(at);
+    at += 4;
+    for _ in 0..words {
+        at += 4 + number(at) as usize;
+    }
+    at
+}
+
+// a process of its own: what it takes at the most is counted for the whole of one
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wrong_size_in_a_file_makes_no_room_for_it() {
+    const FILE: &str = "COMMONTY_TEST_WRONG_SIZE";
+    if let Some(file) = std::env::var_os(FILE) {
+        assert!(Whisper::open(file.as_ref(), false).is_err());
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let most: u64 = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB").parse().unwrap();
+        println!("most {}", most / 1024);
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let mut file = with_five_bits(&std::fs::read(model()).unwrap());
+    // the first that has two dimensions and five bits: as wide as a size may be
+    let (mut at, number) = (weights(&file), |file: &[u8], at: usize| i32::from_le_bytes(file[at..at + 4].try_into().unwrap()));
+    while number(&file, at + 8) != 7 {
+        let (dims, name, kind) = (number(&file, at) as usize, number(&file, at + 4) as usize, number(&file, at + 8));
+        let all: usize = (0..dims).map(|i| number(&file, at + 12 + 4 * i) as usize).product();
+        at += 12 + 4 * dims + name + all * if kind == 0 { 4 } else { 2 };
+    }
+    file[at + 12..at + 16].copy_from_slice(&(1i32 << 20).to_le_bytes());
+    file[at + 16..at + 20].copy_from_slice(&(1i32 << 11).to_le_bytes());
+    let path = tmp.path().join("wrong.bin");
+    std::fs::write(&path, &file).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "--nocapture", "a_wrong_size_in_a_file_makes_no_room_for_it"]).env(FILE, &path).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let most: u64 = said.lines().find_map(|l| l.split("most ").nth(1)).unwrap_or_else(|| panic!("{said}")).trim().parse().unwrap();
+    assert!(out.status.success() && most < 700, "{most} MB for a file of {} MB", file.len() >> 20);
 }
 
 #[test]
