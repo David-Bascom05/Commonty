@@ -1241,7 +1241,7 @@ pub(crate) fn page_files_read(picked: Vec<Picked>, mut add: impl FnMut(&str, &mu
 #[cfg(not(target_os = "android"))]
 fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    page_files_from(device, page, page_files_ask(app, only).into_iter().map(Picked::at).collect())
+    page_files_from(device, page, page_files_ask(app, only))
 }
 
 /// The system's own dialog, and the files the person chose in it
