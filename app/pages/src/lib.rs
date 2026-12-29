@@ -242,6 +242,7 @@ impl commonty_app_device::hooks::Service for PagesService {
             eprintln!("pages: left for the next sync: the client is out");
         }
     }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> { asked::texts(device, wanted, take) }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
     fn records_changed(&self, device: &Device) {

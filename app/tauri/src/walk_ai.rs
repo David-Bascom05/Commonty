@@ -56,7 +56,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         *w = Some(World {
             visited: Value::Null,
             monty: json!({ "pin": null, "known": true }),
-            settings: json!({ "on": false, "where": "anywhere", "services": { "mail": { "on": true, "devices": true, "boxes": true, "community": false, "providers": false } }, "at": 1 }),
+            settings: json!({ "on": false, "where": "anywhere", "services": {}, "at": 1 }),
             keys: vec![],
             apps: vec![json!({ "id": hex(8), "name": "Editor", "limit": { "provider": hex(9) }, "made": 1_797_000_000, "lastUsed": 1_797_100_000, "lastProgram": "code" })],
             chats: vec![
@@ -242,8 +242,10 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             if let Some(x) = action.get("where") {
                 w.settings["where"] = x.clone();
             }
-            if let Some(s) = action["service"].as_str() {
-                w.settings["services"][s] = action["routes"].clone();
+            if let Some(x) = action.get("things") {
+                let mut s: commonty_ai::route::Settings = serde_json::from_value(w.settings.clone()).map_err(|e| e.to_string())?;
+                commonty_app_ai::things::choose(&mut s, x)?;
+                w.settings["services"] = json!(s.services);
             }
             Ok(json!({ "settings": w.settings, "monty": w.monty }))
         }
@@ -363,6 +365,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             };
             meta["thorough"] = action["thorough"].clone();
             meta["search"] = action["search"].clone();
+            meta["things"] = action["things"].clone();
+            let things = action["things"] == true;
             let search = action["search"] == true;
             let busy = action["text"] == "Is it busy?";
             w.drafts.remove(&draft);
@@ -395,6 +399,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
                     tell(json!({ "chat": chat2, "id": a2, "source": source }));
                 }
+                if things {
+                    tell(json!({ "chat": chat2, "id": a2, "looking": true }));
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    tell(json!({ "chat": chat2, "id": a2, "looking": false }));
+                }
                 let mut said = String::new();
                 for word in text.split_inclusive(' ') {
                     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -417,9 +426,12 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     prov["model"]["id"] = json!("gpt-oss-20b");
                 }
                 if provider {
-                    prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
+                    prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": if things { json!(["files"]) } else { json!([]) } });
                 }
-                let r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "sources": if search { json!([source]) } else { json!([]) }, "at": 1_797_300_001 });
+                let mut r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "sources": if search { json!([source]) } else { json!([]) }, "at": 1_797_300_001 });
+                if things {
+                    r["things"] = json!([{ "service": "mail", "item": "none", "title": "Your receipt from the kettle shop, with a long subject line that goes on" }, { "service": "pages", "item": "none", "title": "" }]);
+                }
                 if let Some(w) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     w.writing.retain(|(_, r)| r["id"] != a2.as_str());
                     w.records.push((chat2.clone(), r.clone()));

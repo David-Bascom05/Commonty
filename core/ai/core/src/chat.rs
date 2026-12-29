@@ -40,6 +40,14 @@ pub fn meta_path(chat: &str) -> Option<String> {
     id_ok(chat).then(|| format!("{FOLDER}{chat}/meta"))
 }
 
+/// One of the person's own things: whose it is, what its app opens it by, and its name
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thing {
+    pub service: String,
+    pub item: String,
+    pub title: String,
+}
+
 /// One message, as kept
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +69,9 @@ pub struct Record {
     /// the pages its links go to, found by a web search
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
+    /// the person's own things whose passages were sent for it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub things: Option<Vec<Thing>>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -103,6 +114,9 @@ pub struct Meta {
     /// it may search the web
     #[serde(default)]
     pub search: bool,
+    /// the person's own things are looked through for it
+    #[serde(default)]
+    pub things: bool,
     pub at: u64,
 }
 
@@ -189,7 +203,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, error: None, at, unfinished: false }
     }
 
     #[test]

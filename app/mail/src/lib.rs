@@ -1,6 +1,7 @@
 //! The app's Mail (docs/design/email.md): the inbox opened on this device,
 //! member mail sealed here, drafts, addresses and aliases
 mod arrived;
+mod asked;
 mod drafts;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
@@ -30,5 +31,8 @@ impl commonty_app_device::hooks::Service for Mail {
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);
+    }
+    fn texts(&self, device: &commonty_app_device::device::Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> {
+        asked::texts(device, wanted, take)
     }
 }

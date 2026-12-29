@@ -43,6 +43,21 @@ pub(crate) fn tidy(d: &Device, deleted: &BTreeSet<String>) {
     shelf::tidy::<Mail>(d, &|id| deleted.contains(id));
 }
 
+/// Each text of those `wanted`, the last read first, until `take` says no
+pub(crate) fn each(d: &Device, wanted: &dyn Fn(&str) -> bool, take: &mut dyn FnMut(&str, &str) -> bool) {
+    let Some(shelf) = shelf::of::<Mail>(d) else { return };
+    let mut on = true;
+    for part in (0..shelf.parts()).rev() {
+        if on && shelf.ids_in(part).any(|id| wanted(id)) {
+            shelf.each(part, &mut |id, text| {
+                if on && wanted(id) {
+                    on = take(id, text);
+                }
+            });
+        }
+    }
+}
+
 /// A search for one text, from the newest message on: a part is read when a
 /// message in it is asked for, and what was found is kept for the next page
 #[derive(Clone, Default)]

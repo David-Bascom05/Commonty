@@ -335,6 +335,21 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(copy["read"], true);
     let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    // for a question asked of them: the mail she has and the one she sent, by
+    // who wrote it; one marked as spam is not given
+    let given = || {
+        let mut all = vec![];
+        crate::asked::texts(ann, None, &mut |t| { all.push((t.id.to_string(), t.title.to_string(), t.text.to_string())); true }).unwrap();
+        all
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while given().len() < 2 && std::time::Instant::now() < end { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let all = given();
+    assert!(all.iter().any(|t| t.0 == id && t.1 == "Your order" && t.2.starts_with("From Shop") && t.2.contains("welcome ann")), "{all:?}");
+    assert!(all.iter().any(|t| t.1 == "lunch" && t.2.contains("to bob") && t.2.contains("thursday at noon?")), "{all:?}");
+    ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
+    assert!(given().iter().all(|t| t.0 != id), "spam was given");
+    ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(false) }).unwrap();
     // what she wrote is no spam: refused, and her filter learns nothing of it
     let learnt = || ann.with_client(crate::lists::filter_of).unwrap();
     let before = learnt();
