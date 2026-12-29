@@ -910,6 +910,28 @@ fn what_is_said_while_the_last_text_is_still_worked_out_is_heard_from_its_first_
     assert_eq!(typed, order, "in the order they were said");
 }
 
+// A watch that never came to run, as at a lock that comes at once, ends as one that did: its own recording is closed and nothing of
+// it is kept. A later recording goes on
+#[test]
+fn a_watch_that_goes_closes_its_own_recording_and_no_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, 1, Arc::new(Hears(|| {})));
+    let r = recorder(&d).unwrap();
+    let watch = |run| Watched(Arc::downgrade(&r), run);
+    let first = r.start(Kind::Dictation, None).unwrap();
+    let old = watch(first);
+    r.end_run(first).unwrap();
+    let second = r.start(Kind::Dictation, None).unwrap();
+    drop(old);
+    assert!(r.goes_on(second) && open.load(Ordering::SeqCst));
+    drop(watch(second));
+    assert!(!r.goes_on(second) && !open.load(Ordering::SeqCst) && !r.has_kept());
+    drop(watch(second));
+    let third = r.start(Kind::Dictation, None).unwrap();
+    assert!(r.goes_on(third));
+}
+
 #[test]
 fn a_lock_closes_the_microphone_while_an_earlier_recording_is_still_worked_out() {
     use commonty_voice::dictator::{Dictator, Edge};
