@@ -9,6 +9,7 @@
 //! - `stage`: changes made in the folder, planned and committed
 //! - `commit`: the calls' order across the two stores, and the saves a quit
 //!   leaves on the disk
+//! - `quit`: the calls sent before a quit, and what became of them
 //! - `guard`: mass deletions stopped and asked about
 //! - `store`: what the drive asks of storage; `client`, the storage client;
 //!   `space`, a space's shared content
@@ -16,6 +17,7 @@ pub mod client;
 pub mod commit;
 pub mod guard;
 pub mod names;
+pub mod quit;
 pub mod space;
 pub mod stage;
 pub mod store;

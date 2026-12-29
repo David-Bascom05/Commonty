@@ -67,10 +67,35 @@ pub enum StoreError {
     Unsure(String, Made),
 }
 
+// a version as it is written down (quit.rs): its two numbers
+pub(crate) mod number {
+    use super::VersionId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(v: &VersionId, s: S) -> Result<S::Ok, S::Error> {
+        (v.device, v.seq).serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<VersionId, D::Error> {
+        let (device, seq) = Deserialize::deserialize(d)?;
+        Ok(VersionId { device, seq })
+    }
+}
+pub(crate) mod number_or_none {
+    use super::VersionId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(v: &Option<VersionId>, s: S) -> Result<S::Ok, S::Error> {
+        v.map(|v| (v.device, v.seq)).serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<VersionId>, D::Error> {
+        let v: Option<(u64, u64)> = Deserialize::deserialize(d)?;
+        Ok(v.map(|(device, seq)| VersionId { device, seq }))
+    }
+}
+
 /// What one call came to: the file version it made, and what a folder's
 /// rename moved
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
+    #[serde(with = "number_or_none")]
     pub version: Option<VersionId>,
     pub moved: Vec<Moved>,
 }
@@ -96,19 +121,31 @@ pub struct Listing {
 }
 
 /// A file in a folder when its rename was planned (its stored path)
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Held {
     pub path: String,
+    #[serde(with = "number_or_none")]
     pub version: Option<VersionId>,
 }
 
 /// A file a folder's rename moved, and its versions before and after
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
     pub from: Spot,
+    #[serde(with = "number")]
     pub was: VersionId,
     pub to: Spot,
+    #[serde(with = "number")]
     pub now: VersionId,
+}
+
+/// A version this device made, as `DriveStore::made_since` tells of it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub version: VersionId,
+    pub parent: Option<VersionId>,
+    pub path: String,
+    pub deleted: bool,
 }
 
 /// Every call that takes something away names the version it was planned
@@ -139,6 +176,19 @@ pub trait DriveStore {
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError>;
     /// A deleted file back as it was at `version`, beside a file there now
     fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError>;
+    /// A save kept over a quit, which may have made `made` before it: that
+    /// version where it holds these very bytes, else saved as `put_on` does
+    fn put_again(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>, _made: VersionId) -> Result<VersionId, StoreError> {
+        self.put_on(at, stage, base)
+    }
+    /// The version the next call here makes, where this device numbers them
+    fn next_version(&self) -> Option<VersionId> {
+        None
+    }
+    /// What the calls from `from` on made here, before `to` (None: up to now)
+    fn made_since(&self, _from: VersionId, _to: Option<VersionId>) -> Vec<Step> {
+        vec![]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

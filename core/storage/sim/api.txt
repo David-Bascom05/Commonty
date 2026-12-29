@@ -28,8 +28,19 @@ crate::real: impl Real :: pub fn new() -> Real
 crate::real: pub struct Real
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Down(u32)
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Gone
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Lost(u32)
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: None
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Quit(u32, Stop)
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fate
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fate :: Dropped
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fate :: Lost
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fate :: Made
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fate :: Refused
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: Before
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: Made
+crate::remote: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: OnItsWay
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub device: u64
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub index: Index
@@ -49,13 +60,14 @@ crate::remote: impl Replica :: pub fn rows(&self) -> impl Iterator<Item = (Strin
 crate::remote: impl Replica :: pub fn save(&mut self, path: &str, content: Content, base: Option<VersionId>) -> VersionId
 crate::remote: impl Replica :: pub fn take_in(&mut self, other: &Index)
 crate::remote: impl Trouble
-crate::remote: impl Trouble :: pub fn call(&mut self) -> (bool, bool)
+crate::remote: impl Trouble :: pub fn call(now: &Cell<Trouble>) -> Fate
+crate::remote: impl Trouble :: pub fn over(now: &Cell<Trouble>)
 crate::remote: impl<S: DriveStore + ?Sized> DriveStore for Faulty<'_, S>
 crate::remote: impl<S: DriveStore + ?Sized> Faulty<'_, S>
 crate::remote: pub struct Faulty<'a, S: ?Sized>
 crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub inner: &'a mut S
 crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub lost: &'a mut u64
-crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub trouble: &'a mut Trouble
+crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub trouble: &'a Cell<Trouble>
 crate::remote: pub trait Files
 crate::remote: pub trait Files :: fn content(&self, version: VersionId) -> Option<Content>
 crate::remote: pub trait Files :: fn files(&self) -> Vec<(String, Content, bool)>
@@ -133,7 +145,7 @@ crate::shared: pub struct Call<'a> :: pub lost: RefCell<&'a mut u64>
 crate::shared: pub struct Call<'a> :: pub now: u64
 crate::shared: pub struct Call<'a> :: pub own: RefCell<&'a mut dyn Files>
 crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
-crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
+crate::shared: pub struct Call<'a> :: pub trouble: &'a Cell<Trouble>
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
@@ -146,6 +158,8 @@ crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Retention
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stuck
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Twice
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Undone
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unseen
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub devices: u8
@@ -153,5 +167,6 @@ crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: p
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub names: u32
 crate::world: impl Kind
 crate::world: impl Kind :: pub fn is_loss(self) -> bool
+crate::world: impl Log for Lines<'_>
 crate::world: impl Model for Storage
 crate::world: impl<'r> World<'r>

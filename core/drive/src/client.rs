@@ -2,7 +2,7 @@
 //! storage needs for it): saves on a known version, renames and folder
 //! renames as one change, folder entries, deletions kept in history. The
 //! person's own storage; a space's storage commits through its own layer.
-use crate::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, StoreError};
+use crate::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, Step, StoreError};
 use crate::tree::File;
 use commonty_storage::client::Client;
 use commonty_storage::Error;
@@ -126,5 +126,17 @@ impl DriveStore for Own<'_> {
         let before = there(self.client);
         self.client.restore_beside(&[], &[], &[version]).map_err(err)?;
         there(self.client).difference(&before).next().copied().ok_or_else(|| StoreError::Changed(path.into()))
+    }
+    fn put_again(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>, made: VersionId) -> Result<VersionId, StoreError> {
+        let path = self.own(at)?;
+        let reader = (self.staged)(stage).map_err(unread)?;
+        self.client.put_seen_again(path, reader, base, made).map_err(err)
+    }
+    fn next_version(&self) -> Option<VersionId> {
+        Some(self.client.next_version())
+    }
+    fn made_since(&self, from: VersionId, to: Option<VersionId>) -> Vec<Step> {
+        let step = |v: &commonty_storage_core::index::Version| Step { version: v.id, parent: v.parent, path: String::from_utf8_lossy(&v.path).into_owned(), deleted: v.deleted };
+        self.client.made_since(from, to).into_iter().map(step).collect()
     }
 }

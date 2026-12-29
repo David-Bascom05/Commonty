@@ -6,7 +6,7 @@
 //! contents saved and not yet replaced or removed by someone who saw them.
 use crate::content::Content;
 use commonty_sim::{Fail, Model, Run};
-use crate::remote::{Faulty, Files, Replica, Trouble};
+use crate::remote::{Faulty, Files, Replica, Stop, Trouble};
 use crate::real::Real;
 use crate::script::{self, Config, Step, Trouble as T};
 use crate::shared::{Call, SpaceFiles, RECORD, THING};
@@ -14,13 +14,14 @@ use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
 use commonty_drive::commit::{self, own_only, Kept};
+use commonty_drive::quit::{self, Entry, Log};
 use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Staged, Target, SETTLE_DELETE};
-use commonty_drive::store::{DriveStore, Root, Spot, StageId};
+use commonty_drive::store::{DriveStore, Made, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
 use commonty_storage_core::history::{thin, Policy};
 use commonty_storage_core::index::Index;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 const T0: u64 = 1_000_000;
@@ -46,6 +47,10 @@ pub enum Kind {
     Retention,
     /// an assertion inside the drive does not hold
     Broken,
+    /// one save became two files over a quit
+    Twice,
+    /// a change sent before a quit was left half made
+    Undone,
 }
 
 impl Kind {
@@ -123,7 +128,12 @@ struct Device {
     // conflict copies removed after storage gave them the plain name, where
     // a change waiting here hid them
     under: Vec<(Spot, Content)>,
-    trouble: Trouble,
+    trouble: Cell<Trouble>,
+    // the calls written down before they were sent
+    log: RefCell<Vec<Entry>>,
+    // every file the drive here put aside out of a circle of names: where, and
+    // what it held
+    aside: Vec<(Spot, Option<Content>)>,
     skew: i64,
     // every content this device has shown or saved
     known: BTreeSet<Content>,
@@ -134,6 +144,22 @@ struct Device {
     open: Vec<Spot>,
     // bytes written into a file still open: not saved until it closes
     unclosed: Vec<Content>,
+}
+
+// the lines on a device's disk: none is written once its program stopped
+struct Lines<'a> {
+    lines: &'a RefCell<Vec<Entry>>,
+    trouble: &'a Cell<Trouble>,
+}
+
+impl Log for Lines<'_> {
+    fn add(&self, line: &Entry) -> Result<(), String> {
+        if self.trouble.get() == Trouble::Gone {
+            return Err("the program stopped".into());
+        }
+        self.lines.borrow_mut().push(line.clone());
+        Ok(())
+    }
 }
 
 struct Boxed {
@@ -197,7 +223,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: BTreeSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), showed: Vec::new(), under: Vec::new(), unclosed: Vec::new() })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Cell::default(), log: RefCell::default(), aside: Vec::new(), skew: 0, known: BTreeSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), showed: Vec::new(), under: Vec::new(), unclosed: Vec::new() })
             .collect();
         let mut w = World {
             now: T0,
@@ -631,10 +657,10 @@ impl<'r> World<'r> {
             }
             Step::Trouble { dev, what } => {
                 let d = dev as usize % n;
-                self.devices[d].trouble = match what {
+                self.devices[d].trouble.set(match what {
                     T::Down(c) => Trouble::Down(c as u32),
                     T::Lost(c) => Trouble::Lost(c as u32),
-                };
+                });
                 self.run.say(|| match what {
                     T::Down(c) => format!("device {d} loses the connection after {c} more calls"),
                     T::Lost(c) => format!("device {d} will lose the answer of a call that lands ({c} calls from now)"),
@@ -684,6 +710,14 @@ impl<'r> World<'r> {
     // one turn of the drive's worker, in the drive's own order
     // (core/drive commit.rs): the own files' calls, then the spaces'
     fn run_batch(&mut self, d: usize, batch: &mut Batch) {
+        for (from, to, base) in batch.asides() {
+            let dev = &mut self.devices[d];
+            let held = match from.root {
+                Root::Own => base.and_then(|v| dev.own.content(v)),
+                Root::Space(_) => dev.space.get(&from.path).map(|f| f.0),
+            };
+            dev.aside.push((to, held));
+        }
         while batch.more() {
             self.run_turn(d, batch);
         }
@@ -693,21 +727,22 @@ impl<'r> World<'r> {
         let World { devices, staged, run, now, .. } = self;
         let dev = &mut devices[d];
         dev.own.set_time((*now as i64 + dev.skew).max(0) as u64);
-        let trouble = &mut dev.trouble;
+        let trouble = &dev.trouble;
+        let log = Lines { lines: &dev.log, trouble };
         let mut lost_answers = 0;
         let lost = &mut lost_answers;
         dev.own.with_store(staged, &mut |s| {
-            commit::run_own(batch, &mut Faulty { inner: s, trouble, lost });
+            commit::run_own(batch, &mut Faulty { inner: s, trouble, lost }, &log);
         });
         run.add("lost_answers", lost_answers);
         if batch.ops().all(own_only) {
             return;
         }
-        self.through_space(d, &mut |s| commit::run_spaces(batch, s));
+        self.through_space(d, &mut |s, log| commit::run_spaces(batch, s, log));
     }
 
     // calls through the space's real store, with this device's trouble
-    fn through_space(&mut self, d: usize, f: &mut dyn FnMut(&mut dyn DriveStore)) {
+    fn through_space(&mut self, d: usize, f: &mut dyn FnMut(&mut dyn DriveStore, &dyn Log)) {
         let World { devices, space, staged, run, now, .. } = self;
         let dev = &mut devices[d];
         let mut lost_answers = 0;
@@ -728,12 +763,14 @@ impl<'r> World<'r> {
         let call = Call {
             space: RefCell::new(space),
             own: RefCell::new(&mut *dev.own),
-            trouble: RefCell::new(&mut dev.trouble),
+            trouble: &dev.trouble,
             lost: RefCell::new(&mut lost_answers),
             device: d,
             now: *now,
         };
-        f(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader });
+        let log = Lines { lines: &dev.log, trouble: &dev.trouble };
+        let sending = |m: &Made| log.add(&Entry::Makes(m.clone()));
+        f(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader, sending: &sending }, &log);
         if space.log[dev.space_seen..].iter().any(|c| c.device != d) {
             dev.space_mixed = true;
         }
@@ -768,6 +805,9 @@ impl<'r> World<'r> {
         self.read_space(d);
         self.retree(d);
         let dev = &mut self.devices[d];
+        if !dev.stage.asks() {
+            dev.log.get_mut().clear();
+        }
         // a file moved and not written shows what another device saved in it
         for s in dev.stage.spots() {
             if let Some(Staged::File { stage: None, origin: Some((Spot { root: Root::Own, .. }, Some(v))) }) = dev.stage.staged(&s) {
@@ -938,31 +978,59 @@ impl<'r> World<'r> {
             self.live.remove(&c);
         }
         let now = self.now;
+        let how = [Stop::Before, Stop::Made, Stop::OnItsWay][(self.stage_seq % 3) as usize];
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
         self.run.add("crashes_mid_commit", (!batch.is_empty()) as u64);
-        self.devices[d].trouble = Trouble::Down(calls);
+        self.devices[d].trouble.set(Trouble::Quit(calls, how));
         self.run_batch(d, &mut batch);
-        self.run.say(|| format!("device {d} stops {calls} calls into a commit, and starts again"));
-        self.devices[d].trouble = Trouble::None;
-        self.devices[d].stage = Stage::new();
-        self.devices[d].open.clear();
-        let mut back = Vec::new();
-        for k in keep {
-            match k.at.root {
-                Root::Own => {
-                    self.run.count("saves_taken_after_crash");
-                    let World { devices, staged, .. } = self;
-                    // a name the store takes no save under keeps its staged file
-                    devices[d].own.with_store(staged, &mut |store| drop(commit::land(&k, store)));
-                }
-                Root::Space(_) => back.push(k),
+        self.run.say(|| format!("device {d} stops {calls} calls into a commit ({how:?}), and starts again"));
+        let dev = &mut self.devices[d];
+        dev.trouble.set(Trouble::None);
+        dev.stage = Stage::new();
+        dev.open.clear();
+        // the first listing tells what became of the calls that were sent
+        self.read_space(d);
+        self.retree(d);
+        let World { devices, staged, .. } = self;
+        let Device { own, tree, log, .. } = &mut devices[d];
+        let saved: Vec<Content> = keep.iter().filter_map(|k| staged.get(&k.stage).copied()).collect();
+        let mut left = quit::Left::default();
+        own.with_store(staged, &mut |store| {
+            left = quit::after(log.get_mut(), keep.clone(), store, tree);
+            left.put_back(store, &|r| *r == Root::Own);
+            for k in left.saves.iter().filter(|k| k.at.root == Root::Own) {
+                // a name the store takes no save under keeps its staged file
+                drop(commit::land(k, store));
             }
-        }
+        });
+        self.through_space(d, &mut |store, _| {
+            left.put_back(store, &|r| *r != Root::Own);
+        });
+        self.run.add("saves_taken_after_crash", left.saves.iter().filter(|k| k.at.root == Root::Own).count() as u64);
         self.publish(d, self.run.at() as u64);
         self.read(d);
+        let mut undone = Vec::new();
+        for again in left.again {
+            let ev = again.change.clone();
+            let now = self.now;
+            let dev = &mut self.devices[d];
+            let from = match &ev {
+                Event::Renamed { from: Target::Store(s), .. } | Event::Deleted { at: Target::Store(s) } => Some((s.clone(), again.was)),
+                _ => None,
+            };
+            match dev.stage.record_again(&dev.tree, &again, now) {
+                Ok(true) => {
+                    undone.extend(from);
+                    self.run.count("changes_sent_and_made_after_a_quit");
+                    self.run.say(|| format!("device {d} makes again: {}", describe_event(&ev)));
+                }
+                Ok(false) => {}
+                Err(r) => return Err(self.failure(Kind::Refused, format!("sent before the crash and refused after it ({r:?}): {}", describe_event(&ev)))),
+            }
+        }
         // a space's go back in the drive and commit as any change does
-        for k in back {
+        for k in left.saves.into_iter().filter(|k| k.at.root != Root::Own) {
             self.run.count("space_saves_taken_after_crash");
             let now = self.now;
             let dev = &mut self.devices[d];
@@ -981,6 +1049,34 @@ impl<'r> World<'r> {
             self.now += SETTLE_DELETE + 1;
             self.commit(d)?;
             self.read(d);
+        }
+        self.after_quit(d, &saved, &undone)
+    }
+
+    // each save is there once, and what was sent is done: nothing stays under
+    // the name it was to leave, or under one the drive made up on the way
+    fn after_quit(&self, d: usize, saved: &[Content], undone: &[(Spot, Option<VersionId>)]) -> Result<(), Fail<Kind>> {
+        let dev = &self.devices[d];
+        let own = dev.own.files();
+        let all: Vec<(Spot, Content)> = own.iter().map(|(p, c, _)| (Spot::own(p), *c)).chain(dev.space.iter().map(|(p, (c, _))| (spot(true, p), *c))).collect();
+        // that very file: another of the same bytes may have the name by then
+        let listed = dev.own.listing().files;
+        let version = |s: &Spot| match s.root {
+            Root::Own => listed.iter().find(|f| f.path == s.path.as_bytes()).and_then(|f| f.version),
+            Root::Space(_) => dev.space.get(&s.path).map(|(c, t)| version_id(c.bytes_hash(), *t)),
+        };
+        if let Some(c) = saved.iter().find(|c| all.iter().filter(|(_, x)| x == *c).count() > 1) {
+            let at: Vec<String> = all.iter().filter(|(_, x)| x == c).map(|(s, _)| show(s)).collect();
+            return Err(self.failure(Kind::Twice, format!("content {} was saved once and is there as {at:?}", c.id)));
+        }
+        if let Some(s) = undone.iter().find(|(s, was)| all.iter().any(|(x, _)| x == s && was.is_some() && version(s) == *was || x.inside(s))).map(|u| &u.0) {
+            return Err(self.failure(Kind::Undone, format!("sent before the crash, and {} is still there", show(s))));
+        }
+        // (another device may be in the middle of its own)
+        let others = self.devices.iter().enumerate().any(|(o, x)| o != d && x.stage.asks());
+        let left = |s: &Spot, c: Content| dev.aside.iter().any(|(at, held)| at == s && held.is_none_or(|h| h == c)) && (s.root == Root::Own || !others);
+        if let Some((s, _)) = all.iter().find(|(s, c)| !saved.contains(c) && left(s, *c)) {
+            return Err(self.failure(Kind::Undone, format!("{} was never given its name", show(s))));
         }
         Ok(())
     }
@@ -1035,7 +1131,7 @@ impl<'r> World<'r> {
         }
         self.run.say(|| "the faults stop".into());
         for d in 0..self.devices.len() {
-            self.devices[d].trouble = Trouble::None;
+            self.devices[d].trouble.set(Trouble::None);
             self.close(d);
             // the waits that failed calls earned run out
             self.now += commonty_drive::stage::WAIT_MOST;

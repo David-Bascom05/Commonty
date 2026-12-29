@@ -237,3 +237,10 @@ fn a_file_under_one_renamed_away_goes_with_its_folder() {
 fn a_save_elsewhere_is_not_replaced_by_what_takes_its_name() {
     run_passes(28000022002, true);
 }
+
+// two files of the same bytes: the deletion sent before the quit takes one, and
+// the other has its name then
+#[test]
+fn judge_a_file_of_the_same_bytes_is_not_the_one_deleted() {
+    run_passes(53000025890, true);
+}

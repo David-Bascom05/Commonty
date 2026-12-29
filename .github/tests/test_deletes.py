@@ -381,6 +381,7 @@ MAY = {
     "core/storage/store/src/retention_rpc.rs": {CARRIES: "dispatch", OWN: "serve"},
     "core/storage/store/src/round.rs": {CARRIES: "delete"},
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
+    "core/storage/store/src/sent.rs": {"the calls noted there have their answers: the folder's own rename or deletion, known by the listing read since": "clear"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
 }

@@ -287,3 +287,22 @@ fn a_change_made_last_has_the_name_whatever_the_clock_says() {
     assert_eq!(w.c.get("new/x").unwrap(), b"moved");
     assert_eq!(w.c.list().len(), 5, "each other file is beside it");
 }
+
+#[test]
+fn threat_a_save_given_again_after_a_quit_is_one_file_and_never_anothers() {
+    let mut w = world();
+    let v1 = w.c.put_seen("a.txt", &b"one"[..], None).unwrap();
+    let from = w.c.next_version();
+    let v2 = w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    assert_eq!(v2, from);
+    assert_eq!(w.c.made_since(from, None).iter().map(|v| v.id).collect::<Vec<_>>(), [v2]);
+    assert!(w.c.made_since(from, Some(from)).is_empty());
+    // that very save, also once it was renamed
+    assert_eq!(w.c.put_seen_again("a.txt", &b"two"[..], Some(v1), v2).unwrap(), v2);
+    let v3 = w.c.rename_seen(v2, "b.txt", None).unwrap().unwrap();
+    assert_eq!(w.c.put_seen_again("b.txt", &b"two"[..], Some(v1), v2).unwrap(), v2);
+    assert_eq!(stored(&w.c), [("b.txt".to_string(), b"two".to_vec())]);
+    // other bytes than that version's: a save as any, beside it
+    w.c.put_seen_again("b.txt", &b"three"[..], None, v3).unwrap();
+    assert_eq!(stored(&w.c).len(), 2);
+}

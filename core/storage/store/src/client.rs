@@ -60,6 +60,7 @@ use crate::erasure;
 use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::sent;
 use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,

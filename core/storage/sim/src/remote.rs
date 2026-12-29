@@ -4,10 +4,11 @@
 //! rename and deletion add to the index) mirrored here until the client runs
 //! on the simulator's disk. The real mode (real.rs) holds the two together.
 use crate::content::Content;
-use commonty_drive::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, StoreError};
+use commonty_drive::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, Step, StoreError};
 use commonty_drive::tree::File;
 use commonty_drive::VersionId;
 use commonty_storage_core::index::{compare_version, conflict_name, forget, listing, merge, Index, Version};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
@@ -224,23 +225,52 @@ pub enum Trouble {
     Down(u32),
     /// this call lands but its answer is lost
     Lost(u32),
+    /// the program stops at this call: before it is sent, once it was made,
+    /// or as it was sent and never arrived
+    Quit(u32, Stop),
+    /// it has stopped: nothing is made or written down any more
+    Gone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Before,
+    Made,
+    OnItsWay,
+}
+
+/// What becomes of one call
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    Made,
+    Refused,
+    /// made, its answer lost
+    Lost,
+    /// sent and not made
+    Dropped,
 }
 
 impl Trouble {
-    /// Whether to refuse this call before it, and whether to lose its answer
-    pub fn call(&mut self) -> (bool, bool) {
-        let out = match *self {
-            Trouble::None => (false, false),
-            Trouble::Down(0) => (true, false),
-            Trouble::Lost(0) => (false, true),
-            _ => (false, false),
+    pub fn call(now: &Cell<Trouble>) -> Fate {
+        let (fate, next) = match now.get() {
+            Trouble::None => (Fate::Made, Trouble::None),
+            Trouble::Down(0) => (Fate::Refused, Trouble::Down(0)),
+            Trouble::Down(n) => (Fate::Made, Trouble::Down(n - 1)),
+            Trouble::Lost(0) => (Fate::Lost, Trouble::None),
+            Trouble::Lost(n) => (Fate::Made, Trouble::Lost(n - 1)),
+            Trouble::Quit(0, Stop::Before) | Trouble::Gone => (Fate::Refused, Trouble::Gone),
+            Trouble::Quit(0, Stop::Made) => (Fate::Lost, now.get()),
+            Trouble::Quit(0, Stop::OnItsWay) => (Fate::Dropped, now.get()),
+            Trouble::Quit(n, how) => (Fate::Made, Trouble::Quit(n - 1, how)),
         };
-        match self {
-            Trouble::Down(n) | Trouble::Lost(n) if *n > 0 => *n -= 1,
-            Trouble::Lost(_) => *self = Trouble::None,
-            _ => {}
+        now.set(next);
+        fate
+    }
+    /// The call is over: a program that stops at it is gone from here on
+    pub fn over(now: &Cell<Trouble>) {
+        if matches!(now.get(), Trouble::Quit(0, Stop::Made | Stop::OnItsWay)) {
+            now.set(Trouble::Gone);
         }
-        out
     }
 }
 
@@ -290,18 +320,21 @@ impl Files for Replica {
 /// whose answer is lost after it landed
 pub struct Faulty<'a, S: ?Sized> {
     pub inner: &'a mut S,
-    pub trouble: &'a mut Trouble,
+    pub trouble: &'a Cell<Trouble>,
     pub lost: &'a mut u64,
 }
 
 impl<S: DriveStore + ?Sized> Faulty<'_, S> {
     fn call<T: Answer>(&mut self, f: impl FnOnce(&mut S) -> Result<T, StoreError>) -> Result<T, StoreError> {
-        let (down, lost) = self.trouble.call();
-        if down {
+        let fate = Trouble::call(self.trouble);
+        // the person's own index is on this device: a call is made or it is not
+        if matches!(fate, Fate::Refused | Fate::Dropped) {
+            Trouble::over(self.trouble);
             return Err(StoreError::Later("offline".into()));
         }
         let r = f(self.inner);
-        if lost {
+        Trouble::over(self.trouble);
+        if fate == Fate::Lost {
             *self.lost += 1;
             return Err(match r {
                 Ok(t) => StoreError::Unsure("the answer was lost".into(), t.made()),
@@ -359,6 +392,15 @@ impl<S: DriveStore + ?Sized> DriveStore for Faulty<'_, S> {
     }
     fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError> {
         self.call(|s| s.restore(at, version))
+    }
+    fn put_again(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>, made: VersionId) -> Result<VersionId, StoreError> {
+        self.call(|s| s.put_again(at, stage, base, made))
+    }
+    fn next_version(&self) -> Option<VersionId> {
+        self.inner.next_version()
+    }
+    fn made_since(&self, from: VersionId, to: Option<VersionId>) -> Vec<Step> {
+        self.inner.made_since(from, to)
     }
 }
 
@@ -476,5 +518,23 @@ impl DriveStore for Own<'_> {
         let back = r.add(v.path, v.content, v.size, false, Some(version));
         r.now = now;
         Ok(back)
+    }
+    fn put_again(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>, made: VersionId) -> Result<VersionId, StoreError> {
+        let c = self.staged.get(&stage).ok_or_else(|| StoreError::Missing("staged bytes".into()))?;
+        if self.replica.index.versions.iter().any(|v| v.id == made && !v.deleted && v.content == c.hash()) {
+            return Ok(made);
+        }
+        self.put_on(at, stage, base)
+    }
+    fn next_version(&self) -> Option<VersionId> {
+        Some(VersionId { device: self.replica.device, seq: self.replica.seq + 1 })
+    }
+    fn made_since(&self, from: VersionId, to: Option<VersionId>) -> Vec<Step> {
+        let end = to.map_or(u64::MAX, |t| t.seq);
+        let mut made: Vec<Step> = self.replica.index.versions.iter().filter(|v| v.id.device == from.device && (from.seq..end).contains(&v.id.seq))
+            .map(|v| Step { version: v.id, parent: v.parent, path: String::from_utf8_lossy(&v.path).into_owned(), deleted: v.deleted })
+            .collect();
+        made.sort_by_key(|s| s.version.seq);
+        made
     }
 }

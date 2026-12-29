@@ -88,4 +88,6 @@ fn rare_combinations_really_happen() {
         let n = seen.get(what).copied().unwrap_or(0);
         assert!(n >= 50, "{what}: only {n} in 600 runs: {seen:?}");
     }
+    let again = seen.get("changes_sent_and_made_after_a_quit").copied().unwrap_or(0);
+    assert!(again >= 10, "only {again} in 600 runs: {seen:?}");
 }
