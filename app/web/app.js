@@ -521,15 +521,12 @@ async function askLeaving(what, go) {
 // over. `covered`: the computer locks, and nothing of it shows until the lock
 // screen does
 const still = (on) => { document.body.inert = on; };
-const cover = (on) => {
-  const c = $("cover");
-  if (c.matches(":popover-open") !== on) c.togglePopover(on);
-};
+const cover = (on) => document.body.classList.toggle("covered", on);
 window.addEventListener("commonty-locked", () => { still(false); cover(false); });
 const sent = async (covered = false) => {
   still(true);
   if (covered) cover(true);
-  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
+  else setTimeout(() => { if (!document.body.classList.contains("covered")) still(false); }, 3000);
   await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 };
 // closing, quitting or locking from outside the window waits for this

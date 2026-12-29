@@ -4,6 +4,7 @@ pull request near a secret or a cache, a failure fails.
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -15,7 +16,18 @@ import unittest
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GITHUB))
+import changes  # noqa: E402
 import units  # noqa: E402
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, GITHUB / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+queue, gate = load("merge_queue", "queue.py"), load("release_gate", "release/gate.py")  # queue is Python's own too
 
 WORKFLOWS = GITHUB / "workflows"
 
@@ -61,7 +73,7 @@ class Workflows(unittest.TestCase):
             if name == "vm":
                 titles = "inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || " + titles
             if name == "app":
-                titles = "inputs.macs && 'app by hand the Macs caches' || " + titles
+                titles = "inputs.macs && 'app by hand the Macs caches' || inputs.only && format('app by hand only {0}', inputs.only) || " + titles
             self.assertIn("run-name: ${{ " + titles, text, name)
             js = jobs(text)
             if name == "deps":
@@ -231,16 +243,40 @@ class App(unittest.TestCase):
         script = plan.replace("python3 -B .github/changes.py app", 'echo "$GITHUB_EVENT_NAME"')
         self.assertIn("echo", script)
         only = "linux=\nandroid=false\n"
-        for macs, ref, code, said, out in (("true", "main", 0, "schedule", only), ("false", "main", 0, "workflow_dispatch", ""),
-                                           ("", "main", 0, "workflow_dispatch", ""), ("true", "queue/1", 1, None, ""),
-                                           ("false", "queue/1", 0, "workflow_dispatch", "")):
+        for macs, one, ref, code, said, out in (("true", "", "main", 0, "schedule", only), ("false", "", "main", 0, "workflow_dispatch", ""),
+                                                ("", "", "main", 0, "workflow_dispatch", ""), ("true", "", "queue/1", 1, None, ""),
+                                                ("false", "", "queue/1", 0, "workflow_dispatch", ""), ("true", "windows", "main", 1, None, "")):
             with tempfile.NamedTemporaryFile("r") as outputs:
                 got = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
-                                     env={**os.environ, "MACS": macs, "GITHUB_REF": f"refs/heads/{ref}",
+                                     env={**os.environ, "MACS": macs, "ONLY": one, "GITHUB_REF": f"refs/heads/{ref}",
                                           "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": outputs.name})
                 self.assertEqual((got.returncode, outputs.read()), (code, out), got)
                 if said:
                     self.assertEqual(got.stdout.strip(), said)
+
+
+    def test_a_run_of_one_system_is_proof_for_nobody(self):
+        """app.yml's `only`: every reader of an app run goes by its title"""
+        text = (WORKFLOWS / "app.yml").read_text()
+        names = re.search(r"\n      only:\n(?:        .*\n)*?        options: \[\"\", (.*)\]\n        default: \"\"\n", text).group(1).split(", ")
+        self.assertEqual(set(names), set(changes.ONLY))
+        # and it never stops the queue's own run of that branch
+        self.assertIn("|| !inputs.only && startsWith(github.ref, 'refs/heads/queue/') && github.ref ||", text)
+        sha, base = "c" * 40, "b" * 40
+        bot = {"login": "github-actions[bot]"}
+        green = {"id": 1, "run_number": 1, "path": ".github/workflows/app.yml", "head_sha": sha, "status": "completed", "conclusion": "success",
+                 "event": "workflow_dispatch", "triggering_actor": bot, "repository": {"id": 1}, "head_repository": {"id": 1, "full_name": gate.REPO}}
+        landing = lambda r: queue.Queue.genuine(None, r, "app.yml", sha, 7, base)  # noqa: E731
+        release = lambda r: gate.complete(r, "app", sha)  # noqa: E731
+        later = lambda r: changes.Run(r, "app").counts  # noqa: E731
+        on_queue, on_main = green | {"head_branch": "queue/7"}, green | {"head_branch": "main"}
+        # as they are named today, each counts where it should
+        self.assertTrue(landing(on_queue | {"display_title": f"app queue/base {base}"}))
+        self.assertTrue(release(on_main | {"display_title": "app"}))
+        for name in names:
+            title = {"display_title": f"app by hand only {name}"}
+            for r in (on_queue | title, on_main | title):
+                self.assertFalse(landing(r) or release(r) or later(r), title)
 
 
 class Skipped(unittest.TestCase):

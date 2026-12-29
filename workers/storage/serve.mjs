@@ -37,7 +37,8 @@ if (ROWS) {
 }
 // frames sent through the relay since the start, by the machine that sent them
 const relayed = {};
-// the same frames one by one: when, by whom, to which box, and the answer
+// the same frames one by one: when, by whom, to which box, the answer,
+// and the seconds it asks to be left alone
 const asks = [];
 const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
@@ -76,7 +77,7 @@ const server = createServer(async (incoming, outgoing) => {
   });
   const answer = await worker.fetch(request, env);
   if (!incoming.url.startsWith('/relay/send/') || answer.status !== 200) console.log(incoming.method, incoming.url.slice(0, 60), answer.status);
-  if (incoming.url.startsWith('/relay/send/')) asks.push({ at, by, to: incoming.url.split('/')[3], status: answer.status });
+  if (incoming.url.startsWith('/relay/send/')) asks.push({ at, by, to: incoming.url.split('/')[3], status: answer.status, wait: Number(answer.headers.get('retry-after') ?? 0) });
   outgoing.writeHead(answer.status);
   outgoing.end(Buffer.from(await answer.arrayBuffer()));
 });
