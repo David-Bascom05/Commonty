@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 /// How long KWin, or an app, has to answer
 const ANSWER: Duration = Duration::from_millis(700);
-/// How long an app has to ask for the text once Ctrl+V was pressed
-const ASKS: Duration = Duration::from_millis(1500);
+/// How long an app has to ask for the text once Ctrl+V was pressed. One that is slower gets what the person had copied, and `UNTAKEN` says so
+const ASKS: Duration = Duration::from_secs(3);
 /// No more questions for so long: it has what it wanted
 const QUIET: Duration = Duration::from_millis(150);
 /// The most that is kept of what is on the clipboard, and how long reading it may take
@@ -357,7 +357,8 @@ pub fn selected(socket: Option<&Path>) -> Result<String, Unread> {
     select::text(String::from_utf8(read).map_err(|_| Unread::Failed("it is not text".into()))?)
 }
 
-/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: nothing was written.
+/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: the text was not written; after `UNTAKEN`
+/// a slow app may still paste what was there.
 pub fn paste(socket: Option<&Path>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
     let mut clip = Clip::open(socket).ok_or("The clipboard could not be reached, so nothing was written")?;
     let was = clip.all()?;

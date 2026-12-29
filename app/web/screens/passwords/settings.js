@@ -65,7 +65,7 @@ export function sayRenewed(s) {
   if (!s?.renewed) return;
   const { unfinished: n, made } = s.renewed;
   const lost = sealedHere(s.renewed) ? ` ${upper(sealedHere(s.renewed))} on this device ${n === 1 && !made ? "is" : "are"} gone.` : "";
-  toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, { ms: 30000 });
+  toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, "long");
 }
 const upper = (words) => words[0].toUpperCase() + words.slice(1);
 // what is on this device alone, in words: `unfinished` is null where they could not be counted
@@ -353,7 +353,7 @@ export const passwordsSettings = {
           if (!r.saved) return;
           exportPass.value = "";
           const away = notHere((await ask({ do: "items" }).catch(() => null /* it is saved: only this word about it is missing */))?.away, (at) => new Date(at).toLocaleDateString());
-          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? { ms: 30000 } : {});
+          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? "long" : "");
         } catch (e) { fail(e); }
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });

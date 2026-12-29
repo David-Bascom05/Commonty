@@ -22,23 +22,27 @@ pub fn choose(s: &mut Settings, chosen: &Value) -> Result<(), String> {
         if !APPS.contains(&app.as_str()) {
             return Err("not an app that can be asked".into());
         }
-        let routes = match to.as_str() {
-            Some("off") => ServiceRoutes::default(),
-            Some("own") => ServiceRoutes { on: true, ..Default::default() },
-            Some("all") => ServiceRoutes { on: true, providers: true, ..Default::default() },
-            _ => return Err("where it may go".into()),
-        };
-        s.services.insert(app.clone(), routes);
+        s.services.insert(app.clone(), routes(to)?);
     }
     Ok(())
 }
 
+pub fn routes(to: &Value) -> Result<ServiceRoutes, String> {
+    match to.as_str() {
+        Some("off") => Ok(ServiceRoutes::default()),
+        Some("own") => Ok(ServiceRoutes { on: true, ..Default::default() }),
+        Some("all") => Ok(ServiceRoutes { on: true, providers: true, ..Default::default() }),
+        _ => Err("where it may go".into()),
+    }
+}
+
 /// Whether an app's things may go where a chat's answers come from. The person's own hardware is one place: an
 /// answer may come from the device where the box is away. Beside a search nothing goes: what a mail or a file
-/// says could make the model put another one's words into it
+/// says could make the model put another one's words into it. What is remembered is the person's own words, as the
+/// chat is
 pub(crate) fn may_go(settings: &Settings, pin: &Limit, search: bool, app: &str) -> bool {
     let to = settings.service(app);
-    if pin.provider.is_some() { !search && to.allows(Route::Provider) } else { to.allows(Route::Device) && to.allows(Route::Own) }
+    if pin.provider.is_some() { (!search || app == crate::memory::NAME) && to.allows(Route::Provider) } else { to.allows(Route::Device) && to.allows(Route::Own) }
 }
 
 /// The passages for `question`, from the apps turned on. `on` is asked again

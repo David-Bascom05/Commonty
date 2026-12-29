@@ -124,7 +124,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 
 | | Built | Not built |
 |---|---|---|
-| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from a correction in another app: Flow notices a word typed over. In Commonty's own history it is built: after a correction it asks whether to always write it so |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-commands on text selected in other apps, words learnt from corrections, a tone per app.
+words learnt from corrections made in other apps, a tone per app, and the command shortcut on macOS.
 
 ## Engines
 
@@ -590,8 +590,16 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Corrections are applied by code after recognition: exact phrases first,
   then fuzzy matches (edit distance with a phonetic key, as Handy does) for
   vocabulary words, with a threshold tested on a fixed list.
-- Learning: when the member edits the text in the pill before it is typed,
-  or uses "Correct last dictation" (a menu entry and a hotkey), the
+- Learning, built for the Record page (`core/voice/src/learn.rs`): Correct beside a dictation in the history opens it, and Save keeps the
+  new text. Where a few words became others that sound like them, one line asks: Always write "Commonty" for "common tea"? Only a yes
+  makes the pair a correction, marked as learnt; Undo is beside it, and Remove in Dictation settings. A no holds until Commonty locks. A
+  pair that was removed is not asked about again.
+  - Not asked: between two everyday words ("there", "their"), which only the sentence decides; a word bent by grammar; numbers; Chinese,
+    where it is not known here whether two words sound alike; a text written anew.
+  - Kept of it: the two words and the time. Not learnt from: an app the person has Dictation stay out of, also since, and what is in no
+    history (Android's password fields and those that ask not to be learnt from).
+- Not built: learning from a text in another app. There, "learn this" of the selected words will ask the same. When the member edits the
+  text in the pill before it is typed, or uses "Correct last dictation" (a menu entry and a hotkey), the
   changed words are offered as a correction ("Always write 'common tea' as
   'Commonty'?"). Nothing is learnt silently from what the member types in
   other apps: that would mean reading other apps.
@@ -698,7 +706,9 @@ Not built: the command shortcut on GNOME 48 and newer, KDE Plasma before 6.6 and
 ## Speaking into a message
 
 AI's composer and Monty's have a microphone button (`app/web/screens/dictation/talk.js`),
-there only where Dictation is on and its speech model is on this computer.
+there where Dictation is on and its speech model is on this computer. Where only
+one of the two is missing, AI's button is "Set up speaking" and goes to it: the
+speech models with their sizes, or Settings, Apps.
 
 - The words come into the field where the cursor is, while they are said, and are
   corrected there. What the person writes meanwhile stays.

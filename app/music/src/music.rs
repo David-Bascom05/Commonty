@@ -510,7 +510,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         .map(|w| crate::music_podcast::look(&w));
     json!({
         "podcast": podcast,
-        "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
+        "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing, "speed": s.speed,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
         // a song put in by hand is not of what the rest plays from
         "from": ready.filter(|_| !s.by_hand).and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
@@ -702,7 +702,7 @@ pub(crate) fn shown_json(shown: &Music, lib: &Music, other: &dyn Fn(&TrackRef) -
     let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
     folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
     let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-    json!({ "token": token, "listened": lib.listened_any(), "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
+    json!({ "token": token, "covers": lib.settings().covers_chosen(), "listened": lib.listened_any(), "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 /// What is in Trash, the newest there first.
@@ -1361,14 +1361,18 @@ impl MusicExt for Device {
                     let store = Store(self);
                     let mine = Mine(&store);
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
+                    m.change_settings(&mine, now() as i64, &|s| s.look_for_lyrics(on))?;
+                }
+                if let Some(on) = action["covers"].as_bool() {
+                    let store = Store(self);
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.covers = Some(on))?;
                 }
                 if let Some(on) = action["history"].as_bool() {
                     let store = Store(self);
                     o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.history_paused = !on)?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "history": !m.settings().history_paused, "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "history": !m.settings().history_paused, "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "covers": m.settings().covers_chosen(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
@@ -1538,6 +1542,17 @@ impl MusicExt for Device {
                 let (songs, more) = shelf.songs();
                 home["songs"] = json!(songs);
                 home["asking"] = json!(shelf.is_filling());
+                // new episodes of what the person follows, their feeds asked behind the page
+                let followed: Vec<crate::podcast_news::Followed> = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().active().map(|(f, s)| (f.clone(), s.played.clone())).collect();
+                let (episodes, stale) = crate::podcast_news::home(&shelf, &followed, now());
+                home["episodes"] = json!(episodes);
+                if stale && action["kept"] != true {
+                    let shelf = shelf.clone();
+                    self.behind("music", move |s| {
+                        let feeds: Vec<String> = followed.into_iter().map(|f| f.0).collect();
+                        crate::podcast_news::refresh(&shelf, &crate::music_podcast::Web, &feeds, now(), &|| s.now(), &|| s.device().tell_page("music"));
+                    });
+                }
                 // `kept`: only drawn again, as after a row came
                 if (home["old"] == true || more) && action["kept"] != true {
                     home["asking"] = json!(self.behind("music", move |s| {
@@ -1607,6 +1622,18 @@ impl MusicExt for Device {
                     for r in &next { sitting.ahead(r); }
                     self.behind("music", move |_| for r in next { let _ = r.warm_behind(); });
                     return Ok(json!({ "ok": true }));
+                }
+                // what the page shows, in its order; not where the network is paid for by what it carries
+                if let Some(all) = action["shown"].as_array() {
+                    let text = |v: &Value| v.as_str().map(str::to_string);
+                    let shown: Vec<crate::catalogue::Shown> = all.iter().filter_map(|x| Some((text(&x["source"])?, text(&x["id"])?, text(&x["song"])))).collect();
+                    let shelf = shelf(self, &sitting)?;
+                    let look = shelf.show();
+                    let began = self.behind("music", move |s| {
+                        if crate::music_network::metered() { return; }
+                        crate::catalogue::warm_shown(&shown, &|source, id| shelf.streams_shown(source, id), s, &|| s.now() && shelf.still_shown(look));
+                    });
+                    return Ok(json!({ "ok": began }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
                 let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same
@@ -1721,6 +1748,17 @@ impl MusicExt for Device {
                 v["followed"] = json!(m.subscriptions().active().any(|(u, _)| *u == url));
                 Ok(v)
             }
+            Some("podcastEpisode") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::lately(&crate::music_podcast::Web, &sitting, url)?;
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                crate::music_podcast::episode(url, &show, episode, m.subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)))
+            }
+            Some("podcastChapters") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::lately(&crate::music_podcast::Web, &sitting, url)?;
+                crate::music_podcast::chapters(&crate::music_podcast::Web, &show, episode)
+            }
             Some("podcastUnfollow") => {
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).unsubscribe(&Mine(&store), action["url"].as_str().ok_or("no address")?, now() as i64)?;
@@ -1744,7 +1782,9 @@ impl MusicExt for Device {
                 // from where the person left it, when they did
                 let at = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)).filter(|p| !p.done).map(|p| p.ms);
                 let p = play_ready(std::slice::from_ref(&r), 0)?;
-                if let Some(ms) = at.filter(|ms| *ms > 5_000) { let _ = p.seek(ms); }
+                // a chapter pressed is where it begins
+                let at = action["ms"].as_u64().or(at.filter(|ms| *ms > 5_000));
+                if let Some(ms) = at { let _ = p.seek(ms); }
                 Ok(status_json(&p, Some(&sitting)))
             }
             // where the person has got to in the episode playing, kept in their storage
@@ -2130,7 +2170,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_change_is_there_whichever_step_the_app_ends_at() {
-        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        use crate::turn_test::{ended_at_every_step, hold_client};
         crate::register();
         let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
         let (one, gone, new) = (id(1), id(2), id(3));
@@ -2164,7 +2204,7 @@ pub(crate) mod tests {
     fn a_copy_beside_a_file_stays_when_it_is_written() {
         crate::register();
         let (one, other) = (format!("music/t/{}", "1".repeat(32)), format!("music/t/{}", "2".repeat(32)));
-        commonty_app_device::testing::a_copy_stays_beside_a_write("music", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+        crate::turn_test::a_copy_stays_beside_a_write(&one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
     }
 
     // a playlist, a setting or a delete never waits for a sync that has the
@@ -2174,15 +2214,15 @@ pub(crate) mod tests {
     fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let s = Store(&d);
         let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
         let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
         let (list, gone, new) = (id(1), id(2), id(3));
         s.put(&list, b"one").unwrap();
         s.put(&gone, b"old").unwrap();
-        let sync = commonty_app_device::testing::hold_client(&d);
+        let sync = crate::turn_test::hold_client(&d);
         s.update(&list, newest, &mut |was| { assert_eq!(was, Some(&b"one"[..])); Ok(Some(b"two".to_vec())) }).unwrap();
         s.put(&new, b"new").unwrap();
         s.delete(&gone).unwrap();
