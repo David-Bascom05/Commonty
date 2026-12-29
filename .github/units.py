@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -36,11 +36,14 @@ WALKED = {
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
+    "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-people": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # casting: the player's TV button
+    "commonty-shared-cast": ["movies"],
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
@@ -63,6 +66,7 @@ SCREENS = {
     "app/web/screens/passwords": ["passwords"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
+    "app/web/screens/dictation": ["dictation"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
@@ -71,6 +75,9 @@ SCREENS = {
     "app/web/screens/settings": ["settings"],
     "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
+    # a TV's own page, which no walk shows: tests/default.nix, tv-window
+    "app/web/screens/tv": [],
+    "app/web/tv.html": [],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
@@ -93,6 +100,7 @@ WALK_FILES = {
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_pdf.rs": ["files"],
     "app/tauri/src/walk_music.rs": ["music"],
+    "app/tauri/src/walk_dictation.rs": ["dictation"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
@@ -293,7 +301,8 @@ def plan(files, names, deps, walked=None):
 SHARDS = 5
 SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
            "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
-           "ai": 90, "backups": 20, "translate": 30}
+           "dictation": 50, "ai": 90, "backups": 20, "translate": 30}
+# (Dictation's: from a walk on another machine, not measured there yet.)
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301

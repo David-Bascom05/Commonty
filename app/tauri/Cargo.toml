@@ -33,6 +33,8 @@ commonty-app-authn = { path = "../authn" }
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-files = { path = "../files" }
+# the walk's own spreadsheet (walk_files.rs)
+commonty-sheets = { path = "../../core/sheets" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
@@ -52,6 +54,9 @@ commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+# Dictation: settings, history, the library (docs/design/dictation.md)
+commonty-app-dictation = { path = "../dictation" }
+commonty-voice = { path = "../../core/voice" }
 commonty-app-translate = { path = "../translate" }
 commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }

@@ -6,6 +6,8 @@
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_tv;
 #[cfg(all(test, unix))]
 mod e2e_here;
 #[cfg(all(test, unix))]
@@ -24,6 +26,8 @@ pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
 pub mod photos_mend;
+pub mod photos_on_tv;
+mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
 pub mod photos_zoom;
@@ -32,7 +36,9 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::TvPart;
 use commonty_storage::client::Client;
+use commonty_storage_net::tv_give::Giving;
 use prelude::*;
 
 /// What this crate adds to the device
@@ -75,6 +81,12 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn tv_folders(&self) -> &'static [&'static str] {
+        &["photos/"]
+    }
+    fn tv_part(&self, device: &Device, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String> {
+        photos_tv::part(device, given, giving)
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         // an album read again into Photos' cache
