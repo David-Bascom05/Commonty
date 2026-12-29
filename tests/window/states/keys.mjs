@@ -45,6 +45,7 @@ await look({
   app: APP,
   views: [
     ["list", "settings", settings, shut, { full: [["Build server", true], ["website: Read and add, only names starting with builds/", true], ["blog, garden: Read and write, replace history, releases", true], ["a repository that is gone", true], ["Ended", true]], empty: [["No keys", true]], refused: [["No keys", false], [why, true]], waiting: [["No keys", false]] }],
+    ["remove", "settings", settings, "[...document.querySelectorAll('#view c-row .act')].find((b) => b.textContent === 'Remove')?.click()", { full: [["Remove Old laptop?", true], ["will stop working", false]] }],
     ["stop", "settings", settings, "[...document.querySelectorAll('#view c-row .act')].find((b) => b.textContent === 'Stop')?.click()", { full: [["Programs using Backups will stop working.", true]] }],
     ["new", "settings", settings, open, { full: [...form, ["Only names starting with", false], ["Workflows", false]], empty: [["Nothing to reach yet", true]] }],
     ["both", "settings", settings, later(on("my-backups") + on("garden")), { full: [...form, ["Only names starting with", true], ["Workflows", true], ["Replace history", false]] }],
@@ -56,8 +57,15 @@ await look({
     ["secret", "settings", settings, `${shut} setTimeout(() => [...document.querySelectorAll('#view c-row .act')].filter((b) => b.textContent === 'Replace')[1]?.click(), 50)`, { full: [["http://127.0.0.1:41731", true], ["Access key", true], ["http://127.0.0.1:41732/ann/blog.git", true], ["User name", true], ["COMMONTY_ADDRESS=http://127.0.0.1:41732", true]] }],
   ],
   // what is asked for is what was chosen, and nothing of a part left alone
-  also: async (p, mode) => {
+  also: async (p, mode, width) => {
     if (mode !== "full") return [];
+    // a question's two answers stand side by side at the row's end, on a phone too
+    const answers = JSON.parse(await p.run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      ${shut} (await import("./app.js")).go("settings", { tab: "keys" }); await wait(300);
+      [...document.querySelectorAll("#view c-row .act")].find((b) => b.textContent === "Stop").click(); await wait(100);
+      const row = document.querySelector("c-row:has(.ask)"), at = [...row.querySelectorAll(".act")].map((b) => b.getBoundingClientRect()), end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      [...row.querySelectorAll(".act")][0].click(); return JSON.stringify([at[0].top === at[1].top, Math.abs(at[1].right - end) < 2]); })()`));
+    if (!answers.every(Boolean)) return [`at ${width} the answers to a question are not side by side at the row's end`];
     const asked = (press) => p.run(`(async () => { const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
       ${shut} (await import("./app.js")).go("settings", { tab: "keys" }); await wait(200); ${open} await wait(150); ${press}
       const name = document.querySelector(".key-form input"); name.value = "bot"; name.dispatchEvent(new Event("input", { bubbles: true }));

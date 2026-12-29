@@ -140,10 +140,10 @@ async function settingsPage(p, phone) {
   }
   // a search: the row itself is shown, wherever it is
   await type("vpn");
-  hold((await p.run(names)).join() === "Join through the system", `a search for a row finds ${await p.run(names)}`);
+  hold((await p.run(names)).join() === "Use your networks in every program", `a search for a row finds ${await p.run(names)}`);
   await p.key("Enter", 13, "\r");
   await p.until("document.querySelector('c-settings c-row.found')", "the row looked for, its button not pressed by the same key");
-  hold(await p.run("document.querySelector('.found .text').textContent === 'Join through the system' && document.querySelector('c-settings .page-title').textContent === 'Network' && document.activeElement === document.querySelector('.found')"), "the row looked for is not where the keyboard is");
+  hold(await p.run("document.querySelector('.found .text').textContent === 'Use your networks in every program' && document.querySelector('c-settings .page-title').textContent === 'Network' && document.activeElement === document.querySelector('.found')"), "the row looked for is not where the keyboard is");
   if (phone) { await p.run("document.activeElement.blur()"); await p.key("Escape", 27); await p.rest(); }
   await type("zzzz");
   hold(await p.run("document.querySelector('c-settings .none').checkVisibility()"), "nothing found is not said");

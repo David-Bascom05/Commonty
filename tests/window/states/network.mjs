@@ -33,11 +33,11 @@ const shut = "document.querySelectorAll('.c-popup-x').forEach((x) => x.click());
 await look({
   app: APP,
   views: [
-    ["list", "settings", at, shut, { full: [["Your network", true], ["Game server", true], ["Organisation", true], ["Joined through the system, commonty0", true], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
-      empty: [["No networks yet", true], ["Make a computer", true], ["Forwards", false], ["Join through the system", true]], refused: [["the disk does not answer", true], ["Try again", true], ["No networks yet", false]], waiting: [["No networks yet", false]] }],
+    ["list", "settings", at, shut, { full: [["Forwarded ports", true], ["Your network", true], ["Game server", true], ["Organisation", true], ["Used by every program, commonty0", true], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
+      empty: [["No networks yet", true], ["Make a computer", true], ["Forwarded ports", false], ["Use your networks in every program", true]], refused: [["the disk does not answer", true], ["Try again", true], ["No networks yet", false]], waiting: [["No networks yet", false]] }],
     ["addresses", "settings", at, `${shut} document.querySelectorAll('.network-tab .act').forEach((b) => b.textContent === 'Addresses' && b.click())`, { full: [["100.64.0.2", true], ["fd7a:115c:a1e0:ab12:4843:cd96:6258:3", true]] }],
     ["add", "settings", at, `${shut} [...document.querySelectorAll('.network-tab c-button button')].find((b) => b.textContent === 'Forward a port')?.click()`, { full: [["Forward a port", true], ["Port", true]] }],
-    ["system", "settings", at, `${shut} document.querySelector('.network-tab c-toggle button')?.click()`, { full: [["Join through the system?", true], ["Allow", true]], empty: [["Allow", true]] }],
+    ["system", "settings", at, `${shut} document.querySelector('.network-tab c-toggle button')?.click()`, { full: [["Use your networks in every program?", true], ["Allow", true]], empty: [["Allow", true]] }],
   ],
   also: async (p, mode) => {
     if (mode !== "full") return [];

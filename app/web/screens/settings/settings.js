@@ -689,7 +689,7 @@ const FIND = {
   monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
   device: () => [...(onPhone() ? [["Lock screen", "previews notifications"]] : [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"]]), ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []),
     ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
-  network: () => [["Forwards", "port localhost"], ["Join through the system", "vpn"]],
+  network: () => [["Forwarded ports", "forwards localhost"], ["Use your networks in every program", "vpn system join"]],
   keys: () => [["New key", "programs s3 buckets git repositories access token secret deploy"]],
   developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services"],
 };
