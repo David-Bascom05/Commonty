@@ -2326,6 +2326,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-contacts"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+]
+
+[[package]]
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
