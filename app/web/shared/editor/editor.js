@@ -10,7 +10,7 @@ import { el, icon } from "../../kit/dom.js";
 import "../kit/tick.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
 import { ownImage } from "../emoji/own.js";
-import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
+import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found as foundBy, inCell, shortcut, withUsed } from "./kinds.js";
 import { reminds, say } from "./dates.js";
 import { address, addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
 import { moved, parted } from "./take.js";
@@ -19,7 +19,7 @@ import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table
 import { handle } from "./handle.js";
 import { manyLines } from "./many.js";
 import { menus } from "./menus.js";
-import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach, drawn, whole100, widths } from "./nest.js";
+import { MOST, along, behind, beside, border, boxed, boxes, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach, drawn, whole100, widths } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
@@ -276,11 +276,11 @@ export function editor(host) {
     if (b.type === "callout") {
       const set = (key, value) => { b[key] = value; send({ do: "set_prop", block: b.id, key, value }); };
       const row = el("div", { dataset: { id: b.id } });
-      const look = () => { row.className = `blk callout bg-${b.tone || "grey"} ${/\bin\d/.exec(row.className) ?? ""}`; };
+      const look = () => { for (const c of [...row.classList]) if (c.startsWith("bg-")) row.classList.remove(c); row.classList.add("blk", "callout", `bg-${b.tone || "grey"}`); };
       look();
       const tone = el("c-iconbutton", { icon: "tone", size: "small", label: "Colour", popup: "dialog", onclick: async () => {
         const { popover } = await import("../../kit/popover.js");
-        const p = popover(tone, { label: "Colour", body: el("c-tones", { label: "Behind", kind: "behind", value: b.tone || "", onchange: (e) => { p.close(); set("tone", e.detail || null); look(); } }) });
+        const p = popover(tone, { label: "Colour", body: el("c-tones", { label: "Behind", kind: "behind", value: b.tone || "", onchange: (e) => { p.close(); set("tone", e.detail || null); look(); nest(mirror); } }) });
       } });
       row.append(iconButton({ what: "Callout icon", current: b.icon ?? "", used: host.recent, choose: (v) => set("icon", v || null) }), textEl(b, mirror), tone);
       return row;
@@ -504,7 +504,7 @@ export function editor(host) {
   }
   // how far in each line stands, and which are out of sight
   function nest(mirror) {
-    const all = rows(), d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d);
+    const all = rows(), d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d), box = boxes(mirror.blocks, gone, d);
     mirror.blocks.forEach((b, i) => {
       const row = all[i];
       if (!row) return;
@@ -513,6 +513,7 @@ export function editor(host) {
       row.classList.toggle("shut", folds(b) && shut.has(b.id));
       if (b.type !== "toggle" && folds(b)) row.querySelector(".fold").hidden = reach(mirror.blocks, i, d) === i + 1;
       row.hidden = gone.has(i);
+      boxed(row, b, box.get(i));
     });
     for (const g of body.querySelectorAll(":scope > .cols")) g.hidden = !g.querySelector(".blk:not([hidden])");
   }
@@ -937,8 +938,8 @@ export function editor(host) {
       }
       const rest = (b.text ?? "").slice(at);
       const keep = (b.text ?? "").slice(0, at);
-      // behind a toggle: inside it when it is open, else another below it
-      const holds = b.type === "toggle" && (!shut.has(b.id) || (rest && end > i + 1));
+      // in a callout: inside its box, which an empty line leaves. Behind a toggle: inside it when it is open, else another below it
+      const holds = b.type === "callout" || (b.type === "toggle" && (!shut.has(b.id) || (rest && end > i + 1)));
       if (holds) shut.delete(b.id);
       const type = !holds && ["bullet", "number", "todo", "toggle"].includes(b.type) ? b.type : "text";
       const below = b.type === "toggle" && !holds && end > i + 1;
@@ -1084,6 +1085,8 @@ export function editor(host) {
 
   // ---- the slash menu ----
 
+  // (which were used last is the host's to keep)
+  const found = (query) => (query ? foundBy(query) : withUsed(foundBy(query), host.used?.() ?? []));
   let menu = null;
   let menuAt = 0;
   let menuState = null;
@@ -1194,6 +1197,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
+    if ((k.type || k.does) && !k.bare && !k.link && !k.person && !k.hosts) host.uses?.(k.label);
     if (k.link || k.person || k.hosts) { host.choose(k, b, mirror); return; } // (`hosts`: another thing only the host can do)
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }

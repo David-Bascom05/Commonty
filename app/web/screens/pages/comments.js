@@ -11,8 +11,10 @@ import { near } from "./words.js";
 const over = matchMedia("(max-width: 1100px)");
 const words = (b) => b.text?.trim() || b.title || b.name || "A line without words";
 
-export function comments({ ask, fail, flush }) {
-  let which = "all"; // those shown: all, open or resolved
+// `who`: writers.js
+export function comments({ ask, fail, flush, who: writers }) {
+  const nameOf = (r) => (r.mine ? "You" : writers.device(r.device)?.name ?? "Someone else");
+  let which = "all"; // those shown: all, open, resolved, or { by } a person
   let shown = null; // the panel: { v, el, draw }
 
   // the words of open threads, marked where they are now
@@ -70,6 +72,8 @@ export function comments({ ask, fail, flush }) {
     if (!v.presses) { v.presses = true; v.ed.body.addEventListener("click", () => pressed(v)); v.ed.body.addEventListener("input", () => again(v)); painted(v); }
     mark(v);
     if (shown?.v === v && shown.el.isConnected) shown.draw();
+    const others = v.threads.flatMap((t) => t.replies).filter((r) => !r.mine).map((r) => String(r.device));
+    if (others.length) writers.load(v.mirror.id, { devices: others }).then((some) => { if (some && shown?.v === v && shown.el.isConnected) shown.draw(); });
   }
 
   // `block`: the line a new one is for, `at`: the words of it. `thread`: the one to show
@@ -100,7 +104,7 @@ export function comments({ ask, fail, flush }) {
     // one of them. Its own person changes its words in its place; they, or whose page it is, delete it
     const changing = new Map();
     const said = (t, r) => {
-      const key = `${t.id} ${r.name}`, who = el("div", { className: "cwho" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
+      const key = `${t.id} ${r.name}`, who = el("div", { className: "cwho" }, el("span", { className: "cface", ariaHidden: "true", text: [...nameOf(r)][0].toUpperCase() }), el("b", { text: nameOf(r) }),
         el("span", { className: "cat", text: `${new Date(r.at).toLocaleString()}${r.edited ? " (edited)" : ""}`, title: r.edited ? `Edited ${new Date(r.edited).toLocaleString()}` : "" }));
       const box = el("div", { className: "cmsg", dataset: { reply: r.name ?? "" } }, who);
       const words = el("span", { className: "ctext", text: r.text });
@@ -134,18 +138,20 @@ export function comments({ ask, fail, flush }) {
           if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
         } }))));
     };
-    // all of them, the open ones, or those that are done
+    // all of them, the open ones, those that are done, or those a person wrote in
+    // (the thread that was pressed in the page is shown until one of them is chosen)
+    const wrote = () => [...new Set(v.threads.flatMap((t) => t.replies).map(nameOf))].sort();
     const show = el("c-button", { className: "cwhich", variant: "quiet", size: "small", icon: "filter", hidden: true, onclick: () => import("../../kit/menu.js").then((m) => m.menu(show, [["all", "All"], ["open", "Open"], ["resolved", "Resolved"]]
-      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; draw(); } })), { label: "Comments shown" })).catch(fail) });
+      .map(([k, label]) => ({ label, checked: which === k, onpick: () => { which = k; thread = null; draw(); } })).concat(wrote().length < 2 ? [] : ["-", { heading: "By" }, ...wrote().map((by) => ({ label: by, checked: which.by === by, onpick: () => { which = { by }; thread = null; draw(); } }))]), { label: "Comments shown" })).catch(fail) });
     // what is being written stays when the threads are drawn anew
     const kept = new Map();
     const draw = () => {
       for (const s of list.querySelectorAll(".cthread")) kept.set(s.dataset.thread, s.querySelector(".creply c-field")?.value ?? "");
       const at = list.contains(document.activeElement) ? document.activeElement.closest(".cthread").dataset.thread : null;
-      const seen = v.threads.filter((t) => which === "all" || Boolean(t.resolved) === (which === "resolved") || t.id === thread);
-      list.replaceChildren(...(seen.length ? seen.map((t) => row(t)) : [el("p", { className: "empty", text: v.threads.length ? `No ${which} comments` : "No comments yet" })]));
-      show.label = { all: "All", open: "Open", resolved: "Resolved" }[which];
-      show.hidden = !v.threads.some((t) => t.resolved) && which === "all";
+      const seen = v.threads.filter((t) => which === "all" || t.id === thread || (which.by ? t.replies.some((r) => nameOf(r) === which.by) : Boolean(t.resolved) === (which === "resolved")));
+      list.replaceChildren(...(seen.length ? seen.map((t) => row(t)) : [el("p", { className: "empty", text: v.threads.length ? (which.by ? `No comments by ${which.by}` : `No ${which} comments`) : "No comments yet" })]));
+      show.label = { all: "All", open: "Open", resolved: "Resolved" }[which] ?? which.by;
+      show.hidden = !v.threads.some((t) => t.resolved) && wrote().length < 2 && which === "all";
       for (const s of list.querySelectorAll(".cthread")) {
         const f = s.querySelector(".creply c-field");
         if (f && kept.get(s.dataset.thread)) f.value = kept.get(s.dataset.thread);

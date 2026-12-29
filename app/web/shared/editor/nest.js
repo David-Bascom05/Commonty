@@ -158,3 +158,28 @@ export function numbers(blocks, d = depths(blocks)) {
     return at[d[i]];
   });
 }
+
+// the callout a line stands in, the nearest: { tone, steps } to its edge, `last` where the box
+// ends; and `opens` on a callout with lines inside. (`gone`: lines out of sight)
+export function boxes(blocks, gone = new Set(), d = depths(blocks)) {
+  const out = new Map();
+  blocks.forEach((b, i) => {
+    if (b.type !== "callout" || gone.has(i)) return;
+    let last = -1;
+    for (let j = i + 1, end = behind(d, i); j < end; j++) if (!gone.has(j)) { out.set(j, { ...out.get(j), tone: b.tone || "grey", steps: d[j] - d[i], last: false }); last = j; }
+    if (last < 0) return;
+    out.set(i, { ...out.get(i), opens: true });
+    out.get(last).last = true;
+  });
+  return out;
+}
+// (one inside another has its own colour)
+export function boxed(row, b, x) {
+  row.classList.toggle("opens", Boolean(x?.opens));
+  const on = Boolean(x?.steps) && b.type !== "callout";
+  row.classList.toggle("boxed", on);
+  row.classList.toggle("closes", on && x.last);
+  if (b.type === "callout") return;
+  for (const c of [...row.classList]) if (c.startsWith("bg-")) row.classList.remove(c);
+  if (on) { row.classList.add(`bg-${x.tone}`); row.style.setProperty("--steps", x.steps); }
+}

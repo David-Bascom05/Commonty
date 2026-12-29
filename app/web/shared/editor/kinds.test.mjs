@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
+import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, withUsed, inCell, shortcut } from "./kinds.js";
 
 const all = (q) => found(q).map((k) => k.type);
 
@@ -110,4 +110,11 @@ test("a command is asked for behind / within a line, right before the cursor", (
 
 test("a bookmark is a link, or its preview", () => {
   assert.deepEqual(found("bookmark").map((k) => k.label), ["Web link", "Show preview"]);
+});
+
+test("the commands used last stand first, under a name of their own", () => {
+  const list = withUsed(found(""), ["Divider", "gone", "Checkbox", "Table", "Code", "Quote"]);
+  assert.deepEqual(list.slice(0, 5).map((k) => [k.group, k.label]), [["Used last", "Divider"], [undefined, "Checkbox"], [undefined, "Table"], [undefined, "Code"], ["Text", "Text"]]);
+  assert.equal(list.length, found("").length + 4);
+  assert.deepEqual(withUsed(found(""), []), found(""));
 });

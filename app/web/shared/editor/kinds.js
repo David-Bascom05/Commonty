@@ -105,6 +105,12 @@ export function found(query) {
   return [...new Set(by.flat())];
 }
 
+// the commands with those used last before them, `used` their names, the last first
+export function withUsed(list, used) {
+  const last = used.map((l) => KINDS.find((k) => k.label === l)).filter((k) => k && (k.type || k.does)).slice(0, 4);
+  return [...last.map(({ group, ...k }, i) => (i ? k : { ...k, group: "Used last" })), ...list];
+}
+
 // "## title" typed at the start of a block: its kind and what is left. `has(k)`:
 // whether the text can have it; one without toggles has a quote for ">", as Markdown
 export function shortcut(text, has = () => true) {

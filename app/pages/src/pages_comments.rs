@@ -156,6 +156,19 @@ impl Pages {
         Ok(out)
     }
 
+    /// A comment written on the device with key `device`, come in here as from a sync:
+    /// for the window's walk, which has no second device
+    pub fn commented_elsewhere(&mut self, page: &str, device: DeviceKey, text: &str) -> Result<(), String> {
+        let mut other = Pages::new(device);
+        std::mem::swap(&mut other.sidebars, &mut self.sidebars);
+        let done = other.comment(&json!({ "do": "comment_add", "page": page, "text": text }));
+        std::mem::swap(&mut other.sidebars, &mut self.sidebars);
+        done?;
+        let d = self.comments_doc(page)?;
+        let came = other.pages[&d.id()].missing_since(&d.version()).map_err(err)?;
+        d.import(&came).map_err(err)
+    }
+
     pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (mine, owns) = (self.my_devices(), self.owns(&page));
@@ -314,6 +327,8 @@ mod tests {
         a.push(&mut ma).unwrap();
         b.pull(&mb).unwrap();
         let mut both = |a: &mut Pages, b: &mut Pages| { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        // (two of one device within a millisecond stand one apart: what is written now comes after both)
+        std::thread::sleep(std::time::Duration::from_millis(5));
         a.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from a" })).unwrap();
         b.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from b" })).unwrap();
         both(&mut a, &mut b);

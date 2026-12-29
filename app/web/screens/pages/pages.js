@@ -51,11 +51,14 @@ import { address } from "../../shared/editor/marks.js";
 import { shapeOf, showing, showsHere } from "./live.js";
 import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
+import { writers } from "./writers.js";
+import { sideEdge } from "./edge.js";
+import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { daysFor, say } from "../../shared/editor/dates.js";
-import { depths, over } from "../../shared/editor/nest.js";
+import { boxed, boxes, depths, over } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -102,7 +105,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); toShare.forget(); forgetSigns();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); who.forget(); toShare.forget(); forgetSigns();
   tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -1370,8 +1373,10 @@ function sidebar(page, spaces) {
 
 // a page saved as a file (export.js)
 function exportPopup(page) {
+  const table = tree.find((n) => n.id === page)?.kind === "database";
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file),
+  exportPage(page, { ask, ready: flush, fail, toast, inside: table ? 0 : under(page), table,
+    pictureOf: async (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0])?.ed.pictureOf(file),
     async sourceOf(p) {
       if (p.photo) { await photosReady(); return screenUrl(p.photo); }
       if (p.small) return pictureOf(ask, p.file);
@@ -1456,7 +1461,7 @@ async function historyBar(page) {
   if (past?.panel.isConnected) { past.shut(); return; }
   document.querySelector(".cpanel")?.remove();
   const { history } = await import("./past.js");
-  past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
+  past = history(page, { ask, fail, live, who, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
     table: tree.find((n) => n.id === page)?.kind === "database",
     put: (words, undo) => { go("pages", { page }); toast(words, "", undo ? () => undo().then(() => go("pages", { page }), fail) : () => turnBack("undo")); } });
   document.querySelector(".pages-screen").append(past.panel);
@@ -1474,7 +1479,8 @@ async function pastEl(page, lines, now = false) {
     return row;
   });
   const deep = depths(lines.map((x) => x.b));
-  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
+  const box = boxes(lines.map((x) => x.b));
+  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); boxed(r, lines[i].b, box.get(i)); });
   const n = tree.find((x) => x.id === page);
   const body = el("div", { className: "blocks", ariaLabel: now ? "The page" : "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
   for (const x of [body, ...body.querySelectorAll("*")]) {
@@ -1530,7 +1536,7 @@ async function pastTable(b) {
 // the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
 // words of it
 let talk = null;
-const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
+const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush, who })));
 async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
@@ -1598,7 +1604,7 @@ function menuItems(page, spaces, aside) {
   if (node?.reads) return pageMenu([
     { note: space ? `Shared with ${space}, only to read` : `Shared by ${node.by}, only to read`, icon: "team" }, "-",
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
+    { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   const locked = tops.get(page)?.locked(), writes = words && !locked;
   return pageMenu([
     ...(tops.get(page)?.menu() ?? []),
@@ -1611,12 +1617,18 @@ function menuItems(page, spaces, aside) {
     writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    { label: "Export", icon: "file", run: () => exportPopup(page) },
     // its files, and those of the pages inside it: the words are here anyway
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) },
+    { icon: "clock", note: (say) => { ask({ do: "edited", page }).then(async (e) => {
+      if (!e) return;
+      const on = () => `Last edited by ${e.mine || who.peer(page, e.peer)?.me ? "you" : who.peer(page, e.peer)?.name ?? "someone else"}: ${dayName(e.at)}, ${clock(e.at)}`;
+      say(on());
+      if (!e.mine && await who.load(page, { peers: [e.peer] })) say(on());
+    }).catch(() => { /* the line stays empty: the menu is for what can be done */ }); return ""; } },
     words && { icon: "text", note: () => { const v = at(); return v ? countSaid(counted([...v.ed.body.querySelectorAll(".txt")].map((t) => t.textContent).join("\n"))) : ""; } }]);
 }
 
@@ -1663,18 +1675,21 @@ async function deletedInTable(page, redraw, at) {
   } catch (e) { fail(e); }
 }
 
-// a Markdown file, a folder of them or an Evernote export made into new pages
+const USED = "pages.used";
+function usedLast() { try { const l = JSON.parse(localStorage.getItem(USED)); return Array.isArray(l) ? l.filter((x) => typeof x === "string") : []; } catch { return []; } }
+
+// Markdown, web pages and tables, a folder of them or an Evernote export made into new pages
 function importMenu(section, anchor) {
-  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
+  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,.html,.htm,.csv,text/markdown,text/plain,text/html,text/csv", multiple: true, hidden: true, ariaLabel: "Files",
     onchange: async () => {
-      const f = pick.files[0];
-      if (!f) return;
+      const list = [...pick.files];
+      pick.value = "";
+      if (!list.length) return;
       try {
-        if (f.size > 5_000_000) throw new Error("That file is too large for a page");
-        const { withPictures } = await import("./import.js"), out = [];
-        const r = await withPictures(ask, base64, { do: "import", section, markdown: await f.text() }, new Map(), f.name, out);
-        go("pages", { page: r.id });
-        if (out.length) fail(`${out.length} ${out.length === 1 ? "picture" : "pictures"} did not come in: a file beside the text comes in with its folder`);
+        await flush();
+        const { bringFiles } = await import("./import.js"), { first, said } = await bringFiles(list, section, { ask, base64 });
+        if (first) go("pages", { page: first });
+        if (said) fail(said);
       } catch (e) { fail(e); }
     } });
   // a folder of pages, pictures and tables (Obsidian, Logseq, an unzipped Notion export)
@@ -1698,7 +1713,7 @@ function importMenu(section, anchor) {
       enex.value = "";
     } });
   openMenu(anchor, [
-    { label: "Markdown file", icon: "file", onpick: () => pick.click() },
+    { label: "Files", hint: "Markdown, HTML, CSV", icon: "file", onpick: () => pick.click() },
     { label: "Folder", hint: "Obsidian, Logseq, Notion", icon: "folder", onpick: () => folder.click() },
     { label: "Evernote export", hint: ".enex", icon: "file", onpick: () => enex.click() }], { label: "Import", align: "end" });
 }
@@ -2126,6 +2141,7 @@ async function linesUnder(b, all, mirror, at = -1, own = false) {
 
 // ---- people (people.js) ----
 
+const who = writers((a) => ask(a));
 const people = crowd((id) => invoke("org", { action: { do: "read", id } }));
 // the organisations and families the person is in
 const spacesOf = () => spaceList().map((s) => s.id).filter(Boolean);
@@ -2268,6 +2284,9 @@ const hostOf = (v, aside) => ({
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
+  // the commands of "/", the one used last first: this device's own, only their names
+  used: usedLast,
+  uses(label) { try { localStorage.setItem(USED, JSON.stringify([label, ...usedLast().filter((l) => l !== label)].slice(0, 8))); } catch { /* not kept */ } },
   // (a line made in this window has its lasting name at the next read)
   folded(now) {
     const kept = [...now].filter((id) => !id.startsWith("new-")).slice(-500);
@@ -2487,6 +2506,7 @@ export const pages = {
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+    wrap.firstChild.after(sideEdge(wrap));
     view = beside = redrawTable = null; parts = [];
     composing = late = false;
     // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
@@ -2525,14 +2545,8 @@ export const pages = {
       if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
         putList(wrap, sidebar(null, spaces));
-        const r = await ask({ do: "search", query: p.query });
-        // in a shared space, only that space's pages are found
-        if (inSpace) r.hits = r.hits.filter((h) => h.section === currentSpace().id);
-        wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
-          el("h1", { text: `Pages matching "${p.query}"` }),
-          ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
-            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
-            : [el("div", { className: "empty", text: "No page matches" })])));
+        const { searched } = await import("./searched.js");
+        if (wrap.isConnected) await searched(wrap.querySelector(".pmain"), p.query, { ask, open: (page) => go("pages", { page }), only: inSpace ? currentSpace().id : null });
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;

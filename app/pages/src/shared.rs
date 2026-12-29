@@ -7,7 +7,7 @@
 //! An edit is on this device's disk before the window hears back, then an
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
-use crate::pages::{file_parts, parse_object, signed_now, Chain, Covered, Objects, Pages, ToCome, JOURNAL, PRIVATE, ROOT, STATE};
+use crate::pages::{file_parts, parse_object, signed_now, unhex, Chain, Covered, Objects, Pages, ToCome, JOURNAL, PRIVATE, ROOT, STATE};
 use crate::pages_boxes::{keep_file, own_devices, restored_in, set_aside, Boxes as Store, Disk, Fetched, APP};
 use crate::{close, now_ms, writes, Docs, Open, PagesExt, READ_MOST};
 use commonty_accounts::users::hex32;
@@ -400,6 +400,7 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
     if let Err(e) = load(d, s) { return Some(Err(e)); }
     match a["do"].as_str() {
         Some("people") => return Some(people(d, s, a)),
+        Some("writers") => return Some(writers(d, a)),
         Some("share") => return Some(match not_whole(d, s, a) { Ok(Some(wait)) => Ok(wait), Ok(None) => share(d, s, a), Err(e) => Err(e) }),
         Some("unshare") => return Some(share(d, s, a)),
         // whether `share` would wait: asked until it would not
@@ -704,6 +705,27 @@ pub(crate) fn sync(s: &Sitting) {
 }
 
 // ---- a page with people of its own ----
+
+// Whose devices these are, by the checked names log: `devices` as a comment names them, `peers`
+// as a page's history does. Those of nobody are left out; a device taken off its account since
+// is still theirs
+fn writers(d: &Device, a: &Value) -> Result<Value, String> {
+    let page = a["page"].as_str().and_then(unhex).ok_or("not a page")?;
+    let devices: BTreeSet<&str> = a["devices"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let peers: BTreeSet<u64> = a["peers"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+    let (st, me) = (d.fresh_state()?, d.account_key()?);
+    let (mut by, mut at) = (serde_json::Map::new(), serde_json::Map::new());
+    for w in &st.signin.accounts {
+        for k in w.ways.iter().map(|w| &w.key).chain(&w.removed) {
+            let who = || json!({ "name": called(&st, &w.account), "me": w.account == me });
+            let short = hex::encode(&k[..8]);
+            if devices.contains(short.as_str()) { by.insert(short, who()); }
+            let peer = commonty_pages_core::update::peer_id(k, &page);
+            if peers.contains(&peer) { at.insert(peer.to_string(), who()); }
+        }
+    }
+    Ok(json!({ "devices": by, "peers": at }))
+}
 
 // Who has the page: whoever shares it, and those they asked in
 fn people(d: &Device, s: &Sitting, a: &Value) -> Result<Value, String> {

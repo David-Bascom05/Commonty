@@ -1186,6 +1186,11 @@ For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
   wherever they are by then. When those letters are gone the words are looked
   for, in their line and then in the page, and count only where they stand once;
   else the thread is the line's. An older app shows it at the line and keeps `on`.
+- Who wrote a comment, and who made a change in the history, is said by name: the
+  device it came from is looked up in the names log, only where it is another's, and
+  nothing is stored. With no answer from the users service it says "Someone else". A
+  comment's device is what the comment itself says, so the name is worth what the
+  people who can edit the page are; the history's comes from the change's own number.
 - Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
   the owner of a page can delete any comment on it. In a space nobody but the
   writer can. A thread whose last comment is deleted is shown no more.
@@ -1277,6 +1282,9 @@ thread, as in Notion, or only its writer and the page's writers?
 - Built now: one entry in the page's menu, and a window that asks for PDF,
   HTML or Markdown and whether the pages inside go along, in the same file;
   a database is a list of its rows there.
+  - A database opened by itself goes out as CSV, or as its table in a PDF or HTML
+    file: every row and column, in the first view's order, with the words its
+    cells show. Brought in again, numbers and checkboxes are those once more.
   - The system's own dialog asks where to save, each time, in the folder of
     the last one or the person's documents; closed, the choice is still
     there. Then the file is made and written whole or not at all, with a
@@ -1525,7 +1533,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 179 are the same, 48 differ, 70 are missing. A pull request that closes
+297 lines: 192 are the same, 48 differ, 57 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1562,7 +1570,7 @@ then the rest from the top.
 | Ctrl+D duplicates the line | same |  |
 | Ctrl+Shift+arrow moves the line | same |  |
 | Ctrl+Shift+0 to 9 turn the line into a kind | same |  |
-| Ctrl+/ opens the line's menu, with a search field | differs | without the field |
+| Ctrl+/ opens the line's menu, with a search field | same |  |
 | Ctrl+Enter ticks, opens a page or folds a toggle | differs | opens no page |
 | Ctrl+Alt+T folds or opens all toggles | same |  |
 | Ctrl+Z, Ctrl+Shift+Z | same |  |
@@ -1594,7 +1602,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Opens at "/" and finds as one types | same |  |
-| Used last and most stand first | missing |  |
+| Used last and most stand first | same | the four used last on this device |
 | "/" with a colour's name | same |  |
 | "/turn" and a kind | same |  |
 | Duplicate, Delete, Move to, Comment | same |  |
@@ -1612,7 +1620,7 @@ then the rest from the top.
 | Quote | same |  |
 | Divider | same |  |
 | Callout with an icon and a colour | same |  |
-| Other lines inside a callout | missing |  |
+| Other lines inside a callout | same |  |
 | Page in a page | same |  |
 | Link to a page as a line | differs | ours is a link in the text, and is not under the page in the sidebar |
 | Table of contents as a line | same |  |
@@ -1680,7 +1688,7 @@ then the rest from the top.
 | Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
 | Copy link to the line | same |  |
-| Search field in the menu | missing |  |
+| Search field in the menu | same |  |
 | Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
 
@@ -1705,7 +1713,7 @@ then the rest from the top.
 | Add comment at the top | differs | it opens the comments beside the page |
 | Pages above this one, as a path | same |  |
 | Linked from | differs | ours stands under the page, not above the title |
-| When it was changed last and by whom | missing |  |
+| When it was changed last and by whom | same | in the page's menu |
 | New page offers a template, a table, an import | differs | it offers one's own templates; a table and an import are elsewhere |
 | Star for the favourites | same |  |
 | Share button | same |  |
@@ -1724,20 +1732,20 @@ then the rest from the top.
 | Count of words of the page | same |  |
 | Present | missing |  |
 | Archive | missing |  |
-| Search field in the menu | missing |  |
+| Search field in the menu | same |  |
 
 ### Export and import
 
 | In Notion | Here | |
 |---|---|---|
 | PDF, HTML, Markdown, with the pages inside | same |  |
-| CSV of a database | missing |  |
+| CSV of a database | same |  |
 | Paper size and scale of a PDF | missing |  |
 | Comments in the HTML | missing |  |
 | All pages at once | missing |  |
 | Import of Markdown, a folder, Evernote | same |  |
-| Import of CSV, Word, HTML, PDF, Google Docs | missing |  |
-| Import of a Notion export | differs | its Markdown is taken, its databases become no tables |
+| Import of CSV, Word, HTML, PDF, Google Docs | differs | CSV and HTML |
+| Import of a Notion export | differs | its pages, pictures and tables; relations and rollups come in as text |
 
 ### The sidebar
 
@@ -1754,7 +1762,7 @@ then the rest from the top.
 | Sections folded, moved and hidden | differs | folded, not moved or hidden |
 | Sorted by last change | missing |  |
 | Views under a database | missing |  |
-| Width drawn by its edge, hidden and shown | differs | its width cannot be drawn |
+| Width drawn by its edge, hidden and shown | same |  |
 | Trash with a search and a filter | differs | ours is a list for each section |
 | Delete for good; gone by itself after 30 days | missing |  |
 | Drag into the trash | missing |  |
@@ -1767,9 +1775,9 @@ then the rest from the top.
 |---|---|---|
 | Titles and text of all pages | same |  |
 | Opens over the page, with the pages seen last | same |  |
-| Sorted by match, change or making | missing |  |
-| Only titles, in a page, by a person, by date | missing |  |
-| Exact words in quotes | missing |  |
+| Sorted by match, change or making | same |  |
+| Only titles, in a page, by a person, by date | differs | only titles, and by when a page was changed |
+| Exact words in quotes | same |  |
 
 ### Comments
 
@@ -1780,10 +1788,10 @@ then the rest from the top.
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | same |  |
-| Filter: open, resolved, a person | differs | not by a person |
+| Filter: open, resolved, a person | same |  |
 | Reactions | missing |  |
 | Mention in a comment | missing |  |
-| Name and picture of who wrote it | missing |  |
+| Name and picture of who wrote it | differs | the name and its first letter, no picture |
 | On a property of a row | missing |  |
 
 ### History
@@ -1793,7 +1801,7 @@ then the rest from the top.
 | Bar with the times, the page as it was | same |  |
 | What changed is marked | same |  |
 | Restore, copy out of it | same |  |
-| Who made each change | missing |  |
+| Who made each change | same |  |
 | Name a version | missing |  |
 | Database put back with its rows | missing |  |
 
@@ -1830,7 +1838,7 @@ then the rest from the top.
 | Dependencies | missing |  |
 | Automations | missing |  |
 | Forms | missing |  |
-| CSV brought in | missing |  |
+| CSV brought in | same | as a new database |
 | Limit on properties, rows shown in steps | same |  |
 
 ### Views
