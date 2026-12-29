@@ -69,15 +69,15 @@ impl Channels {
     }
 
     /// Makes the folder: whoever calls this starts the VM, which makes its
-    /// socket there; `group` (the sites program's) may connect to it once it is
-    /// `lent`, nobody else may even look. The caller need not be of that group
-    /// and must not be, or it could connect to other sites' servers: the folder
-    /// gets it from the one all are in, and gives it to what is made inside.
-    pub fn make(&self, deployment: &str, group: u32) -> io::Result<PathBuf> {
+    /// socket there; the sites program's group may connect to it once it is
+    /// `lent`, nobody else may even look. The caller must not be of that group,
+    /// or it could connect to other sites' servers: the folder gets it from the
+    /// one all are in, and gives it to what is made inside. Which group that is
+    /// the caller cannot tell: it may be in a user namespace without it.
+    pub fn make(&self, deployment: &str) -> io::Result<PathBuf> {
         let folder = self.folder(deployment)?;
         fs::DirBuilder::new().mode(0o750).create(&folder)?;
-        let it = fs::symlink_metadata(&folder)?;
-        if it.gid() != group || it.mode() & 0o7777 != 0o2750 {
+        if fs::symlink_metadata(&folder)?.mode() & 0o7777 != 0o2750 {
             let _ = fs::remove_dir(&folder);
             return Err(refused("the VM's folder is not the sites program's to reach"));
         }

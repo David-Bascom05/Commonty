@@ -153,9 +153,12 @@ say so. The others need nothing.
 
 - **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
   program for each connection to a socket that only the sites program may open,
-  16 at once at most. Each runs as a user of its own, made for it, without a
+  32 at most, for 16 servers and those that are ending. Each runs as a user of its own, made for it, without a
   capability, a network or a device but `/dev/kvm`. A server has one processor
-  and 512 MB; the program that holds its VM is stopped past 256 MB more. What
+  and 512 MB; the program that holds its VM is stopped past 256 MB more. All
+  together get a quarter of the box's memory at most, and none is started where
+  less than 1 GB beside its own would stay free. Of the box's `/run` it sees its
+  VMs' folder alone. What
   one leaves behind, also one that was killed, goes with its unit.
 
 - **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for

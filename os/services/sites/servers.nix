@@ -24,10 +24,10 @@ let
       firmware = "${pkgs.OVMF-cloud-hypervisor.fd}/FV/CLOUDHV.fd";
       image = "${cfg.image}/commonty-site-guest.raw";
       inherit within;
-      group = cfg.gid;
       disks = kept;
       inherit (cfg) cpus;
       memory_mib = cfg.memoryMiB;
+      spare_mib = 1024;
       arrives_ms = 60000;
       boots_ms = 60000;
     }
@@ -61,15 +61,10 @@ in
       type = lib.types.ints.between 256 16384;
       default = 512;
     };
-    gid = lib.mkOption {
-      type = lib.types.ints.between 1 65535;
-      default = 62405;
-      description = "The group that may connect to a server: the sites program's alone.";
-    };
   };
 
   config = lib.mkIf cfg.enable {
-    users.groups.${name}.gid = cfg.gid;
+    users.groups.${name} = { };
     users.groups.${starters} = { };
     # it connects to the VMs, and makes nothing in their folders
     users.users.commonty-sites.extraGroups = [ name ];
@@ -87,9 +82,22 @@ in
         Accept = true;
         SocketUser = "commonty-sites";
         SocketMode = "0600";
-        MaxConnections = cfg.atOnce;
+        # beside those that run, those that are ending: the next is not refused
+        # for one whose unit is not quite gone. What all may take is the slice's
+        MaxConnections = 2 * cfg.atOnce;
         # a busy box starts them one after the other; none is refused for long
         TriggerLimitIntervalSec = 0;
+      };
+    };
+    # all of them together: a box is there for its members' files first
+    systemd.slices.commonty-siteservers = {
+      description = "The servers of members' sites";
+      sliceConfig = {
+        MemoryMax = "25%";
+        MemorySwapMax = 0;
+        TasksMax = 64 * cfg.atOnce;
+        CPUWeight = 20;
+        IOWeight = 20;
       };
     };
     systemd.services."commonty-site-server@" = {
@@ -116,17 +124,19 @@ in
           starters
         ];
         TimeoutStopSec = 10;
+        Slice = "commonty-siteservers.slice";
         ProtectSystem = "strict";
-        ReadWritePaths = [ within ];
-        ProtectHome = true;
+        # no socket or state of the box's others is there to be found
+        TemporaryFileSystem = "/run:ro";
+        BindPaths = [ within ];
         InaccessiblePaths = [
           "-/data"
-          "-${cfg.socket}"
-          "-/run/commonty-sites"
-          "-/run/commonty-feed"
-          "-/run/secrets"
-          "-/run/secrets.d"
+          "-/nix/var"
+          "-/var/lib"
+          "-/var/log"
+          "-/etc/ssh"
         ];
+        ProtectHome = true;
         # the VM's memory and what the hypervisor needs beside it
         MemoryMax = "${toString (cfg.memoryMiB + 256)}M";
         MemorySwapMax = 0;

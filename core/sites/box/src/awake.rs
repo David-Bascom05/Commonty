@@ -113,11 +113,18 @@ impl Awake {
     }
 
     /// Room for one more of `label`'s: of those nobody is using, the one asked
-    /// for longest ago goes, the site's own when the site has its share.
+    /// for longest ago goes, the site's own when the site has its share. One
+    /// that is going already makes the room: a visitor who asks again until it
+    /// is gone stops no other.
     fn room(&self, all: &mut All, label: &str) -> bool {
-        let own = all.servers.values().filter(|o| o.label == label).count() >= self.limits.each;
+        let count = |of: &dyn Fn(&One) -> bool| all.servers.values().filter(|o| of(o)).count();
+        let own = count(&|o| o.label == label) >= self.limits.each;
         if !own && all.servers.len() < self.limits.most {
             return true;
+        }
+        let stays = |o: &One| o.state != State::Stopping;
+        if if own { count(&|o| o.label == label && stays(o)) < self.limits.each } else { count(&stays) < self.limits.most } {
+            return false;
         }
         let idle = |o: &One| o.state == State::Up && o.open == 0 && (!own || o.label == label);
         let last = all.servers.iter().filter(|(_, o)| idle(o)).min_by_key(|(_, o)| o.used).map(|(id, _)| id.clone());

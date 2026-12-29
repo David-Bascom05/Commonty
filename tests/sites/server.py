@@ -108,6 +108,11 @@ with subtest("nobody else asks for one or gets to one"):
         no = box.fail(f"runuser -u other -- python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{path}')\" 2>&1")
         t.assertIn("PermissionError", no)
 
+FIND = box.succeed("readlink -f $(command -v find)").strip()
+with subtest("all together have a limit of their own"):
+    total = int(box.succeed("awk '/MemTotal/ {print $2 * 1024}' /proc/meminfo"))
+    t.assertLess(int(box.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-siteservers.slice/memory.max")), total * 0.3)
+
 with subtest("the program and its VM are nobody's in particular"):
     main = box.succeed("systemctl show -P MainPID $(systemctl list-units --plain --no-legend 'commonty-site-server@*' | cut -d' ' -f1)").strip()
     for pid in box.succeed(f"echo {main}; pgrep -P {main}").split():
@@ -115,6 +120,10 @@ with subtest("the program and its VM are nobody's in particular"):
         t.assertIn("CapEff:\t0000000000000000", status)
         t.assertIn("NoNewPrivs:\t1", status)
         t.assertIn(int(box.succeed(f"stat -c %u /proc/{pid}")), range(61184, 65520))
+        # nothing of the box's others is there: its own folder's place, no more
+        t.assertEqual(box.succeed(f"nsenter -t {pid} -m {FIND} /run -mindepth 1 -maxdepth 1").split(), [WITHIN])
+        t.assertEqual(box.succeed(f"nsenter -t {pid} -m {FIND} / -xdev -type s 2>/dev/null || true").split(), [])
+        t.assertIn("commonty-siteservers.slice", box.succeed(f"cat /proc/{pid}/cgroup"))
         # a network of its own, with nothing in it but itself
         t.assertNotEqual(box.succeed(f"readlink /proc/{pid}/ns/net"), box.succeed("readlink /proc/1/ns/net"))
 

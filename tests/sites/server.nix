@@ -16,7 +16,8 @@ _:
     config = {
       commonty.sites.servers = {
         enable = true;
-        atOnce = 2;
+        # and as many again that are ending: two run, a third is refused
+        atOnce = 1;
       };
       users.users.commonty-sites = {
         isSystemUser = true;
