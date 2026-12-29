@@ -745,9 +745,11 @@ fn what_was_given_to_a_shared_space_says_who_has_it() {
         ann.upload(vec![up.path().join(".commonty")], "", Some(id)).unwrap();
         settled();
         assert!(!there().iter().any(|t| t.ends_with("mine.txt")), "{:?}", there());
-        // its last file gone from there
-        let at = commonty_accounts_worker::content::Namespace { thing: lake.clone(), ..theirs.clone() };
-        ann.with_shared(at, true, |c| { for n in ["lake/a.txt", "lake/b.txt"] { c.remove(n)?; } c.commit().map(|_| ()) }).unwrap();
+        // the folder deleted there: gone at once, and in the space after its round
+        ask(json!({ "do": "bin", "items": [{ "thing": lake, "name": "lake/" }], "space": id })).unwrap();
+        let shown = ask(json!({ "do": "list" })).unwrap();
+        assert!(shown["things"].as_array().unwrap().iter().all(|t| !t["name"].as_str().unwrap().starts_with("lake/")), "{shown}");
+        ann.shared_maintenance().unwrap();
         assert!(!there().iter().any(|n| n.starts_with("lake/")), "{:?}", there());
         assert!(ann.shared_choices(id).unwrap().iter().all(|c| c["label"] != "lake" && !c["label"].as_str().unwrap().starts_with("Shared item")), "an emptied place is offered to nobody");
         // one's own stay, and the same can be given again
