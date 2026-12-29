@@ -500,7 +500,7 @@ pub fn opened_note(device: State<'_, Device>, done: Option<Noted>) -> Result<Opt
 // what the page says is done once the app is locked may have failed for that:
 // it comes again after the unlock
 fn next_press(device: &Device, presses: &commonty_app_device::presses::Presses, done: Option<Noted>) -> Option<Noted> {
-    if let Some(done) = done.filter(|_| device.is_unlocked()) {
+    if let Some(done) = done.filter(|_| device.unlocked_here().is_ok()) {
         presses.done(&done);
     }
     presses.first()
