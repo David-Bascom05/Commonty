@@ -40,14 +40,56 @@ impl Mat {
     }
 }
 
-/// One character on a page: what it reads as, where its baseline starts and ends in user space, and its size
+/// One character on a page: what it reads as, where its baseline starts (`x0`, `y`) and ends (`x1`, `y1`) in user
+/// space, its size, and which way it reads: a length of 1, exact where it runs along an edge of the page, or nearly
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextGlyph {
     pub text: String,
     pub x0: f64,
     pub x1: f64,
     pub y: f64,
+    pub y1: f64,
     pub size: f64,
+    pub along: (f64, f64),
+}
+
+impl TextGlyph {
+    /// Its start, its end and its baseline as they are when the page is turned so that it reads from left to right
+    pub fn level(&self) -> (f64, f64, f64) {
+        let (c, s) = self.along;
+        (self.x0 * c + self.y * s, self.x1 * c + self.y1 * s, self.y * c - self.x0 * s)
+    }
+    /// Its box in user space, `[left, bottom, right, top]`: from a fifth of its size below the baseline to four fifths above it
+    pub fn bounds(&self) -> [f64; 4] {
+        let up = (-self.along.1 * self.size, self.along.0 * self.size);
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for (x, y) in [(self.x0, self.y), (self.x1, self.y1)] {
+            for h in [-0.2, 0.8] {
+                let (x, y) = (x + up.0 * h, y + up.1 * h);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+        }
+        b
+    }
+}
+
+// which way a letter with this matrix reads. Within 5 degrees of an edge of the page it is that edge: words of a
+// scan each lean a little in their own way. One seen in a mirror reads as if it were not
+fn along(m: Mat) -> (f64, f64) {
+    let m = m.0;
+    let long = m[0].hypot(m[1]);
+    if !long.is_normal() {
+        return (1.0, 0.0);
+    }
+    let turn = if m[0] * m[3] - m[1] * m[2] < 0.0 { -1.0 } else { 1.0 };
+    let (c, s) = (m[0] / long * turn, m[1] / long * turn);
+    if s.abs() < 0.087 {
+        (c.signum(), 0.0)
+    } else if c.abs() < 0.087 {
+        (0.0, s.signum())
+    } else {
+        (c, s)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,8 +109,8 @@ impl Line {
     pub fn view_box(&self, page: &Page) -> [f64; 4] {
         let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         for g in &self.glyphs {
-            // from a fifth of the size below the baseline to four fifths above it
-            for (x, y) in [(g.x0, g.y - 0.2 * g.size), (g.x1, g.y + 0.8 * g.size)] {
+            let [l, low, r, t] = g.bounds();
+            for (x, y) in [(l, low), (r, t)] {
                 let (vx, vy) = page.to_view(x, y);
                 b = [b[0].min(vx), b[1].min(vy), b[2].max(vx), b[3].max(vy)];
             }
@@ -78,43 +120,63 @@ impl Line {
 }
 
 impl PageText {
-    /// Lines by baseline, left to right, top to bottom (the page as it stands: y up), words apart by a gap of
-    /// a quarter of the size
+    /// Lines by baseline, as each reads: those that go the way most of the page does first, and of one way from
+    /// its top down. Words are apart by a gap of a quarter of the size
     pub fn lines(&self) -> Vec<Line> {
-        let mut order: Vec<&TextGlyph> = self.glyphs.iter().collect();
-        // stable: glyphs shown in the order of the stream keep it where they sit at one place
-        order.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal));
-        let mut lines: Vec<Vec<&TextGlyph>> = vec![];
-        for g in order {
-            match lines.last_mut() {
-                Some(l) if (l[0].y - g.y).abs() <= 0.3 * g.size.max(l[0].size) => l.push(g),
-                _ => lines.push(vec![g]),
+        let mut ways: Vec<((f64, f64), Vec<&TextGlyph>)> = vec![];
+        for g in &self.glyphs {
+            let same = |w: &(f64, f64)| w.0 * g.along.0 + w.1 * g.along.1 > 0.9995;
+            match ways.iter().rposition(|w| same(&w.0)) {
+                Some(i) => ways[i].1.push(g),
+                // text on a curve is a way for each letter: past this many they are read as if level
+                None if ways.len() < 64 => ways.push((g.along, vec![g])),
+                None => ways[0].1.push(g),
             }
         }
-        lines
-            .into_iter()
-            .map(|mut l| {
-                l.sort_by(|a, b| a.x0.partial_cmp(&b.x0).unwrap_or(std::cmp::Ordering::Equal));
-                let mut text = String::new();
-                let mut end: Option<f64> = None;
-                for g in &l {
-                    if let Some(e) = end {
-                        if g.x0 - e > 0.25 * g.size && !text.ends_with(' ') && !g.text.starts_with(' ') {
-                            text.push(' ');
-                        }
-                    }
-                    text.push_str(&g.text);
-                    end = Some(g.x1);
-                }
-                Line { text, glyphs: l.into_iter().cloned().collect() }
-            })
-            .collect()
+        ways.sort_by_key(|w| std::cmp::Reverse(w.1.len()));
+        ways.into_iter().flat_map(|w| level(w.1)).collect()
     }
 
     /// All the text, a line to a line
     pub fn plain(&self) -> String {
         self.lines().into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n")
     }
+}
+
+// a letter, and where it starts and ends and its baseline, turned level
+type Levelled<'a> = (&'a TextGlyph, (f64, f64, f64));
+
+// the lines of letters that read the same way
+fn level(glyphs: Vec<&TextGlyph>) -> Vec<Line> {
+    // (start, end, baseline)
+    let mut order: Vec<Levelled> = glyphs.into_iter().map(|g| (g, g.level())).collect();
+    // stable: glyphs shown in the order of the stream keep it where they sit at one place
+    order.sort_by(|a, b| b.1 .2.partial_cmp(&a.1 .2).unwrap_or(std::cmp::Ordering::Equal));
+    let mut lines: Vec<Vec<Levelled>> = vec![];
+    for g in order {
+        match lines.last_mut() {
+            Some(l) if (l[0].1 .2 - g.1 .2).abs() <= 0.3 * g.0.size.max(l[0].0.size) => l.push(g),
+            _ => lines.push(vec![g]),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|mut l| {
+            l.sort_by(|a, b| a.1 .0.partial_cmp(&b.1 .0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut text = String::new();
+            let mut end: Option<f64> = None;
+            for (g, (from, to, _)) in &l {
+                if let Some(e) = end {
+                    if from - e > 0.25 * g.size && !text.ends_with(' ') && !g.text.starts_with(' ') {
+                        text.push(' ');
+                    }
+                }
+                text.push_str(&g.text);
+                end = Some(*to);
+            }
+            Line { text, glyphs: l.into_iter().map(|(g, _)| g.clone()).collect() }
+        })
+        .collect()
 }
 
 // what `q` keeps of the text state: the matrix, size, character and word spacing, scale, leading and font
@@ -189,8 +251,7 @@ impl Run<'_> {
                 return Some(f.clone());
             }
         }
-        let obj = self.doc.resolve(entry);
-        let f = Arc::new(Font::load(self.doc, obj.as_dict()?, self.cancel));
+        let f = self.doc.font(entry, self.cancel)?;
         if let Object::Ref(r) = entry {
             if self.fonts.len() < 1024 {
                 self.fonts.insert(*r, f.clone());
@@ -308,10 +369,10 @@ impl Run<'_> {
             let adv = w * t.size * t.th;
             let m = Mat([t.size * t.th, 0.0, 0.0, t.size, 0.0, t.rise]).then(t.tm).then(ctm);
             let (x0, y) = m.apply(0.0, 0.0);
-            let (x1, _) = m.apply(w, 0.0);
+            let (x1, y1) = m.apply(w, 0.0);
             let size = Mat([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).then(t.tm).then(ctm).scale() * t.size;
             if !self.off && !g.text.is_empty() && self.out.len() <= MAX_GLYPHS {
-                self.out.push(TextGlyph { text: g.text.clone(), x0, x1, y, size });
+                self.out.push(TextGlyph { text: g.text.clone(), x0, x1, y, y1, size, along: along(m) });
             }
             let tx = adv + (t.tc + if g.space { t.tw } else { 0.0 }) * t.th;
             t.tm = Mat([1.0, 0.0, 0.0, 1.0, tx, 0.0]).then(t.tm);

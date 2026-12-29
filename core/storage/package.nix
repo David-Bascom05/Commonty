@@ -5,6 +5,8 @@
   runTests ? false,
   # the speed checks alone (store/tests/speed.rs), one at a time
   speedTests ? false,
+  # the programs made quickly, for a check of what they say (core/rust.nix)
+  quick ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -32,6 +34,8 @@ else if runTests then
       path = ((rust.tested m).override { testInputs = [ pkgs.strace ]; }).test;
     }) members
   )
+else if quick then
+  net.quick
 else
   net.build
   // {

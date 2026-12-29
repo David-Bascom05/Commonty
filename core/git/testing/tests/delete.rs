@@ -250,11 +250,13 @@ fn a_repository_of_a_deleted_name_is_not_touched_by_the_delete_still_waiting() {
 }
 
 // the owner's device, stopping at its nth write to storage and after, or
-// unable to read what it lists of the orders (its boxes away)
+// unable to read what it lists of the orders (its boxes away), or sending
+// nothing of its storage yet
 struct Stops {
     c: Client,
     left: usize,
     blind: bool,
+    slow: bool,
 }
 
 impl Stops {
@@ -286,7 +288,7 @@ impl Storage for Stops {
         self.step()?;
         Storage::delete(&mut self.c, name)
     }
-    fn sync(&mut self) -> Result<(), String> { Storage::sync(&mut self.c) }
+    fn sync(&mut self) -> Result<(), String> { if self.slow { Ok(()) } else { Storage::sync(&mut self.c) } }
     fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         self.step()?;
         Storage::put_reader(&mut self.c, name, r)
@@ -320,7 +322,7 @@ fn an_order_that_cannot_be_read_still_counts() {
     w.away("box2");
     w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
     w.back("box2");
-    let mut s = Stops { c: synced(&w, "desktop"), left: usize::MAX, blind: true };
+    let mut s = Stops { c: synced(&w, "desktop"), left: usize::MAX, blind: true, slow: false };
     assert!(commonty_git::repo::list(&mut s).is_empty());
 }
 
@@ -355,7 +357,7 @@ fn a_delete_stopped_after_any_write_is_finished_later() {
     for left in 0.. {
         let w = World::new();
         private_garden(&w);
-        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false };
+        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false, slow: false };
         let done = commonty_git::repo::delete(&mut s, "garden").is_ok();
         let complete = s.left > 0;
         let mut c = s.c;
@@ -449,7 +451,9 @@ fn a_rename_to_a_name_still_being_deleted_keeps_the_two_apart() {
     let mut c = synced(&w, "laptop");
     let seen = commonty_git::device::Settings::seen(&w.p("laptop").join("agent-git"), "beans").unwrap();
     let fresh = commonty_git::repo::Fresh::sync(&mut c, seen);
-    commonty_git::repo::rename(&mut c, "beans", "garden", &fresh).unwrap();
+    // box2 may hold what no other box has: only when told to go on without it
+    assert!(commonty_git::repo::rename(&mut c, "beans", "garden", &fresh).unwrap_err().contains("nothing was changed"));
+    commonty_git::repo::rename_with(&mut c, "beans", "garden", &fresh, true).unwrap();
     drop(c);
 
     let more = noise(48 * 1024, 11);
@@ -494,4 +498,425 @@ fn a_second_delete_while_the_first_still_waits_removes_both() {
     }
     let c = synced(&w, "laptop");
     assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-33554432"), "every box confirmed");
+}
+
+// numbers for issues as the users service gives them, one after another; the
+// laptop's key stands in for the names key
+struct Numbers(Arc<dyn DeviceKey>, PathBuf);
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let n = std::fs::read_to_string(&self.1).map_or(0, |t| t.parse().unwrap()) + 1;
+        std::fs::write(&self.1, n.to_string()).unwrap();
+        Ok((n, self.0.sign(&commonty_git::talk::number_message(rid, n, subject))))
+    }
+}
+
+// what the app does on the laptop, its boxes as they are
+fn does(w: &World, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
+    let key = c.device_key();
+    let names = key.public();
+    let action = serde_json::from_value(action).unwrap();
+    commonty_git::app::Local::new(&w.p("laptop/app-git"), "ann").with_counter(Arc::new(Numbers(key, w.p("numbers"))), Some(names)).run(&mut c, action)
+}
+
+fn titles(w: &World) -> Vec<String> {
+    let all = does(w, serde_json::json!({ "do": "issues", "repo": "garden", "kind": "issue" })).unwrap();
+    let mut t: Vec<String> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect();
+    t.sort();
+    t
+}
+
+// the batches of comments a box holds
+fn talk(w: &World, b: &str) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    files(&w.p(b), &mut all);
+    all.retain(|f| f.parent().is_some_and(|d| d.ends_with("pub/garden/talk")));
+    all
+}
+
+fn say(w: &World, title: &str) {
+    does(w, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": title, "body": "" })).unwrap();
+}
+
+fn private(w: &World, without: bool) -> Result<serde_json::Value, String> {
+    does(w, serde_json::json!({ "do": "visibility", "repo": "garden", "public": false, "loseMissing": without }))
+}
+
+/// A comment one box alone holds is not left behind while that box is away
+#[test]
+fn going_private_waits_for_the_box_that_has_a_comment() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    w.away("box1");
+    say(&w, "Which peas");
+    w.back("box1");
+    assert_eq!((talk(&w, "box1").len(), talk(&w, "box2").len()), (1, 2));
+    w.away("box2");
+    for change in [private(&w, false), does(&w, serde_json::json!({ "do": "rename", "repo": "garden", "to": "orchard" }))] {
+        let e = change.unwrap_err();
+        assert!(e.contains(commonty_git::talk::WITHOUT) && e.contains("1 of your boxes"), "{e}");
+    }
+    // nothing changed: it is public, and takes a push
+    w.commit("laptop", "a", "peas.txt", b"peas");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.back("box2");
+    private(&w, false).unwrap();
+    assert_eq!(titles(&w), ["Which beans", "Which peas"]);
+}
+
+/// A box that was away gets the comments it missed
+#[test]
+fn a_box_that_was_away_is_given_the_comments_too() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    w.away("box1");
+    say(&w, "Which peas");
+    w.back("box1");
+    // one that is not its owner's is not carried
+    let one = talk(&w, "box2").remove(0);
+    let made = b"not signed by anyone";
+    std::fs::write(one.with_file_name(blake3::hash(made).to_hex().to_string()), made).unwrap();
+    assert_eq!(w.repair("laptop", "garden"), 1);
+    assert_eq!(talk(&w, "box1").len(), 2);
+    // and one box alone is then enough
+    w.away("box2");
+    private(&w, true).unwrap();
+    assert_eq!(titles(&w), ["Which beans", "Which peas"]);
+}
+
+/// What a box lists and cannot give stops it once, and only until its owner
+/// goes on without it
+#[test]
+fn a_comment_no_box_gives_back_does_not_keep_a_repository_public() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    std::fs::write(talk(&w, "box2")[0].with_file_name("ab".repeat(32)), b"damaged").unwrap();
+    let e = private(&w, false).unwrap_err();
+    assert!(e.contains(commonty_git::talk::WITHOUT) && e.contains("1 of the comments"), "{e}");
+    w.commit("laptop", "a", "peas.txt", b"peas");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    assert!(private(&w, false).is_err());
+    private(&w, true).unwrap();
+    assert_eq!(titles(&w), ["Which beans"]);
+}
+
+/// While one device still sends what it made private, no device clears the
+/// public copy; once all of it is there, the next look does
+#[test]
+fn another_device_waits_until_everything_is_moved() {
+    use commonty_git::repo::{self, Fresh};
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    let both = |w: &World| holds(w, "box1", &needle) && holds(w, "box2", &needle);
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let fresh = |c: &dyn Storage| Fresh::with(true, 0, commonty_git::order::get(&c.owner()));
+    let f = fresh(&s);
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    assert!(both(&w), "it stays while its device still sends");
+    let look = || {
+        let mut c = synced(&w, "desktop");
+        let (m, public) = repo::locate(&mut c, "garden");
+        assert!(!public, "it reads as private");
+        let f = fresh(&c);
+        repo::clean_public(&mut c, "garden", &m.unwrap().1, &f).unwrap();
+        repo::retry_purges(&mut c, &|_| Ok(0));
+        repo::list(&mut c).len()
+    };
+    look();
+    assert!(both(&w), "it stays at another device's look");
+    s.slow = false;
+    s.sync().unwrap();
+    drop(s);
+    assert_eq!(look(), 1);
+    assert!(!holds(&w, "box1", &needle) && !holds(&w, "box2", &needle));
+    w.agents.borrow_mut().clear();
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "again"]);
+    assert_eq!(w.git("desktop", "again", &["rev-parse", "HEAD"]), w.git("laptop", "a", &["rev-parse", "HEAD"]));
+}
+
+/// A purge written down for a repository with a dot in its name, or called
+/// like the folder of the others, is found again
+#[test]
+fn a_purge_waits_under_any_name() {
+    use commonty_git::repo;
+    for name in ["my.garden", "history"] {
+        let order = Arc::new(MemoryOrder::default());
+        let w = World::new();
+        garden(&w, &order);
+        let peas = noise(48 * 1024, 7);
+        w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "n"]);
+        w.commit("laptop", "n", "peas.bin", &peas);
+        w.git("laptop", "n", &["remote", "add", "origin", &format!("commonty://ann/{name}")]);
+        w.git("laptop", "n", &["push", "-q", "origin", "main"]);
+        w.ask("laptop", Request::GitPublic { repo: name.into() }).unwrap();
+        w.away("box2");
+        // its owner goes on without the box that is away
+        w.ask("laptop", Request::GitPrivate { repo: name.into(), lose_missing: true }).unwrap();
+        w.back("box2");
+        assert!(holds(&w, "box2", &peas[1000..1064]));
+        repo::retry_purges(&mut synced(&w, "laptop"), &|_| Ok(0));
+        assert!(!holds(&w, "box2", &peas[1000..1064]), "{name}");
+    }
+}
+
+/// What is changed on one device while another still sends what it made
+/// private: shown as made, nothing of the public copy goes for it, and it is
+/// written once the rest is there
+#[test]
+fn a_change_waits_for_what_another_device_sends() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    let changes = [
+        json!({ "do": "describe", "repo": "garden", "description": "Beans" }),
+        json!({ "do": "describe", "repo": "garden", "topics": ["beans"] }),
+        json!({ "do": "rename", "repo": "garden", "to": "Garden" }),
+        json!({ "do": "rename", "repo": "garden", "to": "orchard" }),
+        json!({ "do": "visibility", "repo": "garden", "public": true }),
+    ];
+    for change in changes {
+        let order = Arc::new(MemoryOrder::default());
+        let w = World::new();
+        let needle = garden(&w, &order);
+        let both = |w: &World| holds(w, "box1", &needle) && holds(w, "box2", &needle);
+        let tip = w.git("laptop", "a", &["rev-parse", "HEAD"]);
+        let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+        let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+        repo::move_to(&mut s, "garden", false, &f).unwrap();
+
+        let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+        let run = |c: &mut Client, a: &serde_json::Value| local.run(c, serde_json::from_value(a.clone()).unwrap());
+        let mut c = synced(&w, "desktop");
+        let made = run(&mut c, &change).unwrap();
+        match &change {
+            a if a["to"] == "orchard" => assert_eq!((&made["name"], &made["coming"]["name"]), (&json!("garden"), &json!("orchard"))),
+            a if a["to"] == "Garden" => assert_eq!(made["coming"]["name"], "Garden"),
+            a if a["public"] == true => assert_eq!((&made["public"], &made["coming"]["public"]), (&json!(false), &json!(true))),
+            a => assert!(made["description"] == a["description"] || made["topics"] == a["topics"], "{made}"),
+        }
+        local.tidy(&mut c, "garden").unwrap();
+        drop(c);
+        // the device that sends looks too, and one that starts anew
+        repo::retry_purges(&mut s, &|_| Ok(0));
+        let mut c = synced(&w, "desktop");
+        local.tidy(&mut c, "garden").unwrap();
+        assert!(both(&w), "it stays: {change}");
+        assert_eq!(repo::list(&mut c).iter().map(|m| m.repo.clone()).collect::<Vec<_>>(), ["garden"]);
+        drop(c);
+
+        s.slow = false;
+        s.sync().unwrap();
+        drop(s);
+        let mut c = synced(&w, "desktop");
+        local.order_all(&mut c).unwrap();
+        let name = change["to"].as_str().unwrap_or("garden");
+        let card = run(&mut c, &json!({ "do": "repo", "repo": name })).unwrap();
+        assert_eq!((card["name"].as_str(), &card["coming"]), (Some(name), &serde_json::Value::Null), "{card}");
+        for k in ["description", "topics", "public"] {
+            assert!(change.get(k).is_none_or(|v| card[k] == *v), "{k}: {card}");
+        }
+        drop(c);
+        // whole on every device under the name it has now
+        w.agents.borrow_mut().clear();
+        for d in ["laptop", "desktop"] {
+            let to = format!("again-{d}");
+            w.ok(d, w.tmp.path(), "git", &["clone", "-q", &format!("commonty://ann/{name}"), &to]);
+            assert_eq!(w.git(d, &to, &["rev-parse", "HEAD"]), tip, "{change}");
+        }
+    }
+}
+
+/// A record another device's app wrote on top before the rest came stands
+/// for no files either
+#[test]
+fn a_record_written_too_early_clears_nothing() {
+    use commonty_git::repo::{self, Fresh};
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    let mut c = synced(&w, "desktop");
+    let (_, mut m) = repo::locate(&mut c, "garden").0.unwrap();
+    m.description = "Beans".into();
+    m.seq += 1;
+    let f = Fresh::with(true, 0, commonty_git::order::get(&c.owner()));
+    let b = f.record(&c, m).unwrap().encode();
+    let id = blake3::hash(&b).to_hex().to_string();
+    let mut a = repo::area(&mut c, "garden", false);
+    a.put_all(None, &[(format!("meta/{id}"), b)]).unwrap();
+    a.done().unwrap();
+    drop(a);
+    let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+    local.tidy(&mut c, "garden").unwrap();
+    assert!(holds(&w, "box1", &needle) && holds(&w, "box2", &needle));
+    s.slow = false;
+    s.sync().unwrap();
+    c.sync().unwrap();
+    local.tidy(&mut c, "garden").unwrap();
+    assert!(!holds(&w, "box1", &needle) && !holds(&w, "box2", &needle));
+}
+
+/// A name that waited while the repository's rules were still on their way
+/// stays when one of them needs others, and says why
+#[test]
+fn a_waiting_name_meets_the_rules_that_come() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    garden(&w, &order);
+    say(&w, "Which beans");
+    does(&w, json!({ "do": "rulesetSave", "repo": "garden", "set": { "name": "main", "tags": false, "enforcement": "active", "include": ["~DEFAULT_BRANCH"], "exclude": [],
+        "rules": [{ "type": "checks", "names": ["test"], "strict": false, "elsewhere": false }], "bypass": [] } })).unwrap();
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+    let run = |a: serde_json::Value| local.run(&mut synced(&w, "desktop"), serde_json::from_value(a).unwrap()).unwrap();
+    assert_eq!(run(json!({ "do": "rename", "repo": "garden", "to": "orchard" }))["coming"]["name"], "orchard");
+    s.slow = false;
+    s.sync().unwrap();
+    drop(s);
+    local.order_all(&mut synced(&w, "desktop")).unwrap();
+    let card = run(json!({ "do": "repo", "repo": "garden" }));
+    assert_eq!(card["coming"]["name"], "orchard");
+    assert!(card["coming"]["said"].as_str().unwrap().contains("keeps its name"), "{card}");
+    // its own name again: nothing waits
+    assert_eq!(run(json!({ "do": "rename", "repo": "garden", "to": "garden" }))["coming"], serde_json::Value::Null);
+}
+
+// How a change that waits on the desktop comes to be taken back
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taken { Waiting, Arrived, Failed, Restarted }
+
+/// What is taken back while it waits never happens, whatever came between:
+/// no public file is written, and no other name
+#[test]
+fn what_is_taken_back_while_it_waits_never_happens() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    let public = |on: bool| json!({ "do": "visibility", "repo": "garden", "public": on });
+    let name = |to: &str| json!({ "do": "rename", "repo": "garden", "to": to });
+    for (asked, back) in [(public(true), public(false)), (name("orchard"), name("garden"))] {
+        for taken in [Taken::Waiting, Taken::Arrived, Taken::Failed, Taken::Restarted] {
+            for program in [false, true] {
+                // programs give no new names
+                if program && asked["do"] == "rename" {
+                    continue;
+                }
+                let case = format!("{asked} {taken:?}, by a program: {program}");
+                let order = Arc::new(MemoryOrder::default());
+                let w = World::new();
+                let needle = garden(&w, &order);
+                let held = |w: &World| holds(w, "box1", &needle) || holds(w, "box2", &needle);
+                let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+                let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+                repo::move_to(&mut s, "garden", false, &f).unwrap();
+                w.agents.borrow_mut().clear();
+                // the app keeps what waits in its folder, a program's agent in its own
+                let new = || commonty_git::app::Local::new(&w.p("desktop").join(if program { "agent-git" } else { "app-git" }), "ann");
+                let mut local = new();
+                let run = |local: &commonty_git::app::Local, a: &serde_json::Value| match program {
+                    true if a["public"] == true => w.ask("desktop", Request::GitPublic { repo: "garden".into() }),
+                    true => w.ask("desktop", Request::GitPrivate { repo: "garden".into(), lose_missing: false }),
+                    false => local.run(&mut synced(&w, "desktop"), serde_json::from_value(a.clone()).unwrap()),
+                };
+                let made = run(&local, &asked).unwrap();
+                assert!(made["coming"]["public"] == true || made["coming"]["name"] == "orchard", "{case}: {made}");
+                let arrive = |s: &mut Stops| {
+                    s.slow = false;
+                    s.sync().unwrap();
+                    repo::retry_purges(s, &|_| Ok(0));
+                    assert!(!held(&w), "{case}: nothing public is left");
+                };
+                let look = |local: &commonty_git::app::Local| local.tidy(&mut synced(&w, "desktop"), "garden").unwrap();
+                if taken != Taken::Waiting {
+                    arrive(&mut s);
+                }
+                if taken == Taken::Failed {
+                    order.away.store(true, std::sync::atomic::Ordering::SeqCst);
+                    look(&local);
+                    order.away.store(false, std::sync::atomic::Ordering::SeqCst);
+                    let file = w.p("desktop").join(if program { "agent-git" } else { "app-git" }).join("later.json");
+                    let waits: serde_json::Value = commonty_storage::kept::read_twice(&file, |b| serde_json::from_slice(b).ok()).unwrap().unwrap();
+                    assert!(waits["garden"]["said"].is_string(), "{case}: tried and failed: {waits}");
+                }
+                if taken == Taken::Restarted {
+                    w.agents.borrow_mut().clear();
+                    local = new();
+                }
+                let ordered = || order.ordered.lock().unwrap().iter().filter(|p| **p).count();
+                let before = ordered();
+                let now = run(&local, &back).unwrap();
+                assert_eq!((&now["public"], now["coming"].is_null() || now["coming"] == json!({ "public": false, "name": null })), (&json!(false), true), "{case}: {now}");
+                if taken == Taken::Waiting {
+                    arrive(&mut s);
+                }
+                look(&local);
+                w.ask("desktop", Request::GitRepos).unwrap();
+                look(&local);
+                assert_eq!(ordered(), before, "{case}: it was public");
+                assert!(!held(&w), "{case}: a public file");
+                let mut c = synced(&w, "desktop");
+                assert_eq!(repo::list(&mut c).iter().map(|m| (m.repo.clone(), m.public)).collect::<Vec<_>>(), [("garden".to_string(), false)], "{case}");
+                assert!(repo::locate(&mut c, "orchard").0.is_none(), "{case}");
+            }
+        }
+    }
+}
+
+/// Going public that waited for more than a day is asked again, with what was
+/// added since, and not done by itself
+#[test]
+fn going_public_is_asked_again_after_a_day() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    for hours in [23, 25] {
+        let order = Arc::new(MemoryOrder::default());
+        let w = World::new();
+        garden(&w, &order);
+        let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+        let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+        repo::move_to(&mut s, "garden", false, &f).unwrap();
+        let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+        let run = |a: serde_json::Value| local.run(&mut synced(&w, "desktop"), serde_json::from_value(a).unwrap()).unwrap();
+        run(json!({ "do": "visibility", "repo": "garden", "public": true }));
+        // as if asked so many hours ago
+        let file = w.p("desktop/app-git/later.json");
+        let mut waits: serde_json::Value = commonty_storage::kept::read_twice(&file, |b| serde_json::from_slice(b).ok()).unwrap().unwrap();
+        let asked = waits["garden"]["asked"].as_u64().unwrap();
+        waits["garden"]["asked"] = json!(asked - hours * 3600);
+        commonty_storage::kept::write_twice(&file, &serde_json::to_vec(&waits).unwrap()).unwrap();
+        s.slow = false;
+        s.sync().unwrap();
+        drop(s);
+        w.agents.borrow_mut().clear();
+        for text in ["peas", "leeks"] {
+            w.commit("laptop", "a", text, text.as_bytes());
+        }
+        w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+        for _ in 0..2 {
+            local.tidy(&mut synced(&w, "desktop"), "garden").unwrap();
+            let card = run(json!({ "do": "repo", "repo": "garden" }));
+            if hours == 23 {
+                assert_eq!((&card["public"], &card["coming"]), (&json!(true), &serde_json::Value::Null));
+            } else {
+                assert_eq!((&card["public"], &card["coming"]["again"], &card["coming"]["commits"]), (&json!(false), &json!(true), &json!(2)), "{card}");
+            }
+        }
+        if hours == 25 {
+            let card = run(json!({ "do": "visibility", "repo": "garden", "public": true }));
+            assert_eq!((&card["public"], &card["coming"]), (&json!(true), &serde_json::Value::Null), "a yes is a yes");
+        }
+    }
 }

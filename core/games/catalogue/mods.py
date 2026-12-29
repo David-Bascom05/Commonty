@@ -4,7 +4,7 @@ and the screen's copy of it. resolve.py runs this last; run by hand it needs
 no network.
 
 mods.json has every game by its id: `folder`, `kind`, `ext`, `players` and
-`list` or `tell` as commonty_games_core::catalogue::Mods has them, for mods a
+`list`, `tell` or `found` as commonty_games_core::catalogue::Mods has them, for mods a
 person puts in as files; `ids`, for those its server fetches itself, with `startup` where the
 startup line has no place for them: a piece of it, and what stands there
 instead; `say`, what else the person must do, shown over them; `no`, why a
@@ -44,8 +44,11 @@ for g in catalogue["games"]:
     seen["modSay"] = t.get("say")
     seen["noMods"] = t.get("no")
     # whole folders may be its mods, and it may have an order
-    seen["modFolders"] = bool(m) and m.get("kind", "package") == "package" and m["source"] in ("files", "ficsit", "thunderstore")
+    seen["modFolders"] = bool(m) and m.get("kind", "package") in ("package", "packs") and m["source"] in ("files", "ficsit", "thunderstore")
     seen["modOrdered"] = bool(m and (m.get("list") or m.get("ids") or {}).get("ordered"))
+    # a site of its own where the app looks for them
+    if m and m.get("found"):
+        seen["modFound"] = m["found"]
     # where the ids of its mods are from
     seen["modSite"] = m and m.get("ids", {}).get("site")
 with open(catalogue_path, "w") as f:

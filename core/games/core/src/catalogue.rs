@@ -5,7 +5,7 @@
 use crate::idle::AutoStop;
 use crate::spec::{AUTO_STOP_MAX, AUTO_STOP_MIN, BACKUP_EVERY, BACKUP_MAX, BACKUP_MIN};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The catalogue this tree carries.
 pub const BUNDLED: &str = include_str!("catalogue.json");
@@ -129,6 +129,10 @@ pub enum Ours {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Mods {
     pub source: ModSource,
+    // where the app looks for them, for those that go in as files: apart from
+    // `source`, whose names a server's older runner has to know
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<FoundAt>,
     // where mods go, under the server's folder; none for mods named by id
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
@@ -158,6 +162,14 @@ pub struct Mods {
     // the server fetches its mods itself, told which by id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<ModIds>,
+}
+
+/// A game's own mod site the app can search.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FoundAt {
+    /// mods.vintagestory.at
+    VintageStory,
 }
 
 /// Mods a game's server fetches itself, and how it is told which.
@@ -265,7 +277,13 @@ pub enum Lies {
     Files,
     /// each file as it came, archives too
     Whole,
+    /// Minecraft Bedrock's add-ons: packs that say what they are
+    Packs,
 }
+
+/// Said of an add-on that would take the place of one a person laid in the
+/// server's folder themselves: the app asks them first
+pub const NOT_OURS: &str = "is on this server already, and was not added here";
 
 /// The file in which a game names its mods.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -331,6 +349,18 @@ pub struct Rcon {
     pub set: BTreeMap<String, String>,
 }
 
+/// What is said in a game, as its `say` command can carry it: a quote would
+/// end a quoted text, and Palworld shows nothing after the first space
+pub fn sayable(template: &str, text: &str) -> String {
+    if template.contains("\"{text}\"") {
+        return text.replace('"', "'").replace('\\', "/");
+    }
+    if template == "Broadcast {text}" {
+        return text.replace(' ', "_");
+    }
+    text.to_string()
+}
+
 /// The game's own commands, each with `{name}` for a player where it takes one.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Commands {
@@ -384,6 +414,69 @@ pub fn bundled() -> Catalogue {
 impl Catalogue {
     pub fn game(&self, id: &str) -> Option<&Game> {
         self.games.iter().find(|g| g.id == id)
+    }
+}
+
+/// The ports players need, by the names the eggs give them. A name in neither
+/// list is closed to guests and fails a test here, so that a new game's port
+/// is never open to them unread (games.md, How a guest's device reaches its
+/// server).
+pub const PLAYERS: &[&str] = &[
+    "SERVER_PORT", "QUERY_PORT", "SERVER_QUERY_PORT", "STEAM_QUERY_PORT", "VR_QUERY_PORT", "QPORT", "STEAM_PORT", "STEAM_MASTER_PORT",
+    "SERVER_STEAMPORT", "BEACON_PORT", "BLOBSYNC_PORT", "CUBEPORT", "DIRECT_CONNECTION_PORT", "PING_PORT", "QUEUE_PORT", "RELIABLE_PORT",
+    "SERVER_COMM_PORT", "STARTING_PORT", "ENDING_PORT", "UPDATE_PORT",
+    // Eco's own pages, which its game opens for elections and the economy
+    "WEB_PORT",
+];
+/// Its admin's, the server's own way out, and what playing does without
+pub const CLOSED: &[&str] = &[
+    "RCON_PORT", "RCPORT", "VR_RCON_PORT", "TELNET_PORT", "ECHO_PORT", "WEB_ADMIN_PORT", "REMOTEAPI_PORT", "METRICS_PORT", "SHUTDOWN_PORT",
+    "VAC_PORT", "SRCDS_CPORT", "APP_PORT", "TV_PORT",
+];
+
+/// What starts a server of the engine before Source: it takes its admin's
+/// commands over UDP on the game's own port
+const HLDS: &[&str] = &["hlds_run", "svends_run"];
+const ADMIN_START: &str = "+rcon_password {{RCON_PASSWORD}}";
+
+/// Long enough, letters and digits alone (its start line takes nothing else
+/// whole), and no common one or a few characters over and over
+fn is_strong(v: &str) -> bool {
+    let kinds: BTreeSet<char> = v.chars().collect();
+    v.len() >= 12 && v.chars().all(|c| c.is_ascii_alphanumeric()) && kinds.len() >= 6 && !crate::settings::is_common(v)
+}
+
+/// What starts a Source game's server, in its startup line
+const SOURCE: &[&str] = &["srcds", "cs2"];
+
+impl Game {
+    /// The ports its guests reach, TCP and UDP. RCON and the like speak TCP:
+    /// a number they share with the game's own stays open for UDP alone
+    pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>) {
+        let server = self.ports.get("SERVER_PORT").copied().unwrap_or(0);
+        let all = || self.ports.iter().map(|(k, p)| (k, *p)).chain(self.implicit_ports.iter().map(move |(k, off)| (k, server.saturating_add(*off))));
+        let plays = |k: &str| PLAYERS.contains(&k);
+        let udp: BTreeSet<u16> = all().filter(|(k, p)| plays(k) && *p != 0).map(|(_, p)| p).collect();
+        let shut: BTreeSet<u16> = all().filter(|(k, _)| !plays(k)).map(|(_, p)| p).chain(self.rcon.as_ref().map(|r| r.port)).collect();
+        // Source answers RCON over TCP on every port of its own, and is played over UDP
+        let source = SOURCE.iter().any(|s| self.recipe.startup.contains(s));
+        let tcp = if source { vec![] } else { udp.difference(&shut).copied().collect() };
+        (tcp, udp.into_iter().collect())
+    }
+
+    /// Whether it takes its admin's commands where its players join
+    pub fn admin_where_players_join(&self) -> bool {
+        HLDS.iter().any(|h| self.recipe.startup.contains(h))
+    }
+
+    /// Why no guest may reach a server of this game with this environment,
+    /// for its owner to read: only its admin password keeps a guest from its
+    /// admin's commands, and it is not strong, or not known here
+    pub fn guests_closed(&self, env: &BTreeMap<String, String>) -> Option<&'static str> {
+        if !self.admin_where_players_join() || self.recipe.startup.contains(ADMIN_START) && env.get("RCON_PASSWORD").is_some_and(|p| is_strong(p)) {
+            return None;
+        }
+        Some("Guests can't join yet. This game takes admin commands where players join, so it needs a strong admin password first: at least 12 letters and digits, under Settings.")
     }
 }
 
@@ -507,6 +600,84 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // what players are told fits the command that tells them, once or twice over
+    #[test]
+    fn what_is_said_fits_its_command() {
+        let c = parse(BUNDLED).unwrap();
+        let said = |id: &str, text: &str| {
+            let t = c.game(id).unwrap().commands.say.clone().unwrap();
+            let once = sayable(&t, text);
+            assert_eq!(sayable(&t, &once), once);
+            t.replace("{text}", &once)
+        };
+        assert_eq!(said("project-zomboid", "Off at 9: \"new\" map"), "servermsg \"Off at 9: 'new' map\"");
+        assert_eq!(said("don-t-starve-together", "a\\\") quit("), "c_announce(\"a/') quit(\")");
+        assert_eq!(said("palworld", "Restarts in 10 minutes"), "Broadcast Restarts_in_10_minutes");
+        assert_eq!(said("rust", "Restarts in 10 minutes"), "say Restarts in 10 minutes");
+        // a quote is only ever round the whole text
+        for g in &c.games {
+            if let Some(say) = &g.commands.say {
+                assert!(say.contains("{text}") && (!say.contains('"') || say.contains("\"{text}\"")), "{}: {say}", g.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_port_is_the_players_or_closed_to_guests() {
+        let c = parse(BUNDLED).unwrap();
+        assert!(PLAYERS.iter().all(|p| !CLOSED.contains(p)));
+        for g in &c.games {
+            for k in g.ports.keys().chain(g.implicit_ports.keys()) {
+                assert!(PLAYERS.contains(&k.as_str()) || CLOSED.contains(&k.as_str()), "{}: is {k} for players (PLAYERS) or not (CLOSED)?", g.id);
+            }
+            let (tcp, udp) = g.open_ports();
+            assert!(udp.contains(&g.ports["SERVER_PORT"]), "{}", g.id);
+            for (k, p) in &g.ports {
+                assert!(!CLOSED.contains(&k.as_str()) || !tcp.contains(p), "{}: {k}", g.id);
+            }
+            assert!(g.rcon.as_ref().is_none_or(|r| !tcp.contains(&r.port)), "{}", g.id);
+        }
+        // Valheim answers one above its own
+        let (_, udp) = c.game("valheim").unwrap().open_ports();
+        let at = c.game("valheim").unwrap().ports["SERVER_PORT"];
+        assert!(udp.contains(&at) && udp.contains(&(at + 1)));
+        let (tcp, _) = c.game("minecraft").unwrap().open_ports();
+        assert_eq!(tcp, [25565]);
+        // Source games: RCON is TCP on the game's own port
+        for id in ["counter-strike-2", "counter-strike-source", "left-4-dead-2", "team-fortress-2-classic"] {
+            assert_eq!(c.game(id).unwrap().open_ports(), (vec![], vec![27015]), "{id}");
+        }
+        // the engine before it takes them over UDP there: for guests only
+        // with a password that is known, and strong
+        let with = |p: &str| BTreeMap::from([("RCON_PASSWORD".to_string(), p.to_string())]);
+        let mut found = vec![];
+        for g in &c.games {
+            if g.guests_closed(&BTreeMap::new()).is_some() {
+                found.push(g.id.as_str());
+                for weak in ["", "changeme", "short1", "aaaaaaaaaaaaaaaa", "abababababab", "with a space in it"] {
+                    assert!(g.guests_closed(&with(weak)).is_some(), "{}: {weak:?}", g.id);
+                }
+                assert!(g.guests_closed(&with("k7Rm2xPq9TzL4c")).is_none(), "{}", g.id);
+                // one is made for a new server
+                let env = crate::settings::environment(g, &BTreeMap::new(), &mut {
+                    let mut n = 7u8;
+                    move |b: &mut [u8]| b.iter_mut().for_each(|x| { n = n.wrapping_mul(31).wrapping_add(17); *x = n; })
+                }).unwrap();
+                assert!(g.guests_closed(&env).is_none(), "{}: {:?}", g.id, env.get("RCON_PASSWORD"));
+                // a member's own game of that engine that never says it to the game
+                let mut own = g.clone();
+                own.recipe.startup = own.recipe.startup.replace(ADMIN_START, "");
+                assert!(own.guests_closed(&with("k7Rm2xPq9TzL4c")).is_some(), "{}", g.id);
+            }
+        }
+        assert_eq!(found, ["custom-hlds-engine-game", "custom-rehlds-engine-game", "sven-co-op"]);
+        assert!(c.games.iter().filter(|g| g.recipe.startup.contains("hlds") || g.recipe.startup.contains("svends")).count() == found.len());
+        // a member's own game with a port of another name: closed
+        let mut own = c.game("minecraft").unwrap().clone();
+        own.ports.insert("MAP_PORT".into(), 8123);
+        assert_eq!(own.open_ports().0, [25565]);
+    }
 
     #[test]
     fn the_bundled_catalogue_holds() {

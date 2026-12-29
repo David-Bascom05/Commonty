@@ -19,21 +19,25 @@ pub struct FileReader<'a> {
 
 impl<'a> FileReader<'a> {
     pub fn new(client: &'a Client, v: &Version) -> Result<FileReader<'a>, Error> {
-        let refs = client.manifest(v)?.to_vec();
+        Ok(FileReader::of(client, client.manifest(v)?.to_vec()))
+    }
+
+    // chunks one after the other, a file's or not
+    pub(crate) fn of(client: &'a Client, refs: Vec<ChunkRef>) -> FileReader<'a> {
         let mut starts = Vec::with_capacity(refs.len());
         let mut at = 0;
         for r in &refs {
             starts.push(at);
             at += r.len;
         }
-        Ok(FileReader {
+        FileReader {
             client,
             refs,
             starts,
             size: at,
             pos: 0,
             current: None,
-        })
+        }
     }
 
     pub fn size(&self) -> u64 {

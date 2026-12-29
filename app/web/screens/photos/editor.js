@@ -6,6 +6,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
@@ -443,7 +444,7 @@ export const photoEdit = {
     };
     document.addEventListener("keydown", keys);
     document.addEventListener("keyup", keys);
-    const seen = new ResizeObserver(fit);
+    const seen = watchSizes(fit, { press: true });
     seen.observe(stage);
     photoEdit.leave = () => {
       stepped();

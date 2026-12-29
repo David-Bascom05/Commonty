@@ -21,7 +21,7 @@ pub fn grant(actions: &[B], made: u64) -> Grant {
     actions.sort();
     Grant {
         name: "test".into(),
-        reach: vec![Reach { service: "bucket".into(), thing: DOCS, parts: vec!["*".into()] }],
+        reach: vec![Reach { service: "bucket".into(), thing: DOCS, parts: vec!["*".into()], level: None }],
         actions,
         level: Level::All,
         no_asking: false,

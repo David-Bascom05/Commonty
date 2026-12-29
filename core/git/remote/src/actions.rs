@@ -133,7 +133,7 @@ pub fn github_public(api: &str, owner: &str, repo: &str) -> Result<(), String> {
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "commonty")
         .call()
-        .map_err(|e| format!("GitHub cannot say whether {owner}/{repo} is public: {e}"))?;
+        .map_err(|e| commonty_accounts::away::asking(&format!("GitHub cannot say whether {owner}/{repo} is public"), &e))?;
     let status = r.status().as_u16();
     let body = r.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();

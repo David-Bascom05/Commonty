@@ -7,6 +7,7 @@
 use crate::catalogue::{self, Catalogue, Game, ModSource, Mods};
 use crate::idle::AutoStop;
 use crate::settings::{self, Env};
+use crate::start;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -31,6 +32,19 @@ pub struct Spec {
     pub memory_mib: u32,
     pub auto_stop: AutoStop,
     pub backup_every_secs: u64,
+    pub purpose: Purpose,
+}
+
+/// What the VM is up for. A runner of before this plays, whatever it is told
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    #[default]
+    Play,
+    /// from another box: the game installed and kept off, its world put in
+    Arrive,
+    /// to another box: the game kept off, its world taken out
+    Leave,
 }
 
 /// A spec as it is written for a runner of any release. A runner refuses a
@@ -43,6 +57,10 @@ struct Told {
     game: Game,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mods: Option<Value>,
+    // the start line and stop as they are, over the ones in `game`, which are
+    // for a runner of before this (`start::before`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own: Option<Own>,
     env: Env,
     #[serde(default)]
     update_on_start: bool,
@@ -51,12 +69,25 @@ struct Told {
     auto_stop: AutoStop,
     #[serde(default = "backup_every")]
     backup_every_secs: u64,
+    #[serde(default, skip_serializing_if = "is_play")]
+    purpose: Purpose,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Own {
+    startup: String,
+    stop: String,
+}
+
+fn is_play(p: &Purpose) -> bool {
+    *p == Purpose::Play
 }
 
 /// A game's mods as the runners of 0.46 to 0.48 know them
 fn first_known(m: &Mods) -> Option<Mods> {
     matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore | ModSource::Files).then(|| Mods {
         source: m.source,
+        found: None,
         folder: m.folder.clone(),
         loader: m.loader.clone(),
         community: m.community.clone(),
@@ -73,14 +104,19 @@ fn first_known(m: &Mods) -> Option<Mods> {
 impl From<Spec> for Told {
     fn from(s: Spec) -> Told {
         let mods = s.game.mods.as_ref().and_then(|m| serde_json::to_value(m).ok());
-        let game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
-        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs }
+        let mut game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
+        let (startup, stop) = start::before(&game.recipe);
+        let own = (startup != game.recipe.startup).then(|| Own { startup: std::mem::replace(&mut game.recipe.startup, startup), stop: std::mem::replace(&mut game.recipe.stop, stop) });
+        Told { game, mods, own, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs, purpose: s.purpose }
     }
 }
 
 impl From<Told> for Spec {
     fn from(t: Told) -> Spec {
         let mut game = t.game;
+        if let Some(own) = t.own {
+            (game.recipe.startup, game.recipe.stop) = (own.startup, own.stop);
+        }
         if let Some(mods) = t.mods {
             // of a newer box: mods this runner can't read are none here, and the game runs
             game.mods = serde_json::from_value(mods).ok();
@@ -88,7 +124,7 @@ impl From<Told> for Spec {
                 game.mods = None;
             }
         }
-        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs }
+        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs, purpose: t.purpose }
     }
 }
 
@@ -136,7 +172,7 @@ pub fn defaults(game: &Game) -> (AutoStop, u64) {
     (game.auto_stop, game.backup_secs)
 }
 
-fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
+pub fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
     match choice {
         Choice::Catalogue(id) => catalogue.game(id).ok_or_else(|| format!("no game {id:?} in the catalogue")),
         Choice::Custom(g) => {
@@ -217,9 +253,21 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
     Ok(Kept { settings: Settings { settings: chosen, ..new }, env })
 }
 
+// a setting the catalogue got after this server was made has no value here:
+// a config file's line for it stays as its owner has it
+fn leave_unset(game: &mut Game, env: &Env) {
+    let unset: Vec<String> = game.settings.iter().filter(|s| !env.contains_key(&s.var)).map(|s| format!(".{}}}}}", s.var)).collect();
+    for file in game.recipe.files.as_object_mut().into_iter().flat_map(|f| f.values_mut()) {
+        if let Some(find) = file.get_mut("find").and_then(Value::as_object_mut) {
+            find.retain(|_, v| !v.as_str().is_some_and(|v| unset.iter().any(|u| v.contains(u))));
+        }
+    }
+}
+
 /// The spec for the server's next start.
 pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String> {
-    let game = game_of(catalogue, &kept.settings.game)?.clone();
+    let mut game = game_of(catalogue, &kept.settings.game)?.clone();
+    leave_unset(&mut game, &kept.env);
     let (auto, every) = defaults(&game);
     let s = &kept.settings;
     Ok(Spec {
@@ -231,6 +279,7 @@ pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec,
             after_secs: s.auto_stop_after_secs.unwrap_or(auto.after_secs),
         },
         backup_every_secs: s.backup_every_secs.unwrap_or(every),
+        purpose: Purpose::Play,
         game,
     })
 }
@@ -258,14 +307,20 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
     let secrets: Vec<Value> = settings::secrets(game, &kept.env).into_iter().map(|(label, value)| json!({"label": label, "value": value})).collect();
     let (auto, every) = defaults(game);
     let s = &kept.settings;
-    Ok(json!({
+    let mut shown = json!({
         "game": match &s.game { Choice::Catalogue(id) => json!({"catalogue": id}), Choice::Custom(g) => json!({"custom": g.id}) },
         "settings": values,
         "secrets": secrets,
         "update_on_start": s.update_on_start,
         "auto_stop": {"enabled": s.auto_stop.unwrap_or(auto.enabled), "after_secs": s.auto_stop_after_secs.unwrap_or(auto.after_secs)},
         "backup_every_secs": s.backup_every_secs.unwrap_or(every),
-    }))
+        // newer than this server, and as its own files have them (`leave_unset`)
+        "unset": game.settings.iter().filter(|s| s.editable && !secret_vars.contains(&s.var.as_str()) && !kept.env.contains_key(&s.var)).map(|s| s.var.as_str()).collect::<Vec<_>>(),
+    });
+    if let Some(why) = game.guests_closed(&kept.env) {
+        shown["guests_closed"] = json!(why);
+    }
+    Ok(shown)
 }
 
 #[cfg(test)]
@@ -373,6 +428,51 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_newer_than_the_server_leaves_its_config_line_alone() {
+        let c = bundled();
+        let new = serde_json::from_value(json!({"game": {"catalogue": "sven-co-op"}, "settings": {}, "update_on_start": false})).unwrap();
+        let mut k = configure(&c, None, new, &mut rng()).unwrap();
+        let line = |k: &Kept| spec(&c, k, 1024).unwrap().game.recipe.files["svencoop/server.cfg"]["find"].clone();
+        assert!(line(&k)["rcon_password"].is_string() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_null());
+        k.env.remove("RCON_PASSWORD");
+        assert!(line(&k)["rcon_password"].is_null() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_string());
+    }
+
+    // Minecraft's world settings: a new server has them all; one from before
+    // them keeps the lines of its own file until its owner picks one
+    #[test]
+    fn a_minecraft_worlds_settings_are_the_owners_from_the_first_they_pick() {
+        let c = bundled();
+        let vars = ["DIFFICULTY", "GAMEMODE", "MAX_PLAYERS", "VIEW_DISTANCE", "WHITELIST"];
+        let games: Vec<_> = c.games.iter().filter(|g| g.id == "minecraft" || g.id.starts_with("minecraft-")).collect();
+        assert_eq!(games.len(), 7);
+        for g in games {
+            let new = |v: &[(&str, &str)]| Settings { game: Choice::Catalogue(g.id.clone()), ..mc(v) };
+            let lines = |k: &Kept| spec(&c, k, 1024).unwrap().game.recipe.files["server.properties"]["find"].clone();
+            let list = if g.id == "minecraft-bedrock" { "allow-list" } else { "white-list" };
+            let mut k = configure(&c, None, new(&[("DIFFICULTY", "hard")]), &mut rng()).unwrap();
+            for line in ["difficulty", "gamemode", "max-players", "view-distance", list] {
+                assert!(lines(&k)[line].is_string(), "{}: {line}", g.id);
+            }
+            assert_eq!(k.env["DIFFICULTY"], "hard");
+            assert_eq!(shown(&c, &k).unwrap()["unset"], json!([]));
+            for bad in [("DIFFICULTY", "harder"), ("VIEW_DISTANCE", "900"), ("WHITELIST", "maybe"), ("MAX_PLAYERS", "many")] {
+                assert!(configure(&c, None, new(&[bad]), &mut rng()).is_err(), "{bad:?}");
+            }
+            for v in vars {
+                k.env.remove(v);
+                k.settings.settings.remove(v);
+            }
+            assert_eq!(shown(&c, &k).unwrap()["unset"].as_array().unwrap().len(), vars.len());
+            let k = configure(&c, Some(&k), new(&[("GAMEMODE", "creative")]), &mut rng()).unwrap();
+            assert!(lines(&k)["gamemode"].is_string() && lines(&k)["server-port"].is_string());
+            assert!(["difficulty", "max-players", "view-distance", list].iter().all(|l| lines(&k)[*l].is_null()), "{}", g.id);
+        }
+    }
+
+    #[test]
     fn a_made_password_stays_across_changes_and_is_shown_apart() {
         let c = bundled();
         let g = c.game("minecraft").unwrap();
@@ -397,7 +497,7 @@ mod tests {
     fn a_spec_is_read_back_as_it_was_and_mods_of_a_later_release_cost_only_the_mods() {
         let c = bundled();
         for g in &c.games {
-            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900 };
+            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900, purpose: Purpose::Leave };
             let v = serde_json::to_value(&s).unwrap();
             assert_eq!(serde_json::from_value::<Spec>(v.clone()).unwrap(), s, "{}", g.id);
             for later in [json!({"source": "a-later-site"}), json!({"source": "files", "folder": "../out"}), json!(7)] {

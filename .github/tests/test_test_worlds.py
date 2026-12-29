@@ -2,7 +2,7 @@
 device, its boxes, and MemoryOrder, an order of Git's records no users
 service signed) is compiled into the app, so only what a test mode runs
 may name it: the walk (--walk), the agent test (--agent-test) and app/git's
-end-to-end tests, and the box's own test of records that move (carry.rs). A member's app never reaches it.
+end-to-end tests. A member's app never reaches it.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
@@ -20,7 +20,6 @@ ALLOWED = [re.compile(p) for p in (
     r"^app/tauri/src/walk[a-z_]*\.rs$",
     r"^app/tauri/src/agenttest\.rs$",
     r"^core/git/testing/",
-    r"^core/git/box/tests/carry\.rs$",
 )]
 
 

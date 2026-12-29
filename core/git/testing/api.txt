@@ -1,11 +1,13 @@
 # commonty-git-testing: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Default)] pub struct MemoryOrder
 crate: #[derive(Default)] pub struct MemoryOrder :: pub away: AtomicBool
+crate: #[derive(Default)] pub struct MemoryOrder :: pub ordered: Mutex<Vec<bool>>
 crate: #[derive(Default)] pub struct MemoryOrder :: pub placed: Mutex<Option<Vec<String>>>
 crate: impl Backend for FileBackend
 crate: impl Drop for TestAgent
 crate: impl TestAgent
 crate: impl TestAgent :: pub fn asked(&self) -> Vec<String>
+crate: impl TestAgent :: pub fn away(&self, away: bool)
 crate: impl TestAgent :: pub fn deny(&self, no: bool)
 crate: impl TestAgent :: pub fn start(storage: &Path, username: &str, address: &Path) -> Result<TestAgent, String>
 crate: impl commonty_git::order::Order for MemoryOrder

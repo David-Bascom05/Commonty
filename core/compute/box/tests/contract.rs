@@ -51,7 +51,7 @@ fn envelope(key: &SigningKey, p: &Pins, sequence: u64, payload: String, now: u64
 }
 
 fn create(user: &str, keys: &[&str]) -> String {
-    serde_json::to_string(&Order::Create { settings: settings(), user: user.into(), ssh_keys: keys.iter().map(|k| k.to_string()).collect() }).unwrap()
+    serde_json::to_string(&Order::Create { settings: settings(), user: user.into(), ssh_keys: keys.iter().map(|k| k.to_string()).collect(), arriving: false }).unwrap()
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn an_order_with_bad_settings_user_keys_or_unknown_fields_is_refused() {
     let p = pins(&key);
     let ok = envelope(&key, &p, 1, create("dana", &[SSH]), 1000);
     assert!(verify(&p, &ok, 0, 1000).is_ok());
-    let bad_settings = serde_json::to_string(&Order::Create { settings: Computer { memory: 1, ..settings() }, user: "dana".into(), ssh_keys: vec![SSH.into()] }).unwrap();
+    let bad_settings = serde_json::to_string(&Order::Create { settings: Computer { memory: 1, ..settings() }, user: "dana".into(), ssh_keys: vec![SSH.into()], arriving: false }).unwrap();
     for payload in [
         bad_settings,
         create("root", &[SSH]),

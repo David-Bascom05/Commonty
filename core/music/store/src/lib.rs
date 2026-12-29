@@ -17,6 +17,8 @@
 //! In the person's own storage:
 //!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
 //!   music/p/queue, music/p/settings  (mine.rs)
+mod here;
+pub use here::Kept;
 mod fingerprint;
 mod kept;
 pub mod mine;
@@ -29,7 +31,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Covers, Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -58,6 +60,8 @@ pub const CLOCK_DOUBT: i64 = 86_400;
 pub const CACHE_PHONE: u64 = 2 << 30;
 /// The service's name in a shared namespace, and its family library's thing.
 pub const SERVICE: &str = "music";
+/// Its name in an access record, which has a later kind by its number (accounts.md, The access record)
+pub const KIND: &str = "kind-5";
 
 /// Downloads' cap unless the person sets one: a tenth of the free space.
 pub fn download_cap(free: u64) -> u64 { free / 10 }
@@ -67,7 +71,7 @@ pub fn download_cap(free: u64) -> u64 { free / 10 }
 pub fn family_thing(record: &[u8; 32]) -> String { hex_of(&blake3::derive_key("commonty music family library v1", record)) }
 
 /// The organisation's change that starts Music in its space.
-pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "service": SERVICE}) }
+pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "service": KIND}) }
 
 /// The person's own storage: playlists, marks, history, the queue and
 /// settings go only here.
@@ -96,6 +100,7 @@ own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
 own!(Settings, |_: &Settings| true);
+own!(Covers, |_: &Covers| true);
 
 // two versions of a record, joined, as storage folds conflict copies (none if a side is not the record)
 fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
@@ -117,6 +122,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
+    else if name == Personal::covers().as_str() { Some(join_of::<Covers>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
     else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
     else if name.starts_with("music/p/h/") { Some(join_history) }
@@ -284,7 +290,7 @@ pub struct CacheAsk {
     pub in_queue: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Own {
     #[serde(default)]
     playlists: BTreeMap<String, Playlist>,
@@ -307,9 +313,14 @@ struct Own {
     free: Free,
     #[serde(default)]
     settings: Settings,
+    #[serde(default)]
+    covers: Option<Covers>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// A view of the library kept aside (`Music::before`).
+pub struct Before(Local);
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Local {
     tracks: BTreeMap<String, Taken>,
     #[serde(default)]
@@ -377,6 +388,10 @@ pub struct Fetched {
     mine: Vec<(String, String, Vec<u8>)>,
 }
 
+/// When a person's word is dated that replaces the one of `was`: later than
+/// that, whatever this device's clock says, or the old one would stand
+fn after(now: i64, was: Option<i64>) -> i64 { was.map_or(now, |was| now.max(was.saturating_add(1))) }
+
 /// Where a refresh starts from: the stamps this device has read, and how
 /// many changes it had made then.
 #[derive(Clone)]
@@ -437,6 +452,17 @@ pub struct Added {
 }
 
 impl Adder {
+    /// These bytes' fingerprint, for `Music::holds`
+    pub fn print(&self, bytes: &mut dyn Read) -> std::io::Result<String> {
+        let mut fp = fingerprint::Hasher::new(&self.fp_key);
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = bytes.read(&mut buf)?;
+            if n == 0 { return Ok(fingerprint::text(&fp.finish())); }
+            fp.update(&buf[..n]);
+        }
+    }
+
     /// As `Music::add_file`; `same` answers `Music::holds`.
     #[allow(clippy::too_many_arguments)]
     pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
@@ -538,6 +564,39 @@ impl Music {
     /// record position this device knows, read at `seen`: what its own
     /// writes may do, and how fresh its view is for folding others'.
     pub fn set_standing(&mut self, position: u64, s: Standing, seen: i64) { (self.position, self.standing, self.record_seen) = (position, s, seen); }
+
+    /// The record positions a refresh of a shared library asks after: those of
+    /// what this device holds and of what was read.
+    pub fn positions(&self, f: &Fetched) -> BTreeSet<u64> {
+        #[derive(Deserialize)]
+        struct At { position: u64 }
+        let l = &self.local;
+        let mut all: BTreeSet<u64> = l.tracks.values().flat_map(|t| [t.entry.position, t.ingested]).collect();
+        all.extend(l.lyrics.values().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(l.details.values().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(l.settings.iter().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(f.got.values().filter_map(|b| Some(serde_json::from_slice::<At>(b).ok()?.position)));
+        all.extend(f.settings.iter().filter_map(|b| Some(serde_json::from_slice::<At>(b).ok()?.position)));
+        all.insert(self.position);
+        all
+    }
+
+    /// This device's view of the library as it is now, for a change that may
+    /// not reach a shared library.
+    pub fn before(&self) -> Before { Before(self.local.clone()) }
+
+    /// That change did not reach it: the view as it was, with what it had read
+    /// till then. Anything that came since is read again at the next refresh.
+    pub fn put_back(&mut self, b: Before) -> Result<(), String> {
+        self.local = b.0;
+        self.save()
+    }
+
+    /// Whether something a person emptied is due to be freed (`finish_emptied`).
+    pub fn emptied_due(&self, now: i64) -> bool {
+        self.may_free() && self.local.tracks.values().any(|t| !t.entry.freed && self.is_emptied(&t.entry)
+            && self.local.seen_marks.get(&t.entry.track.id).is_some_and(|at| now.saturating_sub(*at) >= EMPTIED_HOLD))
+    }
 
     /// The last refresh left a shared library's versions untaken: this
     /// device's view of the access record is older than `RECORD_LAG`.
@@ -952,6 +1011,8 @@ impl Music {
             }
         } else if n == Personal::settings().as_str() {
             if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
+        } else if n == Personal::covers().as_str() {
+            if let Ok(c) = serde_json::from_slice::<Covers>(bytes) { own.covers = Some(match &own.covers { Some(here) => here.merge(&c), None => c }); }
         }
     }
 
@@ -1580,7 +1641,7 @@ impl Music {
     /// A server no longer used: kept as removed, its password dropped, so no device brings it back.
     pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String> {
         let mut s = self.local.own.servers.items.get(id).cloned().ok_or("not a server of yours")?;
-        (s.removed, s.at, s.password) = (true, now, String::new());
+        (s.removed, s.at, s.password) = (true, after(now, Some(s.at)), String::new());
         let mut c = Servers::default();
         c.items.insert(id.into(), s);
         self.say_servers(mine, c)
@@ -1589,15 +1650,15 @@ impl Music {
     /// A podcast followed (again, after a removal: the newer word stands).
     pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String> {
         let mut c = Subscriptions::default();
-        let added = self.local.own.subscriptions.feeds.get(url).map_or(now, |s| s.added);
-        c.feeds.insert(url.into(), Sub { title: title.into(), added, at: now, removed: false, played: Default::default() });
+        let was = self.local.own.subscriptions.feeds.get(url);
+        c.feeds.insert(url.into(), Sub { title: title.into(), added: was.map_or(now, |s| s.added), at: after(now, was.map(|s| s.at)), removed: false, played: Default::default() });
         self.say_subscriptions(mine, c)
     }
 
     /// A podcast no longer followed: kept as removed so no device brings it back.
     pub fn unsubscribe(&mut self, mine: &Mine, url: &str, now: i64) -> Result<(), String> {
         let mut s = self.local.own.subscriptions.feeds.get(url).cloned().ok_or("not a podcast of yours")?;
-        (s.removed, s.at) = (true, now);
+        (s.removed, s.at) = (true, after(now, Some(s.at)));
         let mut c = Subscriptions::default();
         c.feeds.insert(url.into(), s);
         self.say_subscriptions(mine, c)
@@ -1607,7 +1668,8 @@ impl Music {
     pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String> {
         let mut s = self.local.own.subscriptions.feeds.get(url).filter(|s| !s.removed).cloned().ok_or("not a podcast of yours")?;
         // a place is a word on the episode alone: the subscription's own word (title, removal) keeps its date
-        s.played = [(episode.to_string(), Played { ms, done, at: now })].into();
+        let at = after(now, s.played.get(episode).map(|p| p.at));
+        s.played = [(episode.to_string(), Played { ms, done, at })].into();
         let mut c = Subscriptions::default();
         c.feeds.insert(url.into(), s);
         self.say_subscriptions(mine, c)
@@ -1615,7 +1677,15 @@ impl Music {
     pub fn settings(&self) -> &Settings { &self.local.own.settings }
     /// Every line of the person's history this device knows, oldest first.
     pub fn history(&self) -> Vec<Play> {
-        self.local.own.history.values().fold(Vec::new(), |acc, v| history::merge(&acc, v))
+        let from = self.local.own.settings.history_from;
+        let mut all = self.local.own.history.values().fold(Vec::new(), |acc, v| history::merge(&acc, v));
+        all.retain(|p| p.at >= from);
+        all
+    }
+
+    /// Whether anything is in it.
+    pub fn listened_any(&self) -> bool {
+        self.local.own.history.values().flatten().any(|p| p.at >= self.local.own.settings.history_from)
     }
 
     /// A new, empty playlist (stored with `save_playlist`).
@@ -1703,7 +1773,8 @@ impl Music {
     /// A star or rating on a track, album or artist of this library.
     pub fn mark(&mut self, mine: &Mine, item: &Item, star: bool, rating: Option<u8>, now: i64) -> Result<(), String> {
         let mut m = Marks::default();
-        m.items.insert(item.key(), Mark { star, rating, at: now });
+        let was = self.local.own.marks.get(&self.space).and_then(|m| m.items.get(&item.key()));
+        m.items.insert(item.key(), Mark { star, rating, at: after(now, was.map(|w| w.at)) });
         if !m.valid() { return Err("not a mark".into()); }
         let n = Personal::marks(&self.space).ok_or("not a space")?;
         let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
@@ -1716,20 +1787,38 @@ impl Music {
     /// counts (history::counts) and history is not paused. Whether it did.
     pub fn played(&mut self, mine: &Mine, device: &str, track: &str, at: i64, secs: u32) -> Result<bool, String> {
         let len = self.track(track).ok_or("no such track")?.length_s();
-        if self.local.own.settings.history_paused || !history::counts(len, secs) { return Ok(false); }
+        self.heard(mine, device, TrackRef::new(&self.space, track), len, at, secs)
+    }
+
+    /// The same for a song of any library, or a catalogue's, `len` seconds long (0: not known).
+    pub fn heard(&mut self, mine: &Mine, device: &str, track: TrackRef, len: u32, at: i64, secs: u32) -> Result<bool, String> {
+        let from = self.local.own.settings.history_from;
+        if self.local.own.settings.history_paused || at < from || !history::counts(len, secs) { return Ok(false); }
         let n = Personal::history(device, &history::month(at)).ok_or("not a device")?;
-        let line = Play { at, track: TrackRef::new(&self.space, track), secs, device: device.into() };
+        let line = Play { at, track, secs, device: device.into() };
         let here = self.local.own.history.get(n.as_str()).cloned().unwrap_or_default();
         let mut merged = Vec::new();
         mine.0.update(n.as_str(), join_history, &mut |now| {
             let there = match now { Some(b) => history::decode(b).ok_or_else(|| format!("{} in your storage cannot be read, so it is left as it is", n.as_str()))?, None => Vec::new() };
             merged = history::merge(&history::merge(&here, &there), std::slice::from_ref(&line));
+            merged.retain(|p| p.at >= from);
             if merged.len() > history::MAX_LINES { return Err("this month's history is full".to_string()); }
             Ok(Some(history::encode(&merged)))
         })?;
         self.local.own.history.insert(n.as_str().into(), merged);
         self.save()?;
         Ok(true)
+    }
+
+    /// What was listened to until now is forgotten, on every device: first the word that it
+    /// is, which hides what another device still has, then the lines themselves.
+    pub fn clear_history(&mut self, mine: &Mine, now: i64) -> Result<(), String> {
+        self.change_settings(mine, now, &|s| s.history_from = s.history_from.max(now.saturating_add(1)))?;
+        for n in self.local.own.history.keys().cloned().collect::<Vec<_>>() {
+            mine.0.delete(&n)?;
+            self.local.own.history.remove(&n);
+        }
+        self.save()
     }
 
     /// The queue, for another device to carry on (the later wins).
@@ -1752,6 +1841,19 @@ impl Music {
             change(&mut s);
             s
         })?;
+        self.save()
+    }
+
+    /// Whether covers are looked up; none: the person has not said, and none is
+    pub fn covers_chosen(&self) -> Option<bool> { self.local.own.covers.as_ref().map(|c| c.on) }
+
+    /// The person's answer to it: the newest word, whatever the clocks say
+    pub fn choose_covers(&mut self, mine: &Mine, on: bool, now: i64) -> Result<(), String> {
+        let here = self.local.own.covers.clone();
+        self.local.own.covers = Some(Self::write_own(mine, Personal::covers().as_str(), &|there: Option<Covers>| {
+            let was = there.iter().chain(&here).map(|c| c.changed).max();
+            Covers { on, changed: after(now, was) }
+        })?);
         self.save()
     }
 

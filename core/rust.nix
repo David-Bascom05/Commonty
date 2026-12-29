@@ -46,18 +46,48 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # the ggml engine's C and C++, as core/ai/engine/build.rs builds it, once: the
+  # crate itself is built several times over (as shipped, for its own tests, for
+  # the tests of what stands on it), and each took these ten minutes again
+  engine = pkgs.stdenv.mkDerivation {
+    name = "commonty-ai-engine-native";
+    src = lib.fileset.toSource {
+      root = ./ai/engine;
+      fileset = lib.fileset.unions [
+        ./ai/engine/native
+        ./ai/engine/vendor
+      ];
+    };
+    nativeBuildInputs = [ pkgs.cmake ];
+    dontUseCmakeConfigure = true;
+    buildPhase = ''
+      cmake -S native -B out -DCMAKE_BUILD_TYPE=Release -DCOMMONTY_VULKAN=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      cmake --build out --config Release --target commonty_engine -j "$NIX_BUILD_CORES"
+    '';
+    installPhase = "find out -name '*.a' -exec install -Dm644 -t $out {} +";
+  };
   # what a member's build needs beside its source: crate name -> attributes
   needs = {
-    # the ggml engine builds its vendored source with CMake, which configures
-    # nothing by itself (core/ai/engine/build.rs)
-    commonty-ai-engine = {
-      nativeBuildInputs = [ pkgs.cmake ];
-      dontUseCmakeConfigure = true;
+    commonty-ai-engine.COMMONTY_ENGINE_BUILT = "${engine}";
+    # the app's version, and the fleet it is built for
+    commonty-app-device = {
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../app/device/Cargo.toml
+          ../app/device/build.rs
+          ../app/device/src
+          ../app/tauri/Cargo.toml
+          ../fleet/fleet.json
+        ];
+      };
+      workspace_member = "app/device";
     };
   };
   # what os/ installs on a box
   shipped = [
     "commonty"
+    "commonty-ai-box"
     "commonty-ci-executor"
     "commonty-compute-program"
     "commonty-control-agent"
@@ -123,6 +153,23 @@ let
       while read -r f; do [ -z "$f" ] || install -Dm644 /dev/null "$f"; done < "$namesPath"
     '';
 
+  # our crates at opt-level 1 on every core, not as shipped on one, and an
+  # overflow fails. The outside crates are the shipped ones, which main keeps
+  # (.github/nix-crates.py)
+  quickly =
+    overrides: pkgs: attrs:
+    pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; } (
+      attrs
+      // lib.optionalAttrs (dirs ? ${attrs.crateName}) {
+        codegenUnits = 16;
+        extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [
+          "-C opt-level=1"
+          "-C lto=off"
+          "-C overflow-checks=on"
+        ];
+      }
+    );
+
 in
 {
   inherit testOnly shipped;
@@ -151,6 +198,11 @@ in
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.tpm2-tss ];
           };
+          # security keys over USB (app/authn)
+          hidapi = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.udev ];
+          };
         }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary
         # dependencies but uses it only in its own tests: a shipped binary
@@ -178,13 +230,13 @@ in
       # gives a workspace: resolved for each program alone, 121 of 608 crates
       # had several, and all above them were compiled for each
       beside =
-        member:
+        how: member:
         (cargo.internal.builtRustCratesWithFeatures {
           packageId = "box";
           features = [ ];
           runTests = false;
           buildRustCrateForPkgsFunc =
-            pkgs: pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; };
+            how;
           crateConfigs = cargo.internal.crates // {
             box = {
               crateName = "box";
@@ -199,12 +251,17 @@ in
     in
     cargo
     // {
+      inherit overrides;
       workspaceMembers = lib.mapAttrs (
         name: member:
         member
         // {
           # overridden, it is built alone, as crate2nix has it
-          build = beside name // { inherit (member.build) override; };
+          build =
+            beside (pkgs: pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; }) name
+            // { inherit (member.build) override; };
+          # the same, made `quickly`: for a check that asks what a program says, not how fast
+          quick = beside (quickly overrides) name;
           alone = member.build;
           testSource = sources.${name} or (source dirs.${name} false);
         }
@@ -236,6 +293,28 @@ in
           };
       };
     });
+
+  # a member's test programs alone, made `quickly`, for a long test of many of our
+  # crates, and none built a second time for the library that `tested` puts beside
+  # them
+  testPrograms =
+    made: name:
+    let
+      member = made.workspaceMembers.${name};
+      overrides = made.overrides // {
+        # a test may pause tokio's clock (test-util): the features as asked
+        tokio = _: { };
+        ${member.packageId} =
+          attrs: (made.overrides.${member.packageId} or (_: { })) attrs // { src = member.testSource; };
+      };
+    in
+    (made.internal.builtRustCratesWithFeatures {
+      inherit (member) packageId;
+      features = rootFeatures;
+      runTests = true;
+      buildRustCrateForPkgsFunc = quickly overrides;
+    }).crates.${member.packageId}.override
+      { buildTests = true; };
 
   # the workspace as Cargo itself needs it, for the builds that go through
   # Cargo (the wasm Worker, the app's window): the manifests, the lock, every

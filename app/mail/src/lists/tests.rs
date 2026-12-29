@@ -33,7 +33,7 @@ pub(crate) fn sync(d: &mut [Client]) {
     }
 }
 
-fn tick(c: &mut Client) {
+pub(crate) fn tick(c: &mut Client) {
     c.clock = c.clock.map(|t| t + 1);
 }
 
@@ -425,7 +425,7 @@ fn a_page_of_a_large_mailbox_is_a_page() {
     let all = Filter::default();
     let (mut after, mut seen, mut pages) = (None, BTreeSet::new(), 0);
     loop {
-        let page = page(&d[0], &rows(&index), None, &all, None, &mut Search::default(), after.as_deref(), Some(10_000));
+        let page = page(&d[0], &rows(&index), &|e| e.received, None, &all, None, &mut Search::default(), after.as_deref(), Some(10_000));
         assert_eq!(page.bodies, 0, "a list reads no message");
         assert!(page.entries.len() <= 10_000);
         seen.extend(page.entries.iter().map(|e| e.id.clone()));
@@ -437,7 +437,7 @@ fn a_page_of_a_large_mailbox_is_a_page() {
     }
     assert_eq!((seen.len(), pages), (50_000, 5));
     // a search gives up after its share of texts, however many there are
-    let found = page(&d[0], &rows(&index), None, &all, Some("needle"), &mut Search::default(), None, Some(100));
+    let found = page(&d[0], &rows(&index), &|e| e.received, None, &all, Some(&Asked::of("needle")), &mut Search::default(), None, Some(100));
     assert_eq!((found.bodies, found.entries.len()), (BODIES, 0));
     assert!(found.next.is_some());
 }
@@ -449,7 +449,7 @@ fn a_search_goes_on_page_by_page_to_the_oldest_message() {
     let all = Filter::default();
     let (mut after, mut found, mut bodies) = (None, Vec::new(), Vec::new());
     loop {
-        let page = page(&d[0], &rows(&index), None, &all, Some("Needle"), &mut Search::default(), after.as_deref(), Some(100));
+        let page = page(&d[0], &rows(&index), &|e| e.received, None, &all, Some(&Asked::of("Needle")), &mut Search::default(), after.as_deref(), Some(100));
         found.extend(page.entries.iter().map(|e| e.id.clone()));
         bodies.push(page.bodies);
         after = page.next;
@@ -460,7 +460,7 @@ fn a_search_goes_on_page_by_page_to_the_oldest_message() {
     assert_eq!(found, [format!("{:032x}", 3)]);
     assert_eq!(bodies, [BODIES, BODIES, 100], "each text once");
     // asked for all at once (no screen), all are read
-    assert_eq!(page(&d[0], &rows(&index), None, &all, Some("needle"), &mut Search::default(), None, None).bodies, 700);
+    assert_eq!(page(&d[0], &rows(&index), &|e| e.received, None, &all, Some(&Asked::of("needle")), &mut Search::default(), None, None).bodies, 700);
 }
 
 #[test]
@@ -473,14 +473,14 @@ fn a_deleted_message_is_not_shown_or_counted() {
     d[0].delete(&message_file(&deleted)).unwrap();
     let (index, _) = read_index(&d[0]).unwrap();
     assert_eq!(index.entries.len(), 2, "the list still names it");
-    let ids = |f: &Filter| page(&d[0], &rows(&index), None, f, None, &mut Search::default(), None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    let ids = |f: &Filter| page(&d[0], &rows(&index), &|e| e.received, None, f, None, &mut Search::default(), None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&Filter::default()), std::slice::from_ref(&kept.id));
     assert_eq!(unread(&d[0], &rows(&index)), 1);
     assert_eq!(labels(&d[0], &rows(&index)), ["both"]);
 }
 
 // one member, one subject: one conversation, both ways. A subject without its
-// "Re:" begins another; other people's, outside mail's and spam stay out
+// "Re:" begins another; other people's and spam stay out
 #[test]
 fn a_conversation_is_one_row_with_all_its_messages() {
     let (_dir, d) = devices(1);
@@ -501,7 +501,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     ] {
         index.add(e);
     }
-    let threads = Threads::new(&rows(&index));
+    let threads = Threads::new(&rows(&index), false);
     let short = |e: &&Entry| u64::from_str_radix(&e.id, 16).unwrap();
     let with = |n: usize| threads.with(index.entries.iter().find(|e| short(e) == n as u64).unwrap()).iter().map(short).collect::<Vec<_>>();
     assert_eq!((with(1), with(5)), (vec![1, 2, 4, 5], vec![1, 2, 4, 5]));
@@ -512,7 +512,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     let shown = |f: &Filter, limit: usize| {
         let (mut all, mut after) = (vec![], None::<String>);
         loop {
-            let p = page(&d[0], &rows(&index), Some(&threads), f, None, &mut Search::default(), after.as_deref(), Some(limit));
+            let p = page(&d[0], &rows(&index), &|e| e.received, Some(&threads), f, None, &mut Search::default(), after.as_deref(), Some(limit));
             all.extend(p.entries.iter().map(short));
             after = p.next;
             if after.is_none() {
@@ -524,7 +524,23 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     let mut skewed = Index::default();
     skewed.add(entry(700, true, "bob", "tea"));
     skewed.add(entry(650, false, "bob", "Re: tea"));
-    assert_eq!(Threads::new(&rows(&skewed)).with(&skewed.entries[0]).len(), 2);
+    assert_eq!(Threads::new(&rows(&skewed), false).with(&skewed.entries[0]).len(), 2);
+    // someone outside: only with what was sent there, and an answer that is proved to be theirs
+    let shop = |n: u32, subject: &str, proved: bool| {
+        let mut e = entry(n, false, "Dan", subject);
+        (e.member, e.from_address, e.unverified) = (false, "dan@example.net".into(), !proved);
+        e.checks.dmarc = if proved { "pass" } else { "" }.into();
+        e
+    };
+    let mut out = Index::default();
+    for e in [shop(1, "News", true), shop(2, "News", true), shop(3, "Trip", false), entry(4, true, "dan@example.net", "Re: Trip"), shop(5, "Re: Trip", true), shop(6, "Re: Trip", false), entry(7, true, "dan@example.net", "News")] {
+        out.add(e);
+    }
+    let all = rows(&out);
+    let threads_out = Threads::new(&all, false);
+    let one = |n: usize| threads_out.with(out.entries.iter().find(|e| short(e) == n as u64).unwrap()).iter().map(short).collect::<Vec<_>>();
+    assert_eq!((one(3), one(5)), (vec![3, 4, 5], vec![3, 4, 5]));
+    assert!([1, 2, 6, 7].iter().all(|n| one(*n).is_empty()));
     // a page of any size: a conversation is not shown again further down
     for limit in [1, 2, 3, 100] {
         assert_eq!(shown(&Filter::default(), limit), [11, 10, 8, 6, 5, 3], "{limit} a page");

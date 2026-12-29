@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 FILES = ".commonty-files"
@@ -56,7 +57,7 @@ STORAGE = "v0-rust-storage-feedback-"
 # the program that draws a STEP file (app.yml, linux)
 SHAPES = "shapes-"
 # kept.yml's, and passed.yml's
-NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
+NIX = ("nix-crates-", "nix-kept-", "nix-passed-", "nix-translate-")
 
 
 def git(*args):
@@ -315,7 +316,12 @@ def tidy():
         page += 1
     doomed = stale(caches)
     for c in doomed[:LIMIT]:
-        api("DELETE", f"/actions/caches/{c['id']}")
+        try:
+            api("DELETE", f"/actions/caches/{c['id']}")
+        except urllib.error.HTTPError as e:
+            # another run of main's, the Mac's or a merge's, was sooner
+            if e.code != 404:
+                raise
     gone = {c["id"] for c in doomed}
     for w in over([c for c in caches if c["id"] not in gone]):
         print(f"::warning title=cache budget::{w}", flush=True)
