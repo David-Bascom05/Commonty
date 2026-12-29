@@ -2016,8 +2016,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             });
             // and what they took away stands again: whose doing that was is no
             // longer told, so the person is
+            // of its own too, all this device had settled, wherever its log ends
+            let had = |v: &crate::state::Value| v.at.n < count(&under.frontier, &v.at.log);
             now.each(|key, values| {
-                if values.iter().all(covers) && left.get(key).is_none() {
+                if values.iter().all(|v| covers(v) || had(v)) && left.get(key).is_none() {
                     unsure.push(Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: None, replaces: Vec::new(), extra: None });
                 }
             });

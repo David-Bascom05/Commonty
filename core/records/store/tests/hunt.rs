@@ -7736,3 +7736,71 @@ fn a_password_only_an_earlier_self_had_read_is_not_taken_away() {
     assert!(went > 0);
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A device without the new keys deleted a note, and settled that by itself
+/// until nothing told of it any more. The others had settled before it, and had
+/// closed its log. Once it has the keys and stands with them the note is there
+/// again: the person is asked, not left to find it
+#[test]
+fn a_deletion_settled_beside_the_others_is_asked_about() {
+    let id = [5; 16];
+    let (mut wrong, mut went) = (Vec::new(), 0);
+    for way in 0..8 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 0));
+        let all = |db: &mut Db, at: u64, offer: bool| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(at));
+            if offer {
+                let _ = db.checkpoint(&boxes);
+            }
+            db.refresh().unwrap();
+        };
+        all(&mut c, 0, false);
+        all(&mut b, 30, false);
+        all(&mut a, 60, true);
+        all(&mut b, 60, true);
+        // nothing is heard of the others for half a year: their logs are closed
+        for at in [150, 260] {
+            all(&mut b, at, false);
+        }
+        c.edit(&T, |e| e.put(id, A, "a note")).unwrap();
+        if on(0) {
+            add(&mut c, "beside");
+        }
+        c.checkpoint(&boxes).unwrap();
+        c.refresh().unwrap();
+        all(&mut a, 260, false);
+        for n in 0..2 {
+            add(&mut b, &format!("of b {n}"));
+            all(&mut b, 260, true);
+            all(&mut a, 260, true);
+            if n == 0 && on(1) || n == 1 && !on(1) {
+                c.edit(&T, |e| e.delete(id)).unwrap();
+                for _ in 0..if on(2) { 2 } else { 3 } {
+                    let _ = c.checkpoint(&boxes);
+                    c.refresh().unwrap();
+                }
+            }
+        }
+        assert_eq!(c.text(&T, id, A), None);
+        drop(c);
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        for _ in 0..3 {
+            for db in [&mut a, &mut b, &mut c] {
+                all(db, 260, false);
+            }
+        }
+        let back = [&a, &b, &c].map(|db| db.text(&T, id, A).is_some());
+        let asked = c.unsent().iter().any(|u| u.record == id && (u.value.is_none() || u.field == "deleted"));
+        went += u32::from(back[2]);
+        if back != [false; 3] && !asked {
+            wrong.push(format!("way {way:03b}: the note is back on a, b and c {back:?}, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+    assert!(went > 0);
+}
