@@ -932,6 +932,7 @@ impl Syncing<'_> {
             // where the disk fails too, the next sync does it: said is the first
             let _ = self.go_on_alone();
         }
+        let _ = self.make_again_shut_out();
         done
     }
 

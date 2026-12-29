@@ -7048,3 +7048,84 @@ fn one_without_the_new_keys_closes_nobody_at_what_it_holds() {
     assert!(ahead > 0, "it never held less than the others");
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is put back from a copy and goes on in a new log while the first box
+/// is away: a note stays under the old one, as a box has it. Those who lack the
+/// new keys never heard of that log, and settle past it. The note shows on its
+/// own device all the while, or the person is asked, and none is lost in the end
+#[test]
+fn a_note_taken_to_count_and_shut_out_later_is_made_again() {
+    let mut wrong = Vec::new();
+    for (way, call) in (0..16).flat_map(|w| [0, 12, 20, 21, 22, 24, 28, 1000].map(|c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&place, &second];
+        let home = |n: &str| d.path().join(n);
+        let asked = |db: &Db, text: &str| db.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut b, &boxes, days(0));
+        }
+        let gone = add(&mut a, "to go");
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        sync(&mut c, &boxes, days(0));
+        if on(0) {
+            add(&mut c, "first");
+            sync(&mut c, &boxes, days(0));
+        }
+        add(&mut c, "the note");
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        if on(1) {
+            sync(&mut c, &boxes, days(0));
+        }
+        c.checkpoint(&boxes).unwrap();
+        drop(c);
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        add(&mut c, "more");
+        // the first box is away
+        let away = Going(&place, 0.into());
+        let _ = c.syncer().unwrap().sync_at(&[&away, &second], days(0));
+        c.refresh().unwrap();
+        a.edit(&T, |e| e.delete(gone)).unwrap();
+        for _ in 0..if on(2) { 3 } else { 2 } {
+            a.checkpoint(&boxes).unwrap();
+            b.checkpoint(&boxes).unwrap();
+        }
+        sync(&mut a, &boxes, days(0));
+        // and goes away again in the middle
+        let going = Going(&place, call.into());
+        let _ = c.syncer().unwrap().sync_at(&[&going, &second], days(0));
+        c.refresh().unwrap();
+        for text in ["the note", "more"] {
+            if !db_has(&c, text) && !asked(&c, text) {
+                wrong.push(format!("way {way:04b}, cut at {call}: \"{text}\" does not show to its own device"));
+            }
+        }
+        if on(3) {
+            let _ = c.syncer().unwrap().sync_at(&[&away, &second], days(0));
+        }
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..4 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        for text in ["the note", "more"] {
+            let shown = [&a, &b, &c].map(|db| db_has(db, text));
+            if shown != [true; 3] && !asked(&c, text) {
+                wrong.push(format!("way {way:04b}, cut at {call}: \"{text}\" shows to a, b and c {shown:?} in the end"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

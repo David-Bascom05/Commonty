@@ -310,6 +310,40 @@ impl Store {
         self.move_on(false, true, There { ahead: true, ..There::default() })
     }
 
+    /// Makes again what was taken to count under an own earlier log that is not
+    /// closed yet, once it is known that it never can: closing takes the first
+    /// box, and until that answers nothing of it would show
+    pub(crate) fn make_again_shut_out(&mut self) -> Result<(), Error> {
+        for entry in self.read_local("close").chunks_exact(24) {
+            let (Ok(log), Ok(sent)) = (LogId::try_from(&entry[..16]), entry[16..].try_into().map(u64::from_le_bytes)) else { continue };
+            let path = journal_path(&self.dir, &log);
+            // or closed below that just now, and the sync broke off
+            let ends = [self.replica.never_from(&log), self.chain.access.cut(&log).map(|c| c.0)];
+            let Some(end) = ends.into_iter().flatten().min().filter(|end| *end < sent && log != self.replica.log && path.exists()) else { continue };
+            self.keys.expect(&self.chain, &[self.replica.log, log]);
+            let old = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log));
+            self.keys.expect(&self.chain, &[self.replica.log]);
+            let mut old = old?;
+            old.drop_own_from(sent);
+            let own: Vec<(u64, [u8; 16])> = old.batches().filter(|(l, n, sealed)| *l == log && *n >= end && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| tag(n, sealed)).collect();
+            let whole = (end..sent).all(|n| own.iter().any(|x| x.0 == n));
+            self.remake(&old, end, whole && !self.ahead, true)?;
+            self.note_made(log, own.into_iter())?;
+            self.taken_to_count(&log, end)?;
+        }
+        Ok(())
+    }
+
+    /// Notes for a log to close how many of its batches were taken to count
+    fn taken_to_count(&self, log: &LogId, taken: u64) -> Result<(), Error> {
+        let mut close = self.read_local("close");
+        match close.chunks_exact_mut(24).find(|c| c.starts_with(log)) {
+            Some(entry) if entry[16..] != taken.to_le_bytes() => entry[16..].copy_from_slice(&taken.to_le_bytes()),
+            _ => return Ok(()),
+        }
+        self.keep_local("close", &close)
+    }
+
     /// Notes an own log to close; its first `sent` batches were taken to
     /// count when its unsent changes were made again
     fn close_later(&self, log: &LogId, sent: u64) -> Result<(), Error> {
@@ -1017,12 +1051,18 @@ impl Store {
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
-        if let Err(e) = self.carry_over(&old, from, there, counted && self.read_local("uncounted").is_empty()) {
-            self.replica = old;
-            self.keys.expect(&self.chain, &[self.replica.log]);
-            return Err(e);
-        }
-        self.note_made(old.log, old.batches().filter(|(l, n, sealed)| *l == old.log && *n >= from && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| tag(n, sealed)))?;
+        let taken = match self.carry_over(&old, from, there, counted && self.read_local("uncounted").is_empty()) {
+            Ok(taken) => taken,
+            Err(e) => {
+                self.replica = old;
+                self.keys.expect(&self.chain, &[self.replica.log]);
+                return Err(e);
+            }
+        };
+        // so much was not made again, as it counts where a box has it: if the
+        // log is closed below that, it is made again then
+        self.taken_to_count(&old.log, taken)?;
+        self.note_made(old.log, old.batches().filter(|(l, n, sealed)| *l == old.log && *n >= taken && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| tag(n, sealed)))?;
         self.keep_local("mine", &[self.read_local("mine"), old.log.to_vec()].concat())?;
         sure(&self.dir, atomic_write(&self.dir, "log", &log, None))?;
         // whether all that was sent counts is not known yet: the journal stays
@@ -1139,7 +1179,8 @@ impl Store {
         self.replica.keep().is_ok()
     }
 
-    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, there: There, counted: bool) -> Result<(), Error> {
+    /// Gives how many of the old log's batches were taken to count
+    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, there: There, counted: bool) -> Result<u64, Error> {
         // numbered past all the old log had, read back yet or not
         let after = old.top().max(self.after());
         self.replica.raise(after);
@@ -1175,6 +1216,9 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
+        // what the boxes had settled meanwhile may shut out what was taken to go
+        // on under the old log: made again now, not only once that is closed
+        let from = from.min(self.replica.never_from(&old.log).unwrap_or(from));
         // another self of this folder wrote on in the old log, which ends where
         // that one did ([`Syncing::close`]): made again on top of it
         let other = self.replica.branch(&old.log, |n, sealed| old.wrote(&old.log, n, sealed));
@@ -1184,13 +1228,18 @@ impl Store {
             self.replica.replace_access(access);
         }
         let counted = counted || !there.ahead && old.along(from, &self.replica).known;
+        // the very same batches only: joined with others on a box, they have
+        // other numbers there than here
+        let same = |n: u64| old.batches().any(|(l, m, sealed)| l == old.log && m == n && old.wrote(&l, m, sealed) && self.replica.counts_as(&l, m, sealed));
+        let taken = (from..).find(|n| !same(*n)).unwrap_or(from);
         let remade = self.remake(old, from, counted, false);
         if other.is_some() {
             self.replica.replace_access(own(&self.chain, self.replica.log));
         }
         remade?;
         // what was only taken in, too: the new log is about to be named
-        self.replica.keep().map_err(Error::Refused)
+        self.replica.keep().map_err(Error::Refused)?;
+        Ok(taken)
     }
 }
 
