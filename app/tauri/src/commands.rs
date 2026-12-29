@@ -33,7 +33,7 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        Some(space) => device.space_things(&space),
     }
 })}
 
@@ -41,19 +41,37 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
 #[tauri::command(async)]
-pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
-    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::begun(&device, crate::pdf::open(&device, device.page_file(&name)?)?, room); }
     if device.settings().space.is_some() { return Err("not shown here".into()); }
-    crate::pdf::open_file(&device, name)
+    crate::pdf::begun(&device, crate::pdf::open_file(&device, name)?, room)
 })}
 
 /// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then offers only Save)
 #[tauri::command(async)]
-pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     let (name, bytes) = device.attachment(&id, index)?;
-    crate::pdf::open_attached(&device, name, bytes)
+    crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
+})}
+
+/// A PDF of one of the member's repositories, as it is at `at` (a commit, or a
+/// branch): the session for `mountPdf`. It is only read
+#[tauri::command(async)]
+pub fn open_git_pdf(device: State<'_, Device>, repo: String, at: String, path: String, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
+    use commonty_app_git::git::GitExt;
+    let mut bytes = Vec::new();
+    crate::opened::git_whole(&|a| device.git(commonty_app_git::git::action(a)?), &repo, &at, &path, &mut bytes)?;
+    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+    crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
+})}
+
+/// What the addresses of files' bytes begin with, for this sitting (opened.rs)
+#[tauri::command(async)]
+pub fn file_token(device: State<'_, Device>) -> Result<String, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    device.files_token()
 })}
 
 #[tauri::command(async)]
@@ -193,7 +211,11 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
             return Err("downloading everything is done from a computer".into());
         }
     }
-    device.manage(&action)
+    let mut step = device.manage(&action)?;
+    if matches!(action, Manage::CloseAccount { .. }) {
+        step.pending = commonty_app_ai::chatgpt::end_all(&device);
+    }
+    Ok(step)
 })}
 
 #[tauri::command(async)]
@@ -240,9 +262,18 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 /// Monty, the assistant in the corner: words and button ids in, typed
 /// records out (docs/design/monty.md). Nothing while locked.
 #[tauri::command(async)]
-pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
-    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let talk = crate::monty::talk(&sitting)?;
+    // the page's own number for this message goes back with its words
+    let turn = action["turn"].as_u64().unwrap_or(0);
+    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::Mine::new(&sitting), &action, &mut |words| {
+        if let Some(w) = app.get_webview_window("main") {
+            let detail = serde_json::json!({ "turn": turn, "text": words });
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
+        }
+    })
 })}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -452,7 +483,19 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
-    device.org(&action)
+    use commonty_app_core::org::Org;
+    let mut out = device.org(&action)?;
+    // one somebody added this person to waits for their own yes (accounts.md,
+    // Organisations), which Friends' file keeps
+    match &action {
+        Org::List | Org::Spaces => match device.orgs_agreed() {
+            Ok(yes) => commonty_app_org::org::ask_first(&mut out, &|id| commonty_accounts::users::hex32(id).is_ok_and(|k| yes.contains(&k))),
+            Err(e) => eprintln!("organisations: which this person said yes to: {e}"),
+        },
+        Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
+        _ => {}
+    }
+    Ok(out)
 })}
 
 /// Game servers (docs/design/games.md): the library is part of the page
@@ -491,7 +534,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     #[cfg(not(target_os = "android"))]
     if action["do"] == "upload" {
         use tauri_plugin_dialog::DialogExt;
-        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip", "mcworld"]).blocking_pick_file() else {
             return Ok(serde_json::json!({ "rolling": false }));
         };
         let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
@@ -501,9 +544,12 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    // the list goes without what blocked people invite this person to
-    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
-    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
+    // the list goes without what blocked people invite this person to; and
+    // reading whom they blocked tells the networks whose servers are joined
+    let blocked = if matches!(action["do"].as_str(), Some("servers" | "agree")) || !device.privnet.lets_known() { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let at = app.clone();
+    let agrees = Box::new(move |thing: &str| at.state::<Device>().server_agreed(thing));
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked).agreeing(agrees));
     // shown to friends (games.md, Friends' servers): whom the owner takes off
     // is not let in as a friend again, which is noted first; a deleted server
     // is shown to nobody, nor is a new one of its name
@@ -553,13 +599,20 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     buckets::act(&Window(app.clone()), buckets::PORT, action)
 })}
 
-/// A file of anyone's public repository, from the site, saved where the person
-/// says (save.rs). The action is Git's own `publicSave`, checked as Git's are
+/// A file of anyone's public repository, from the site (`publicSave`), or of
+/// one of the member's own (`bytes`), saved where the person says (save.rs). The
+/// action is Git's own, checked as Git's are
 #[tauri::command(async)]
 pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.unlocked_here()?;
-    let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = commonty_app_git::git::action(action)? else {
-        return Err("nothing to save".into());
+    let (owner, repo, oid, name) = match commonty_app_git::git::action(action)? {
+        commonty_git::app::Action::PublicSave { owner, repo, oid, name } => (owner, repo, oid, name),
+        commonty_git::app::Action::Bytes { repo, reference: Some(at), path, .. } => {
+            use commonty_app_git::git::GitExt;
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            return crate::save::save(&app, name, |f| crate::opened::git_whole(&|a| device.git(commonty_app_git::git::action(a)?), &repo, &at, &path, f));
+        }
+        _ => return Err("nothing to save".into()),
     };
     let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
     crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
@@ -584,9 +637,21 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]
-pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     // words typed are saved even as it locks (`draft`): what was done stays done
-    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+    device.in_one_sitting(|| {
+        let out = commonty_app_ai::handle(&device, &action)?;
+        // ChatGPT's sign-in, pressed for: in the system's browser, and the window never has the address
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "chatgptSignIn") {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));
+                return Err(e.to_string());
+            }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        Ok(out)
+    })
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
@@ -836,7 +901,7 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_picked(&app, picked)
+            device.music_import_picked(picked)
         }
         // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
         #[cfg(not(target_os = "android"))]
@@ -877,6 +942,13 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // a password is wiped once it was used
+    if action["do"] == "unlock" || action["do"] == "lock" {
+        let mut action = action;
+        let out = crate::pdf::handle(&device, &action);
+        if let serde_json::Value::String(p) = &mut action["password"] { zeroize::Zeroize::zeroize(p); }
+        return out;
+    }
     if action["do"] == "openLink" {
         use tauri_plugin_opener::OpenerExt;
         app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
@@ -886,12 +958,41 @@ pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         let (name, bytes) = crate::pdf::copy(&device, &action)?;
         return save_copy(&app, &name, &bytes);
     }
+    if action["do"] == "pickPicture" {
+        crate::pdf::takes_pictures(&device, &action)?;
+        return Ok(match pick_picture(&app)? {
+            Some(bytes) => crate::pdf::picture(&device, &action, &bytes)?,
+            None => serde_json::Value::Null,
+        });
+    }
     let out = crate::pdf::handle(&device, &action)?;
     if ["save", "redacted", "extract"].iter().any(|a| action["do"] == *a) {
         sync_soon(&app);
     }
     Ok(out)
 })}
+
+/// A picture the person picks in the system's dialog: its bytes. None: they picked none
+#[cfg(not(target_os = "android"))]
+fn pick_picture(app: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    // (a camera writes its endings in capitals, and some systems tell the two apart)
+    let both: Vec<String> = crate::pdf::PICTURES.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+    let picked = app.dialog().file().set_title("Add a picture").add_filter("Pictures", &both.iter().map(String::as_str).collect::<Vec<_>>()).blocking_pick_file();
+    let Some(path) = picked else { return Ok(None) };
+    let file = std::fs::File::open(path.into_path().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // no more than is taken: one byte over, and it is refused for its size
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, commonty_shared_pdf::MOST_PICTURE as u64 + 1), &mut bytes).map_err(|e| e.to_string())?;
+    Ok(Some(bytes))
+}
+
+#[cfg(target_os = "android")]
+fn pick_picture(_: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
+    let picked = commonty_app_device::android::pick_files(commonty_shared_pdf::MOST_PICTURE)
+        .map_err(|e| if e.starts_with("too large") { "This picture is larger than 50 MB.".to_string() } else { e })?;
+    Ok(picked.into_iter().next().map(|(_, bytes)| bytes))
+}
 
 /// Saved where the person picks, in the system's dialog
 #[cfg(not(target_os = "android"))]
@@ -1322,20 +1423,50 @@ const PHONE_MOST: usize = 500 << 20;
 pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     if action.by_the_person() { device.activity(); }
     // the person picks in the system's dialog, here: the page names no file to read
-    if let commonty_app_device::files::Action::Pick { to, folders } = &action {
+    if let commonty_app_device::files::Action::Pick { to, folders, space } = &action {
         device.unlocked_here()?;
         #[cfg(not(target_os = "android"))]
         {
             use tauri_plugin_dialog::DialogExt;
-            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to); }
+            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to, space.as_deref()); }
             let d = app.dialog().file().set_title("Upload");
             let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
-            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to);
+            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to, space.as_deref());
         }
         #[cfg(target_os = "android")]
         {
             let _ = (&app, folders);
-            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to, space.as_deref());
+        }
+    }
+    if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
+    if let commonty_app_device::files::Action::Download { names } = &action {
+        device.unlocked_here()?;
+        let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));
+        let name = one.map(|n| commonty_app_device::downloads::file_name(n));
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let path = |p: tauri_plugin_dialog::FilePath| p.into_path().map_err(|e| format!("saving here is not built on this system: {e}"));
+            return match (one, name) {
+                (Some(n), Some(name)) => match app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() {
+                    Some(p) => device.download_as(n, path(p)?),
+                    None => device.uploads(),
+                },
+                _ => match app.dialog().file().set_title("Download to").blocking_pick_folder() {
+                    Some(p) => device.download_into(names, &path(p)?),
+                    None => device.uploads(),
+                },
+            };
+        }
+        #[cfg(target_os = "android")]
+        {
+            let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
+            let bytes = device.file_whole(n, PHONE_MOST as u64)?;
+            return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Err(e) if e != "not saved" => Err(e),
+                _ => device.uploads(),
+            };
         }
     }
     let _ = &app;
