@@ -263,6 +263,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
         ("opened_code", json!({})),
+        ("opened_note", json!({})),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -355,6 +356,13 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
         json!({ "do": "oldState" }),
         json!({ "do": "stopOld" }),
+        json!({ "do": "labelColour", "label": "x", "colour": null }),
+        json!({ "do": "labelPut", "label": "x", "before": null }),
+        json!({ "do": "signature" }),
+        json!({ "do": "signatureSave", "text": "x" }),
+        json!({ "do": "signatureDrop", "text": "x" }),
+        json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
+        json!({ "do": "sendLater", "id": id, "when": 1 }),
     ];
     all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
     let admin = [

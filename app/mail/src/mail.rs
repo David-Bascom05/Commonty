@@ -29,7 +29,10 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
-use crate::{old, opened};
+use crate::labels::{self, Labels, LABELS};
+use crate::later::{self, Later, LATER};
+use crate::signature::{self, Signature, SIGNATURE};
+use crate::{old, opened, records};
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
@@ -224,6 +227,20 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
     let folders = crate::folders::here(d).names();
+    let looks = records::here::<Labels>(d, LABELS);
+    let (late, now) = (records::here::<Later>(d, LATER), records::now());
+    let elsewhere = f.spam || f.sent || f.archived || f.trash || f.folder.is_some();
+    let searched = f.text.as_deref().is_some_and(|t| !t.is_empty());
+    // the inbox itself: a label, an address and a search have what is put off too
+    let inbox = !(elsewhere || searched || f.snoozed || f.label.is_some() || f.to.is_some());
+    let awake: Vec<&Entry> = all.iter().copied().filter(|e| late.asleep(e, now).is_none()).collect();
+    // where each stands: one that came back by when it did; of those put off
+    // the soonest first
+    let at = |e: &Entry| if f.snoozed { late.asleep(e, now).map_or(0, |u| u64::MAX - u) } else if inbox { late.back(e, now).map_or(e.received, |u| u.max(e.received)) } else { e.received };
+    let mut shown: Vec<&Entry> = if inbox { awake.clone() } else if f.snoozed { all.iter().copied().filter(|e| late.asleep(e, now).is_some()).collect() } else { all.clone() };
+    if (inbox || f.snoozed) && shown.iter().any(|e| at(e) != e.received) {
+        shown.sort_by(|a, b| (at(b), &b.id).cmp(&(at(a), &a.id)));
+    }
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -234,14 +251,14 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             sent: f.sent,
             archived: f.archived,
             trash: f.trash,
-            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash || f.folder.is_some()),
+            everywhere: searched && !elsewhere,
             folder: f.folder.clone(),
             folders: folders.clone(),
             text: None,
         };
         // a search shows each message it finds
         let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all, f.trash));
-        let page = lists::page(c, &all, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
+        let page = lists::page(c, &shown, &at, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
         read = page.texts;
         if let Some(words) = &words {
             let not_known = page.entries.iter().take(LOOKED).filter(|e| !words.words.contains_key(&e.id));
@@ -249,17 +266,20 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             found = words::in_short(read.iter().filter(|(id, _)| !words.words.contains_key(*id)));
             deleted = page.deleted.into_iter().filter(|id| words.words.contains_key(id)).collect();
         }
+        let labels = looks.ordered(lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect());
         let list = MailList {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), ..seen(d, e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
             }).collect(),
-            unread: lists::unread(c, &all),
+            unread: lists::unread(c, &awake),
             addresses: Vec::new(),
-            labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
+            colours: looks.colours(&labels),
+            labels,
             folders: crate::folders::shown(&folders, &all),
             not_opened: d.this_sitting().and_then(|s| s.memory(|n: &mut NotOpened| n.0.clone())).unwrap_or_default(),
+            wakes: late.next(&all, now),
             next: page.next,
         };
         Ok((list, behind))
@@ -351,6 +371,8 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         attachments: e.attachments,
         conversation: Vec::new(),
         start: String::new(),
+        snoozed: None,
+        back: None,
     }
 }
 
@@ -384,6 +406,7 @@ pub trait MailExt {
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>;
+    fn to_say(&self) -> Option<(u64, Value)>;
     #[cfg(not(target_os = "android"))]
     fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
@@ -846,7 +869,9 @@ impl MailExt for Device {
                     eprintln!("mail: the folders are looked at later: {e}");
                     false
                 });
-                let changed = filed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                let looks = records::settled::<Labels>(self, LABELS);
+                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Later>(self, LATER);
+                let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
@@ -867,7 +892,8 @@ impl MailExt for Device {
                 e.read |= !quietly;
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
-                let entry = MailEntry { conversation: ids_of(whole), ..seen(self, &e) };
+                let (late, now) = (records::here::<Later>(self, LATER), records::now());
+                let entry = MailEntry { conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
                 let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
@@ -937,6 +963,24 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
+            Mail::Snooze { emails } => json!({ "was": later::snooze(self, emails)? }),
+            Mail::Signature => json!(signature::shown(self)),
+            Mail::SignatureSave { text } => {
+                signature::save(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::SignatureDrop { text } => {
+                signature::drop_copy(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::LabelColour { label, colour } => {
+                labels::colour(self, label, colour.as_deref())?;
+                json!({ "ok": true })
+            }
+            Mail::LabelPut { label, before } => {
+                labels::put(self, label, before.as_deref())?;
+                json!({ "ok": true })
+            }
             Mail::Send { to, cc, bcc, subject, body, confirm, files, draft } | Mail::CheckSend { to, cc, bcc, subject, body, confirm, files, draft } => {
                 let attached = crate::drafts::attached(self, files)?;
                 let letter = Letter { to, cc, bcc, subject, body, confirm, files: &attached };
@@ -964,6 +1008,10 @@ impl MailExt for Device {
             Mail::OldState => json!(old::state(self)),
             Mail::StopOld => {
                 old::stop(self);
+                json!({ "ok": true })
+            }
+            Mail::SendLater { id, when, confirm } => {
+                crate::drafts::send_at(self, id, *when, confirm)?;
                 json!({ "ok": true })
             }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
@@ -1049,6 +1097,19 @@ impl MailExt for Device {
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
         listed(self, f).map(|(list, _)| (list.entries, list.unread))
+    }
+
+    /// The newest unread mail of the inbox, and when it came, as a phone's
+    /// notice says it: {id, who, subject, reply}. A member by name, mail from
+    /// outside by the address its checks passed for; none for any other
+    fn to_say(&self) -> Option<(u64, Value)> {
+        let e = self.list_mail(&MailFilter { unread: true, ..Default::default() }).ok()?.0.into_iter().max_by_key(|e| e.received)?;
+        let who = match e.label.as_str() {
+            "" if e.member => &e.from,
+            "verified" => &e.from_address,
+            _ => return None,
+        };
+        Some((e.received, json!({ "id": e.id, "who": who, "subject": e.subject, "reply": e.can_reply })))
     }
 
     /// A draft's files and those the person picked, each kept on this device

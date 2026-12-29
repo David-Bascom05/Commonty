@@ -132,6 +132,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::opened_code,
+        commands::opened_note,
         commands::org,
         commands::games,
         commands::guests,
@@ -187,6 +188,16 @@ fn gated(real: Handler) -> Handler {
     })
 }
 
+/// Behind the screen; one that did not work is said again as new
+#[cfg(target_os = "android")]
+fn archive_noted(device: &Device, id: String) {
+    let mark = commonty_app_core::commands::Mail::MarkAll { ids: vec![id], read: None, spam: None, archived: Some(true), trashed: None };
+    if let Err(e) = device.mail(&mark) {
+        eprintln!("mail: not archived from its notice: {e}");
+        android::notify_mail(serde_json::json!({ "count": 1 }));
+    }
+}
+
 /// Phones: mail the boxes hold is taken in after each sync, and a
 /// notification says how many arrived while the app is not in front. The
 /// app stays unlocked off the screen for the idle window (the same setting
@@ -198,7 +209,11 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
     // the push address taken back (docs/design/app.md, Apps)
     let on = device.app_on("mail");
     if on {
-        android::new_mail(|| device.take_in_mail());
+        // its words only where the person lets notices say them; one a filter
+        // put away at once leaves an older one the newest, which is not said
+        let newest = || device.settings().preview_on("mail").then(|| device.to_say()).flatten();
+        let before = newest().map_or(0, |n| n.0);
+        android::new_mail(|| device.take_in_mail(), || newest().filter(|n| n.0 > before).map(|n| n.1));
     } else if let Err(e) = device.take_in_mail() {
         eprintln!("mail not taken in: {e}");
     }
@@ -626,6 +641,10 @@ pub fn run() {
                                 off = Default::default();
                             }
                             android::unlocked(device.is_unlocked());
+                            // Archive in a mail's notice
+                            if let Some(id) = device.is_unlocked().then(android::archive_noted).flatten() {
+                                archive_noted(&device, id);
+                            }
                             // an FCM ping while unlocked: follow and look again now
                             if device.is_unlocked() && android::push_woken() {
                                 device.feed.signal(feed::Pending { gap: true, ..Default::default() });

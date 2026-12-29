@@ -15,6 +15,13 @@ crate::folders: impl Folders
 crate::folders: impl Mergeable for Folders
 crate::folders: impl OfSitting for Last
 crate::folders: pub const FOLDERS: &str
+crate::labels: impl Labels
+crate::labels: impl Mergeable for Labels
+crate::labels: impl<T: Clone + Default + Ord> Set<T>
+crate::labels: pub const LABELS: &str
+crate::later: impl Later
+crate::later: impl Mergeable for Later
+crate::later: pub const LATER: &str
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
 crate::lists: impl OfSitting for Copied
@@ -55,6 +62,7 @@ crate::mail: pub trait MailExt :: fn mark(&self, ids: &[String], marks: &Marks) 
 crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
+crate::mail: pub trait MailExt :: fn to_say(&self) -> Option<(u64, Value)>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::mail: pub use crate::words::WORDS
 crate::old: impl From<String> for End
@@ -73,6 +81,7 @@ crate::rules: impl Ready
 crate::rules: pub const RULES: &str
 crate::send: impl Person
 crate::send: impl Post<'_>
+crate::send: impl commonty_app_device::sitting::OfSitting for Hears
 crate::send: impl commonty_app_device::sitting::OfSitting for Trying
 crate::server: impl From<End> for Broke
 crate::server: impl From<String> for Broke
@@ -80,6 +89,9 @@ crate::server: impl Read for Heard
 crate::server: impl Work<'_, '_>
 crate::server: impl Write for Heard
 crate::server: impl<T: Read + Write> Line for T
+crate::signature: impl Mergeable for Signature
+crate::signature: impl Signature
+crate::signature: pub const SIGNATURE: &str
 crate::texts: impl OfSitting for Last
 crate::texts: impl Search
 crate::texts: impl Shelved for Mail

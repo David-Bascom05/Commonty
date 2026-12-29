@@ -2,7 +2,7 @@
 //   menuButton(button, () => [{ label: "Rename", icon: "read", onpick }, "-",
 //     { label: "Delete", danger: true, onpick }]);
 //   contextMenu(list, (e) => items for what was pressed, or null for none);
-// An item: { label, icon, hint, danger, disabled, onpick, checked } (`checked`
+// An item: { label, icon, tint (the icon's own colour), hint, danger, disabled, onpick, checked } (`checked`
 // true or false makes it a choice, `many` one of several that can be on),
 // "-" a line between, { heading } a group's name.
 // Up, Down, Home, End, a letter, Enter; Esc and Tab close it
@@ -48,6 +48,7 @@ export function menu(anchor, items, { label = "", at = null, side, align, onclos
     ticks ? el("span", { className: "tick" }, i.checked ? icon("check") : null) : null,
     i.icon ? icon(i.icon) : null, el("span", { className: "words", text: i.label, title: i.label }),
     i.hint ? el("span", { className: "hint", text: i.hint }) : null);
+    if (i.tint) b.querySelector(`.i-${i.icon}`).style.color = i.tint;
     if (i.checked !== undefined) b.ariaChecked = String(Boolean(i.checked));
     if (!i.disabled) buttons.push(b);
     return b;

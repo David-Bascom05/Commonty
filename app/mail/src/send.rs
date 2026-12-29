@@ -2,7 +2,7 @@
 //! them on this device and handed to their hold. A draft sent again, from
 //! here or another device, reaches nobody twice.
 use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
-use crate::{drafts, lists, outside, words};
+use crate::{drafts, later, lists, outside, records, words};
 use commonty_accounts::users::Users;
 use commonty_accounts_core::log::Key;
 use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
@@ -249,12 +249,65 @@ fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
 pub(crate) fn send_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
     // one at a time
     let sitting = d.this_sitting().ok_or("locked")?;
+    let next = come(d, &sitting);
     if sitting.memory(|t: &mut Trying| std::mem::replace(&mut t.0, true)) != Some(false) {
         return Ok(json!({ "sent": 0, "waiting": 1, "problems": [] }));
     }
     let out = try_waiting(d, but);
     sitting.memory(|t: &mut Trying| t.0 = false);
-    out
+    out.map(|mut v| {
+        if let Some(next) = next {
+            v["next"] = next.into();
+        }
+        v
+    })
+}
+
+/// how long before its time a device may have synced last and still know what
+/// the others did with a mail, and how long it waits for that sync: one that
+/// cannot be had holds up nothing
+const SYNCED: u64 = 600;
+const AT_MOST: u64 = 180;
+
+/// Since when what is due waits to hear of the other devices
+#[derive(Default)]
+struct Hears(Option<u64>);
+
+impl commonty_app_device::sitting::OfSitting for Hears {
+    const APP: &'static str = "mail";
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn waited(d: &Device, secs: u64) {
+    d.this_sitting().unwrap().memory(|h: &mut Hears| h.0 = h.0.map(|s| s - secs));
+}
+
+// The drafts whose time has come wait to be sent from here on; when to look
+// again, if one has a time to come. Another device may have sent it, changed
+// it or taken it back, so this one hears of that first. Sent by two all the
+// same, it arrives once: its ids are the draft's
+fn come(d: &Device, sitting: &commonty_app_device::sitting::Sitting) -> Option<u64> {
+    let (now, all) = (records::now(), later::sends(d));
+    let next = all.iter().map(|s| s.1).filter(|w| *w > now).min();
+    let due: Vec<_> = all.into_iter().filter(|s| s.1 <= now).collect();
+    let Some(latest) = due.iter().map(|s| s.1).max() else { return next };
+    let synced = d.inner().synced;
+    let since = sitting.memory(|h: &mut Hears| {
+        if synced > 0 && synced + SYNCED >= latest {
+            h.0 = None;
+            return None;
+        }
+        Some(*h.0.get_or_insert(now))
+    })?;
+    if since.is_some_and(|s| now < s + AT_MOST) {
+        return Some(now + 15);
+    }
+    for (id, _, of) in due {
+        if let Err(e) = drafts::time_has_come(d, &id, &of) {
+            eprintln!("mail: its time has come, not readable now: {e}");
+        }
+    }
+    next
 }
 
 /// Whether what waits is being sent now
@@ -292,8 +345,14 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
                 continue;
             }
         };
-        let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &BTreeMap::new(), files: &files };
+        let timed = later::sent_at(d, &draft.id, &of);
+        let confirm = timed.clone().map(|t| t.1).unwrap_or_default();
+        let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &confirm, files: &files };
         let went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        // it did not go for a reason the person has to see: not by itself again
+        if timed.is_some() && matches!(went, Ok(Sent::Aliases(_)) | Err(_)) {
+            later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
+        }
         settle(d, &draft, &of, &went);
         match went {
             Ok(Sent::Stopped) => {}
