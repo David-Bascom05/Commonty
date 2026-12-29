@@ -1487,7 +1487,7 @@ The gaps, in the order they are built, a pull request each:
 | 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; lines the person wrote or chose, shown before they first go | Built |
-| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
+| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Voice in is built, by Dictation's own engine; reading aloud is not |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | With a family or organisation built: Sharing a chat, below. By link waits for the shared links |
 | 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Built: An answer beside the chat, below. Editing it there and running a program are not |
 

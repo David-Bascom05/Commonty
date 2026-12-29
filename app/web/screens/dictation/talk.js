@@ -5,20 +5,21 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, status } from "../../app.js";
+import { invoke, fail, go, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
 import { placer } from "./place.js";
 import { allowed, refuse } from "./dictation.js";
 
 const ask = (action) => invoke("dictation", { action });
 
-// Dictation is on here, and this computer can hear: its speech model is on it
-export async function canTalk() {
-  if (!status?.unlocked || !status.apps?.includes("dictation") || !mineOn("dictation")) return false;
+// Whether this computer can hear: "yes"; "model" or "off", when a speech model or Dictation itself is still to be had; "no"
+export async function hears() {
+  if (!status?.unlocked || !status.apps?.includes("dictation")) return "no";
+  if (!mineOn("dictation")) return "off";
   try {
     const { models } = await ask({ do: "models" });
-    return models.length > 0 && models.every((m) => m.ready || !m.required);
-  } catch { return false; }
+    return !models.length ? "no" : models.every((m) => m.ready || !m.required) ? "yes" : "model";
+  } catch { return "no"; }
 }
 
 // Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
@@ -61,11 +62,12 @@ function seen(e) {
   return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
 }
 
-// The button beside a composer's field; not there where nobody can be heard
-export function talkButton(field, { size } = {}) {
-  let going = null, words = null;
+// The button beside a composer's field; not there where nobody can be heard. `leads`: where Dictation only wants setting up it
+// is there and goes to it, saying so first
+export function talkButton(field, { size, leads = false } = {}) {
+  let going = null, words = null, can = "no";
   const b = el("c-iconbutton", { icon: "mic", label: "Speak", className: "talk", size, hidden: true });
-  const paint = () => { b.update({ label: going ? "Stop speaking" : "Speak" }); b.classList.toggle("live", !!going); };
+  const paint = () => { b.update({ label: going ? "Stop speaking" : can === "yes" ? "Speak" : "Set up speaking" }); b.classList.toggle("live", !!going); };
   const over = () => { going = null; words?.end(); watch.disconnect(); paint(); };
   // the microphone is open only while the button that says so can be seen, wherever it stands
   const here = () => seen(field) && seen(b);
@@ -74,6 +76,7 @@ export function talkButton(field, { size } = {}) {
   const watch = new ResizeObserver(() => { if (going && !here()) drop(); });
   const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
+    if (can !== "yes") { if (can === "off") go("settings", { tab: "apps" }); else go("dictation"); return; }
     b.disabled = true;
     const tell = going ? fail : refuse;
     try {
@@ -97,7 +100,7 @@ export function talkButton(field, { size } = {}) {
     b.click();
   }, { capture: true });
   // looked at again when the field is: the model may have come since
-  const look = () => canTalk().then((yes) => { if (!going) b.hidden = !yes; });
+  const look = () => hears().then((is) => { if (going) return; can = is; b.hidden = is === "no" || (is !== "yes" && !leads); paint(); });
   field.addEventListener("focus", look);
   look();
   return b;
