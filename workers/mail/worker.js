@@ -41,7 +41,7 @@
 // device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
-import { answerMail, fromAPerson, onceEach, readNotice } from './away.js';
+import { answerMail, fromAPerson, onceEach, readNotice, readSkip, skipped } from './away.js';
 import { Outside } from './outside.js';
 import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
@@ -1003,7 +1003,7 @@ export class Hold {
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
     if (msg.op === 'push') return this.setPush(msg);
-    if (msg.op === 'away') return this.setAway(msg);
+    if (msg.op === 'away') return this.setAway(msg, account.devices);
     return text(404, 'no such action');
   }
 
@@ -1166,40 +1166,51 @@ export class Hold {
   }
 
   // The holiday notice left, taken away (null), or with neither read: as the
-  // device that wrote last has it, whatever order they come in
-  async setAway({ key, notice, sig, made }) {
+  // device that wrote last has it, whatever order they come in. One of a device
+  // since removed stands for nothing: any device there now may replace it, but
+  // with an end of it only by something newer
+  async setAway({ key, notice, sig, made, skip }, devices) {
     const had = await this.storage.get('away');
     if (notice !== undefined) {
       if (!Number.isSafeInteger(made) || made < 0 || made > now() + SKEW) return text(400, 'made: when it was written');
       let read;
+      let skips;
       try {
         read = readNotice({ notice, sig });
+        skips = readSkip(skip);
       } catch (e) {
         return text(400, `not a notice: ${e.message}`);
       }
-      if (made > (had?.made ?? -1)) {
-        await Promise.all([this.keep('away', { made, ...(read && { notice, sig, key }) }), this.storage.delete('away-had')]);
-      }
+      const orphan = had?.notice && !devices.includes(had.key);
+      if (made > (had?.made ?? -1) || orphan) {
+        // the same words again are no new notice
+        await Promise.all([this.keep('away', { made, ...(read && { notice, sig, key, skip: skips }) }), had?.notice !== notice && this.storage.delete('away-had')]);
+      } else if (read && made === had.made && notice === had.notice) await this.keep('away', { ...had, skip: skips });
     }
     const is = await this.storage.get('away');
-    return json({ outside: Boolean(this.env.OUTSIDE_LOGIN), made: is?.made ?? null, notice: is?.notice ?? null });
+    return json({ outside: Boolean(this.env.OUTSIDE_LOGIN), made: is?.made ?? null, notice: is?.notice ?? null, key: is?.key ?? null });
   }
 
   // The notice, if mail to `to` from `whom` is answered with it now; that it
-  // was is kept first, so none is answered twice
-  async answers(to, whom, outside) {
+  // was is kept first, so none is answered twice. `account`: whose hold this
+  // is, with its devices as they are now: one no longer theirs says nothing
+  async answers(to, whom, outside, account) {
     const is = await this.storage.get('away');
     // an alias says nothing of whose it is, and nor does its silence
-    if (!is?.notice || kind(to) !== 'username') return null;
+    if (!is?.notice || kind(to) !== 'username' || !(account?.devices ?? []).includes(is.key)) return null;
     const read = readNotice(is);
     if (now() < read.from || now() >= read.until || (outside && !read.outside)) return null;
+    if (outside && is.skip?.length) {
+      const its = await Promise.all([whom, whom.slice(whom.lastIndexOf('@'))].map((w) => skipped(account.id, w)));
+      if (its.some((n) => is.skip.includes(n))) return null;
+    }
     const had = await onceEach(this.env.WORKER_SEED, await this.storage.get('away-had'), whom, now());
     if (!had) return null;
     await this.keep('away-had', had);
     return { ...is, text: read.text };
   }
 
-  async answerOutside(summary, fields, id) {
+  async answerOutside(summary, fields, id, account) {
     const from = `${summary.to}@${String(this.env.DOMAIN).toLowerCase()}`;
     const sender = lower(summary.sender);
     const ids = (fields ?? []).filter(([n]) => n.toLowerCase() === 'message-id').map(([, v]) => v.trim());
@@ -1207,7 +1218,7 @@ export class Hold {
     // answer would go to somebody whose address was only written there)
     if (!this.env.OUTSIDE_LOGIN || summary.checks?.dmarc !== 'pass' || lower(summary.from_address) !== sender) return null;
     if (ids.length !== 1 || !/^<[^<>\s]{1,900}>$/.test(ids[0]) || !fromAPerson(fields, sender, [from])) return null;
-    const is = await this.answers(summary.to, sender, true);
+    const is = await this.answers(summary.to, sender, true, account);
     return is && { from, to: summary.sender, raw: answerMail({ from, to: summary.sender, subject: summary.subject, inReplyTo: ids[0], text: is.text, id: `away.${id}`, at: now() }) };
   }
 
@@ -1284,10 +1295,11 @@ export class Hold {
     meta.size = s.size;
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
-    await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
-    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
+    const account = JSON.parse(request.headers.get('x-account') ?? 'null');
+    await this.wakeBoxes(account?.devices);
+    await this.later(this.wakeDevices(account?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
     // the message is here: what becomes of the answer changes nothing of that
-    const away = await this.answerOutside(summary, fields, id).catch(() => null);
+    const away = await this.answerOutside(summary, fields, id, account).catch(() => null);
     return json({ id, ...(away && { away }) });
   }
 
@@ -1337,7 +1349,7 @@ export class Hold {
     await Promise.all([this.keep(`m:${id}`, meta), this.keep(`from:${account.member}`, others + 1)]);
     await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
-    const away = await this.answers(lower(String(msg.to ?? '')), account.member, false).catch(() => null);
+    const away = await this.answers(lower(String(msg.to ?? '')), account.member, false, account).catch(() => null);
     return json({ id, ...(away && { away: { notice: away.notice, sig: away.sig, key: away.key } }) });
   }
 

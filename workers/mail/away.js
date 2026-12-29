@@ -45,6 +45,20 @@ export function fromAPerson(fields, sender, addresses) {
   return named.some((a) => addresses.includes(a));
 }
 
+// whose mail the person has in Spam or blocked, as their device leaves it:
+// numbers (`skipped`), so many at most
+export const MOST_SKIPPED = 1000;
+export function readSkip(skip) {
+  if (skip === undefined) return [];
+  if (!Array.isArray(skip) || skip.length > MOST_SKIPPED || !skip.every((s) => typeof s === 'string' && /^[0-9a-f]{32}$/.test(s))) throw new Error('its senders to skip');
+  return skip;
+}
+
+// an address, or "@" and its domain, as it stands in that list
+export async function skipped(account, whom) {
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(`commonty mail away skip v1\n${account}\n${whom}`)))).slice(0, 32);
+}
+
 /// Whether `whom` is answered now, and the list of who was with them in it
 export async function onceEach(secret, had, whom, at) {
   const left = Object.fromEntries(Object.entries(had ?? {}).filter(([, t]) => at - t < AGAIN));

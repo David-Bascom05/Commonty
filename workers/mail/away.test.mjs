@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { amsInput, arcSealInput, arcSets, headerFields, RelaxedBody } from './arc.js';
-import { AGAIN, answerMail, fromAPerson, MOST_ANSWERED, onceEach, readNotice } from './away.js';
+import { AGAIN, answerMail, fromAPerson, MOST_ANSWERED, onceEach, readNotice, skipped } from './away.js';
 import { local } from './local.mjs';
 import worker, { CONTEXT, encodeSealed, hex, join, NAMES_CONTEXT, StreamSealer, unhex } from './worker.js';
 
@@ -18,7 +18,7 @@ function key(n) {
   const pub = hex(createPublicKey(priv).export({ format: 'der', type: 'spki' }).subarray(-32));
   return { seed: seed(n), pub, sign: (b) => hex(new Uint8Array(sign(null, Buffer.from(b), priv))) };
 }
-const [names, holdKey, annPhone, annBox, bobPhone] = [1, 3, 4, 5, 7].map(key);
+const [names, holdKey, annPhone, annBox, bobPhone, annDesk] = [1, 3, 4, 5, 7, 8].map(key);
 const [ANN, BOB] = [seed(0xa1), seed(0xb1)];
 const mailKey = async (n) => {
   const sk = await crypto.subtle.importKey('pkcs8', unhex(`302e020100300506032b656e04220420${seed(n)}`), { name: 'X25519' }, true, ['deriveBits']);
@@ -29,12 +29,16 @@ const mailKeys = [await mailKey(0x11), await mailKey(0x12)];
 class Mail {
   constructor(from, to, raw) { Object.assign(this, { from, to, raw }); }
 }
-async function service(more = {}) {
-  const { env } = local({ DOMAIN: 'commonty.org', NAMES_KEY: names.pub, WORKER_SEED: holdKey.seed, WORKER_KEY: holdKey.pub, OUTSIDE_LOGIN: 'user:word', EMAIL_MESSAGE: Mail, ...more });
-  const accounts = [[ANN, 'ann', annPhone, 0], [BOB, 'bob', bobPhone, 1]].map(([account, name, d, i]) => ({ account, names: [name], devices: [d.pub], mail: { gen: 1, key: mailKeys[i] } }));
-  const table = JSON.stringify({ seq: 1, issued: now(), accounts });
+// the names table with ann's devices as they are now
+async function publish(env, seq, annDevices) {
+  const accounts = [[ANN, 'ann', annDevices, 0], [BOB, 'bob', [bobPhone], 1]].map(([account, name, ds, i]) => ({ account, names: [name], devices: ds.map((d) => d.pub), mail: { gen: 1, key: mailKeys[i] } }));
+  const table = JSON.stringify({ seq, issued: now(), accounts });
   const a = await worker.fetch(new Request('https://mail/directory/publish', { method: 'POST', body: JSON.stringify({ table, sig: names.sign(encoder.encode(NAMES_CONTEXT + table)) }) }), env);
   assert.equal(a.status, 200);
+}
+async function service(more = {}) {
+  const { env } = local({ DOMAIN: 'commonty.org', NAMES_KEY: names.pub, WORKER_SEED: holdKey.seed, WORKER_KEY: holdKey.pub, OUTSIDE_LOGIN: 'user:word', EMAIL_MESSAGE: Mail, ...more });
+  await publish(env, 1, [annPhone]);
   return env;
 }
 const signed = (who, fields) => {
@@ -94,7 +98,7 @@ const waiting = (env) => [...env.HOLD.get(ANN).kept.keys()].filter((k) => k.star
 
 test('a notice is left, read and taken away by the account\'s devices alone, the newest standing', async () => {
   const env = await service();
-  assert.deepEqual(await away(env), [200, { outside: true, made: null, notice: null }]);
+  assert.deepEqual(await away(env), [200, { outside: true, made: null, notice: null, key: null }]);
   assert.equal((await away(env, {}, bobPhone))[0], 403);
   // a box of theirs collects mail, and says nothing for them
   const boxes = [{ key: annBox.pub, at: now(), removed: false }];
@@ -107,7 +111,7 @@ test('a notice is left, read and taken away by the account\'s devices alone, the
   assert.equal((await away(env, { notice: null, made: made - 1 }))[1].made, made);
   assert.equal((await leave(env, {}, now() + 1000))[0], 400);
   for (const wrong of [{ text: ' ' }, { text: 'x'.repeat(2001) }, { text: 'a\u0007' }, { until: 1 }, { until: now() + 800 * 86400 }, { outside: 'yes' }]) assert.equal((await leave(env, wrong, made + 1))[0], 400);
-  assert.deepEqual((await away(env, { notice: null, made: made + 1 }))[1], { outside: true, made: made + 1, notice: null });
+  assert.deepEqual((await away(env, { notice: null, made: made + 1 }))[1], { outside: true, made: made + 1, notice: null, key: null });
   assert.equal((await deliver(env)).away, undefined);
 });
 
@@ -187,6 +191,57 @@ test('lists, machines and forged or hidden addresses are not answered, and no ma
   const off = await service({ OUTSIDE_LOGIN: undefined });
   await leave(off);
   assert.equal((await arrives(off)).length, 0, 'before mail to people outside is on');
+});
+
+test('a device since removed answers nobody, and one there now takes its place', async () => {
+  for (const words of [NOTICE(), NOTICE({ text: 'Older words' })]) {
+    const env = await service();
+    await publish(env, 2, [annPhone, annDesk]);
+    const made = now();
+    await leave(env, {}, made);
+    // while both are there, only something newer stands
+    assert.equal((await away(env, { notice: words, sig: 'cd'.repeat(64), made }, annDesk))[1].key, annPhone.pub);
+    await publish(env, 3, [annDesk]);
+    clock += 31_000; // an account's devices are kept so long (ACCOUNT_KEPT)
+    assert.equal((await deliver(env)).away, undefined);
+    assert.deepEqual(await arrives(env), []);
+    assert.equal((await leave(env, {}, now()))[0], 403);
+    // the same notice, or an older one, from a device that is there
+    assert.equal((await away(env, { notice: words, sig: 'cd'.repeat(64), made: made - (words === NOTICE() ? 0 : 5) }, annDesk))[1].key, annDesk.pub);
+    assert.deepEqual((await deliver(env)).away, { notice: words, sig: 'cd'.repeat(64), key: annDesk.pub });
+    assert.equal((await arrives(env)).length, 1);
+  }
+  // the same notice taken over is no new one: nobody hears it twice
+  const env = await service();
+  await publish(env, 2, [annPhone, annDesk]);
+  const [made, words] = [now(), NOTICE()];
+  await away(env, { notice: words, sig: 'ab'.repeat(64), made });
+  assert.ok((await deliver(env)).away);
+  await publish(env, 3, [annDesk]);
+  clock += 31_000;
+  await away(env, { notice: words, sig: 'cd'.repeat(64), made }, annDesk);
+  assert.equal((await deliver(env)).away, undefined);
+  // what a removed device ended stays ended for one that has not heard
+  const ended = await service();
+  await publish(ended, 2, [annPhone, annDesk]);
+  await away(ended, { notice: null, made: now() });
+  await publish(ended, 3, [annDesk]);
+  clock += 31_000;
+  assert.equal((await away(ended, { notice: words, sig: 'cd'.repeat(64), made: now() - 60 }, annDesk))[1].notice, null);
+});
+
+test('whose mail is in Spam or blocked is not answered', async () => {
+  assert.equal(await skipped(ANN, 'dan@post.example'), '3053cda261534f052bbf891431697526'); // as the app makes it (holiday.rs)
+  const env = await service();
+  const [made, words] = [now(), NOTICE()];
+  const with_ = async (...whom) => (await away(env, { notice: words, sig: 'ab'.repeat(64), made, skip: await Promise.all(whom.map((w) => skipped(ANN, w))) }))[0];
+  assert.equal(await with_('dan@post.example'), 200);
+  assert.deepEqual(await arrives(env), []);
+  assert.equal(await with_('@post.example'), 200);
+  assert.deepEqual(await arrives(env), []);
+  assert.equal(await with_('someone@post.example'), 200);
+  assert.equal((await arrives(env)).length, 1);
+  for (const skip of ['x', [1], ['dan@post.example'], Array(1001).fill('ab'.repeat(16))]) assert.equal((await away(env, { notice: words, sig: 'ab'.repeat(64), made, skip }))[0], 400);
 });
 
 test('the rules alone', () => {

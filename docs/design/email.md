@@ -275,6 +275,17 @@ devices being off too.
   sender, and mail that names the person in neither To nor Cc.
 - Mail to one of the person's other addresses is not answered: the words may
   say whose it is.
+- Nor is somebody outside whose mail the person has in Spam, or whom they
+  blocked: an answer tells a spammer that the address is read. The spam filter
+  is on the devices alone, so the service cannot ask it: whoever writes for the
+  first time is answered even if a device then puts the mail in Spam. The
+  devices leave those senders (at most 1,000) beside the notice, as hashes over
+  the account and the address. That is no list to read, but of somebody who
+  writes the service can tell that they are on it.
+- The device that left the notice must still be the person's when it is
+  answered with, by the names table of that moment. One removed says nothing any
+  more, and any device that is there may put its own in that place, which each
+  does after its next sync.
 - `mail/holiday.json`, sealed and synced, has it for all their devices; of two
   written at once the later stands. Each device tells the service the newest it
   knows, and the service keeps the newest it was told. It ends by the
