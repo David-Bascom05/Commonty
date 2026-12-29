@@ -99,7 +99,7 @@ pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Resul
 /// file, not its place
 pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
-    commonty_app_core::files::replace_file(place, |f| f.write_all(bytes).map_err(|e| commonty_app_core::files::plain(&e))).map_err(|e| not_saved(place, &e))
+    fill(place, |f| f.write_all(bytes).map_err(|e| commonty_app_core::files::plain(&e)))
 }
 fn not_saved(place: &Path, e: &str) -> String {
     let why = e.strip_prefix(&format!("{}: ", place.display())).unwrap_or(e);
@@ -107,8 +107,7 @@ fn not_saved(place: &Path, e: &str) -> String {
 }
 
 /// What `with` writes at `place`, as it comes: a file too large for the memory
-#[cfg(not(target_os = "android"))]
-pub fn fill(place: &Path, with: impl FnOnce(&mut std::fs::File) -> Result<Value, String>) -> Result<Value, String> {
+pub fn fill<T>(place: &Path, with: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String> {
     commonty_app_core::files::replace_file(place, with).map_err(|e| not_saved(place, &e))
 }
 
