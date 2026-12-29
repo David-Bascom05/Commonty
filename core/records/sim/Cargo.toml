@@ -1,0 +1,10 @@
+[package]
+name = "commonty-records-sim"
+description = "A deterministic simulator of devices and boxes over the records core (docs/design/records.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-records = { path = "../core" }

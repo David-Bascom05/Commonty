@@ -12,7 +12,7 @@ CALL = re.compile(
     # the same handed on by name
     r"|\b(?:fs|nofollow)::remove_(?:file|dir|dir_all)\b"
     # the wrappers with a name of their own
-    r"|\b(?:collect_object|delete_catalog|delete_repository|drop_stripe|drop_strays|erase_space|forget_account|forget_links|remove_packs)\s*\("
+    r"|\b(?:collect_object|delete_catalog|delete_key|delete_repository|drop_strays|drop_stripe|erase_space|forget_account|forget_links|remove_packs|remove_private)\s*\("
     # a storage folder's file, a server's saved worlds, a kept version on a box
     r"|(?<![\w.:])remove\s*\(\s*root\b"
     r"|\b(?:dir|saves)\s*\.\s*remove\s*\("
