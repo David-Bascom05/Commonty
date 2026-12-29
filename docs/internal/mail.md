@@ -5,7 +5,7 @@ see Deployed below.
 
 ## The pieces
 
-- `workers/mail/worker.js` (with `arc.js` and `push.js`): the mail Worker. `email()` takes
+- `workers/mail/worker.js` (with `arc.js`, `push.js` and `outside.js`): the mail Worker. `email()` takes
   Email Routing's messages; `fetch()` serves the hold, the directory and
   notices. Two Durable Object classes: `Directory` (one object, `directory`)
   and `Hold` (one object per account, named by its account key).
@@ -75,6 +75,52 @@ refusal: the sender's server tries again. Email sending for notices: the
 Free plan: Durable Objects must be SQLite-backed (the migration above). A
 stored piece is 1 MiB + 16 bytes, under SQLite-backed storage's 2 MB value
 limit. Measured 2026-12-03: a Durable Object sealed 24 MB in 8 of 8 runs.
+
+## Switching on mail to people outside
+
+Built and tested against a stand-in, not deployed. `outside.js` gives such mail
+to a relay by SMTP; the relay is SMTP2GO's free plan (why, and what it means:
+the design, Sending to outside addresses). Until `OUTSIDE_LOGIN` is set the
+Worker refuses it.
+
+1. The release train deploys the Worker with the `Outside` object (migration
+   `v2`) and `OUTSIDE_HOST`, both in `fleet/workers.json`. Not by `deploy.sh`,
+   which adds no object.
+2. David, at SMTP2GO: an account on the free plan. Ask support first whether
+   mail that members of a home server write to people they know, one at a time,
+   is fine: the terms allow recipients one has a personal relationship with, the
+   FAQ speaks of opt-in only.
+3. Sending, Verified Senders, Sender domains: add `commonty.org`. It shows three
+   CNAME records. In Cloudflare's DNS add each as shown, proxy off ("DNS only").
+   Change no other record: not MX, not the TXT record with `v=spf1`. If a name
+   it shows is there already, stop. Back at SMTP2GO: Verify.
+4. Sending, SMTP Users: one user, `commonty-mail`, its password made by them.
+   Open tracking, click tracking and the unsubscribe footer stay off.
+5. The login, typed at the prompt as `name:password`; it is not shown again:
+
+   ```sh
+   npx wrangler secret put OUTSIDE_LOGIN --name commonty-mail-v2
+   ```
+6. The word the reports carry: make one with `openssl rand -hex 32`, and give it
+   to `npx wrangler secret put OUTSIDE_HOOK --name commonty-mail-v2`. At SMTP2GO,
+   Settings, Webhooks (the free plan has one): URL
+   `https://mail.commonty.org/outside/events`, output JSON, authorization header
+   of type bearer with that word, events processed, delivered, bounce, spam,
+   reject.
+
+To switch it off: `npx wrangler secret delete OUTSIDE_LOGIN --name commonty-mail-v2`.
+What waits stays, and goes when there is a login again.
+
+Three bounces for good in 30 days, or one complaint, stop a member's mail to
+people outside. No admin can lift that in the app; David does, by the member's
+name (several with a space between):
+
+```sh
+echo "$(date -u +%FT%TZ) ann" | npx wrangler secret put OUTSIDE_ALLOW --name commonty-mail-v2
+```
+
+It counts once, from the next request to the Worker on: a later stop holds until
+the command is given again. What waited then goes.
 
 ## The fleet and boxes
 
@@ -194,9 +240,26 @@ A member's devices (any device the table lists for `account`):
   `x-commonty-signed` header, `message` holding `to` (the address) and
   `sha256` (hex of the body).
 
+A member's devices, for mail to people outside (each with `account`):
+
+- `outside-send`: body the whole message (plain lines, at most 20 MB, with
+  `content-length`), the signed request in `x-commonty-signed`: `{id, mid, from,
+  to, sha256}`, `id` 32 hex digits, `mid` the Message-ID without its brackets,
+  `from` an address of the member's, `to` 1 to 5 addresses outside. The same
+  `id` again is the same mail. Refused: 403 `Stopped`, 409 `TooManyWaiting`, 501
+  not switched on.
+- `outside-state` answers `{on, stopped, most, mails: [{id, at, state, when,
+  to: [{s, why}]}]}`: `state` is `waiting`, `unsure`, `sent` or `failed`; `when`
+  (seconds) is when a waiting one is expected to go; `s` is `waiting`, `sent`,
+  `delivered`, `refused`, `bounced` or `reported`, in the order of `to`. Kept 30
+  days.
+- `outside-drop {id}` takes back one that waits: `{dropped}`.
+
 A member's devices and the boxes it named:
 
-- `list {account}` → `[{id, gen, size, pieces, at, from}]`.
+- `list {account}` → `[{id, gen, size, pieces, at, from}]`, 5,000 at most: the
+  oldest first, those the asking box has acknowledged after all others. With
+  more left than that, the next answer goes on where this one ended.
 - `get {account, id, part}`: `-1` the head, `0..` the pieces, as bytes.
 - `ack {account, id}`: a box has it (dropped once two have, one if only one is
   named), or a device took it in (dropped at once).
