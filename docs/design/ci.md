@@ -128,9 +128,13 @@ One page for a workflow's run on a commit, in the app
   that failed. A step shows its last 1 MB, a log 8 MB in all; the whole log can
   be saved. Colours and lines written over again are left out.
 - What a job tells of errors and warnings (GitHub's `::error file=…,line=…::`)
-  is listed over its log, errors first, at most 50: each leads to its file at
+  is listed, errors first, at most 50: each leads to its line of the file at
   the commit and to its place in the log. Of a step whose start is left out,
   only what is told in the part shown.
+- They stand in one list for the whole run, over the job shown, each with its
+  job: the newest attempts'. The logs of up to 30 jobs are read
+  for it, the failed ones' first, and it says how many more there are. An
+  earlier attempt's own are listed with its log.
 - A line of a log has an address (`?job=…&attempt=…&line=<step>.<line>`), and a
   file's line too (`?line=12`): a press on its number marks it, and a button
   copies the address. In the app, one put into the search opens its page.

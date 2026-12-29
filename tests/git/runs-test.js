@@ -23,7 +23,7 @@ const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: false }),
   runs: async () => [{ commit, workflow: ".commonty/workflows/docs.yml", job: "docs", conclusion: "success", started: t, finished: t + 5, run: "r9", outputs: [] }, { commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
   runPage: async () => structuredClone(page),
-  runSteps: async (r, run) => { asked.push(["steps", run]); return steps; },
+  runSteps: async (r, run) => { asked.push(["steps", run]); if (run === "r1") return [{ name: "Compile", conclusion: "success", ms: 80000, text: "one\n::warning file=build.rs,line=2::slow\n", cut: false }]; return steps; },
   runStop: async (r, c, w) => { asked.push(["stop", c, w]); page = { ...page, going: false, again: true, state: "failure" }; return { over: 2 }; },
   runAgain: async (r, c, w, all) => { asked.push(["again", c, w, all]); return { queued: 2 }; },
 };
@@ -71,15 +71,22 @@ try {
   is(all('.log-step[aria-expanded="true"] .name').map((n) => n.textContent).join(), "Test", "and its failed step");
   is(window.pwned, undefined, "a log runs nothing");
   is(all(".log-lines img").length, 0, "a log is text");
-  is(all(".log-told li").length, 2, "what it told of");
-  is(all(".log-told .words")[0].textContent, 'Beds<img src=y onerror="window.pwned=2"> too few beds\nplant moresrc/beds.js:12', "an error, as text");
-  is(all(".log-told a").map((a) => a.getAttribute("href")).join(), to.blob("david", "garden", commit, "src/beds.js", 12), "only a file of the repository is led to");
+  is(all(".log-told li").length, 3, "what the jobs told of, once");
+  is(all(".log-told .words")[0].textContent, 'Beds<img src=y onerror="window.pwned=2"> too few beds\nplant moresrc/beds.js:12test (linux)', "an error, as text");
+  is(all(".log-told a").map((a) => a.getAttribute("href")).sort().reverse().join(), [to.blob("david", "garden", commit, "build.rs", 2), to.blob("david", "garden", commit, "src/beds.js", 12)].sort().reverse().join(), "only a file of the repository is led to");
   all(".log-step")[1].click();
   await press("Show in log");
   is(work.querySelector("mark.current")?.textContent, 'Error: <img src=y onerror="window.pwned=2"> too few beds', "its place in the log");
   const seen = work.querySelector("mark.current").getBoundingClientRect();
   is(seen.top >= 0 && seen.bottom <= innerHeight, true, "is in sight");
   is(all('.log-step[aria-expanded="true"]').length, 1, "with its step open");
+  // another job's leads to that job's log, at its place, and back
+  is(all(".log-told .of-job").map((n) => n.textContent).sort().join(), "build,test (linux),test (linux)", "each with its job");
+  const showIn = async (name) => { [...all(".log-told li").find((r) => r.textContent.includes(name)).querySelectorAll("button")].at(-1).click(); await settle(); };
+  await showIn("slow");
+  is(`${work.querySelector('.leg[aria-pressed="true"]')?.title}: ${work.querySelector("mark.current")?.textContent}`, "build: Warning: slow", "another job's place");
+  await showIn("too few beds");
+  is(`${work.querySelector('.leg[aria-pressed="true"]')?.title}: ${work.querySelector("mark.current")?.textContent.slice(0, 11)}`, "test (linux): Error: <img", "and back");
   const copies = () => all(".log-copy button").map((b) => b.ariaLabel).join();
   is(copies(), "Copy the link to line 1202", "and its address");
   // a press on a line's number
@@ -111,10 +118,11 @@ try {
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, false]), "only what failed");
   await press("Run all again");
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, true]), "all of it");
-  is(asked.filter((a) => a[0] === "steps").length, 1, "a log is read once");
+  is(asked.filter((a) => a[0] === "steps").map((a) => a[1]).sort().join(), "r1,r2", "a log is read once");
   // an address with a line opens there, at its attempt; one that is not there opens the job
   const lined = async (line) => { work.replaceChildren(render(to.run("david", "garden", "cd".repeat(20), workflow, "test (linux)", "r0", line), host)); await settle(); return work.querySelector("mark.current")?.textContent; };
-  is(`${await lined("2.703")} ${asked.at(-1)}`, "row 701 steps,r0", "the line of its address");
+  is(`${await lined("2.703")} ${asked.some((a) => a[1] === "r0")}`, "row 701 true", "the line of its address");
+  is(all(".run-job .log-told li").length, 2, "an earlier attempt's own, with its log");
   work.replaceChildren(render(to.run("david", "garden", "ef".repeat(20), workflow, "test (linux)", "r0", "9.9"), host));
   await settle();
   is(work.querySelector("mark.current"), null, "no such line");
