@@ -208,3 +208,20 @@ async fn a_forward_ends_with_its_stack() {
     tcp.unwrap();
     udp.unwrap();
 }
+
+// A device's names are those of every network it is on (dns.rs), and a forward
+// takes the stack that answers: each only for what is on its own network
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stack_answers_for_its_own_network_alone() {
+    let node = |name: &str, owner: &str, k: u8, role| Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted: k == 1 };
+    let game = Network::new(NetId::of("game", b"arena"), Kind::Game, "bob", vec![node("arena", "bob", 1, Role::Hub), node("laptop", "alice", 2, Role::Spoke)]);
+    let laptop = router(&Hub::new(), 2);
+    laptop.set(vec![network(), game.clone()]);
+    let on = |id: &NetId| Stack::start(laptop.clone(), laptop.attach(id, "laptop.alice").unwrap()).unwrap();
+    let (hers, his) = (on(&network().id), on(&game.id));
+    let has = |s: &Stack, n: &Network, name: &str| s.resolve(name).is_some_and(|ip| n.nodes.iter().any(|x| ip == x.v6));
+    assert!(has(&hers, &network(), "dev.alice.internal") && hers.resolve("arena.bob.internal").is_none());
+    assert!(has(&his, &game, "arena.bob.internal") && his.resolve("dev.alice.internal").is_none());
+    // the laptop itself is on both
+    assert!(has(&hers, &network(), "laptop.alice.internal") && has(&his, &game, "laptop.alice.internal"));
+}

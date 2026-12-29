@@ -264,7 +264,12 @@ impl Stack {
     pub fn resolve(&self, name: &str) -> Option<IpAddr> {
         let names = self.router.names(&self.net, &self.node);
         let (v4, v6) = names.lookup(name)?;
-        v6.first().map(|a| IpAddr::from(*a)).or(v4.first().map(|a| IpAddr::from(*a)))
+        // the names are those of all this device's networks, and a packet for
+        // another's address goes nowhere from here
+        let nets = self.router.networks();
+        let net = nets.iter().find(|n| n.id == self.net)?;
+        let v6 = v6.iter().find(|a| net.nodes.iter().any(|n| n.v6 == **a)).map(|a| IpAddr::from(*a));
+        v6.or_else(|| v4.iter().find(|a| net.nodes.iter().any(|n| n.v4 == Some(**a))).map(|a| IpAddr::from(*a)))
     }
 
     /// A connection to `to` on the network: bytes sent go to it, bytes
