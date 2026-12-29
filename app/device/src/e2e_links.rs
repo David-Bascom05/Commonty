@@ -400,9 +400,10 @@ impl crate::hooks::Service for Crate {
     fn linked(&self, _: &Device, _: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
         use crate::links::{From, Want};
         let want = |(name, reads): &(&'static str, bool)| {
-            // `1|a.txt`: a thing that its name does not say
+            // `1.2|a.txt`: a thing that its name does not say, 1, as it is now, 1.2
             let (thing, name, reads) = name.split_once('|').map_or((None, *name, *reads), |(t, n)| (Some(t), n, *reads));
             let version = thing.unwrap_or(name);
+            let thing = thing.and_then(|t| t.split('.').next());
             let bytes = move || if reads { Ok(version.as_bytes().to_vec()) } else { Err("it is broken".to_string()) };
             let from = match name.ends_with(".mp4") {
                 true => From::Read(Box::new(move |_, from, to| bytes().map(|b| b[from as usize..to as usize].to_vec())), Box::new(|_| Ok(Vec::new()))),
@@ -459,6 +460,17 @@ fn what_cannot_be_read_is_passed_over_and_named_and_the_rest_goes_on() {
     until("it is gone", || { d.links_now(); (there().0 == 0).then_some(()) });
     is(&[("2|day.jpg", true)]);
     until("the other comes", || { d.links_now(); (there() == (1, vec![b"2".to_vec()])).then_some(()) });
+    // one that was changed and cannot be read is shown as it was, and that is said
+    is(&[("2.1|day.jpg", false)]);
+    let failed = || { d.links_now(); link(d, &twins).and_then(|l| l["failed"].as_str().map(String::from)) };
+    let waits = |what: &str| until(what, || failed().filter(|f| f.contains(what)));
+    assert_eq!(waits("earlier"), "“day.jpg” could not be read: it is broken. The link still shows its earlier version");
+    assert_eq!(there(), (1, vec![b"2".to_vec()]));
+    // beside one that was never there, which one is named
+    is(&[("2.1|day.jpg", false), ("1|bad.jpg", false)]);
+    assert_eq!(waits("1 more"), "“day.jpg” and 1 more could not be read: it is broken. The link still shows the earlier version of “day.jpg”");
+    is(&[("2.1|day.jpg", true)]);
+    until("the newer comes, and nothing is said", || { (failed().is_none() && there() == (1, vec![b"2.1".to_vec()])).then_some(()) });
     d.lock(Why::Asked);
     w.rt.shutdown_background();
 }
