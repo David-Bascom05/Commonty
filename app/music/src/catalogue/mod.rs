@@ -155,11 +155,13 @@ pub(crate) fn ready_by(agent: &ureq::Agent, page: &Page, songs: &[(Song, Stream)
 
 /// What the page shows and a press would play: a record's source and id, and a song of it (none: its first).
 pub(crate) type Shown = (String, String, Option<String>);
+/// Reads a record, by its source and id, with the songs of it that play.
+pub(crate) type Opens<'a> = &'a dyn Fn(&str, &str) -> Result<(Page, Vec<(Song, Stream)>), String>;
 /// The most of them made ready for one look at a page.
 pub(crate) const MOST_SHOWN: usize = 8;
 /// The starts of what is on the screen, one after the other and behind what plays; `still`: the person
 /// still looks at them. One that does not come is asked for by its press.
-pub(crate) fn warm_shown(shown: &[Shown], record: &dyn Fn(&str, &str) -> Result<(Page, Vec<(Song, Stream)>), String>, made: &dyn crate::music_podcast::Ready, still: &dyn Fn() -> bool) {
+pub(crate) fn warm_shown(shown: &[Shown], record: Opens, made: &dyn crate::music_podcast::Ready, still: &dyn Fn() -> bool) {
     for (source, id, song) in shown.iter().take(MOST_SHOWN) {
         if !still() { return; }
         let Ok((page, songs)) = record(source, id) else { continue };

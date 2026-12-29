@@ -977,3 +977,24 @@ fn a_dictation_begun_while_a_meeting_is_worked_out_takes_neither_its_notes_nor_i
     let all = meetings(&d);
     assert_eq!((all["entries"].as_array().unwrap().len(), &all["left"]), (1, &json!([])));
 }
+
+#[test]
+fn a_no_to_a_correction_holds_until_a_lock_and_teaches_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    begin_as(&d, Kind::Dictation);
+    ask(&d, json!({ "do": "stop" })).unwrap();
+    let id = ask(&d, json!({ "do": "history" })).unwrap()["records"][0]["id"].clone();
+    let right = |text: &str| ask(&d, json!({ "do": "correct", "id": id, "text": text })).unwrap()["ask"].clone();
+    let asks = || {
+        right("Call Jon now.");
+        right("Call John now.").as_array().unwrap().len()
+    };
+    assert_eq!(asks(), 1);
+    ask(&d, json!({ "do": "dontLearn", "heard": "Jon", "written": "John" })).unwrap();
+    assert_eq!(asks(), 0);
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(asks(), 1);
+    assert_eq!(ask(&d, json!({ "do": "state" })).unwrap()["vocabulary"], json!({ "words": [], "corrections": [] }));
+}
