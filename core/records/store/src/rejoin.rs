@@ -282,11 +282,12 @@ impl Store {
     /// Puts to the person, once, what this device wrote that no longer counts
     /// and that it may not write again
     pub(crate) fn tell_uncounted(&mut self) -> Result<(), Error> {
-        let Some((cut, _)) = self.chain.access.cut(&self.replica.log) else { return Ok(()) };
-        if self.read_local("told") == self.replica.log {
+        if self.chain.access.cut(&self.replica.log).is_none() || self.read_local("told") == self.replica.log {
             return Ok(());
         }
-        let (safe, mut unsure) = self.replica.unsent(cut, &self.replica).ok_or(Error::Keys)?;
+        // told by what is in the batches that count, not by their number: some
+        // may have been sent, joined into fewer, before this folder was put back
+        let (safe, mut unsure) = self.replica.unsent(0, &self.replica).ok_or(Error::Keys)?;
         unsure.extend(safe);
         if !unsure.is_empty() {
             self.keep_unsent(&unsure)?;
@@ -526,6 +527,13 @@ impl Syncing<'_> {
                     left.extend_from_slice(&cut.to_le_bytes());
                     continue;
                 }
+                // what is past its end is made again with that
+                if let Some((end, _)) = self.chain.access.cut(&log) {
+                    let mut done = self.shut_done();
+                    let from = done.entry(log).or_insert(u64::MAX);
+                    *from = end.min(*from);
+                    self.keep_shut_done(&done)?;
+                }
             }
             let _ = std::fs::remove_file(path);
         }
@@ -539,21 +547,22 @@ impl Syncing<'_> {
         Ok(())
     }
 
-    /// Makes again what counted of this device's own earlier logs and never can
-    /// any more: a checkpoint settled among devices that had not heard of that
-    /// log, and what it had not seen is forgotten. Once for each batch
+    /// Makes again what a box has of this device's own earlier logs and never
+    /// can count: a checkpoint settled among devices that had not heard of that
+    /// log, and what it had not seen is forgotten; or it came to the box as the
+    /// log was set aside, and the folder was put back from a copy made before it
+    /// had that log. Once for each batch
     pub(crate) fn shut_since(&mut self) -> Result<(), Error> {
         let me = self.keys.device.public();
         let closing = self.read_local("close");
-        let held = self.read_local("shut");
-        let mut r = Reader(&held);
-        let mut done: BTreeMap<LogId, u64> = std::iter::from_fn(|| Some((r.array()?, r.varint()?))).collect();
+        let mut done = self.shut_done();
         let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log).map(|x| *x.0).collect();
         for log in mine {
-            let (Some(from), Some((cut, _))) = (self.replica.shut_out(&log), self.chain.access.cut(&log)) else { continue };
-            let to = done.get(&log).copied().unwrap_or(u64::MAX).min(cut);
+            let Some((cut, _)) = self.chain.access.cut(&log) else { continue };
+            let from = self.replica.shut_out(&log).map_or(cut, |n| n.min(cut));
+            let to = done.get(&log).copied().unwrap_or(u64::MAX);
             // one not gone over yet is made again from its journal
-            if from >= to || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
+            if !self.replica.batches().any(|x| x.0 == log && (from..to).contains(&x.1)) || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
                 continue;
             }
             // no journal: only what is held here, laid out to be read as that log
@@ -572,15 +581,26 @@ impl Syncing<'_> {
             self.remake(&old, from, whole, false)?;
             drop(old);
             done.insert(log, from);
-            let mut w = Writer::default();
-            for (log, from) in &done {
-                w.raw(log);
-                w.varint(*from);
-            }
-            self.keep_local("shut", &w.0)?;
+            self.keep_shut_done(&done)?;
             std::fs::remove_file(path)?;
         }
         Ok(())
+    }
+
+    /// From which batch on each earlier log of this device is made again already
+    fn shut_done(&self) -> BTreeMap<LogId, u64> {
+        let held = self.read_local("shut");
+        let mut r = Reader(&held);
+        std::iter::from_fn(|| Some((r.array()?, r.varint()?))).collect()
+    }
+
+    fn keep_shut_done(&self, done: &BTreeMap<LogId, u64>) -> Result<(), Error> {
+        let mut w = Writer::default();
+        for (log, from) in done {
+            w.raw(log);
+            w.varint(*from);
+        }
+        self.keep_local("shut", &w.0)
     }
 
     /// Notes what each writer has sent, and removes those silent too long

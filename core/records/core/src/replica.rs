@@ -514,7 +514,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 0 => true,
                 n if n > head.count => false,
                 n if n == base.count => was.last == base.last,
-                n => self.held.get(&(*log, n - 1)).is_none_or(|v| v.iter().any(|h| h.hash == was.last)),
+                n if !self.held.contains_key(&(*log, n - 1)) => true,
+                // of two under a number, the one that counts may be the other now
+                n => self.chosen(log, n - 1).is_some_and(|h| h.hash == was.last),
             };
             if !stands {
                 if was.count <= base.count {

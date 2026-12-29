@@ -74,4 +74,12 @@ structure Word where
   agreed : Bool
   covered : Std.U64
 
+/-- [commonty_records_rules::Place]
+    Source: 'core/records/rules/src/lib.rs', lines 224:0-228:1
+    Visibility: public -/
+structure Place where
+  log : Std.U128
+  n : Std.U64
+  index : Std.U32
+
 end RecordsRules

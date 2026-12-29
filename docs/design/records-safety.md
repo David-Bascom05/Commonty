@@ -101,7 +101,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 106 (in the app's read copy). Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -130,9 +130,18 @@ Rests on *Disk*, *One program*. Code: `replica.rs` `gather`, `next`; `store.rs`
 **C1. Where two people change the same thing apart, a field that keeps both keeps
 both, until somebody who has seen them picks.**
 Exactly: for *both*, *newest* and *member* cells the values held are those written
-that count and that no counting write by someone who had seen them replaces.
-Rests on *Crypto*. Code: `state.rs` `apply`; `next`. Today: model (`live`,
-`checkpoint_eq_live`); tested by the simulator for *both* and *member*.
+that count and that no counting write by someone who had seen them replaces. A change
+that is written again on top of what came meanwhile, however often, replaces only what
+its first version's writer had seen, though the batch that holds it then says it had seen
+more.
+Rests on *Crypto*. Code: `state.rs` `apply`; `next`, `rewrite_own`, `rules::replaces_again`.
+Today: code for what a change written again replaces
+(`made_again_replaces_only_seen`; and nothing it had replaced comes back by it,
+`made_again_replaces_all_it_did`), given that the first version replaces only what its
+writer saw, that a value of the writer's own log was written before the change, and that
+`next` replaces only what the rule says yes to: these three are only tested. Model for the
+rest (`live`, `checkpoint_eq_live`); tested by the simulator for *both* and *member*
+(`contract.rs`, `hunt.rs`). **Was false**: 104.
 
 **C2. Where the later one is to win, the same one wins everywhere, a change always
 beats what its writer had seen, and nobody can make a value that cannot be changed.**
@@ -249,7 +258,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`, `shut_since`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 107 (asked needlessly). **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -271,7 +280,8 @@ Rests on nothing. Code: `unsent`, `fetch`. Today: tested. **Was false**: 89.
 **E4. A folder that was copied, restored or run twice harms no one: both copies keep
 what they wrote, and every other device goes on.**
 Exactly: two batches under one number are both kept and noticed by their own device
-at its next sync that reaches both; until then every other writer reads and writes
+at its next sync that reaches both; the log then ends where the one that is not there to
+ask ended, and the other makes again what it wrote (E1); until then every other writer reads and writes
 as before.
 Rests on *Crypto*, *Random*. Code: `chosen`, `ready`, `forked`, `own_differs`.
 Today: tested for the copies themselves (`copies.rs`) and for a third
@@ -554,6 +564,10 @@ Each was red before its mend.
 | 101 | E1 | Two boxes, and two selves of one folder had each reached another of them. The log was closed where they part, as if each were there to make its own again: what the self before the copy was put back had sent was gone for everyone |
 | 102 | C3 | A play made again in a new log no box had heard of, and then in another, kept only that one's name for where it came from. Put back from a second copy, the folder did not know it again, and it was counted twice |
 | 103 | E1 | Notes sent under new keys were shut out by a checkpoint of those who could not read them. Their writer makes such notes again; put back from a copy, it took them for someone else's, and they were shown on no other device |
+| 104 | C1 | What a new device had written before it joined was written again on top of what came meanwhile, and replaced all of that though its writer had never seen it: of two passwords set apart one was gone, and a tag put back was taken out |
+| 105 | E1 | A note reached a box while its log was being set aside, and its folder was put back from a copy made before it had that log. The note was on the box and nobody made it again |
+| 106 | B1 | Of two batches under one number a device had read the one that does not count. Once it read the other its records were right, but the app's read copy went on showing what the first had written, such as a deleted note |
+| 107 | E1 | One taken off the list, whose folder was put back, was asked about a note of its own that counts: it had been sent in a batch with others |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

@@ -375,4 +375,61 @@ def most_num
   | none => ok core.num.U64.MAX
   | some v => ok v
 
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Place}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 223:9-223:14
+    Visibility: public -/
+def Place.Insts.CoreCloneClone.clone (self : Place) : Result Place := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Place}]
+    Source: 'core/records/rules/src/lib.rs', lines 223:9-223:14 -/
+@[reducible]
+def Place.Insts.CoreCloneClone : core.clone.Clone Place := {
+  clone := Place.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Place}]
+    Source: 'core/records/rules/src/lib.rs', lines 223:16-223:20 -/
+@[reducible]
+def Place.Insts.CoreMarkerCopy : core.marker.Copy Place := {
+  cloneInst := Place.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::replaces_again]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-246:1
+    Visibility: public -/
+@[rust_loop]
+def replaces_again_loop
+  (i : Std.U128) (i1 : Std.U64) (i2 : Std.U32) (before : Slice Place)
+  (i3 : Std.Usize) :
+  Result Bool
+  := do
+  let i4 := Slice.len before
+  if i3 < i4
+  then
+    let p ← Slice.index_usize before i3
+    if p.log = i
+    then
+      if p.n = i1
+      then
+        if p.index = i2
+        then ok true
+        else let i5 ← i3 + 1#usize
+             replaces_again_loop i i1 i2 before i5
+      else let i5 ← i3 + 1#usize
+           replaces_again_loop i i1 i2 before i5
+    else let i5 ← i3 + 1#usize
+         replaces_again_loop i i1 i2 before i5
+  else ok false
+partial_fixpoint
+
+/-- [commonty_records_rules::replaces_again]:
+    Source: 'core/records/rules/src/lib.rs', lines 234:0-246:1
+    Visibility: public -/
+def replaces_again
+  (own : Std.U128) (there : Place) (before : Slice Place) : Result Bool := do
+  if there.log = own
+  then ok true
+  else replaces_again_loop there.log there.n there.index before 0#usize
+
 end RecordsRules
