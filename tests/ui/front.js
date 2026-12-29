@@ -92,7 +92,7 @@ const TESTS = {
       issues: (o, r, kind, state) => ({ open: 1, closed: 1, items: [thread(state === "open" ? now : now - 500 * 86400)] }) }, to.activity("ann", "garden"));
     const said = box.querySelector(".year-top").textContent;
     must(said === "6 commits in the last year3 in the last 30 days", said);
-    const squares = (which) => [...box.querySelectorAll(`c-year .grid path${which}`)].reduce((n, d) => n + d.getAttribute("d").split("M").length - 1, 0);
+    const squares = (which) => [...box.querySelectorAll(`c-year .grid .days${which}`)].reduce((n, d) => n + getComputedStyle(d).clipPath.split("M").length - 1, 0);
     must(squares("") > 364 && squares("") <= 371, `${squares("")} days`);
     must(dayTip(0).startsWith("1 commit, ") && dayTip(2).startsWith("2 commits, ") && dayTip(1).startsWith("No commits, "), dayTip(2));
     must(box.querySelectorAll("c-year .grid i").length === 1, "more than the day under the mouse has an element");
@@ -103,7 +103,7 @@ const TESTS = {
       text.selectNodeContents(b);
       must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
     }
-    must(squares("[class]") === 3, "the days with commits do not stand out");
+    must(squares(":not(.l0)") === 3, "the days with commits do not stand out");
     must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
     must(box.textContent.includes("56 commits"), "no contributors");
     must(p.asked("activity").length === 1, "asked again though it is counted");
