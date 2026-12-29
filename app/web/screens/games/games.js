@@ -89,6 +89,16 @@ export function warm() {
   });
   return warming;
 }
+// the servers people who are no friends invited this person to, each waiting
+// for a yes (Home says so)
+export function offered() {
+  const mine = sitting;
+  return ask({ do: "servers" }).then((s) => {
+    if (mine !== sitting) return [];
+    servers = s;
+    return s.offers ?? [];
+  });
+}
 // commands sent this session, by server, and how many lines a console keeps
 const history = new Map();
 const KEPT_LINES = 5000;
@@ -219,10 +229,8 @@ function settingsFields(g, values) {
   const seen = new Set();
   const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
   const more = g.settings.filter((s) => !first.includes(s));
-  return [
-    ...first.map((f) => field(f, values?.[f.var])),
-    more.length ? el("details", {}, el("summary", { text: "More settings" }), ...more.map((f) => field(f, values?.[f.var]))) : null,
-  ];
+  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var])));
+  return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
 // Search (home.js): the member's servers and the library's games by name
