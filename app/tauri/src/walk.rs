@@ -5620,12 +5620,18 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
+        // (a size changed while sizes were told: the step it was in, and what is told
+        // of its size next, which is what the message was about)
         // WALK_RTT_MS: the link to wherever the film is converted takes this long to answer
         // (a home network about 5 ms, a relay about 120): PlayerJumpTimes says what jumps cost then
         let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
             "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
-             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
+             window.addEventListener('error', (e) => {{ window.__loop = /ResizeObserver/.test(e.message) ? window.__errors.length : null;\
+               window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno + ', in ' + (window.__step ?? 'the start') + ', ' + innerWidth + ' wide'); }});\
+             {{ const Sizes = window.ResizeObserver; window.ResizeObserver = class extends Sizes {{ constructor(f) {{ super((all, me) => {{\
+               if (window.__loop != null) {{ window.__errors[window.__loop] += ', told next: ' + all.map((e) => e.target.localName + '.' + e.target.className).join(' '); setTimeout(() => {{ window.__loop = null; }}); }}\
+               f(all, me); }}); }} }}; }}\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
@@ -5665,6 +5671,7 @@ pub fn run(app: tauri::AppHandle) {
                     Some(js) => js.to_string(),
                     None => format!("document.querySelector({:?})", st.expect),
                 };
+                let _ = w.eval(format!("window.__step = {:?}", st.name));
                 // a step without an act looks at the page as it is
                 if st.act.is_empty() {
                     let _ = w.eval("window.__heldBefore = false");
