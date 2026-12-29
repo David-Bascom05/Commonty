@@ -27,6 +27,7 @@ crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result
 crate::confined: impl Folder :: pub fn read_small(&self, rel: &str, most: u64) -> std::io::Result<Vec<u8>>
 crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn settle(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn size(&self, rel: &str) -> std::io::Result<u64>
 crate::confined: impl Folder :: pub fn space(&self) -> std::io::Result<(u64, u64)>
 crate::confined: impl Folder :: pub fn sub(&self, rel: &str) -> std::io::Result<Folder>
