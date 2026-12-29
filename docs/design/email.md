@@ -294,7 +294,7 @@ where the list's one file allows:
   sitting's memory (a lock drops it) and read from there.
 - The screen asks for 100 messages at a time, and more as it is scrolled.
 - A search reads the texts this device keeps for it: in small letters, the
-  first 64 KB of each message, compressed and sealed to a key of this
+  names of its files and the first 64 KB of each message, compressed and sealed to a key of this
   device's, in a file of the app's (`mail-search-<account>`), which is never
   synced: the index every app's search uses (search.md). They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
