@@ -1750,7 +1750,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
-            let bytes = device.file_whole(n, PHONE_MOST as u64)?;
+            let bytes = device.file_whole(n, PHONE_MOST)?;
             return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
                 Err(e) if e != "not saved" => Err(e),
                 _ => device.uploads(),
