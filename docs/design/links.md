@@ -290,7 +290,9 @@ unless the person chooses another end.
 - The page first says that it opens once, and only its button opens it. A
   browser makes up a number for its opening and gets the content again with it
   for ten minutes, should an answer be cut short. The door writes the opening
-  down before it sends a byte, so a restart gives it to nobody else.
+  down before it sends a byte. A door that was started again gives it to
+  nobody, not to that browser either: it cannot tell how long ago it was. If an
+  answer was cut short by that, the person sends a new link.
 - Such a link is ordered only once the links site has answered how often the
   member's links were opened: a door from before that was counted would give it
   to anyone.

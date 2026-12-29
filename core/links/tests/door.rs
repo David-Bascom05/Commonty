@@ -824,13 +824,23 @@ fn a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more() 
     assert_eq!(got.iter().filter(|g| **g).count(), 1, "{got:?}");
     let who = &numbers[got.iter().position(|g| *g).unwrap()];
     assert_eq!(door.opened(&ANN), BTreeMap::from([(hex::encode([9; 32]), (1, now))]));
-    // an answer cut short: that one gets it again, for a while, also from a
-    // door that was started again; and nobody else does
-    drop(door);
-    let door = w.door("a");
+    // an answer cut short: that one gets it again, for a while; and nobody else
     let soon = w.at(now + 60);
     assert!(served(&door.serve(&held(Some(who)), soon)) && served(&door.serve(&list, soon)));
     assert!(matches!(door.serve(&held(Some(&[77; 32])), soon), Answer::Nothing));
     let after = w.at(now + commonty_links::opens::LASTS);
-    assert!([list, held(Some(who)), held(Some(&[78; 32]))].iter().all(|r| matches!(door.serve(r, after), Answer::Nothing)), "gone, for whoever opened it too");
+    let gone = |door: &Door, now| [ask([9; 32]), held(Some(who)), held(Some(&[78; 32]))].iter().all(|r| matches!(door.serve(r, now), Answer::Nothing));
+    assert!(gone(&door, after), "gone, for whoever opened it too");
+    drop(door);
+
+    // the same on a door that is started again: its clock begins anew, so it
+    // cannot tell how long ago it was, and gives it to nobody
+    let door = w.door("a");
+    for now in [0, 60, 1000] {
+        w.at(now);
+        assert!(gone(&door, now), "{now}");
+        assert_eq!(door.opened(&ANN).get(&hex::encode([9; 32])).map(|o| o.0), Some(1), "its owner is told");
+    }
+    drop(door);
+    assert!(gone(&w.door("a"), w.at(5)), "and again");
 }
