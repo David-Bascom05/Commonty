@@ -412,7 +412,6 @@ the core with its own tool in the window, **large** several of those, or a chang
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
-| Layers turned on and off | Acrobat ? | not built: shown as the file says | small |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
 | Tags for screen readers made and checked | Acrobat | not built | large |
