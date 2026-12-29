@@ -896,7 +896,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
         let a = LocalArbiter::from_seed([seed; 32]);
         let mut last = None;
         for g in 0..gen {
-            assert!(a.claim(&lease, 1, 77, g, now()));
+            assert!(a.claim(&lease, 1, 77, g, now()).granted());
             last = a.commit(&lease, 1, now());
         }
         last.unwrap()
@@ -4625,7 +4625,7 @@ fn of_two_versions_put_at_once_the_newer_stays() {
         let a = LocalArbiter::from_seed([42; 32]);
         let mut last = None;
         for g in 0..gen {
-            assert!(a.claim(&lease, 1, 77, g, now()));
+            assert!(a.claim(&lease, 1, 77, g, now()).granted());
             last = a.commit(&lease, 1, now());
         }
         last.unwrap().encode()
@@ -4904,4 +4904,134 @@ fn a_restore_test_reads_the_boxes_and_changes_nothing_on_them() {
     let anew: Places = (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(w.keys.signer().clone()))) as Arc<dyn PieceStore>)).collect();
     let r = ask(&w.keys, &anew, None).unwrap();
     assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::Silent { place: ids[1] }]));
+}
+
+// A removed device's record of other content under the name of `good`, and its
+// pieces: names and bytes
+fn others_record(good: &Stripe, phone: &Client) -> Vec<(String, Vec<u8>)> {
+    let mut theirs = good.clone();
+    let mut has = Vec::new();
+    for i in 0..good.n() {
+        let d = data(good.piece_len as usize, 70 + i as u64);
+        let (file, fp) = commonty_storage::piece::make(&good.bundle, i, good.k, good.m, &d);
+        theirs.fingerprints[i as usize] = fp;
+        theirs.roots[i as usize] = commonty_storage::piece::root_of(&d);
+        has.push((commonty_storage::stripe::piece_name(&good.bundle, good.k, good.m, i), file));
+    }
+    theirs.sign(phone.device_key().as_ref());
+    has.push((commonty_storage::stripe::stripe_name(&good.bundle, good.k, good.m), theirs.encode()));
+    has
+}
+
+// Box 2 has a record of other content under a file's name and refuses the good
+// one: it gets no piece in any round and is no holder, so repair counts the
+// piece as missing, until a fourth box gets it. No good piece goes
+// anywhere, one that is there twice or on box 2 itself with them
+#[test]
+#[cfg_attr(feature = "home-loss-protection", ignore = "home-loss protection is on in this build: a box holds a pinned name to its value, so it has no other record of it")]
+fn a_box_with_another_record_is_no_place_for_a_piece() {
+    for (boxes, twice, its_own) in [(3, false, false), (3, true, false), (3, false, true), (4, false, false), (4, true, false)] {
+        let said = format!("{boxes} boxes, twice {twice}, its own {its_own}");
+        let w = World::new(boxes);
+        let mut laptop = w.device("laptop");
+        laptop.set_ratio("", 2, 1).unwrap();
+        let doc = data(300_000, 21);
+        laptop.put("doc", &doc).unwrap();
+        laptop.sync().unwrap();
+        let phone = phone_beside(&w, &mut laptop);
+        laptop.sync().unwrap();
+        let good = laptop.cat.bundles.values().filter_map(|b| b.stripe.clone()).max_by_key(|s| s.len).unwrap();
+        let name = commonty_storage::stripe::stripe_name(&good.bundle, good.k, good.m);
+        let whole = || -> std::collections::BTreeSet<(usize, u32)> {
+            (0..boxes).flat_map(|i| (0..good.n()).map(move |p| (i, p))).filter(|(i, p)| commonty_storage::repair::good_piece(w.boxes[*i].store.as_ref(), &good, *p).is_some()).collect()
+        };
+        let place = |i: usize| place_id(&w.boxes[i].key.verifying_key().to_bytes());
+        let Some(shut) = whole().iter().map(|(i, _)| *i).max() else { panic!("no piece") };
+        let theirs = others_record(&good, &phone);
+        let (record, pieces) = theirs.split_last().unwrap();
+        for (p, (n, bytes)) in pieces.iter().enumerate() {
+            let held = w.boxes[shut].store.get(n).ok();
+            if let Some(b) = held.as_ref().filter(|_| twice) {
+                w.boxes[(0..boxes).find(|i| *i != shut && whole().iter().any(|(at, _)| at == i)).unwrap()].store.put(n, b).unwrap();
+            }
+            if !(its_own && held.is_some()) {
+                let _ = w.boxes[shut].store.delete(n);
+                w.boxes[shut].store.put(n, bytes).unwrap_or_else(|e| panic!("{p}: {e}"));
+            }
+        }
+        w.boxes[shut].store.put(&record.0, &record.1).unwrap();
+        laptop.revoke("phone").unwrap();
+        let before = whole();
+        let live: Vec<usize> = (0..boxes).collect();
+        let lists = |i: usize| w.boxes[i].store.get(&name).ok().and_then(|b| Stripe::decode(&b).ok()).filter(|s| s.content_commitment() == good.content_commitment()).map(|s| s.holders.iter().filter(|h| h.place == place(shut)).count());
+        w.repair_report(&live, true);
+        let r = w.repair_report(&live, true);
+        assert_eq!(r.rebuilt, 0, "{said}: {r:?}");
+        assert!(whole().is_superset(&before), "{said}: {before:?}, then {:?}", whole());
+        let listed: Vec<_> = (0..boxes).filter(|i| *i != shut).filter_map(lists).collect();
+        assert!(!listed.is_empty() && listed.iter().all(|n| *n == usize::from(its_own)), "{said}: {listed:?}");
+        laptop.sync().unwrap();
+        let short = boxes == 3 && !twice && !its_own;
+        assert_eq!((r.missing_pieces > 0, r.short_stripes > 0), (short, short), "{said}: {r:?}");
+        if boxes == 4 {
+            let at: std::collections::BTreeSet<usize> = whole().iter().map(|(i, _)| *i).collect();
+            assert_eq!(at.len(), 3, "{said}: {:?}", whole());
+        }
+        assert_eq!(laptop.get("doc").unwrap(), doc);
+        let mut new = w.device("new");
+        new.sync().unwrap();
+        assert_eq!(new.get("doc").unwrap(), doc, "{said}");
+    }
+}
+
+// Box 2 says it lost its piece, and not what record it has: it stays a holder
+#[test]
+#[cfg_attr(feature = "home-loss-protection", ignore = "home-loss protection is on in this build: a box holds a pinned name to its value, so it has no other record of it")]
+fn a_box_that_does_not_say_its_record_stays_a_holder() {
+    struct Untold(Arc<dyn PieceStore>, std::io::ErrorKind);
+    impl PieceStore for Untold {
+        fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Err(self.1.into()) }
+        fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+            if name.starts_with("stripes/") { Err(self.1.into()) } else { self.0.get(name) }
+        }
+        fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, at, len) }
+        fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+        fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
+        fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> { self.0.list_page(prefix, after, limit) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> { self.0.takes_checkpoints() }
+        commonty_storage::no_retention!();
+    }
+    use std::io::ErrorKind::{ConnectionRefused, Other, TimedOut};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(300_000, 21)).unwrap();
+    laptop.sync().unwrap();
+    let phone = phone_beside(&w, &mut laptop);
+    laptop.sync().unwrap();
+    let good = laptop.cat.bundles.values().filter_map(|b| b.stripe.clone()).max_by_key(|s| s.len).unwrap();
+    for (n, bytes) in others_record(&good, &phone) {
+        let _ = w.boxes[2].store.delete(&n);
+        w.boxes[2].store.put(&n, &bytes).unwrap();
+    }
+    laptop.revoke("phone").unwrap();
+    let name = commonty_storage::stripe::stripe_name(&good.bundle, good.k, good.m);
+    let there = place_id(&w.boxes[2].key.verifying_key().to_bytes());
+    let lists = || Stripe::decode(&w.boxes[0].store.get(&name).unwrap()).unwrap().holders.iter().any(|h| h.place == there);
+    for told in [Some(TimedOut), Some(ConnectionRefused), Some(Other), None] {
+        assert!(lists(), "before {told:?}");
+        let mut fleet = w.fleet(0);
+        if let Some(e) = told {
+            fleet.stores[2] = fleet.stores[2].take().map(|s| Arc::new(Untold(s, e)) as Arc<dyn PieceStore>);
+        }
+        let throttle = Throttle::new(0);
+        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY, arbiter: &w.arbiter, throttle: &throttle, now: now(), full: commonty_storage::repair::FullCheck::ALWAYS,
+            quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered };
+        let signers = commonty_storage_net::service::signers_in(w.boxes[0].store.as_ref(), &w.keys.owner());
+        run_box(&fleet, 0, &signers, &|_| 0, &helpers);
+    }
+    assert!(!lists(), "it said what record it has");
 }

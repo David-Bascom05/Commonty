@@ -218,8 +218,8 @@ MAY = {
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
-        OWN: "put",
-        "a save never finished, and complete ones past the number kept": "prune",
+        OWN: "clear_unfinished put save",
+        "a backup whose files the good one before it holds too, byte for byte, or one past the number or the room kept; where only one can stay beside a new one, that one was read to its end first": "let_go",
     },
     "core/git/box/src/bin/commonty-git-box.rs": {OWN: "bundle"},
     "core/git/box/src/scan.rs": {

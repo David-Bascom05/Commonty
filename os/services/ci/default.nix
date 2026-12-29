@@ -36,6 +36,10 @@ let
       windows = (pkgs.callPackage ../../../core/ci/images/windows { }).firmware;
     };
   }));
+  egress = import ../egress.nix { inherit lib pkgs; } {
+    name = "ci"; what = "CI jobs"; uids = "${toString cfg.uid}-${toString cfg.uid}";
+    loaded = "/run/commonty-ci/egress";
+  };
 in {
   imports = [ ./images.nix ];
   options.commonty.ci = {
@@ -95,31 +99,29 @@ in {
       "d /run/commonty-ci 0700 root root -"
       "d /run/commonty-ci/inbox 0700 root root -"
     ];
-    systemd.services.commonty-ci-transport = {
-      wantedBy = [ "multi-user.target" ];
-      before = [ "commonty-control.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${lib.getExe cfg.package} transport-init";
-        UMask = "0077";
-      };
-    };
     # QEMU's user networking and passt (Cloud Hypervisor's) provide no
     # forwarded inbound ports, and both open the job's connections as sockets
-    # of the CI user. This independent host rule prevents those outbound
-    # sockets reaching local/LAN/metadata/job services, including a public
-    # address assigned to this host itself.
+    # of the CI user: hosted computers' rules hold those too (../egress.nix),
+    # and no attempt starts before they are loaded (adapter.rs, EGRESS)
+    systemd.services = egress // {
+      commonty-ci-transport = {
+        wantedBy = [ "multi-user.target" ];
+        before = [ "commonty-control.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${lib.getExe cfg.package} transport-init";
+          UMask = "0077";
+        };
+      };
+    };
+    # a job has no IPv6, whatever becomes of those
     networking.nftables.enable = true;
-    networking.nftables.tables.commonty-ci = {
+    networking.nftables.tables.commonty-ci-ipv6 = {
       family = "inet";
       content = ''
         chain output {
           type filter hook output priority filter; policy accept;
-          meta skuid ${toString cfg.uid} fib daddr type local reject
-          meta skuid ${toString cfg.uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10,
-            127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
-            192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 } reject
           meta skuid ${toString cfg.uid} meta nfproto ipv6 reject
         }
       '';
