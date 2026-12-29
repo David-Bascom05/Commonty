@@ -185,6 +185,14 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             r["text"] = json!(to);
             Ok(json!({ "record": r, "ask": ask }))
         }
+        "learnFrom" => {
+            if action["say"].as_str().is_some_and(|w| !commonty_voice::rewrite::learns(w)) {
+                return Ok(json!({ "other": true }));
+            }
+            let known: commonty_voice::vocab::Vocabulary = serde_json::from_value(s.vocabulary.clone()).map_err(|e| e.to_string())?;
+            let r = json!({ "id": s.history.first().map(|r| r["id"].clone()), "ask": known.to_ask_of("I use common tea every day.", &asked("text")) });
+            Ok(if r["ask"] == json!([]) { json!({ "ask": [], "why": commonty_voice::api::NOTHING_TO_LEARN }) } else { r })
+        }
         "learn" => {
             let rule = json!({ "heard": action["heard"], "written": action["written"], "edited": 1_790_001_000u64, "deleted": false, "learnt": true });
             s.vocabulary["corrections"].as_array_mut().ok_or("no corrections")?.push(rule);

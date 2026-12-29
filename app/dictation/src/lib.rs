@@ -1323,11 +1323,15 @@ impl DictationExt for Device {
                 }).unwrap_or(false);
                 Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard() }))
             }
-            Some("correct") => {
+            Some(what @ ("correct" | "learnFrom")) => {
                 let mut r = api.run(action)?;
                 let unwanted = sitting(self)?.memory(|l: &mut Live| l.unwanted.clone()).unwrap_or_default();
                 if let Some(ask) = r["ask"].as_array_mut() {
+                    let some = !ask.is_empty();
                     ask.retain(|p| !unwanted.contains(&pair_of(p)));
+                    if some && ask.is_empty() && what == "learnFrom" {
+                        r["why"] = json!(commonty_voice::api::NOTHING_TO_LEARN);
+                    }
                 }
                 Ok(r)
             }

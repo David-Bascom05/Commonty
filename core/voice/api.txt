@@ -43,6 +43,7 @@ crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, S
 crate::api: pub const HISTORY: &str
 crate::api: pub const LEFT: &str
 crate::api: pub const LIBRARY: &str
+crate::api: pub const NOTHING_TO_LEARN: &str
 crate::api: pub struct Api<'a>
 crate::api: pub struct Api<'a> :: pub device: &'a str
 crate::api: pub struct Api<'a> :: pub files: &'a dyn Files
@@ -248,6 +249,7 @@ crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct
 crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct Pair :: pub written: String
 crate::learn: impl Vocabulary
 crate::learn: impl Vocabulary :: pub fn to_ask(&self, before: &str, after: &str) -> Vec<Pair>
+crate::learn: impl Vocabulary :: pub fn to_ask_of(&self, said: &str, part: &str) -> Vec<Pair>
 crate::learn: pub const LONGEST: usize
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Edited
@@ -397,9 +399,10 @@ crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused ::
 crate::rewrite: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooLong
 crate::rewrite: impl std::error::Error for Refused
 crate::rewrite: impl std::fmt::Display for Refused
-crate::rewrite: pub const EXPECTED: [&str; 4]
+crate::rewrite: pub const EXPECTED: [&str; 5]
 crate::rewrite: pub fn asked(text: &str, command: Command) -> Option<(String, String)>
 crate::rewrite: pub fn command(said: &str) -> Option<Command>
+crate::rewrite: pub fn learns(said: &str) -> bool
 crate::rewrite: pub fn most(text: &str) -> usize
 crate::rewrite: pub fn shown(text: &str, answer: &str, command: Command) -> Result<String, Refused>
 crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May

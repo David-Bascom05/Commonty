@@ -124,7 +124,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 
 | | Built | Not built |
 |---|---|---|
-| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from a correction in another app: Flow notices a word typed over. In Commonty's own history it is built: after a correction it asks whether to always write it so |
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Flow notices by itself when a word is typed over in another app. Here the person says so: after a correction in the history, or with the corrected word selected in another app and "learn this", it asks whether to always write it so |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-words learnt from corrections made in other apps, a tone per app, and the command shortcut on macOS.
+a tone per app, words learnt from corrections in other apps without a word being said, and the command shortcut on macOS.
 
 ## Engines
 
@@ -598,7 +598,13 @@ Synced through storage, in the member's own space (What is kept, and where).
     where it is not known here whether two words sound alike; a text written anew.
   - Kept of it: the two words and the time. Not learnt from: an app the person has Dictation stay out of, also since, and what is in no
     history (Android's password fields and those that ask not to be learnt from).
-- Not built: learning from a text in another app. There, "learn this" of the selected words will ask the same. When the member edits the
+- "Learn this", said of words selected in another app (the command shortcut), or pressed on the page Selected text, asks the same. The
+  words, put right there, are compared on this device with its last five dictations in the history, a few words with those that sound like
+  them; no model is asked, and the text is sent nowhere and not kept. Nothing is learnt from what no command can read (a password field, a
+  terminal, an app the person said never for), nor from a dictation into an app they have Dictation stay out of. Where the app is not
+  known (Wayland) the page shows the words, and the question, before anything is learnt, as everywhere. Without a history there is
+  nothing to compare with, and the page says so.
+- Not built: when the member edits the
   text in the pill before it is typed, or uses "Correct last dictation" (a menu entry and a hotkey), the
   changed words are offered as a correction ("Always write 'common tea' as
   'Commonty'?"). Nothing is learnt silently from what the member types in
