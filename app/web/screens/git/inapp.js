@@ -98,6 +98,12 @@ const host = {
     : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
 };
 
+// an issue made from outside Git's own pages (Monty): where it is
+export async function issue(repo, title, body) {
+  const r = await own.newIssue(me(), repo, title, body);
+  return to.issue(me(), repo, r.number);
+}
+
 let at = "/";
 const walked = trail();
 

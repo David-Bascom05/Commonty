@@ -1,3 +1,4 @@
+use serde_json::json;
 mod common;
 use common::*;
 use commonty_monty::actions::*;
@@ -184,8 +185,9 @@ fn voice_goes_through_the_same_send() {
 
 #[test]
 fn events_are_plain_typed_records() {
-    let j = Event::Ask { ask_id: 3, text: "<b>x</b>".into(), offers_always: false }.to_json();
+    let j = Event::Ask { ask_id: 3, text: "<b>x</b>".into(), offers_always: false, action: "a.b".into(), args: vec![("title".into(), Value::Str("t".into()))] }.to_json();
     assert_eq!(j["t"], "ask");
+    assert_eq!((&j["action"], &j["args"]["title"]), (&json!("a.b"), &json!("t")));
     assert_eq!(j["text"], "<b>x</b>", "data, drawn as text by the window");
     // an Execute never carries the arguments to the window
     let j = Event::Execute { action: "files.move".into(), args: vec![("x".into(), Value::Int(1))] }.to_json();

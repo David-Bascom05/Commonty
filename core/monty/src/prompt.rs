@@ -19,8 +19,18 @@ pub enum Page {
     /// a small model takes it for the answer
     Untold,
     Told,
-    /// for a message about it only
+    /// for a message about it only (`about_here`)
     Aside,
+}
+
+/// Words that point at what is open. A language left out costs little: he does not know which page is meant
+const HERE: &[&str] = &[
+    "this", "these", "here", "page", "screen", "hier", "dies", "diese", "dieser", "dieses", "diesem", "diesen", "seite", "bildschirm", "ici", "ce", "cet", "cette", "ces", "écran", "aquí", "aqui", "esta", "este",
+    "esto", "página", "pantalla", "tela", "isto", "isso", "qui", "questa", "questo", "pagina", "schermo", "deze", "dit", "scherm",
+];
+
+fn about_here(message: &str) -> bool {
+    message.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| HERE.contains(&w))
 }
 
 #[derive(Clone, Debug)]
@@ -134,9 +144,14 @@ pub fn build(i: &PromptInput) -> Built {
     if i.short.is_some() {
         // each word is read before the first is written
         let on = if i.state.summary.is_empty() { &i.state.title } else { &i.state.summary };
-        if i.page != Page::Untold && !on.is_empty() {
+        let told = match i.page {
+            Page::Untold => false,
+            Page::Told => true,
+            // named by itself, it is taken for the answer to a plain question
+            Page::Aside => about_here(i.message),
+        };
+        if told && !on.is_empty() {
             let _ = match i.page {
-                // a model that answers in words takes a page named by itself for the answer
                 Page::Aside => writeln!(p, "(If the message says \"this page\" or \"here\", it means {}. Else leave it out.)", escape(on)),
                 _ => writeln!(p, "(The page open now: {})", escape(on)),
             };
