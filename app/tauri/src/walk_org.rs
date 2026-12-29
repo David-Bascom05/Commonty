@@ -134,6 +134,29 @@ pub(crate) static ACCEPTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(value: &Value) {
     if let Some(on) = value["orgAdded"].as_bool() { ADDED.store(on, SeqCst); }
+    // a person in no family and no organisation yet, and back again
+    if let Some(on) = value["orgNone"].as_bool() {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if on && kept.is_none() {
+            let none = World { records: vec![], ..made() };
+            *kept = Some(with(|w| std::mem::replace(w, none)));
+        } else if !on {
+            if let Some(was) = kept.take() { with(|w| *w = was); }
+        }
+    }
+}
+static KEPT: Mutex<Option<World>> = Mutex::new(None);
+
+// its tests take turns: there is one of it
+#[cfg(test)]
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
+
+/// Who is in a space, by their account's key, with their name and role: what
+/// the walk's Projects shares a team by
+pub(crate) fn people_of(space: &str) -> Vec<(String, String, String)> {
+    let Some(v) = commonty_accounts::users::hex32(space).ok().and_then(|id| shown(&id).ok()) else { return vec![] };
+    let s = |p: &Value, k: &str| p[k].as_str().unwrap_or_default().to_string();
+    v["people"].as_array().into_iter().flatten().filter(|p| p["role"].is_string()).map(|p| (s(p, "key"), s(p, "username"), s(p, "role"))).collect()
 }
 
 /// The `org` command, answered from the walk's organisations; `needs_pin`:
@@ -294,6 +317,7 @@ mod tests {
 
     #[test]
     fn the_walks_organisations() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let l = org(json!({ "do": "list" }), false).unwrap();
         let titles: Vec<_> = l.as_array().unwrap().iter().map(|o| o["title"].as_str().unwrap().to_string()).collect();
         assert_eq!(titles, ["acme", "ourfamily", "studio"]);

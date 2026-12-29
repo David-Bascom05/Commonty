@@ -64,16 +64,18 @@ const SCALES = [["off", "Off", "minus"], ["points", "Points (1, 2, 3, 5, 8)", "e
 function whoSees(m) {
   if (m.space || !status?.organisations) return null;
   const spaces = spaceList().filter((s) => s.id && s.sections.includes("files"));
+  const elsewhere = () => toApp("settings", { tab: "orgs" });
+  const shareWith = (s) => confirmPopup({ title: `Share ${m.name} with ${s.title}?`, danger: false, yes: "Share", onyes: () => share(m.id, s.id).catch((e) => { fail(e); throw e; }),
+    text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs stay with you. It cannot be only yours again.` });
   // others come through a family or an organisation: the first is made there
-  if (!spaces.length) return section("People", row("Only you", null, face(m.people[0]?.name ?? "")), addLine("Add people", () => toApp("settings", { tab: "orgs" })));
-  const who = choice("Who sees it", "", [["", "Only you", () => face(m.people[0]?.name ?? "")], ...spaces.map((s) => [s.id, `Everyone in ${s.title}`, s.kind === "family" ? "team" : "all"])], (to) => {
-    const s = spaces.find((x) => x.id === to);
-    if (!s) return;
-    draw(); // as it is until it is shared
-    confirmPopup({ title: `Share ${m.name} with ${s.title}?`, danger: false, yes: "Share", onyes: () => share(m.id, to).catch((e) => { fail(e); throw e; }),
-      text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs stay with you. It cannot be only yours again.` });
+  const add = addLine("Add people", async () => {
+    if (!spaces.length) { elsewhere(); return; }
+    const { picker } = await import("../../kit/picker.js"), here = () => (add.isConnected ? add : document.querySelector(".pj-add-people")); // drawn anew under the list
+    if (here()) picker(here(), { label: "Add people", find: here, items: [...spaces.map((s) => ({ value: s.id, label: `Everyone in ${s.title}`, icon: s.kind === "family" ? "team" : "all" })), { value: "", label: "Another family or organisation", icon: "plus" }],
+      onpick: (id) => { const s = spaces.find((x) => x.id === id); if (s) shareWith(s); else elsewhere(); } });
   });
-  return section("People", row("Who sees it", who));
+  add.classList.add("pj-add-people");
+  return section("People", row("Only you", null, face(m.people[0]?.name ?? "")), add);
 }
 
 function body() {

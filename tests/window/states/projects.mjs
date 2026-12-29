@@ -839,11 +839,11 @@ async function together(p) {
     const made = window.__sent.find((a) => a.do === "newTeam"); no("the team is sent as " + JSON.stringify(made), made?.space === family && made.name === "Garden");
     // the team there is, shared from its settings: asked first, and sent once
     await go({ kind: "settings", team: "T" }); await wait(300);
-    const sees = () => $("[data-choice='Who sees it']"); no("a team of one's own does not say who sees it", sees()?.querySelector(".w").textContent === "Only you");
+    const alone = () => all(".pj-set").find((s) => s.querySelector("h2").textContent === "People")?.querySelector(".name").textContent.endsWith("Only you"), sees = () => $(".pj-add-people button"); no("a team of one's own does not say who sees it", alone() && sees());
     if (sees()) {
       window.__sent.length = 0; sees().click(); await wait(300);
       all("[role=option]").find((o) => o.textContent.includes("Our family"))?.click(); await wait(300);
-      no("sharing a team is not asked first", $(".c-popup-text")?.textContent.includes("Everyone in Our family") && !window.__sent.some((a) => a.do === "moveTeam") && sees().querySelector(".w").textContent === "Only you");
+      no("sharing a team is not asked first", $(".c-popup-text")?.textContent.includes("Everyone in Our family") && !window.__sent.some((a) => a.do === "moveTeam") && alone());
       all(".c-popup-foot button").at(-1)?.click(); await wait(400);
       const sent = window.__sent.filter((a) => a.do === "moveTeam"); no("a team is shared as " + JSON.stringify(sent), sent.length === 1 && sent[0].team === "T" && sent[0].space === family && !$(".c-popup"));
     }
