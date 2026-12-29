@@ -1,7 +1,8 @@
 // Saves on a known version (src/based.rs)
 use commonty_storage::boxes::{Faults, MemStore};
-use commonty_storage::client::{safe_name, Client};
+use commonty_storage::client::{safe_name, Client, Saved};
 use commonty_storage::keys::Keys;
+use commonty_storage::VersionId;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -97,6 +98,35 @@ fn the_same_save_given_twice_is_one_version() {
     w.c.put_on("notes.txt", b"v3", Some(other)).unwrap();
     assert_eq!(w.c.get("other.txt").unwrap(), b"o");
     assert_eq!(w.c.list().iter().filter(|l| l.path == "notes.txt").count(), 2);
+}
+
+// A save kept elsewhere (the device's saves) is given again after a crash: its
+// own version answers for it, and no other with the same bytes does
+#[test]
+fn a_kept_save_is_one_version_and_never_another_s() {
+    let mut w = world();
+    let (_d, mut phone) = other_device(&w, "phone");
+    let put = |c: &mut Client, now: u64, at: u64, after: Option<VersionId>, on: VersionId| {
+        c.clock = Some(now);
+        c.put_saved("notes.txt", b"same", Some(on), Saved { at, after }).unwrap()
+    };
+    w.c.clock = Some(1_000_000);
+    let v1 = w.c.put("notes.txt", b"v1").unwrap();
+    w.c.sync().unwrap();
+    phone.sync().unwrap();
+    let theirs = put(&mut phone, 1_000_010, 1_000_010, None, v1);
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    let mine = put(&mut w.c, 1_000_020, 1_000_005, None, v1);
+    assert_ne!(mine, theirs, "the other device's is its own");
+    assert_eq!(put(&mut w.c, 1_000_030, 1_000_005, None, v1), mine, "given twice");
+    // one made later, and one made in the same second
+    let later = put(&mut w.c, 1_000_040, 1_000_035, None, v1);
+    assert!(![mine, theirs].contains(&later));
+    let same_second = put(&mut w.c, 1_000_040, 1_000_040, Some(later), v1);
+    assert!(![mine, theirs, later].contains(&same_second));
+    assert_eq!(put(&mut w.c, 1_000_050, 1_000_040, Some(later), v1), same_second, "given twice");
+    assert_eq!(w.c.list().len(), 4);
 }
 
 #[test]

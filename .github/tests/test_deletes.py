@@ -77,8 +77,12 @@ MAY = {
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "a copy of it was set aside": "look_at",
+        CARRIES: "delete unlink",
+        "storage has the text, or the removal, on its disk": "given",
+        "the boxes have it; not known is no": "sent",
+        "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
-        "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/signin.rs": {CARRIES: "delete"},
@@ -98,7 +102,6 @@ MAY = {
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
-        ASKED: "remove",
         SPENT: "keep_open not_sent",
         "a copy of it was set aside": "note_at",
     },
@@ -109,7 +112,6 @@ MAY = {
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {
-        CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
