@@ -187,7 +187,7 @@ fn corner((r, c): (Coord, Coord), (row, column): (u32, u32)) -> String {
 }
 
 // a sheet's name in small letters; None for another file's, and for several sheets
-fn named(s: &str) -> Option<String> {
+pub(crate) fn named(s: &str) -> Option<String> {
     let s = s.strip_suffix('!')?;
     let s = s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).map_or(s.to_string(), |s| s.replace("''", "'"));
     (!s.contains([':', '['])).then(|| s.to_lowercase())
@@ -195,5 +195,6 @@ fn named(s: &str) -> Option<String> {
 
 /// A sheet's name before a cell: in quotes but where none can be needed
 pub(crate) fn before(name: &str) -> String {
-    if name.len() > 3 && name.bytes().all(|c| c.is_ascii_alphabetic()) { format!("{name}!") } else { format!("'{}'!", name.replace('\'', "''")) }
+    let word = name.eq_ignore_ascii_case("true") || name.eq_ignore_ascii_case("false");
+    if name.len() > 3 && !word && name.bytes().all(|c| c.is_ascii_alphabetic()) { format!("{name}!") } else { format!("'{}'!", name.replace('\'', "''")) }
 }

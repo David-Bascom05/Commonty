@@ -4,7 +4,7 @@
 use crate::catalogue::shelf::Shelf;
 use crate::music::{free_json, free_key, free_songs, listed, Families, Store, ME};
 use crate::music_podcast::Ready;
-use commonty_app_device::device::Device;
+use commonty_app_device::device::{now, Device};
 use commonty_music_core::entry::TrackRef;
 use commonty_music_core::history;
 use commonty_music_core::tags::Tags;
@@ -31,13 +31,18 @@ fn this_device(device: &Device) -> Result<String, String> {
 /// A song that is over, as it is written down: one of a library, or `key` of a catalogue.
 struct Over { track: TrackRef, key: Option<String>, len: u32, at: i64, secs: u32 }
 
+/// Whose an episode or a catalogue's song is that was listened to: also one over while locked, which no sitting knows.
+fn whose(l: &Listened, ready: &dyn Ready) -> Option<Arc<crate::music_podcast::Playing>> {
+    ready.get(&l.track.id).map(|(p, _)| p).or_else(|| Some(l.of.get::<crate::music_podcast::Pair>()?.0.clone()))
+}
+
 /// What of `all` the person's history takes. An episode has a place of its own and is none.
 fn over(all: Vec<Listened>, ready: &dyn Ready) -> Vec<Over> {
     let secs = |ms: u64| u32::try_from(ms / 1000).unwrap_or(u32::MAX);
     all.into_iter().filter_map(|l| {
         let (at, len) = (i64::try_from(l.at_ms / 1000).ok()?, l.length_ms.map(secs));
         if l.track.space != crate::music_podcast::SPACE { return Some(Over { track: l.track, key: None, len: len.unwrap_or(0), at, secs: l.secs }); }
-        let (playing, _) = ready.get(&l.track.id)?;
+        let playing = whose(&l, ready)?;
         let r = playing.record.as_ref()?;
         let key = format!("{}/{}/{}", r.source, r.id, r.song);
         let len = len.or(playing.seconds.and_then(|s| u32::try_from(s).ok())).unwrap_or(0);
@@ -45,9 +50,45 @@ fn over(all: Vec<Listened>, ready: &dyn Ready) -> Vec<Over> {
     }).collect()
 }
 
+/// How near its end an episode counts as heard: what follows is seldom more than who made it.
+const NEAR_END_MS: u64 = 30_000;
+/// Whether a place in an episode is its end.
+pub(crate) fn to_its_end(ms: u64, length_ms: Option<u64>) -> bool { length_ms.is_some_and(|l| ms + NEAR_END_MS >= l) }
+
+/// An episode, how far into it, and whether that is its end.
+type Place = (Arc<crate::music_podcast::Playing>, u64, bool);
+
+/// The episodes among them, each with the place it was left at: also one that ended, or gave way to the
+/// next, while Commonty was locked and no page was there to say so.
+pub(crate) fn places(all: &[Listened], ready: &dyn Ready) -> Vec<Place> {
+    all.iter().filter(|l| l.track.space == crate::music_podcast::SPACE).filter_map(|l| {
+        let p = whose(l, ready).filter(|p| !p.feed.is_empty())?;
+        Some((p, l.to_ms, to_its_end(l.to_ms, l.length_ms)))
+    }).collect()
+}
+
+fn keep_places(device: &Device, lib: Arc<RwLock<Music>>, heard: Vec<Place>) {
+    if heard.is_empty() { return; }
+    device.behind("music", move |s| {
+        let store = Store(s.device());
+        for (p, ms, done) in heard {
+            // one of no podcast they follow has no place to keep
+            let _ = lib.write().unwrap_or_else(|e| e.into_inner()).listened(&Mine(&store), &p.feed, &p.episode, ms, done, now() as i64);
+        }
+    });
+}
+
+/// Commonty is unlocked: the place of the episode at hand, which played on, or was paused, with no page there.
+pub(crate) fn place_now(device: &Device, lib: Arc<RwLock<Music>>, ready: &dyn Ready, player: &Player) {
+    let s = player.status();
+    let Some((p, _)) = s.track.filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| ready.get(&t.id)).filter(|(p, _)| !p.feed.is_empty()) else { return };
+    keep_places(device, lib, vec![(p, s.position_ms, to_its_end(s.position_ms, s.length_ms))]);
+}
+
 /// The songs that are over since the last look, written down behind the page.
 pub(crate) fn note(device: &Device, lib: Arc<RwLock<Music>>, shelf: Arc<Shelf>, ready: &dyn Ready, player: &Player) {
     let all = player.listened();
+    keep_places(device, lib.clone(), places(&all, ready));
     if all.is_empty() || lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused { return; }
     let all = over(all, ready);
     if all.is_empty() { return; }

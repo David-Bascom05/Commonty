@@ -44,7 +44,7 @@ mod tests {
 
     fn track(id: &str, container: Container, read: Tags) -> Track {
         Track { id: id.into(), original: id.into(), size: 5, container, codec: Codec::Flac, rate: 44_100, channels: 2, depth: None, length_ms: None, bitrate: None,
-            delay: 0, padding: 0, read, edited: Tags::default(), small: None, art: None, lyrics: false, added: 1 }
+            delay: 0, padding: 0, read, edited: Tags::default(), small: None, art: None, lyrics: false, loud: None, added: 1 }
     }
     fn tags(title: &str, artist: &str, album: &str, track: Option<u16>) -> Tags {
         let some = |s: &str| (!s.is_empty()).then(|| s.to_string());

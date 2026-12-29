@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod both;
-pub use both::{Stamp, Write};
+pub use both::{Put, Stamp, Write};
 mod undo;
 pub use undo::{Tracked, Undone, MAX_STEPS};
 

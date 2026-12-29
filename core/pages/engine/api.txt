@@ -135,6 +135,11 @@ crate: pub use undo::
 crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp
 crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp :: pub at: i64
 crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub key: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub map: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub value: serde_json::Value
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub at: i64
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub counter: i32
@@ -145,6 +150,7 @@ crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub peer: u6
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub value: Json
 crate::both: impl Doc
 crate::both: impl Doc :: pub fn put_written(&mut self, of: &str, peer: u64, counter: i32) -> Result<Write, Error>
+crate::both: impl Doc :: pub fn puts(&self, maps: &[&str]) -> Result<Vec<Put>, Error>
 crate::both: impl Doc :: pub fn settle(&mut self) -> Result<bool, Error>
 crate::both: impl Doc :: pub fn stamps(&self, beside: &[String]) -> Result<BTreeMap<String, (Stamp, Stamp)>, Error>
 crate::both: impl Doc :: pub fn writes(&self, of: Option<&str>) -> Result<Vec<Write>, Error>

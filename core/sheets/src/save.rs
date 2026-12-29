@@ -13,7 +13,7 @@ use crate::{Refused, Value, DAMAGED};
 use std::collections::{BTreeMap, HashSet};
 
 const LOST: Refused = Refused("This spreadsheet can't be saved safely: read again, it was not the same. Nothing was changed in the file.");
-const TYPES: &str = "[Content_Types].xml";
+pub(crate) const TYPES: &str = "[Content_Types].xml";
 
 enum Sum {
     None,
@@ -321,7 +321,7 @@ fn worked_out_on_opening(xml: &str) -> Result<String, Refused> {
     Ok(format!("{}<{p}calcPr fullCalcOnLoad=\"1\"/>{}", &xml[..at], &xml[at..]))
 }
 
-fn without(xml: &str, name: &str, which: &dyn Fn(&Tag) -> bool) -> Result<String, Refused> {
+pub(crate) fn without(xml: &str, name: &str, which: &dyn Fn(&Tag) -> bool) -> Result<String, Refused> {
     let (mut out, mut done, mut t) = (String::with_capacity(xml.len()), 0, Tags::new(xml));
     while let Some(tag) = t.next()? {
         if tag.open && tag.name == name && which(&tag) {

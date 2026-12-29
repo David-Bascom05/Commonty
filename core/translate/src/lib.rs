@@ -19,7 +19,6 @@
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
 
 mod audio;
-#[cfg(any(target_os = "android", target_os = "linux", test))]
 mod clock;
 mod commit;
 #[cfg(test)]
@@ -35,6 +34,9 @@ mod talk;
 mod text;
 pub mod tongues;
 
+/// Times of day as a clock shows them, as the model gets them; `last`: the text
+/// is whole
+pub use clock::told as times_told;
 pub use engine::{Engine, Error, Event, Talk};
 pub use text::{detect, pieces};
 pub use tongues::Tongue;

@@ -229,7 +229,7 @@ export function go(name, params = {}, sure = false) {
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
     confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
-      onyes: async () => go(name, params, true) });
+      onyes: async () => { current?.screen.discard?.(); go(name, params, true); } });
     return;
   }
   current?.screen.leave?.();
@@ -582,7 +582,7 @@ function renderBanner() {
   }
 }
 
-const unsaved = () => Boolean(current?.screen.unsaved?.());
+const unsaved = () => Boolean(current?.screen.unsaved?.(true));
 hold("screen", unsaved);
 
 // locking, closing or quitting while something is not saved. An entry or a Send in

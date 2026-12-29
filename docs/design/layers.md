@@ -88,7 +88,7 @@ is using it ever waits for anything but this device's own disk.
 | `saves(app)`: `save`, `update`, `remove` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk |
 | `later`, `grow` | the same, once the outcome is told | show "saved" only then | never |
 | `read`, `record`, `names`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
-| `saves(app).keep_here` (`saves.rs`) | on this device's disk, sealed, when it returns | never sent: the place in a song that plays, wanted only after a crash | the disk |
+| `saves(app).keep_here` (`saves.rs`) | on this device's disk, sealed, when it returns | never sent, `let_go_here` takes it away: the place in a song that plays, what is not saved in an Excel file, wanted only after a crash | the disk |
 | `this_sitting`, `Sitting::now` | the time from an unlock to a lock; false from the first moment of a lock | ask `now` before each step of long work | never |
 | `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way | never |
 | `sitting.memory(\|t: &mut T\| ..)` | emptied by the lock; nothing is put back after it | hold everything of a person's there, never in a `static` | only for the app's own other use of the same `T`: do no slow work inside |

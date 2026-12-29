@@ -1,5 +1,7 @@
 //! The conversation as the screen shows it, kept in memory only: built from
 //! the engine's events, gone on Close or a lock
+use crate::careful::{doubts, so_far, Doubt};
+use crate::holding::Sure;
 use commonty_translate::{Event, Lang, Tongue};
 use serde::Serialize;
 use std::time::Instant;
@@ -26,6 +28,8 @@ pub struct Line {
     pub back: Option<String>,
     /// not spoken: typed during the talk, to be read as it stands
     pub typed: bool,
+    /// words of it that may hurt if they are wrong, seen when it is over
+    pub doubts: Vec<Doubt>,
     /// when it last changed (Talk::since)
     #[serde(skip)]
     pub rev: u64,
@@ -90,12 +94,19 @@ impl Talk {
                 l.heard = solid;
                 l.hearing = open;
             }
-            Event::Translated { line, solid, open, .. } => {
+            Event::Translated { line, solid, open, whole, .. } => {
                 let l = self.line(self.base + line);
                 l.said = solid;
                 l.draft = open;
+                if whole {
+                    let found = self.doubts_so_far(line).0;
+                    let number = self.base + line;
+                    if self.doubted(line) != found {
+                        self.line(number).doubts = found;
+                    }
+                }
             }
-            Event::Done { .. } => {}
+            Event::Done { line } => self.doubt(self.base + line),
             Event::Behind { ms, lost_ms } => {
                 self.behind = ms > 0;
                 self.lost |= lost_ms > 0;
@@ -144,6 +155,45 @@ impl Talk {
             (l.said, l.draft, l.back) = (said, draft, back);
         }
         there
+    }
+
+    /// Looks for words in line `number` that may be wrong and would hurt
+    pub fn doubt(&mut self, number: u64) {
+        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return };
+        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return };
+        let mine = mine.into();
+        let (from, to) = if l.side == Some(Side::Yours) { (mine, theirs) } else { (theirs, mine) };
+        let found = doubts(from, &l.heard, to, &l.said);
+        if l.doubts != found {
+            self.line(number).doubts = found;
+        }
+    }
+
+    // the same for a line still spoken, of all that is translated of it, also
+    // what may change
+    fn doubts_so_far(&self, line: u64) -> (Vec<Doubt>, Sure) {
+        let number = self.base + line;
+        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return (Vec::new(), Sure::Right) };
+        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return (Vec::new(), Sure::Right) };
+        let mine = mine.into();
+        let (from, to) = if l.side == Some(Side::Yours) { (mine, theirs) } else { (theirs, mine) };
+        let made = zeroize::Zeroizing::new(format!("{}{}", l.said, l.draft));
+        so_far(from, &l.heard, to, &made, &l.said)
+    }
+
+    /// What is known of line `line` of this sitting, as far as it is made
+    pub fn sure(&self, line: u64) -> Sure {
+        self.doubts_so_far(line).1
+    }
+
+    /// The line of this sitting that `number` is
+    pub fn heard_as(&self, number: u64) -> Option<u64> {
+        number.checked_sub(self.base).filter(|_| number < TYPED)
+    }
+
+    /// The doubts shown on line `line` of this sitting
+    pub fn doubted(&self, line: u64) -> &[Doubt] {
+        self.lines.iter().find(|l| l.line == self.base + line).map_or(&[], |l| &l.doubts)
     }
 
     /// The person's own language, as the talk has it
@@ -203,4 +253,9 @@ fn wipe(l: &mut Line) {
         s.zeroize();
     }
     l.back.zeroize();
+    for d in &mut l.doubts {
+        d.said.zeroize();
+        d.meant.zeroize();
+    }
+    l.doubts.clear();
 }
