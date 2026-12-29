@@ -43,7 +43,7 @@ WALKED = {
     "commonty-shared-pdf": ["files", "pages", "mail"],
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
-    # how files come in: watched folders (Photos) and picked files
+    # how files come in: watched folders (Photos, Files) and picked files
     "commonty-shared-take": ["files", "mail", "pages", "photos"],
     "commonty-app-updater": ["shell"],
     # nothing in the window uses it yet: its page brings a section of its own
@@ -81,7 +81,7 @@ SCREENS = {
     "app/web/shared/pdf": ["files", "pages", "mail"],
     "app/web/shared/file": ["files", "mail", "git"],
     "app/web/shared/video": ["files", "photos", "movies"],
-    "app/web/shared/take": ["photos"],
+    "app/web/shared/take": ["files", "photos"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
 SCREENS |= {"app/web/shared/preview": ["git", "mail", "files"], "app/web/shared/photo": ["photos"],
