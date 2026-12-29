@@ -37,7 +37,7 @@ pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Wa
     let name = format!("{}.txt", list.name.replace(['/', '\\'], "_"));
     let size = text.len() as u64;
     let made = move |_: &Device| Ok(vec![(WHOLE.to_string(), text.clone().into_bytes()), (SONGS.to_string(), drawn.clone())]);
-    Ok((list.name.clone(), vec![Want { name, version, size, about: serde_json::json!({ "songs": songs.len() }), from: From::Made(Box::new(made)) }]))
+    Ok((list.name.clone(), vec![Want { name, version, thing: None, size, about: serde_json::json!({ "songs": songs.len() }), from: From::Made(Box::new(made)) }]))
 }
 
 /// `Artist - Title`, a line for each: what other players and Commonty's own

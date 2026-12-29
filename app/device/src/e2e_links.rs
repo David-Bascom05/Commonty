@@ -361,7 +361,7 @@ impl crate::hooks::Service for Shelf {
     fn forget(&self, _: &Device, _: u64) {}
     fn linked(&self, _: &Device, _: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
         let make = |_: &Device| Ok(vec![(WHOLE.to_string(), b"one book".to_vec())]);
-        let want = || crate::links::Want { name: "book.txt".into(), version: "1".into(), size: 8, about: json!(null), from: crate::links::From::Made(Box::new(make)) };
+        let want = || crate::links::Want { name: "book.txt".into(), version: "1".into(), thing: None, size: 8, about: json!(null), from: crate::links::From::Made(Box::new(make)) };
         Some(if READABLE.load(std::sync::atomic::Ordering::SeqCst) { Ok(("Books".into(), vec![want()])) } else { Err("the shelf cannot be read".into()) })
     }
 }
@@ -388,6 +388,77 @@ fn an_app_that_cannot_be_read_hides_no_link_and_keeps_none_from_ending() {
     ask(d, json!({ "do": "end", "id": books }));
     until("it is ended", || { d.links_now(); (opened(w.site, &address, None).err() == Some(404)).then_some(()) });
     until("and gone from the list", || { d.links_now(); link(d, &books).is_none().then_some(()) });
+    d.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+/// An app whose things are these: a name, and whether it can be read.
+struct Crate;
+static IN_IT: std::sync::Mutex<Vec<(&str, bool)>> = std::sync::Mutex::new(Vec::new());
+impl crate::hooks::Service for Crate {
+    fn forget(&self, _: &Device, _: u64) {}
+    fn linked(&self, _: &Device, _: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
+        use crate::links::{From, Want};
+        let want = |(name, reads): &(&'static str, bool)| {
+            // `1|a.txt`: a thing that its name does not say
+            let (thing, name, reads) = name.split_once('|').map_or((None, *name, *reads), |(t, n)| (Some(t), n, *reads));
+            let version = thing.unwrap_or(name);
+            let bytes = move || if reads { Ok(version.as_bytes().to_vec()) } else { Err("it is broken".to_string()) };
+            let from = match name.ends_with(".mp4") {
+                true => From::Read(Box::new(move |_, from, to| bytes().map(|b| b[from as usize..to as usize].to_vec())), Box::new(|_| Ok(Vec::new()))),
+                false => From::Made(Box::new(move |_| Ok(vec![(WHOLE.to_string(), bytes()?)]))),
+            };
+            Want { name: name.into(), version: version.into(), thing: thing.map(String::from), size: version.len() as u64, about: json!(null), from }
+        };
+        Some(Ok(("Crate".into(), IN_IT.lock().unwrap().iter().map(want).collect())))
+    }
+}
+
+#[test]
+fn what_cannot_be_read_is_passed_over_and_named_and_the_rest_goes_on() {
+    crate::hooks::register("crate", &Crate);
+    let w = world();
+    let d = &w.ann;
+    let is = |all: &[(&'static str, bool)]| *IN_IT.lock().unwrap() = all.to_vec();
+    is(&[("a.txt", true), ("b.txt", true)]);
+    let id = ask(d, json!({ "do": "make", "app": "crate", "from": ["all"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(d, &id)["address"].as_str().unwrap().to_string();
+    let shows = |names: &[&str]| {
+        d.links_now();
+        let (list, got) = opened(w.site, &address, None).ok()?;
+        assert!(got.iter().all(|(name, bytes)| name.as_bytes() == &bytes[..]));
+        let mut all: Vec<String> = list.items.into_iter().map(|i| i.name).collect();
+        all.sort();
+        (all == names).then_some(list.coming)
+    };
+    // one is taken out while two that came cannot be read, whichever way
+    is(&[("b.txt", true), ("bad.jpg", false), ("bad.mp4", false), ("c.txt", true), ("d.mp4", true)]);
+    assert_eq!(until("the rest is as it is now", || shows(&["b.txt", "c.txt", "d.mp4"])), 2);
+    let said = until("the one that sends is done", || link(d, &id).filter(|l| l["failed"].is_string()));
+    assert_eq!((said["failed"].as_str(), said["opens"].as_bool()), (Some("“bad.jpg” and 1 more could not be read: it is broken"), Some(true)));
+    // with nothing but those left to send, what is taken out still goes
+    is(&[("bad.jpg", false), ("bad.mp4", false), ("c.txt", true)]);
+    assert_eq!(until("it is taken out", || shows(&["c.txt"])), 2);
+    // they can be read again
+    is(&[("bad.jpg", true), ("c.txt", true)]);
+    assert_eq!(until("it comes", || shows(&["bad.jpg", "c.txt"])), 0);
+    assert!(ready(d, &id)["failed"].is_null());
+    // a new link of one that cannot be read shows no empty page
+    is(&[("bad.jpg", false)]);
+    let other = ask(d, json!({ "do": "make", "app": "crate", "from": ["one"] }))["made"].as_str().unwrap().to_string();
+    let said = until("it is said why", || { d.links_now(); link(d, &other).filter(|l| l["failed"].is_string()) });
+    assert_eq!((said["failed"].as_str(), said["opens"].as_bool()), (Some("“bad.jpg” could not be read: it is broken"), Some(false)));
+    // the first of two that one name would say is taken out: the second has the
+    // name now and cannot be read, and what is gone is not shown in its place
+    is(&[("1|day.jpg", true), ("2|day (2).jpg", false)]);
+    let twins = ask(d, json!({ "do": "make", "app": "crate", "from": ["two"] }))["made"].as_str().unwrap().to_string();
+    let address = until("one is there", || { d.links_now(); link(d, &twins).filter(|l| l["opens"] == true) })["address"].as_str().unwrap().to_string();
+    let there = || opened(w.site, &address, None).map(|(l, got)| (l.items.len(), got.into_values().collect::<Vec<_>>())).unwrap();
+    assert_eq!(there(), (1, vec![b"1".to_vec()]));
+    is(&[("2|day.jpg", false)]);
+    until("it is gone", || { d.links_now(); (there().0 == 0).then_some(()) });
+    is(&[("2|day.jpg", true)]);
+    until("the other comes", || { d.links_now(); (there() == (1, vec![b"2".to_vec()])).then_some(()) });
     d.lock(Why::Asked);
     w.rt.shutdown_background();
 }
