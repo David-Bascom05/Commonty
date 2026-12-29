@@ -293,6 +293,45 @@ impl World {
     }
 }
 
+// pictures on other servers: named as it opens, asked for only by the press
+// (nobody is there, so none come), and never in Spam
+#[test]
+fn pictures_from_other_servers_are_never_fetched_in_spam() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    let raw = b"From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: Sale\r\nContent-Type: text/html\r\n\r\n<p>Sale</p><img src=\"https://127.0.0.1/a.png\"><img src=\"https://nobody.invalid/b.png\">\r\n";
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let r = agent.post(&format!("{}/test/email", w.mail)).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(&raw[..]).unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(ann.test_box_fetch(&ann_box), 1);
+    let id = list(&ann, MailFilter::default())["entries"][0]["id"].as_str().unwrap().to_string();
+    let open = || ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
+    let ask = || ann.mail(&Mail::Pictures { id: id.clone() });
+    assert_eq!((&open()["pictures"], &open()["blocked"]), (&json!(2), &json!(2)));
+    let got = ask().unwrap();
+    assert_eq!((&got["came"], &got["blocked"]), (&json!(0), &json!(2)));
+    // printed: those the person has shown in this message, and only then
+    let dot = commonty_app_core::message::picture(b"GIF89a\x01\x00\x01\x00rest").unwrap();
+    let came = std::sync::Arc::new(std::collections::HashMap::from([("https://nobody.invalid/b.png".to_string(), dot.clone())]));
+    let keep = |of: &str| crate::pictures::keep(&ann.this_sitting().unwrap(), of, came.clone());
+    let printed = |shown| ann.mail_page(&id, "9 March 2026", shown).unwrap().matches(&dot).count();
+    assert_eq!(printed(true), 0);
+    keep(&id);
+    assert_eq!((printed(true), printed(false)), (1, 0));
+    keep("another");
+    assert_eq!(printed(true), 0);
+    keep(&id);
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    assert!(crate::pictures::shown(&ann, &id).is_empty() && ann.mail_page(&id, "x", true).is_err());
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(printed(true), 0, "a lock empties it");
+    ann.mail(&Mail::MarkAll { ids: vec![id.clone()], read: None, spam: Some(true), archived: None, trashed: None }).unwrap();
+    assert_eq!(open()["pictures"], 0);
+    assert_eq!(ask(), Err("Pictures are not loaded in Spam".into()));
+}
+
 #[test]
 fn outside_mail_member_mail_spam_search_and_aliases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -485,6 +524,25 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // all at once, beside what is in the folder: nothing there is written over
+    let into = tmp.path().join("all");
+    std::fs::create_dir(&into).unwrap();
+    std::fs::write(into.join("report.pdf"), "mine").unwrap();
+    assert_eq!(bob.save_attachments(&bid, &into).unwrap(), 2);
+    assert_eq!(bob.save_attachments(&bid, &into).unwrap(), 2);
+    let mut there: Vec<_> = std::fs::read_dir(&into).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["notes é (2).txt", "notes é.txt", "report (2).pdf", "report (3).pdf", "report.pdf"]);
+    assert_eq!(std::fs::read(into.join("report.pdf")).unwrap(), b"mine");
+    assert_eq!(std::fs::read(into.join("report (2).pdf")).unwrap(), report);
+    // a phone's dialog takes one file
+    let (name, packed, files) = bob.zipped_attachments(&bid).unwrap();
+    assert_eq!((name.as_str(), files), ("Der Bericht für dich.zip", 2));
+    let mut packed = zip::ZipArchive::new(std::io::Cursor::new(packed)).unwrap();
+    assert_eq!(packed.file_names().map(|n| n.unwrap().into_owned()).collect::<Vec<_>>(), ["report.pdf", "notes é.txt"]);
+    let mut first = Vec::new();
+    std::io::Read::read_to_end(&mut packed.by_index(0).unwrap(), &mut first).unwrap();
+    assert_eq!(first, report);
     // looked at: the same bytes, in parts, and its text where it has one
     let part = |index, start, len| bob.attachment_part(&bid, index, start, len);
     let first = part(0, 0, u64::MAX).unwrap();

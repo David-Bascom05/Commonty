@@ -33,6 +33,12 @@ const MOST_HTML: usize = 4 << 20;
 // newsletter has a few thousand) the HTML is shown as text
 const MOST_TAGS: usize = 20_000;
 const MOST_INLINE: usize = 8 << 20;
+// its pictures as written into the frame, each time one is shown: a message
+// can show one picture any number of times
+const MOST_PLACED: usize = 32 << 20;
+// addresses of pictures elsewhere, and how large one of them may be drawn
+const MOST_REMOTE: usize = 100;
+const MOST_PIXELS: u64 = 40_000_000;
 // what the window is given of the text at most
 const MOST_TEXT: usize = 1 << 20;
 const MOST_LINKS: usize = 500;
@@ -80,6 +86,10 @@ pub struct Shown {
     pub attachments: Vec<Part>,
     /// images and other content from elsewhere, left out
     pub blocked: usize,
+    /// where the pictures from elsewhere are, each once: what a press can have
+    /// fetched
+    #[serde(skip)]
+    pub remote: Vec<String>,
     /// why the message is shown other than as sent
     pub note: Option<String>,
     /// a message shown as text, split where its links are: what the page
@@ -294,6 +304,50 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// A fetched picture for `show_with`: only bytes that are one of the kinds
+/// drawn here, whatever its server calls them, and none that is small to
+/// send and vast to draw
+pub fn picture(bytes: &[u8]) -> Option<String> {
+    let kind = image_type(bytes)?;
+    let (w, h) = pixels(kind, bytes)?;
+    (u64::from(w) * u64::from(h) <= MOST_PIXELS).then(|| format!("data:{kind};base64,{}", base64(bytes)))
+}
+
+// its width and height, as its first bytes say
+fn pixels(kind: &str, b: &[u8]) -> Option<(u32, u32)> {
+    let be = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let be16 = |i: usize| Some(u32::from(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?)));
+    let le = |i: usize| Some(u32::from(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)));
+    let le24 = |i: usize| Some(le(i)? | u32::from(*b.get(i + 2)?) << 16);
+    match kind {
+        "image/png" => Some((be(16)?, be(20)?)),
+        "image/gif" => Some((le(6)?, le(8)?)),
+        "image/webp" => match b.get(12..16)? {
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            b"VP8L" => {
+                let v = le(21)? | le(23)? << 16;
+                Some(((v & 0x3fff) + 1, (v >> 14 & 0x3fff) + 1))
+            }
+            b"VP8 " => Some((le(26)? & 0x3fff, le(28)? & 0x3fff)),
+            _ => None,
+        },
+        _ => {
+            // a JPEG: the frame's header is behind any number of others
+            let mut i = 2;
+            loop {
+                while *b.get(i)? == 0xff && *b.get(i + 1)? == 0xff {
+                    i += 1;
+                }
+                let (mark, len) = ((*b.get(i)? == 0xff).then(|| b.get(i + 1))??, be16(i + 2)? as usize);
+                if (0xc0..=0xcf).contains(mark) && ![0xc4, 0xc8, 0xcc].contains(mark) {
+                    return Some((be16(i + 7)?, be16(i + 5)?));
+                }
+                i += 2 + len;
+            }
+        }
+    }
+}
+
 fn base64(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -315,12 +369,47 @@ struct Cleaned {
     html: String,
     links: Vec<String>,
     blocked: usize,
+    remote: Vec<String>,
     used: HashSet<String>,
+    /// how much of `html` is pictures
+    placed: usize,
+}
+
+/// What of a message's pictures goes into the frame, and what does not
+#[derive(Default)]
+struct Pictures {
+    placed: Vec<String>,
+    size: usize,
+    used: HashSet<String>,
+    blocked: usize,
+    remote: Vec<String>,
+}
+
+// the address a picture elsewhere is asked for at: https, also where the
+// message says http
+fn picture_address(src: &str) -> Option<String> {
+    let lower = src.get(..8.min(src.len())).unwrap_or_default().to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &src[8..]
+    } else if lower.starts_with("http://") {
+        &src[7..]
+    } else {
+        src.strip_prefix("//")?
+    };
+    let rest = rest.split('#').next()?;
+    if rest.is_empty() || rest.len() > 4096 || rest.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = String::from("https://");
+    for b in rest.bytes() {
+        if b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b) { url.push(b as char) } else { url.push_str(&format!("%{b:02X}")) }
+    }
+    Some(url)
 }
 
 /// HTML cleaned for the frame: `images` are the message's own, by content
-/// id, as data URIs
-fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
+/// id, as data URIs; `fetched` those from elsewhere, by address
+fn clean_html(html: &str, images: &HashMap<String, String>, fetched: &HashMap<String, String>) -> Cleaned {
     let mut nonce = [0u8; 8];
     // the links' placeholders cannot be guessed by the message
     if getrandom::getrandom(&mut nonce).is_err() {
@@ -328,9 +417,8 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
     }
     let marker = format!("#m{}-", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>());
     let links = Arc::new(Mutex::new(Vec::<String>::new()));
-    let blocked = Arc::new(Mutex::new(0usize));
-    let used = Arc::new(Mutex::new(HashSet::<String>::new()));
-    let (l, b, u, imgs, m) = (links.clone(), blocked.clone(), used.clone(), images.clone(), marker.clone());
+    let pictures = Arc::new(Mutex::new(Pictures::default()));
+    let (l, p, imgs, came, m) = (links.clone(), pictures.clone(), images.clone(), fetched.clone(), marker.clone());
 
     let tags: HashSet<&str> = [
         "a", "abbr", "b", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del",
@@ -387,20 +475,27 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
             }
             ("img", "src") => {
                 let v = value.trim();
-                let found = v
-                    .get(..4)
-                    .filter(|s| s.eq_ignore_ascii_case("cid:"))
-                    .and_then(|_| {
-                        let key = cid_key(&v[4..]);
-                        imgs.get(&key).map(|d| (key, d.clone()))
-                    });
-                match found {
-                    Some((key, data)) => {
-                        u.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
-                        Some(Cow::Owned(data))
+                let mut p = p.lock().unwrap_or_else(|e| e.into_inner());
+                let own = v.get(..4).filter(|s| s.eq_ignore_ascii_case("cid:")).map(|_| cid_key(&v[4..]));
+                let data = match &own {
+                    Some(key) => imgs.get(key),
+                    None => picture_address(v).and_then(|url| {
+                        if p.remote.len() < MOST_REMOTE && !p.remote.contains(&url) {
+                            p.remote.push(url.clone());
+                        }
+                        came.get(&url)
+                    }),
+                };
+                // its place, as a link's: the picture itself comes last
+                match data.filter(|d| p.size + d.len() <= MOST_PLACED) {
+                    Some(data) => {
+                        p.size += data.len();
+                        p.placed.push(data.clone());
+                        p.used.extend(own);
+                        Some(Cow::Owned(format!("{m}p{}", p.placed.len() - 1)))
                     }
                     None => {
-                        *b.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                        p.blocked += 1;
                         None
                     }
                 }
@@ -418,9 +513,22 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
         let at = format!("href=\"{marker}{i}\"");
         html = html.replace(&at, &format!("href=\"#\" data-link=\"{i}\" title=\"{}\"", escape(target)));
     }
-    let blocked = *blocked.lock().unwrap_or_else(|e| e.into_inner());
-    let used = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Cleaned { html, links, blocked, used }
+    let Pictures { placed, size, used, blocked, remote } = std::mem::take(&mut *pictures.lock().unwrap_or_else(|e| e.into_inner()));
+    if !placed.is_empty() {
+        let mark = format!("{marker}p");
+        let mut whole = String::with_capacity(html.len() + size);
+        let mut pieces = html.split(mark.as_str());
+        whole.push_str(pieces.next().unwrap_or_default());
+        for piece in pieces {
+            let end = piece.find(|c: char| !c.is_ascii_digit()).unwrap_or(piece.len());
+            if let Some(data) = piece[..end].parse::<usize>().ok().and_then(|i| placed.get(i)) {
+                whole.push_str(data);
+            }
+            whole.push_str(&piece[end..]);
+        }
+        html = whole;
+    }
+    Cleaned { html, links, blocked, remote, used, placed: size }
 }
 
 /// The frame's whole document around a cleaned body: its policy first, then
@@ -430,6 +538,40 @@ pub fn frame_document(body: &str) -> String {
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_POLICY}\">\
          <meta name=\"referrer\" content=\"no-referrer\"><script>{FRAME_SCRIPT}</script></head><body>{body}</body></html>"
+    )
+}
+
+/// The one style of a printed message, the app's own
+const PRINT_STYLE: &str = "@page{margin:16mm}html{font:11pt/1.45 sans-serif;color:#000;background:#fff}body{margin:0}h1{font-size:15pt;line-height:1.25;margin:0 0 8pt;overflow-wrap:anywhere}dl{margin:0 0 14pt;padding:0 0 10pt;border-bottom:1pt solid #000;display:grid;grid-template-columns:auto 1fr;gap:2pt 10pt;font-size:9.5pt}dt{font-weight:700}dd{margin:0;overflow-wrap:anywhere}h1,dl{break-inside:avoid;break-after:avoid}p,li,blockquote,pre,main{orphans:3;widows:3}h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid}img{max-width:100%;break-inside:avoid}img:not([height]){height:auto}table{max-width:100%}tr:not(:has(p,div,table,h1,h2,h3,ul,ol)){break-inside:avoid}pre,.text{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.own{height:1.4em;vertical-align:-0.3em}";
+
+/// The policy of a printed message's page (`print_page`): the pictures written
+/// into it and that one style, and no script at all
+pub const PRINT_POLICY: &str =
+    "default-src 'none'; img-src data:; style-src 'sha256-4x9jOMUED8CQrCrreoU5+11SF72FlQyZ6SAV46QlcsA='; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+/// A message as a page of its own for paper: `heading` (what each line is
+/// called, and what it says) under the subject, then what `show` cleaned. No
+/// script, and nothing from elsewhere
+pub fn print_page(subject: &str, heading: &[(&str, String)], shown: &Shown) -> String {
+    let lines: String = heading.iter().map(|(name, said)| format!("<dt>{}</dt><dd>{}</dd>", escape(name), escape(said))).collect();
+    let cleaned = shown.html.as_deref().and_then(|h| h.split_once("<body>")).and_then(|(_, b)| b.strip_suffix("</body></html>"));
+    let body = match cleaned {
+        Some(b) => format!("<main>{b}</main>"),
+        None => {
+            let said = |p: &TextPart| match p.emoji.and_then(|i| shown.emoji.get(i)) {
+                Some(data) => format!("<img class=\"own\" alt=\"{}\" src=\"{}\">", escape(&p.text), escape(data)),
+                None => escape(&p.text),
+            };
+            let text = if shown.parts.is_empty() { escape(&shown.text) } else { shown.parts.iter().map(said).collect() };
+            format!("<main class=\"text\">{text}</main>")
+        }
+    };
+    let subject = escape(subject);
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\
+         <title>{subject}</title><style>{PRINT_STYLE}</style></head><body><h1>{subject}</h1><dl>{lines}</dl>{body}</body></html>",
+        // (a meta cannot say who may frame it)
+        PRINT_POLICY.trim_end_matches("; frame-ancestors 'none'")
     )
 }
 
@@ -492,6 +634,12 @@ fn unsubscribe(m: &mail_parser::Message) -> Option<String> {
 
 /// What the inbox shows of a message
 pub fn show(raw: &[u8]) -> Shown {
+    show_with(raw, &HashMap::new())
+}
+
+/// The same with pictures from elsewhere, by their addresses in
+/// `Shown::remote`, as `picture` made them
+pub fn show_with(raw: &[u8], fetched: &HashMap<String, String>) -> Shown {
     let Some(m) = parse(raw) else {
         let (text, cut_off) = cut(String::from_utf8_lossy(raw).into_owned(), MOST_TEXT);
         return Shown {
@@ -551,14 +699,15 @@ pub fn show(raw: &[u8]) -> Shown {
             .collect();
         let tags = html.as_bytes().windows(2).filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic()).count();
         let c = if tags <= MOST_TAGS && html.len() <= MOST_HTML {
-            clean_html(&html, &images)
+            clean_html(&html, &images, fetched)
         } else {
-            Cleaned { html: String::new(), links: vec![], blocked: 0, used: HashSet::new() }
+            Cleaned { html: String::new(), links: vec![], blocked: 0, remote: vec![], used: HashSet::new(), placed: 0 }
         };
-        if tags <= MOST_TAGS && c.html.len() <= MOST_HTML {
+        if tags <= MOST_TAGS && c.html.len() - c.placed.min(c.html.len()) <= MOST_HTML {
             shown.html = Some(frame_document(&c.html));
             shown.links = c.links;
             shown.blocked = c.blocked;
+            shown.remote = c.remote;
             used = c.used;
         } else {
             shown.note = Some("This message's HTML is too large to show safely: it is shown as text.".into());
@@ -631,6 +780,13 @@ pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
     }
     let part = m.part(*m.attachments.get(index)?)?;
     Some((attachment_name(part, index), mime_of(part), part.contents().to_vec()))
+}
+
+/// Every attachment, by the name it is saved under
+pub fn attachments(raw: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Some(m) = parse(raw).filter(|m| m.parts.len() <= MOST_PARTS) else { return Vec::new() };
+    let all = m.attachments.iter().enumerate();
+    all.filter_map(|(i, at)| m.part(*at).map(|p| (attachment_name(p, i), p.contents().to_vec()))).collect()
 }
 
 /// A file attached to member mail

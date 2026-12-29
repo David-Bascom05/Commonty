@@ -32,6 +32,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(desktop)]
+mod print;
 mod smoke;
 mod tell;
 mod testexit;
@@ -260,6 +262,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.try_state::<Device>().is_none() {
         return;
     }
+    // one for printing goes when it is closed, and nothing else with it
+    #[cfg(desktop)]
+    if print::is_one(window.label()) {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -278,6 +285,8 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            #[cfg(desktop)]
+            print::close(&app);
             // the page saves what it has not (Mail's draft)
             if let Some(page) = app.get_webview_window("main") {
                 let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
@@ -411,7 +420,11 @@ pub fn run() {
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
-    let builder = background::plugins(tauri::Builder::default())
+    let builder = background::plugins(tauri::Builder::default());
+    // a message's page on its way to paper, to its own window alone (print.rs)
+    #[cfg(desktop)]
+    let builder = builder.register_uri_scheme_protocol("print", |ctx, request| print::scheme(ctx.app_handle(), ctx.webview_label(), request.uri().path()));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
