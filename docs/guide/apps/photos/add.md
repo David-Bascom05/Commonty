@@ -9,6 +9,8 @@ description: Put pictures and videos from this device into Photos.
 
 A note says how many were added. They appear under the month each was taken.
 
+This works without a connection too: the photos show at once and are sent when you are back online.
+
 ## If something goes wrong
 
 - A picture shows as a plain tile: the app has no small picture for that kind of file. It is still kept.

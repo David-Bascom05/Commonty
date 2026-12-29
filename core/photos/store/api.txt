@@ -101,6 +101,7 @@ crate::library: impl Locals :: pub fn turn(&self) -> std::sync::MutexGuard<'_, (
 crate::library: impl Look
 crate::library: impl Look :: pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String>
 crate::library: impl Made<'_>
+crate::library: impl Made<'_> :: pub fn compared_with_none(&mut self)
 crate::library: impl Made<'_> :: pub fn hash(&self) -> [u8; 32]
 crate::library: impl Made<'_> :: pub fn id(&self) -> Option<[u8; 32]>
 crate::library: impl Made<'_> :: pub fn name(&self) -> &str
