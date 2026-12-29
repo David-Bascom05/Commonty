@@ -406,6 +406,7 @@ fn computers_and_games_go_on() {
         checked(w.ask(SECOND, "computer-change", json!({ "id": "0123456789abcdef", "do": what })), what);
         checked(w.ask(SECOND, "game-change", json!({ "id": "1123456789abcdef", "do": what })), what);
     }
+    checked(w.ask(SECOND, "computer-change", json!({ "id": "0123456789abcdef", "do": "resize", "disk": 640u64 << 30 })), "resize");
     w.engine.reconcile(now()).unwrap();
     assert_eq!(kept(&w), before);
     assert_eq!(orders(&mut w), sent, "the orders its box has");

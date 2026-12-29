@@ -143,12 +143,16 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                 "root": if running { json!({ "used": 6 * gib, "total": 16 * gib }) } else { Value::Null },
                 "home": if running { json!({ "used": 19 * gib, "total": 48 * gib }) } else { Value::Null },
                 "events": [
-                    { "at": t - 3 * 86_400 - 3600, "what": "box-updated" },
-                    { "at": t - 5 * 86_400, "what": "started" },
-                    { "at": t - 5 * 86_400 - 600, "what": "failed", "why": "this box has no room for it now" },
                     { "at": t - 9 * 86_400, "what": "created" },
+                    { "at": t - 5 * 86_400 - 600, "what": "failed", "why": "this box has no room for it now" },
+                    { "at": t - 5 * 86_400, "what": "started" },
+                    { "at": t - 3 * 86_400 - 3600, "what": "box-updated" },
                 ],
             });
+            let mut v = v;
+            if let Some(since) = m.c["grew"].as_str().filter(|_| view(m)["pending"].is_null()) {
+                v["events"].as_array_mut().unwrap().push(json!({ "at": t - 60, "what": since }));
+            }
             let mut v = commonty_app_computers::computers::now_shown(&v, &[t - 7200]);
             v["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
             Ok(v)
@@ -263,6 +267,25 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             w.push(Made { c, since: Instant::now() });
             Ok(view(w.last().unwrap()))
         }
+        "resize" => {
+            let to = action["disk"].as_u64().ok_or("how large")? << 30;
+            let m = w.iter_mut().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            let had = m.c["rootBytes"].as_u64().unwrap_or(0) + m.c["homeBytes"].as_u64().unwrap_or(0);
+            // its box has 300 GB free; past 900 it refuses, late
+            if to - had > 300 << 30 && to < 900 << 30 {
+                return Err(format!("its box, {}, has 300 GB of disk free", m.c["box"].as_str().unwrap_or("")));
+            }
+            m.since = Instant::now();
+            m.c["pending"] = json!("resize");
+            if to < 900 << 30 {
+                let (root, _) = commonty_control_worker::games::disks(to);
+                (m.c["rootBytes"], m.c["homeBytes"], m.c["grew"]) = (json!(root), json!(to - root), json!("resized"));
+                (m.c["failed"], m.c["resizeFailed"]) = (Value::Null, json!(false));
+            } else {
+                (m.c["failed"], m.c["resizeFailed"]) = (json!("the disk its computers are on is full"), json!(true));
+            }
+            Ok(view(m))
+        }
         what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
             if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 return Err("that box has as many orders waiting as it takes; try again later".into());
@@ -275,6 +298,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let m = &mut w[at];
             m.since = Instant::now();
             m.c["pending"] = json!(what);
+            if m.c["grew"].is_string() {
+                m.c["grew"] = json!("started");
+            }
             m.c["running"] = json!(matches!(what, "start" | "restart") || (what == "rebuild" && m.c["running"] == true));
             m.c["trashed"] = json!(if what == "delete" { 1_797_000_000u64 } else { 0 });
             Ok(view(m))

@@ -157,6 +157,18 @@ with subtest("stop wipes its key and sockets; disks only grow"):
     internet.wait_until_succeeds(ssh("test \"$(df -B1 --output=size /home | tail -1)\" -gt %d" % (GIB * 3 // 2)), timeout=60)
     internet.succeed(ssh("test \"$(cat /home/dana/keep)\" = kept"))
 
+with subtest("a disk grown while it runs: nothing restarts, and its system has the space after its next start"):
+    started = internet.succeed(ssh("cat /proc/sys/kernel/random/boot_id"))
+    order(dict(do="resize", settings=settings(homeBytes=4 * GIB, rootBytes=12 * GIB)))
+    internet.wait_until_succeeds(ssh("test \"$(lsblk -bndo SIZE /dev/vdb)\" = %d" % (4 * GIB)), timeout=60)
+    assert internet.succeed(ssh("cat /proc/sys/kernel/random/boot_id")) == started
+    order(dict(do="stop", id=ID))
+    order(dict(do="start", id=ID))
+    booted()
+    internet.wait_until_succeeds(ssh("test \"$(df -B1 --output=size /home | tail -1)\" -gt %d" % (GIB * 7 // 2)), timeout=60)
+    internet.wait_until_succeeds(ssh("test \"$(df -B1 --output=size / | tail -1)\" -gt %d" % (GIB * 21 // 2)), timeout=60)
+    internet.succeed(ssh("test \"$(cat /home/dana/keep)\" = kept"))
+
 with subtest("a node the records do not place on this box gets no NIC"):
     stray = "0011223344556677"
     order(dict(do="create", settings=settings(id=stray, name="stray", networks=[dict(network=ids["alice-Member"], node="db.blog.alice")]), user="dana", ssh_keys=[key]))
@@ -191,7 +203,7 @@ with subtest("a save, everything the box has of the computer lost, and a new one
     order(dict(do="delete", id=ID))
     order(dict(do="purge", id=ID))
     box.fail(f"test -e /var/lib/commonty-compute/computers/{ID} -o -e /var/lib/commonty-compute/keys/{ID}")
-    order(dict(do="create", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB), user="dana", ssh_keys=[key]))
+    order(dict(do="create", settings=settings(homeBytes=4 * GIB, rootBytes=12 * GIB), user="dana", ssh_keys=[key]))
     box.succeed("save-tool back craft.alice /var/tmp/save", timeout=600)
     order(dict(do="start", id=ID))
     booted()

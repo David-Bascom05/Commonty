@@ -177,7 +177,7 @@ pub struct Kept {
     /// chip-in: an older one is refused
     #[serde(default, skip_serializing_if = "is_zero")]
     pub invites_seen: u64,
-    /// a game server's sizes before a resize its box has not answered yet:
+    /// its sizes before a resize its box has not answered yet:
     /// it is charged the larger of each until then, and put back if the
     /// box refuses
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -318,7 +318,26 @@ pub struct Candidate {
     pub images: Vec<String>,
     /// what CI jobs placed there take, of the same room
     pub jobs: Res,
+    /// bytes free for its computers' disks, if it says
+    pub disk_free: Option<u64>,
 }
+/// A computer's settings as its box is ordered to have them
+#[allow(clippy::too_many_arguments)]
+fn computer_settings(owner: &[u8; 32], me: &str, id: &str, name: &str, os: &str, res: Res, (root, home): (u64, u64), place: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "name": name,
+        "os": os,
+        "cpuMillis": res.cpu_millis,
+        "memory": res.memory,
+        "rootBytes": root,
+        "homeBytes": home,
+        "where": place,
+        "nested": false,
+        "networks": [{ "network": member_network(owner), "node": format!("{name}.{me}") }],
+    })
+}
+
 /// Whether a box's release says its room is CI jobs' too. One that does not
 /// is placed on as before: its jobs are not counted against it, nor its
 /// computers against its jobs
@@ -718,18 +737,7 @@ impl Computers {
         if me.is_empty() {
             return Err("your name makes no network name".into());
         }
-        let settings = serde_json::json!({
-            "id": ask.id,
-            "name": ask.name,
-            "os": ask.os_word(),
-            "cpuMillis": ask.cpu_millis,
-            "memory": ask.memory,
-            "rootBytes": ask.root_bytes,
-            "homeBytes": ask.home_bytes,
-            "where": ask.place,
-            "nested": false,
-            "networks": [{ "network": member_network(owner), "node": format!("{}.{me}", ask.name) }],
-        });
+        let settings = computer_settings(owner, &me, &ask.id, &ask.name, ask.os_word(), ask.res(), (ask.root_bytes, ask.home_bytes), &ask.place);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": ask.user, "ssh_keys": ask.ssh_keys }), now)?;
         self.push(on.id, &on.key, serde_json::json!({ "do": "start", "id": ask.id }), now)?;
         self.kept.insert(
@@ -828,6 +836,10 @@ impl Computers {
                         e.truncate(at);
                     }
                     k.failed = if e.is_empty() { "its box gave no reason".into() } else { e };
+                    // the newest failure is the one told
+                    if k.kind == KIND_COMPUTER {
+                        k.resize_failed = false;
+                    }
                     match what {
                         // only the box's own refusal says it was not made
                         "create" if !d.unknown => {
@@ -882,6 +894,52 @@ impl Computers {
     /// box says so). Returns it as kept now.
     pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String> {
         self.change_kind(owner, id, what, KIND_COMPUTER, now)
+    }
+
+    /// The member's computer made with one larger disk of `disk` bytes, the
+    /// system's part and /home's by the rule for a new one, neither ever
+    /// smaller. Its box grows the disks at once; a running system uses the
+    /// space from its next start, which is its owner's to ask for.
+    pub fn grow(&mut self, owner: &[u8; 32], member: &str, id: &str, disk: u64, boxes: &[Candidate], now: u64) -> Result<Kept, String> {
+        self.settle_resizes(now);
+        let owner_hex = hex::encode(owner);
+        let k = self.kept.get(id).filter(|k| k.owner == owner_hex && k.kind == KIND_COMPUTER).cloned().ok_or("no computer of yours by that id")?;
+        if k.purging || k.trashed != 0 {
+            return Err("that computer is in Trash".into());
+        }
+        if k.unmade {
+            return Err("its box could not make it: delete it and make another".into());
+        }
+        if k.resizing.is_some() {
+            return Err("its disk is being made larger already".into());
+        }
+        // one kept before its disks were
+        if k.root_bytes == 0 || k.home_bytes == 0 {
+            return Err("how large its disk is now is not known".into());
+        }
+        let had = k.root_bytes + k.home_bytes;
+        if !disk.is_multiple_of(GIB) || disk > 16384 * GIB {
+            return Err("a disk in whole GiB".into());
+        }
+        if disk <= had {
+            return Err("a disk only grows".into());
+        }
+        if let Some((b, free)) = boxes.iter().find(|b| b.id == k.box_id).and_then(|b| Some((b, b.disk_free?))) {
+            if disk - had > free {
+                return Err(format!("its box, {}, has {} GB of disk free", b.name, free / GIB));
+            }
+        }
+        let me = label(member);
+        if me.is_empty() {
+            return Err("your name makes no network name".into());
+        }
+        let root_bytes = crate::games::disks(disk).0.max(k.root_bytes).min(disk - k.home_bytes);
+        let to = Kept { root_bytes, home_bytes: disk - root_bytes, resizing: Some(Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes }), ..k };
+        let place = if to.mine_only { "myHardwareOnly" } else { "any" };
+        let settings = computer_settings(owner, &me, id, &to.name, &to.os, to.res, (to.root_bytes, to.home_bytes), place);
+        self.push(to.box_id, &to.box_key, serde_json::json!({ "do": "resize", "settings": settings }), now)?;
+        self.kept.insert(id.to_string(), to.clone());
+        Ok(to)
     }
 
     /// `change` of a thing of `kind`: computers' asks never reach a game
@@ -1130,6 +1188,7 @@ pub(crate) mod tests {
             kvm: true,
             images: vec!["nixos".into()],
             jobs: Res::default(),
+            disk_free: None,
         }
     }
 
@@ -1759,6 +1818,78 @@ pub(crate) mod tests {
         let old: Kept = serde_json::from_value(serde_json::json!({ "owner": "o", "name": "n", "os": "nixos", "res": { "cpuMillis": 1000, "memory": 1 },
             "mine_only": false, "ours": false, "box_id": 1, "box_key": "k", "running": true })).unwrap();
         assert_eq!((old.kind.as_str(), old.root_bytes), (KIND_COMPUTER, 0));
+    }
+
+    #[test]
+    fn a_disk_only_grows_and_its_old_size_stays_until_its_box_took_it() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let (fleet, me, id) = (hex::encode([6u8; 32]), [1u8; 32], "0123456789abcdef");
+        let mut c = Computers::default();
+        let mut on = cand(4, false, true);
+        let mut a = ask(id, "dev");
+        (a.root_bytes, a.home_bytes) = (8 * GIB, 24 * GIB);
+        c.create(&me, "Alice", &a, &on, 100).unwrap();
+        let sent = |c: &mut Computers, now| {
+            let all = c.answer(4, 0, &fleet, 1, now, &signer).unwrap();
+            all.iter().map(|e| (e.sequence, serde_json::from_str::<serde_json::Value>(&e.payload).unwrap())).collect::<Vec<_>>()
+        };
+        let done = |c: &mut Computers, seq, error: Option<&str>, unknown| c.outcomes(4, &[Done { seq, error: error.map(String::from), unknown }]).unwrap();
+        let made = sent(&mut c, 100);
+        let created = made[0].1["settings"].clone();
+        for (seq, _) in made {
+            done(&mut c, seq, None, false);
+        }
+        let grow = |c: &mut Computers, on: &Candidate, gib: u64, now| c.grow(&me, "Alice", id, gib * GIB, std::slice::from_ref(on), now);
+        for gib in [16, 32, 16385] {
+            assert!(grow(&mut c, &on, gib, 200).is_err(), "{gib}");
+        }
+        assert!(c.grow(&me, "Alice", id, 64 * GIB + 1, &[], 200).is_err());
+        assert!(c.grow(&[2; 32], "Bo", id, 64 * GIB, &[], 200).is_err(), "not theirs");
+        // what its box says it has free is the most it may take more
+        on.disk_free = Some(30 * GIB);
+        assert_eq!(grow(&mut c, &on, 63, 200).unwrap_err(), "its box, home4, has 30 GB of disk free");
+        assert!(sent(&mut c, 200).is_empty(), "nothing refused is sent");
+        on.disk_free = Some(32 * GIB);
+        // one order, the same computer but for its disks, and no restart
+        let k = grow(&mut c, &on, 64, 200).unwrap();
+        assert_eq!((k.root_bytes, k.home_bytes, k.running), (16 * GIB, 48 * GIB, true));
+        assert!(grow(&mut c, &on, 65, 201).is_err(), "one at a time");
+        let mut to = created.clone();
+        (to["rootBytes"], to["homeBytes"]) = ((16 * GIB).into(), (48 * GIB).into());
+        let got = sent(&mut c, 201);
+        assert_eq!(got.iter().map(|g| &g.1).collect::<Vec<_>>(), [&serde_json::json!({ "do": "resize", "settings": to })]);
+        // refused: as it was, still running, and why is told until one works
+        done(&mut c, got[0].0, Some("no room"), false);
+        let k = c.kept[id].clone();
+        assert_eq!((k.root_bytes, k.home_bytes, k.running, k.resize_failed, k.failed.as_str()), (8 * GIB, 24 * GIB, true, true, "no room"));
+        // a start that failed since is the newer word
+        let mut later = c.clone();
+        later.change(&me, id, "start", 202).unwrap();
+        let seq = sent(&mut later, 202)[0].0;
+        done(&mut later, seq, Some("no memory"), false);
+        assert_eq!((later.kept[id].resize_failed, later.kept[id].failed.as_str()), (false, "no memory"));
+        // no word of it: the larger is kept, as its disks never shrink
+        grow(&mut c, &on, 33, 203).unwrap();
+        let seq = sent(&mut c, 203)[0].0;
+        done(&mut c, seq, Some("outcome unknown"), true);
+        c.settle_resizes(204);
+        let k = c.kept[id].clone();
+        assert_eq!((k.root_bytes + k.home_bytes, k.resizing, k.resize_failed, k.running), (33 * GIB, None, true, true));
+        grow(&mut c, &on, 34, 205).unwrap();
+        let seq = sent(&mut c, 205)[0].0;
+        done(&mut c, seq, None, false);
+        let k = c.kept[id].clone();
+        assert_eq!((k.root_bytes, k.home_bytes, k.resizing, k.resize_failed, k.failed.as_str()), (8 * GIB, 26 * GIB, None, false, ""));
+        // neither part gets smaller where the rule for a new one would have it
+        c.kept.get_mut(id).unwrap().home_bytes = 56 * GIB;
+        let k = grow(&mut c, &on, 65, 206).unwrap();
+        assert_eq!((k.root_bytes, k.home_bytes), (9 * GIB, 56 * GIB));
+        // in Trash, or of a size nobody knows: not at all
+        for (trashed, home) in [(5, GIB), (0, 0)] {
+            let k = c.kept.get_mut(id).unwrap();
+            (k.trashed, k.home_bytes, k.resizing) = (trashed, home, None);
+            assert!(grow(&mut c, &on, 70, 100_000).is_err());
+        }
     }
 
     #[test]

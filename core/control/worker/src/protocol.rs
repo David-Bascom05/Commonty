@@ -82,6 +82,18 @@ pub struct Observed {
     /// what the battery has left then, where the kernel says
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery_percent: Option<u8>,
+    /// GiB free on the disk its computers' disks are on, rounded down
+    /// (`free_said`). Said only by a box that hosts computers
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_free: Option<u64>,
+}
+
+/// Free space as a box reports it, in GiB: its first two digits, since each
+/// change is a write at the controller
+pub fn free_said(bytes: u64) -> u64 {
+    let gib = bytes >> 30;
+    let step = 10u64.pow(gib.checked_ilog10().unwrap_or(0).saturating_sub(1));
+    gib / step * step
 }
 
 /// One image's build on a box, as the box says: shown to its owner, and

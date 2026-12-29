@@ -57,7 +57,7 @@ crate::computers: pub trait ComputersExt :: fn computer_address(&self, name: &st
 crate::computers: pub trait ComputersExt :: fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String>
 crate::computers: pub trait ComputersExt :: fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>
-crate::computers: pub trait ComputersExt :: fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String>
+crate::computers: pub trait ComputersExt :: fn computer_changed(&self, sitting: &Sitting, username: &str, change: &Value) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_id(&self, name: &str) -> Result<String, String>
 crate::computers: pub trait ComputersExt :: fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String>
 crate::computers: pub trait ComputersExt :: fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String>

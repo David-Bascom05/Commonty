@@ -65,13 +65,13 @@ impl Source for Live<'_> {
             os: c["os"].as_str().unwrap_or_default().into(),
             running: c["running"] == true,
             pending: c["pending"].is_string(),
-            failed: c["failed"].as_str().filter(|f| !f.is_empty()).map(String::from),
+            failed: c["failed"].as_str().filter(|f| !f.is_empty() && c["resizeFailed"] != true).map(String::from),
             cores: c["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
             memory: (c["memory"].as_u64().unwrap_or(0) >> 20) as f64 / 1024.0,
         })
     }
     fn change(&self, id: &str, what: &str) -> Result<(), String> {
-        self.on()?.computer_changed(self.sitting, self.username, id, what).map(|_| ())
+        self.on()?.computer_changed(self.sitting, self.username, &json!({ "id": id, "do": what })).map(|_| ())
     }
     fn ask(&self, id: &str, ask: &Value, wait: Duration) -> Result<Value, String> {
         let mut tried = 0;

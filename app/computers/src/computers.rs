@@ -95,11 +95,14 @@ pub fn ask(id: &str, username: &str, key: &str, a: &Value) -> Result<Value, Stri
 /// One computer as the page shows it: its state in a word, and how to
 /// reach it
 pub fn shown(c: &Value, username: &str) -> Value {
+    // a disk not made larger keeps nothing from running
+    let not_larger = c["resizeFailed"] == true;
+    let failed = c["failed"].as_str().filter(|f| !f.is_empty());
     let state = if c["purging"] == true {
         "purging"
     } else if c["trashed"].as_u64().unwrap_or(0) != 0 {
         "trash"
-    } else if c["unmade"] == true || !c["failed"].as_str().unwrap_or("").is_empty() {
+    } else if c["unmade"] == true || (failed.is_some() && !not_larger) {
         "failed"
     } else {
         match (c["pending"].as_str(), c["running"] == true) {
@@ -122,12 +125,24 @@ pub fn shown(c: &Value, username: &str) -> Value {
         "state": state,
         // the order its box has yet to answer, if any
         "pending": c["pending"],
-        "failed": c["failed"],
+        "failed": failed.filter(|_| !not_larger),
+        // why its disk was not made larger, until it is
+        "notLarger": failed.filter(|_| not_larger),
         // on one of the member's own boxes, or someone else's
         "ours": c["ours"] == true,
         "address": format!("{name}.{me}.internal"),
         "user": login(username),
     })
+}
+
+/// The controller's `computer-change`: `what`, and for a `resize` the one
+/// disk, in GB, the page asks for
+fn change(id: &str, what: &str, action: &Value) -> Result<Value, String> {
+    let mut c = json!({ "id": id, "do": what });
+    if what == "resize" {
+        c["disk"] = json!(action["disk"].as_u64().filter(|d| (MIN_DISK..=16384).contains(d)).ok_or("how large")? * GIB);
+    }
+    Ok(c)
 }
 
 /// Only computers: a game server is a VM too, but the Games service shows it
@@ -190,12 +205,16 @@ pub fn allowance_shown(list: &Value, games: &Value) -> Value {
 /// The box's word on what a computer is doing now, as the page shows it
 pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
+    // larger disks since it last started: its system uses the space from its
+    // next start (its box keeps these in the order they happened)
+    let last = events.iter().rev().find_map(|e| e["what"].as_str().filter(|w| ["created", "started", "rebuilt", "resized", "box-restarted", "box-updated"].contains(w)));
+    let grown = v["running"] == true && last == Some("resized");
     events.extend(connects.iter().map(|at| json!({ "at": at, "what": "connected" })));
     events.sort_by_key(|e| std::cmp::Reverse(e["at"].as_u64().unwrap_or(0)));
     events.truncate(12);
     json!({
         "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
-        "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
+        "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events, "grown": grown,
     })
 }
 
@@ -559,7 +578,7 @@ pub trait ComputersExt {
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String>;
-    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String>;
+    fn computer_changed(&self, sitting: &Sitting, username: &str, change: &Value) -> Result<Value, String>;
     fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
@@ -703,9 +722,9 @@ impl ComputersExt for Device {
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 Err(NOT_HERE.into())
             }
-            what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
+            what @ ("start" | "stop" | "restart" | "rebuild" | "resize" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                let c = self.computer_changed(sitting, &username, id, what)?;
+                let c = self.computer_changed(sitting, &username, &change(id, what, action)?)?;
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
@@ -734,9 +753,9 @@ impl ComputersExt for Device {
         Ok(c)
     }
 
-    // an order for one of them, through the controller
-    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String> {
-        let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
+    // an order for one of them (`change`), through the controller
+    fn computer_changed(&self, sitting: &Sitting, username: &str, change: &Value) -> Result<Value, String> {
+        let c = self.computer_call("computer-change", change.to_string())?;
         LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
         GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
         Ok(c)
@@ -1612,6 +1631,27 @@ mod tests {
         let what: Vec<&str> = n["events"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap()).collect();
         assert_eq!(what, ["box-updated", "connected", "started"]);
         assert_eq!(n["cores"], 2.0);
+    }
+
+    #[test]
+    fn a_larger_disk_waits_for_the_next_start() {
+        let grown = |running, what: &[&str]| {
+            // all in one second: their order alone says which came last
+            let events: Vec<Value> = what.iter().map(|w| json!({ "at": 10, "what": w })).collect();
+            now_shown(&json!({ "running": running, "events": events }), &[20])["grown"].clone()
+        };
+        assert_eq!(grown(true, &["started", "resized", "failed"]), true);
+        for since in ["started", "rebuilt", "box-restarted", "box-updated"] {
+            assert_eq!(grown(true, &["started", "resized", since]), false, "{since}");
+        }
+        assert_eq!(grown(false, &["started", "resized"]), false);
+        assert_eq!(grown(true, &[]), false);
+        assert_eq!(change("a", "resize", &json!({ "disk": 64 })), Ok(json!({ "id": "a", "do": "resize", "disk": 64 * GIB })));
+        assert!(change("a", "resize", &json!({})).is_err() && change("a", "resize", &json!({ "disk": 1u64 << 60 })).is_err());
+        assert_eq!(change("a", "stop", &json!({ "disk": 64 })), Ok(json!({ "id": "a", "do": "stop" })));
+        // one that was refused runs on, and says why apart
+        let c = shown(&json!({ "running": true, "trashed": 0, "failed": "no room", "resizeFailed": true }), "dana");
+        assert_eq!((&c["state"], &c["failed"], &c["notLarger"]), (&json!("running"), &Value::Null, &json!("no room")));
     }
 
     #[test]

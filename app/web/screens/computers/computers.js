@@ -34,6 +34,8 @@ export let images = IMAGES;
 // what each computer was doing at the last look, by id, each with when
 // (`at`); the ones this device kept stand until its box answers
 export const nows = new Map();
+// computers whose restart for a larger disk was put off, while the app is open
+export const putOff = new Set();
 // the looks under way, by id: one at a time each, however slow its box
 const looking = new Map();
 // the looks while a page is open; none once it is left
@@ -49,7 +51,8 @@ const WORDS = {
 // list shows it done: the page says so at once and all through (a restart
 // is stopping, then starting), however long its box takes to answer
 const doing = new Map(); // id -> { what, at, answered }
-const DOING = { start: "Starting…", stop: "Stopping…", restart: "Restarting…" };
+const DOING = { start: "Starting…", stop: "Stopping…", restart: "Restarting…", resize: "Making larger…" };
+const could = (what, name) => (what === "resize" ? `make ${name}'s disk larger` : `${what} ${name}`);
 // past this, the page stops waiting and says so
 const DOING_MOST = 5 * 60_000;
 // what went wrong with the last change, by id, shown on its page until the next
@@ -59,7 +62,7 @@ export const gone = (c) => ["trash", "purging"].includes(c.state);
 export const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
 export const fmt = (n) => String(Math.round(n * 100) / 100);
 export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? { nixos: "NixOS", ubuntu: "Ubuntu", debian: "Debian", fedora: "Fedora" }[c.os] ?? c.os;
-const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
+export const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
 export const sshLine = (c) => `commonty computer ssh ${c.name}`;
 
 function uptime(since) {
@@ -123,21 +126,21 @@ export function copyButton(text, label = "Copy") {
 
 // A change asked for: shown at once, then the ask; its failure said on
 // the page and in a toast. `draw` draws what changed
-async function change(c, what, draw) {
+export async function change(c, what, draw, more = {}) {
   if (doing.has(c.id)) return;
   failed.delete(c.id);
   const d = { what, at: Date.now(), answered: false };
   doing.set(c.id, d);
   draw();
   try {
-    const now = await ask({ do: what, id: c.id });
+    const now = await ask({ do: what, id: c.id, ...more });
     if (doing.get(c.id) !== d) return;
     d.answered = true;
     known = (known ?? []).map((x) => (x.id === c.id ? now : x));
     settle(now);
   } catch (err) {
     if (doing.get(c.id) === d) doing.delete(c.id);
-    failed.set(c.id, `Could not ${what} ${c.name}: ${err}`);
+    failed.set(c.id, `Could not ${could(what, c.name)}: ${err}`);
     fail(failed.get(c.id));
   }
   draw();
@@ -152,13 +155,14 @@ function settle(c) {
   if (!d?.answered) return;
   if (!c.pending) {
     doing.delete(c.id);
-    if (c.failed) {
-      failed.set(c.id, `Could not ${d.what} ${c.name}: ${c.failed}`);
+    const why = d.what === "resize" ? c.notLarger : c.failed;
+    if (why) {
+      failed.set(c.id, `Could not ${could(d.what, c.name)}: ${why}`);
       fail(failed.get(c.id));
     }
   } else if (Date.now() - d.at > DOING_MOST) {
     doing.delete(c.id);
-    failed.set(c.id, `${c.name} did not ${d.what} within ${DOING_MOST / 60_000} minutes: its box may be away`);
+    failed.set(c.id, `Could not ${could(d.what, c.name)} within ${DOING_MOST / 60_000} minutes: its box may be away`);
     fail(failed.get(c.id));
   }
 }
@@ -175,6 +179,7 @@ export function forgetSession() {
   room = null;
   images = IMAGES;
   nows.clear();
+  putOff.clear();
   looking.clear();
   doing.clear();
   failed.clear();
