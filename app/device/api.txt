@@ -3,6 +3,7 @@ crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
+crate: #[cfg(target_os = "linux")] pub mod desktop_env
 crate: pub mod account
 crate: pub mod accountkey
 crate: pub mod allowance
@@ -24,6 +25,7 @@ crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
 crate: pub mod hooks
+crate: pub mod invites
 crate: pub mod kept
 crate: pub mod net
 crate: pub mod notes
@@ -115,6 +117,7 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_he
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
+crate::android: pub fn archive_noted() -> Option<String>
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -128,17 +131,18 @@ crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn memory() -> Option<u64>
 crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
-crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
+crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
 crate::android: pub fn note(note: &Value)
 crate::android: pub fn note_pressed() -> Option<String>
 crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
-crate::android: pub fn notify_mail(count: usize)
+crate::android: pub fn notify_mail(said: Value)
 crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
+crate::android: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -278,6 +282,7 @@ crate::crash::native: pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
+crate::desktop_env: pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl Asked
 crate::device: impl By<'_>
@@ -329,7 +334,6 @@ crate::device: impl Device :: pub fn set_services(&self, on: Option<Vec<String>>
 crate::device: impl Device :: pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String>
 crate::device: impl Device :: pub fn set_up(&self) -> bool
 crate::device: impl Device :: pub fn settings(&self) -> Settings
-crate::device: impl Device :: pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
 crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sitting(&self) -> Option<u64>
 crate::device: impl Device :: pub fn status(&self) -> Status
@@ -638,7 +642,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn kept_files(&self, _device: &Device, _id: &str) -> Result<Option<Vec<String>>, String>
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
-crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
@@ -671,6 +675,27 @@ crate::instance::process: pub struct Handle(*mut c_void)
 crate::instance::process: pub struct Handle(libc::pid_t)
 crate::instance::process: unsafe impl Send for Handle
 crate::instance::process: unsafe impl Sync for Handle
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Invited
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Manager
+crate::invites: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Stand :: Off
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub id: String
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub list: ServerList
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub version: u64
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub fresh: bool
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub knew: BTreeMap<String, u64>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub over: BTreeSet<String>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub set: BTreeMap<String, Stand>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub version: u64
+crate::invites: impl Device
+crate::invites: impl Device :: pub fn change_invites(&self, name: &str, who: &[(Key, Stand)]) -> Result<(), String>
+crate::invites: impl Device :: pub fn invites_end(&self, name: &str) -> Result<(), String>
+crate::invites: impl Device :: pub fn join_invites(&self) -> Result<(), String>
+crate::invites: pub const FOLDER: &str
+crate::invites: pub fn next(all: &Changes, held: Option<&Held>, who: &[(Key, Stand)], now: u64) -> (ServerList, Change)
+crate::invites: pub type Changes = BTreeMap<String, Change>
 crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
 crate::kept: impl Kept
 crate::kept: impl KeptFiles
@@ -680,10 +705,14 @@ crate::kept: impl KeptFiles :: pub fn give_now(&self, d: &Device)
 crate::kept: impl KeptFiles :: pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String>
 crate::kept: impl KeptFiles :: pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn list(&self) -> Result<Vec<PathBuf>, Error>
+crate::kept: impl KeptFiles :: pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String>
+crate::kept: impl KeptFiles :: pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String>
 crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn sent(&self, path: &str, done: &Result<(), String>)
 crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
 crate::kept: impl KeptFiles :: pub fn tidy(&self)
+crate::kept: impl KeptFiles :: pub fn why(&self, path: &str) -> Option<String>
 crate::kept: impl Read for Kept
 crate::kept: pub struct KeptFiles
 crate::kept: pub struct KeptFiles :: pub app: &'static str
@@ -852,6 +881,7 @@ crate::privnet: impl Privnet :: pub fn let_in(&self, now: LetIn)
 crate::privnet: impl Privnet :: pub fn lets(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool>
 crate::privnet: impl Privnet :: pub fn lets_known(&self) -> bool
 crate::privnet: impl Privnet :: pub fn mine(&self, me: [u8; 32])
+crate::privnet: impl Privnet :: pub fn newest_list(&self, owner: &[u8; 32], name: &str) -> Option<crate::invites::Held>
 crate::privnet: impl Privnet :: pub fn offered(&self, me: &[u8; 32], log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
 crate::privnet: impl Privnet :: pub fn one_list(&self) -> std::sync::MutexGuard<'_, ()>
 crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
@@ -892,7 +922,12 @@ crate::reads: pub const ALWAYS: &[&str]
 crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
+crate::reads: pub const MAIL_FOLDERS: &str
 crate::reads: pub const MAIL_INDEX: &str
+crate::reads: pub const MAIL_LABELS: &str
+crate::reads: pub const MAIL_LATER: &str
+crate::reads: pub const MAIL_RULES: &str
+crate::reads: pub const MAIL_SIGNATURE: &str
 crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize
@@ -1041,6 +1076,7 @@ crate::shelf: impl<A: Shelved> OfSitting for Opened<A>
 crate::shelf: impl<A> Default for Opened<A>
 crate::shelf: pub fn add<A: Shelved>(d: &Device, new: Vec<Kept>)
 crate::shelf: pub fn of<A: Shelved>(d: &Device) -> Option<Shelf>
+crate::shelf: pub fn remove<A: Shelved>(d: &Device)
 crate::shelf: pub fn tidy<A: Shelved>(d: &Device, gone: &dyn Fn(&str) -> bool)
 crate::shelf: pub struct Kept
 crate::shelf: pub struct Kept :: pub id: Arc<str>
@@ -1190,6 +1226,7 @@ crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
 crate::trust: pub const ACCESS_SEEN: &str
 crate::trust: pub const MAIL_KEYS: &str
+crate::trust: pub const MAIL_KEYS_WHOLE: &str
 crate::trust: pub const ORGS: &str
 crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: impl Fn(R) -> Option<T>) -> Result<Vec<T>, String>
 crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>

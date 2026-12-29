@@ -13,11 +13,15 @@ struct Said {
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
+    // the next stop goes wrong
+    stuck: bool,
     history: Vec<Value>,
     texts: Vec<Value>,
     device: Value,
     account: Value,
     vocabulary: Value,
+    /// the shortcut of the person's own, on a desktop that lets no app set one
+    own: Value,
 }
 
 static STATE: Mutex<Option<Said>> = Mutex::new(None);
@@ -32,6 +36,7 @@ fn begin() -> Said {
         faster: false,
         left: true,
         recording: None,
+        stuck: false,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
             json!({ "id": "h1", "text": "Buy bread and milk.", "app": "Notes", "lang": "en", "at": 1_790_000_100u64 }),
@@ -45,6 +50,7 @@ fn begin() -> Said {
         account: json!({ "clean_up": true, "clean_up_chinese": false, "history": "month", "subtitles_for_movies": false,
             "modes": [{ "app": "KeePassXC", "mode": "raw", "never": true }, { "app": "Konsole", "mode": "code", "never": false }] }),
         vocabulary: json!({ "words": [{ "text": "Commonty", "edited": 1, "deleted": false }], "corrections": [] }),
+        own: Value::Null,
     }
 }
 
@@ -78,7 +84,17 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len() })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len(), "own": s.own })),
+        // a GNOME that lets no app set a shortcut, or a KDE that does not know the app, for the settings page
+        "gnome" | "setShortcut" | "dropShortcut" => {
+            if action["file"] == true || s.own["file"].is_string() {
+                let set = asked("do") == "setShortcut";
+                s.own = json!({ "file": "~/.local/share/applications/org.commonty.app.desktop", "set": set, "works": set });
+                return Ok(json!({ "ok": true }));
+            }
+            s.own = json!({ "key": action["key"], "keys": ["F9", "F8", "Scroll_Lock"] });
+            Ok(json!({ "key": action["key"] }))
+        }
         "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning"), "run": s.recording.as_ref().map(|_| 1), "talk": s.recording.as_deref() == Some("talk") })),
         // spoken into a message of another app
         "talk" => {
@@ -97,8 +113,15 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.recording = Some(asked("mode"));
             Ok(json!({ "recording": true }))
         }
+        "stuck" => {
+            s.stuck = true;
+            Ok(json!({ "ok": true }))
+        }
         "stop" => {
             let mode = s.recording.take().ok_or("Not recording")?;
+            if std::mem::take(&mut s.stuck) {
+                return Err("The speech engine stopped".into());
+            }
             if mode == "meeting" {
                 s.texts.push(text("m2", "meeting", "", "Good morning", "Good morning."));
             } else {

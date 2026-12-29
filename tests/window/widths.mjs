@@ -20,10 +20,11 @@ const APP = `(() => {
     people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [] }, { key: "2", username: "bo", role: "member", teams: ["Ovens"], canChange: true, canRemove: true, roles: [], grants: [] }],
     teams: [{ id: "1", name: "Ovens", people: [{ username: "bo" }], grants: [], canChange: true }] };
   const answers = {
+    manage: (a) => (a.do === "tvs" ? { tvs: [{ id: "1", name: "Living room", albums: [] }] } : null),
     status: () => ({ setUp: true, unlocked: true, needsPin: false, keyStore: "the TPM", version: "1.0", username: "ann", mailDomain: "example.com", organisations: true,
       signIn: ["recovery", "password", "securityKey", "nativePasskey"], developer: true, lockPreviews: true, homesShort: 0,
       settings: { background: true, autostart: true, idleMinutes: 15, cacheMb: 200, crashReports: true, crashAlways: true, developer: true },
-      apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords"], uploads: { waiting: 0, error: null }, notOnBoxes: [],
+      apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords", "dictation", "translate"], uploads: { waiting: 0, error: null }, notOnBoxes: [],
       filesFolder: { path: "/home/ann/Commonty", mounted: true, problem: null },
       account: { username: "ann", admin: true, vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }, { key: "2", kind: "passkey", name: "Phone" }, { key: "3", kind: "password", name: "password" }] } }),
     agent: () => ({ on: true, left: [], services: ["Git", "Files", "Mail"].map((label) => ({ name: label.toLowerCase(), label, on: true, app: true })), programs: [{ key: "1", name: "kitty", path: "/usr/bin/kitty", services: ["Git"], last: now - 120, allowed: true }] }),
@@ -34,10 +35,14 @@ const APP = `(() => {
     monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
     network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "laptop", hosted: false }] }] }),
     buckets: () => ({ keys: [{ id: "K", name: "Backups", bucket: "my-backups", ends: 1.9e9, last_used: null, actions: ["get"] }] }),
-    mail: (a) => (a.do === "aliases" ? [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }] : null),
-    movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : { downloads: { videos: {} }, subtitles: {} }),
+    mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
+      signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do] ?? null,
+    movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : a.do === "trashed" ? { titles: [] } : { downloads: { videos: {} }, subtitles: {} }),
     music: (a) => (a.do === "prefs" ? { songs: 1204, trash: 0 } : { supported: true, on: false }),
     pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
+    dictation: (a) => ({ state: { account: { clean_up: true, clean_up_chinese: false, history: "month", modes: [{ app: "Terminal", mode: "code" }, { app: "KeePassXC", never: true }] }, device: { hotkey: "Ctrl+Alt+Space", languages: [] },
+      vocabulary: { words: [{ text: "Commonty" }], corrections: [{ heard: "come on tea", written: "Commonty" }] }, apps: [{ app: "Firefox", key: "firefox", lines: true }] }, status: { hotkey: "on" }, models: { models: [] } })[a.do] ?? null,
+    translate: () => ({ models: { here: 3.5e6 } }),
     org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
     projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
@@ -61,7 +66,7 @@ const PAGES = [
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
   { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
-  ...["files", "mail", "movies", "music", "pages"].map((app) => ({ name: `${app}' own settings`, screen: `${app}Settings`, params: {}, room: "c-settings > .page", ready: `c-settings[data-app=${app}] c-row` })),
+  ...["files", "mail", "movies", "music", "pages", "dictation", "translate"].map((app) => ({ name: `${app}' own settings`, screen: `${app}Settings`, params: {}, room: "c-settings > .page", ready: `c-settings[data-app=${app}] c-row` })),
   { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-cards" },
   ...["new", "access", "allowance"].map((tab) => ({ name: `Computers, ${tab}`, screen: "computersSettings", params: { tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
   ...["general", "access"].map((tab) => ({ name: `A computer, ${tab}`, screen: "computerSettings", params: { id: "c1", tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
@@ -96,6 +101,8 @@ const WRONG = (room, wide) => `(() => {
     if (s.clientWidth < 992 && columns > 1) found.push("two columns in " + s.clientWidth + " px");
     if (columns === 1 && all.some((r, i) => i && r.top < all[i - 1].bottom - 1)) found.push("its sections are out of order");
   }
+  // a fault the app tells is one here too: the answers above are whole
+  for (const t of document.querySelectorAll(".c-toast")) { found.push("it says: " + t.innerText.split("\\n")[0]); t.remove(); }
   return [...found, ...window.__errors.splice(0)];
 })()`;
 

@@ -1434,7 +1434,7 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
-    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![] })
+    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![], left: Default::default() })
 }
 
 // the same, or an error when the store could not be read
@@ -1446,7 +1446,7 @@ pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Sign
     };
     Ok(match held {
         Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![] },
+        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![], left: Default::default() },
         None => Signers::root(*owner),
     })
 }

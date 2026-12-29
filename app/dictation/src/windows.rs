@@ -13,9 +13,9 @@ use commonty_voice::typing;
 use commonty_voice_typewin::{active_app, keys_held, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
-struct Win;
+struct Win<'a>(&'a Sitting);
 
-impl Platform for Win {
+impl Platform for Win<'_> {
     fn active_app(&mut self) -> Option<String> {
         active_app()
     }
@@ -25,9 +25,10 @@ impl Platform for Win {
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
-        type_plan(&typing::plan(text, mode)).map_err(|e| match e {
+        type_plan(&typing::plan(text, mode), &|| working(self.0)).map_err(|e| match e {
             // an elevated window takes no input from a program that is not: nothing else is tried
             WError::Blocked => TypeError::Refused(e.to_string()),
+            WError::Stopped => TypeError::Refused(format!("{e}: what you said is in your history")),
             _ => TypeError::Unsuitable,
         })
     }
@@ -46,7 +47,7 @@ fn chord_of(device: &Device, id: &str) -> Option<String> {
 pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
-    let mut platform = Win;
+    let mut platform = Win(sitting);
     let mut dictator = Dictator::default();
     while working(sitting) {
         let Some(chord) = chord_of(device, &id) else {

@@ -43,6 +43,7 @@ pub struct HttpHold {
     base: String,
     key: Box<dyn KeySigner>,
     agent: ureq::Agent,
+    unheard: std::sync::atomic::AtomicBool,
 }
 
 fn now() -> u64 {
@@ -57,13 +58,21 @@ impl HttpHold {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_connect(Some(Duration::from_secs(10)))
             .build()
             .into();
         HttpHold {
             base: base.trim_end_matches('/').to_string(),
             key,
             agent,
+            unheard: Default::default(),
         }
+    }
+
+    /// Whether the last call got no answer, or none but that the service is
+    /// in trouble itself: asked again later it may
+    pub fn unheard(&self) -> bool {
+        self.unheard.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -82,6 +91,8 @@ pub fn signed(key: &dyn KeySigner, op: &str, mut fields: Value) -> Result<String
 impl Hold for HttpHold {
     fn call(&self, op: &str, fields: Value, most: u64) -> Result<Answer, String> {
         let body = signed(self.key.as_ref(), op, fields)?;
+        let unheard = |is| self.unheard.store(is, std::sync::atomic::Ordering::SeqCst);
+        unheard(true);
         let mut resp = self
             .agent
             .post(&format!("{}/mail/{op}", self.base))
@@ -100,6 +111,7 @@ impl Hold for HttpHold {
             .limit(most)
             .read_to_vec()
             .map_err(|e| e.to_string())?;
+        unheard(status >= 500);
         if status != 200 {
             return Err(format!(
                 "{op}: HTTP {status}: {}",
