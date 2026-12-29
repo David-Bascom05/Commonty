@@ -985,7 +985,11 @@ fn keep_now(device: &Device, api: &Api, id: &str, Later(r, tidy): Later) -> bool
 
 /// Recognises it, and keeps the text, or returns it to be kept `Later`.
 fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<(Value, Option<Later>), String> {
-    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret, to_type } = spoken;
+    let Spoken { recorder: rec, ended, with: (mut account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret, to_type } = spoken;
+    if !to_type {
+        // a tone is for other apps
+        account.tone = Default::default();
+    }
     let rec = rec.upgrade().ok_or("locked")?;
     let s = sitting(device)?;
     let own = Own::new(device);

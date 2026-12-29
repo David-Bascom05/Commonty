@@ -70,7 +70,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     let asked = |name: &str| action[name].as_str().unwrap_or_default().to_string();
     let has = |v: &Value, q: &str| ["title", "text"].iter().any(|k| v[*k].as_str().unwrap_or_default().to_lowercase().contains(&q.to_lowercase()));
     match asked("do").as_str() {
-        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
+        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false, "tone": s.account["tones"]["slack"] }, { "app": "thunderbird", "key": "thunderbird", "lines": true, "tone": null }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
         "models" => {
             let small = |role: &str, name: &str, size: u64, faster: bool, note: &str| {
                 let mut m = model(role, name, size, s.model && s.faster == faster, !faster && !s.model, note);

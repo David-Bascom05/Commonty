@@ -53,7 +53,7 @@ bill bus cat clean cook dance dark dinner doctor dog dream drink dry fill fit fu
 lie lift lunch lucky mark market mix moon mouth music park pass pick pull push rest rich ride rise river rock shop shut sign simple sing sister brother skin sky sleep slow smile \
 snow soft song speed spend spring star store strange summer teach team test tiny touch train travel trip truth twice view visit wall wash winter wise worry worse worst worth";
 
-fn everyday(word: &str) -> bool {
+pub(crate) fn everyday(word: &str) -> bool {
     let w = word.to_lowercase().replace('’', "'");
     EVERYDAY.split_whitespace().any(|e| e == w)
 }
