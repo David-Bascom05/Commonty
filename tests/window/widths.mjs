@@ -70,7 +70,7 @@ const PAGES = [
   { name: "Git, a new issue", screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
   { name: "Games, a server", screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
 ];
-const SIZES = [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
+const SIZES = [[1180, 900], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
 
 // what is wrong with the page as it stands, in words. The room is what the
 // page has inside its padding, a menu beside it left out
@@ -96,6 +96,12 @@ const WRONG = (room, wide) => `(() => {
     if (next && s.clientWidth >= 992 && columns !== 2) found.push("its sections are in " + columns + " column");
     if (s.clientWidth < 992 && columns > 1) found.push("two columns in " + s.clientWidth + " px");
     if (columns === 1 && all.some((r, i) => i && r.top < all[i - 1].bottom - 1)) found.push("its sections are out of order");
+  }
+  // what changes a row stands at its end: nothing is left empty after it
+  for (const a of root.querySelectorAll("c-settings c-row > .acts")) {
+    if (!a.offsetHeight) continue;
+    const row = a.parentElement, end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight), last = a.lastElementChild.getBoundingClientRect().right;
+    if (!a.querySelector(".ask") && end - last > 2) found.push(Math.round(end - last) + " px left empty beside " + JSON.stringify(row.querySelector(".title")?.textContent ?? row.textContent.slice(0, 30)));
   }
   return [...found, ...window.__errors.splice(0)];
 })()`;
@@ -129,13 +135,6 @@ async function settingsPage(p, phone) {
       await open(p, settings(key), label);
       const there = await p.run("[...document.querySelectorAll('c-settings .page :is(c-row .title .text, h2, c-button button)')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim())");
       for (const f of find) hold(there.includes(f), `a search finds “${f}” in ${label}, where it is not`);
-      const far = await p.run(`[...document.querySelectorAll("c-settings .page c-row")].map((r) => {
-        const range = document.createRange(), words = r.querySelector(".title"), end = r.querySelector(".acts > *");
-        if (!words || !end) return 0;
-        range.selectNodeContents(words);
-        return end.getBoundingClientRect().left - range.getBoundingClientRect().right;
-      }).reduce((a, b) => Math.max(a, b), 0)`);
-      hold(far < 420, `${label}: a control is ${Math.round(far)} px from its words`);
     }
     await open(p, settings("device"), "This device");
   }
