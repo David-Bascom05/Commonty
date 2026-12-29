@@ -72,6 +72,27 @@
                 <data android:scheme="commonty" android:host="add" />
             </intent-filter>
         </activity>
+        <!-- a photo, a file or words shared from another app, and an address
+             pressed there: a new mail with them (Phone.kt, shared) -->
+        <activity-alias
+            android:name=".ShareMail"
+            android:targetActivity=".MainActivity"
+            android:label="@string/share_mail"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mailto" />
+            </intent-filter>
+        </activity-alias>
         <service
             android:name=".UnlockedService"
             android:exported="false"

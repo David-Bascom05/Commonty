@@ -60,6 +60,7 @@ mod words;
 mod labelled;
 mod starred;
 // the signature
+mod given;
 mod grouped;
 mod signed;
 // mail put off until a time
@@ -469,7 +470,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     std::fs::write(files.join("big.bin"), vec![0u8; 19 << 20]).unwrap();
     assert!(ann.attach_picked(&attached, &[Picked::at(files.join("big.bin"))]).unwrap_err().contains("25 MB"));
     // the window can never name a file itself
-    assert!(ann.mail(&Mail::Attach { files: vec![] }).is_err());
+    assert!(ann.mail(&Mail::Attach { files: vec![], photos: false }).is_err());
     // written as a draft, then sent: the draft goes with the message
     let draft_id = "0123456789abcdef0123456789abcdef".to_string();
     let text = DraftText { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), files: attached.clone(), ..DraftText::default() };

@@ -304,6 +304,25 @@ nowhere but, sealed, to the person's own boxes.
   here. A lost connection is made again four times, the last after a minute.
 - With less than 1 GB free it waits until the boxes have some of it.
 
+## From other apps on a phone
+
+- Commonty Mail stands in Android's list of where to share, for files and for
+  words, and among the apps a `mailto:` address opens with. Either starts a new
+  mail the person sees whole and sends themselves; nothing goes by itself.
+- What another app says is not trusted: words lose their control characters
+  and are cut at 100,000, a `mailto:` fills To, Cc, Bcc, the subject and the
+  text and no more, and Bcc is shown.
+- Files are only read where another app lends them (`content:`). A path, or a
+  place of this app's own, would be read with this app's rights: refused, and
+  said. While locked nothing is read; it waits ten minutes for the unlock.
+- Photos come out of the phone's own picker, so the app needs no right to see
+  the gallery.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Another app has a mail sent, or hides a receiver in it | a draft on the screen, every field shown | `what_another_app_shares_is_words_and_no_more` |
+| Another app has this app's own files attached | only `content:` of other apps | by reading (Phone.kt, `openedShare`) |
+
 ## A large mailbox
 
 What is asked for by the screen costs the same however much mail there is,

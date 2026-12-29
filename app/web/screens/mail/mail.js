@@ -1884,7 +1884,10 @@ function writer(p, over, under = null) {
     let signed = "";
     const bare = (words) => !words.trim() || words === signed;
     const sign = () => {
-      if (p.draft || stamp || mine.closed || !signature || body.value) return;
+      if (p.draft || stamp || mine.closed || !signature) return;
+      // words another app gave stand above it
+      if (p.shared?.text && body.value === p.shared.text) { body.value += `\n\n${signature}`; body.setSelectionRange(0, 0); }
+      if (body.value) return;
       signed = body.value = `\n\n${signature}`;
       body.setSelectionRange(0, 0);
       drawOwn();
@@ -2181,10 +2184,10 @@ function writer(p, over, under = null) {
         return false;
       }
     };
-    const addFiles = (how, from, pasted) => {
+    const addFiles = (how, from, pasted, more) => {
       // there is one now
       if (forgot) forgot = !(problem.hidden = confirm.hidden = true);
-      const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files };
+      const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files, ...more };
       const these = adding = Promise.all([adding, adds(ask, from ? 0 : files.length, from)]).then((all) => {
         if (adding === these) adding = null;
         drawAttached();
@@ -2193,7 +2196,10 @@ function writer(p, over, under = null) {
       drawAttached();
       return these;
     };
-    const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
+    // on a phone also out of its gallery
+    const attach = btn("Attach", () => (!status.canScan ? addFiles("attach") : own.opens(attach, [
+      { label: "Photos", icon: "photos", onpick: () => addFiles("attach", null, null, { photos: true }) },
+      { label: "Files", icon: "file", onpick: () => addFiles("attach") }], { label: "Attach", align: "end" })), { icon: "clip", className: "sign" });
     // a picture pasted, or files copied elsewhere; words beside them are what was meant
     body.addEventListener("paste", (ev) => {
       const given = [...(ev.clipboardData?.files ?? [])];
@@ -2252,8 +2258,15 @@ function writer(p, over, under = null) {
       untouched: () => !stamp && bare(body.value),
       drop: () => { if (!attach.disabled) addFiles("attachDropped"); } };
     writing = mine;
+    if (p.shared) body.value = p.shared.text;
     sign();
     if (!p.draft && !signature) readSignature().then(sign);
+    if (p.shared) {
+      drawCopies(false);
+      changed();
+      if (p.shared.files) addFiles("attachShared");
+      if (p.shared.refused) say(p.shared.refused > 1 ? `${p.shared.refused} of the files cannot be read here.` : "One of the files cannot be read here.");
+    }
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;

@@ -9,7 +9,7 @@ description: Send mail to one or several members.
 2. In **To**, type the member's username. For several, put a comma between them, at most 50. You can paste a list copied from another program.
 3. For copies, click **Cc Bcc**. Nobody else sees who is in **Bcc**.
 4. Write the **Subject** and your message.
-5. To add a file, click **Attach**, drop it on the window or paste it. A picture of the screen can be pasted too. If you write that a file is attached and there is none, Mail asks before it sends.
+5. To add a file, click **Attach**, drop it on the window or paste it. A picture of the screen can be pasted too. If you write that a file is attached and there is none, Mail asks before it sends. On an Android phone, **Attach** asks whether you want **Photos** or **Files**. You can also start in the gallery or another app: share the photo there and pick "Commonty Mail".
 6. Click **Send**. To send it at another time, click **Send later** and choose one.
 
 **Reply** on an open message answers its sender, **Reply all** everyone it names.

@@ -120,6 +120,72 @@ pub fn noted(said: &serde_json::Value) -> Option<Noted> {
     (hex && ["open", "archive", "reply"].contains(&act)).then(|| Noted { id: id.into(), act: act.into() })
 }
 
+/// What another app gave to be sent as a mail: who to, where it was an address
+/// that was pressed, its words, and how many files wait to be attached
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Shared {
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub text: String,
+    pub files: usize,
+    /// files that could not be taken
+    pub refused: u64,
+}
+
+/// As the phone hands it over. Any app can say anything here: it is words in
+/// a mail the person sees whole before they send it, and nothing else
+pub fn shared(said: &serde_json::Value, files: usize) -> Option<Shared> {
+    const LONGEST: usize = 100_000;
+    let clean = |s: &str, lines: bool| -> String {
+        s.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || (lines && matches!(c, '\n' | '\t'))).take(LONGEST).collect()
+    };
+    let word = |k: &str| said[k].as_str().unwrap_or_default();
+    let mut s = Shared { subject: clean(word("subject"), false), text: clean(word("text"), true), files, refused: said["refused"].as_u64().unwrap_or(0), ..Shared::default() };
+    // mailto:bob@example.org,ann?subject=Garden&body=At%20ten (RFC 6068)
+    if let Some((_, link)) = word("link").split_once(':').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("mailto")) {
+        let (to, rest) = link.split_once('?').unwrap_or((link, ""));
+        s.to = clean(&unescaped(to), false);
+        for (name, value) in rest.split('&').filter_map(|p| p.split_once('=')) {
+            let value = unescaped(value);
+            let (at, lines) = match name.to_ascii_lowercase().as_str() {
+                "to" => (&mut s.to, false),
+                "cc" => (&mut s.cc, false),
+                "bcc" => (&mut s.bcc, false),
+                "subject" => (&mut s.subject, false),
+                "body" => (&mut s.text, true),
+                _ => continue,
+            };
+            if !at.is_empty() {
+                at.push_str(if lines { "\n" } else { ", " });
+            }
+            at.push_str(&clean(&value, lines));
+        }
+    }
+    (s != Shared::default()).then_some(s)
+}
+
+// %20 and the like; one that is none stands as it is
+fn unescaped(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let hex = |at: usize| b.get(at).and_then(|c| (*c as char).to_digit(16));
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The permission that lets the window call a command
 pub fn permission(command: &str) -> String {
     format!("allow-{}", command.replace('_', "-"))
@@ -690,7 +756,12 @@ pub enum Mail {
     Forward { id: String },
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
-    Attach { #[serde(default)] files: Vec<DraftFile> },
+    /// (on a phone out of its gallery, with `photos`)
+    Attach { #[serde(default)] files: Vec<DraftFile>, #[serde(default)] photos: bool },
+    /// what another app on the phone shared last (`Shared`), or null; and its
+    /// files, added to a draft's
+    Shared,
+    AttachShared { #[serde(default)] files: Vec<DraftFile> },
     /// the same with the files last dropped on the window, whose paths the
     /// app keeps to itself
     AttachDropped { #[serde(default)] files: Vec<DraftFile> },
@@ -1232,6 +1303,22 @@ mod tests {
     }
 
     #[test]
+    fn what_another_app_shares_is_words_and_no_more() {
+        let of = |v: serde_json::Value| shared(&v, 0);
+        assert_eq!(of(serde_json::json!({ "ok": true })), None);
+        let link = |l: &str| of(serde_json::json!({ "link": l }));
+        let s = link("mailto:bob%40example.org,ann?subject=Caf%C3%A9%0D%0ABcc:x&body=At%20ten%0D%0Aor+so&CC=cy&to=dan&attach=/etc/passwd").unwrap();
+        assert_eq!((s.to.as_str(), s.cc.as_str(), s.bcc.as_str()), ("bob@example.org,ann, dan", "cy", ""));
+        assert_eq!((s.subject.as_str(), s.text.as_str()), ("CaféBcc:x", "At ten\nor+so"));
+        assert_eq!(link("MAILTO:bob").unwrap().to, "bob");
+        assert_eq!(link("mailto:100%&x%2").unwrap().to, "100%&x%2");
+        assert_eq!((link("https://example.org?body=x"), link("mailto:")), (None, None));
+        let s = of(serde_json::json!({ "subject": "a\nb", "text": "x".repeat(200_000), "refused": 2 })).unwrap();
+        assert_eq!((s.subject.as_str(), s.text.len(), s.refused), ("ab", 100_000, 2));
+        assert_eq!(shared(&serde_json::json!({}), 3).unwrap().files, 3);
+    }
+
+    #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
         // each once; their number is no promise, every new app adds one
@@ -1284,7 +1371,7 @@ mod tests {
         let s: Mail = serde_json::from_str(r#"{"do":"save","id":"x","index":2}"#).unwrap();
         assert_eq!(s, Mail::Save { id: "x".into(), index: 2 });
         // the window names no file: attaching takes nothing but the request
-        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![] });
+        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![], photos: false });
         let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
         let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();
