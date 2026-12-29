@@ -214,6 +214,7 @@ impl Pages {
             Some("undo") => self.back(action, true),
             Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
+            Some("shown_outside") => self.shown_outside(action["page"].as_str().ok_or("no page")?, action["inside"] == true),
             Some("export_signs") => self.export_signs(action),
             // what the file is called: asked before it is made
             Some("export_place") => {
@@ -549,14 +550,13 @@ impl Pages {
         Ok(json!({ "id": page }))
     }
 
-    // the page's title and lines as a file has them
-    fn exports(&mut self, a: &Value) -> Result<(String, Vec<Value>), String> {
-        let page = a["page"].as_str().ok_or("no page")?;
+    // the page's title and lines, those of the pages inside it too when asked, and of the tables in it
+    fn gathered(&mut self, page: &str, inside: bool) -> Result<(String, Vec<Value>), String> {
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
         // the pages inside it, each below its own title, in the sidebar's order
-        if a["inside"] == true {
+        if inside {
             let (_, node) = self.find(page).ok_or("no such page")?;
             self.inside(&node, &mut blocks)?;
             // reading those is not looking at them
@@ -572,6 +572,12 @@ impl Pages {
             blocks.splice(at - shown.len()..at - shown.len() + 1, shown);
         }
         self.last = Some(page.to_string());
+        Ok((title, blocks))
+    }
+
+    // as a file has them
+    fn exports(&mut self, a: &Value) -> Result<(String, Vec<Value>), String> {
+        let (title, mut blocks) = self.gathered(a["page"].as_str().ok_or("no page")?, a["inside"] == true)?;
         // a page inside it goes by its name
         for b in blocks.iter_mut().filter(|b| b["type"] == LINE) {
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled");
@@ -1240,6 +1246,8 @@ mod web;
 mod dates;
 #[path = "pages_links.rs"]
 mod links;
+#[path = "pages_linked.rs"]
+mod shown_outside;
 #[path = "pages_emoji.rs"]
 mod own;
 #[path = "pages_words.rs"]

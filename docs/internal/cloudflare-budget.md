@@ -184,6 +184,8 @@ app: relay, away from the boxes                  5,040     the relay budget, bel
                                                                                                      net.rs rollout,
                                                                                                      budget test
 CI: public jobs                                  1,200     a job's calls                             control tests
+links: opened by people without Commonty           220     a door's one question in FRESH            core/links door.rs,
+                                                                                                     budget test
 sites: public visits (routes kept a minute)      2,880     routes kept a minute an isolate           budget test
 ```
 
@@ -301,18 +303,23 @@ app: the fleet's boxes (storage Worker)    1 h                8 / 8 / 0         
 app: relay, away from the boxes            25% of app time    48 / 50 / 0               4,800 / 5,040 / 0 / 0
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
 CI: public jobs                            1 a member         12 / 12 / 66              1,200 / 1,200 / 0 / 6,600
+links: opened, no Commonty                 2 a member         2 / 2 / 0                 220 / 220 / 0 / 0
 sites: public visits                       50 a member        50 / 50 / 0               5,000 / 2,880 / 0 / 0
 ```
 
 The assumptions for 100 members (`USE` in budget.mjs): 2 devices each, the
 app unlocked 4 hours a day, 20 messages in a day, each box busy 12 hours,
-10 git operations and one public CI job a member, 50 site visits a member,
-one ask to be friends a member a week,
+10 git operations and one public CI job a member, 50 site visits and two opened
+links a member, one ask to be friends a member a week,
 a quarter of app time away from home, a rollout one day a week, five of a
 CI job's twelve controller calls changing it, each box reconnecting hourly;
 for the live change feed (docs/design/feed.md), 5% of app time with no box
 reachable, 25 wakes a member's phone a day while away, a new FCM token a
 week. A change costs Cloudflare nothing while a box is reachable.
+
+With these the Worker requests are at 49.9% of the free day, just inside twice
+the room. A day of 100 links opened 100 times each (docs/design/links.md) is
+11% more: it fits the free plan, and not the room beside 100 members.
 The controller's rows are each operation's measured cost (cost.rs) at these
 rates, a setAlarm one more where the operation arms the alarm.
 

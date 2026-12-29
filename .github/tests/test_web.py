@@ -89,7 +89,7 @@ def count(rule, text):
 
 # the screens' own files: not the kit, what others wrote, or the tests
 def screens(pattern):
-    for top in ("app/web", "app/site"):
+    for top in ("app/web", "app/site", "app/links-site"):
         for path in sorted((ROOT / top).rglob(pattern)):
             name = path.relative_to(ROOT).as_posix()
             if "/vendor/" not in name and "/kit/" not in name:

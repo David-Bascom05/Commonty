@@ -64,6 +64,8 @@ members = [
     "core/accounts/limited",
     "core/buckets",
     "core/buckets/files",
+    "core/links",
+    "core/links/boxes",
     "core/accounts/guests",
     "core/accounts/order",
     "core/accounts/worker",

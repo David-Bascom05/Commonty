@@ -626,6 +626,7 @@ crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, Str
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
 crate::client: impl Client :: pub fn mine_kept(&self) -> String
 crate::client: impl Client :: pub fn mine_known(&self) -> BTreeSet<Hash>
+crate::client: impl Client :: pub fn not_on_boxes(&self, of: impl Fn(&str) -> bool) -> BTreeSet<String>
 crate::client: impl Client :: pub fn now(&self) -> u64
 crate::client: impl Client :: pub fn observed_homes(&self) -> &std::collections::BTreeMap<[u8; 32], String>
 crate::client: impl Client :: pub fn old_boxes(&self) -> Vec<String>

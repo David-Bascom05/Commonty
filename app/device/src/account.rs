@@ -1810,6 +1810,8 @@ impl Device {
                         None => Ok(None),
                     }
                 });
+                // the doors' openers stopped with it: made again now
+                self.links_now();
                 // The users service dropped the mail key if that device had
                 // published it, and the generation moved if the boxes took the
                 // removal: published whether they did or not, or nobody could

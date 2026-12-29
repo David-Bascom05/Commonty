@@ -1,0 +1,42 @@
+# commonty-links-boxes: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Asked
+crate: impl Asked
+crate: impl Asked :: pub fn new(users: Arc<Users>) -> Asked
+crate: impl Asked :: pub fn sent(&self, account: &Key, by: &Key, digest: &Key, signature: &[u8; 64], now: u64) -> bool
+crate: impl Next
+crate: impl Next :: pub fn index(&self) -> &Index
+crate: impl Next :: pub fn new(users: &Users, account: &Key, base: Option<&Index>, links: BTreeMap<String, Entry>) -> Result<Next, String>
+crate: impl Next :: pub fn order(&self, users: &Users, account: &Key, by: &dyn Speaker) -> Result<(), String>
+crate: impl Worker for Asked
+crate: pub fn current(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<bool, String>
+crate: pub fn list_id(account: &Key) -> Key
+crate: pub fn more_pack(content: &mut Content<'_>, id: &Key, pack: u32, at: u64, from: &mut dyn Read, time: u64) -> Result<(), String>
+crate: pub fn pack_there(content: &Content<'_>, id: &Key, pack: u32) -> Option<(u64, u64)>
+crate: pub fn packs_there(content: &Content<'_>, id: &Key) -> Vec<(u32, u64)>
+crate: pub fn parts(content: &Content<'_>, id: &Key, list: u32, packs: &BTreeSet<u32>, next: u32, last: Option<&Parts>) -> Result<Parts, String>
+crate: pub fn put_pack(content: &mut Content<'_>, id: &Key, next: &mut u32, from: &mut dyn Read, time: u64) -> Result<u32, String>
+crate: pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: &BTreeSet<u32>) -> Result<bool, String>
+crate: pub fn renewed(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<Parts, String>
+crate: pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, digest: &Key) -> [u8; 64]
+crate: pub fn stage(door: &Door, asked: &Asked, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> Result<Vec<String>, Refused>
+crate: pub fn waiting(what: &str) -> Key
+crate: pub mod serving
+crate: pub struct Next(Index)
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub added_bytes: u64
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boxes: Vec<String>
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cache: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cache_bytes: u64
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub fleet: String
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub page: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub spare_bytes: u64
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub state: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub tunnelled: bool
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
+crate::serving: impl Page
+crate::serving: impl Served
+crate::serving: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
+crate::serving: pub const RULES: &str

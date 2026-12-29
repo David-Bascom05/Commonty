@@ -125,7 +125,7 @@ pub struct Gone {
     pub version: String,
 }
 
-fn version_said(v: VersionId) -> String {
+pub(crate) fn version_said(v: VersionId) -> String {
     format!("{:x}.{:x}", v.device, v.seq)
 }
 
@@ -250,6 +250,38 @@ pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
     let all = entries(&*d.read_copy()?);
     let mut found = of(&all, name).peekable();
     Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
+}
+
+/// The person's files as links to them are made (links.rs), listed once.
+pub(crate) struct Linkable(Vec<(Entry, Option<VersionId>)>);
+
+impl Linkable {
+    pub(crate) fn new(c: &Client) -> Linkable {
+        let version = |e: &Entry| if is_folder(&e.shown) { None } else { c.resolve(&e.stored).ok().map(|v| v.id) };
+        Linkable(entries(c).into_iter().map(|e| (version(&e), e)).map(|(v, e)| (e, v)).collect())
+    }
+
+    /// What a link to `from` shows: a file by its own name, and what is in a
+    /// folder by its name in there. It is headed with the one thing's name
+    pub(crate) fn linked(&self, from: &[String]) -> (String, Vec<crate::links::Want>) {
+        let mut out = Vec::new();
+        for name in from {
+            let begins = self.0.partition_point(|(e, _)| e.shown.as_str() < name.as_str());
+            let is = |e: &Entry| if is_folder(name) { e.shown.starts_with(name.as_str()) } else { e.shown == *name };
+            // one folder's things are at the top, several are folders there
+            let cut = if from.len() == 1 && is_folder(name) { name.len() } else { parent(name).len() };
+            for (e, version) in self.0[begins..].iter().take_while(|(e, _)| is(e)) {
+                if let Some(v) = version {
+                    out.push(crate::links::Want { name: e.shown[cut..].to_string(), version: version_said(*v), thing: None, size: e.size, about: Value::Null, from: crate::links::From::Stored(e.stored.clone()) });
+                }
+            }
+        }
+        let title = match from {
+            [one] => last(one).trim_end_matches('/').to_string(),
+            _ => format!("{} things", from.len()),
+        };
+        (title, out)
+    }
 }
 
 fn none(name: &str) -> String {

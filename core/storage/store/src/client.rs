@@ -4664,14 +4664,21 @@ impl Client {
     // whether every file under `prefix` is on the boxes: each of its chunks in
     // a bundle whose pieces were placed, none only on this device
     pub fn on_boxes(&self, prefix: &str) -> bool {
+        self.not_on_boxes(|path| path.starts_with(prefix)).is_empty()
+    }
+
+    /// Of the files whose path `of` takes, the paths of those that are not on
+    /// the boxes
+    pub fn not_on_boxes(&self, of: impl Fn(&str) -> bool) -> BTreeSet<String> {
         let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
-        // the whole catalog: a version on its way counts, and is not there
-        self.list_without(&BTreeSet::new()).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+        let there = |l: &Listed| {
             let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
             refs.iter().all(|r| {
                 self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
             })
-        })
+        };
+        // the whole catalog: a version on its way counts, and is not there
+        self.list_without(&BTreeSet::new()).into_iter().filter(|l| of(&l.path) && !there(l)).map(|l| l.path).collect()
     }
 
     // a listed name to its version: a path's current version, or a conflict copy

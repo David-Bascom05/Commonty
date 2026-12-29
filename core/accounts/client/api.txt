@@ -59,6 +59,7 @@ crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt
 crate::ordered: impl Users
 crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
 crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
+crate::ordered: impl Users :: pub fn read_lists(&self, lists: &[(Key, Key)]) -> Result<(Vec<Option<Order>>, u64), String>
 crate::ownership: impl<'a> Judge<'a>
 crate::ownership: impl<'a> Judge<'a> :: pub fn new(users: &'a crate::users::Users, now: &'a commonty_accounts_worker::service::State, fleet: &Key) -> Judge<'a>
 crate::ownership: impl<'a> Judge<'a> :: pub fn owner(&mut self, record: &Record, box_key: &Key, accepted_at: u64) -> Result<Key, String>

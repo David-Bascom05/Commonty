@@ -108,6 +108,18 @@ impl Service for Ear {
         heard("update_ready");
         None
     }
+    fn links_open_so_often(&self) -> bool {
+        heard("links_open_so_often");
+        true
+    }
+    fn link_asks(&self, _: &Device, from: &[String]) -> Result<bool, String> {
+        heard("link_asks");
+        Ok(from[0] == "shell")
+    }
+    fn linked(&self, _: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        heard("linked");
+        Some(Ok((from[0].clone(), Vec::new())))
+    }
 }
 
 /// The users Worker, silent
@@ -236,6 +248,10 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::kept_files(&device, "ear", "a"), Ok(Some(vec!["b".to_string()])));
     assert_eq!(hooks::kept_files(&device, "ear", "gone"), Ok(None));
     assert!(hooks::kept_files(&device, "nobody", "a").is_err());
+    assert_eq!(hooks::linked(&device, "ear", &["shell".into()]).map(|(title, _)| title), Ok("shell".into()));
+    assert!(hooks::linked(&device, "nobody", &[]).is_err());
+    assert_eq!((hooks::links_open_so_often("ear"), hooks::links_open_so_often("nobody")), (true, false));
+    assert_eq!((hooks::link_asks(&device, "ear", &["shell".into()]), hooks::link_asks(&device, "nobody", &[])), (Ok(true), Ok(false)));
     hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);

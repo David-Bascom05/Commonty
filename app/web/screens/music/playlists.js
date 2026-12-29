@@ -14,7 +14,7 @@ const MOST = 100; // letters of a name
 // `library()` as it is now; `change(op, here)` keeps an op, `here` being the
 // library with it done; `menu(button, items)`; `show(view)`; `trash(song)`; `radio(song)`
 // `queueing(what, name)`: a menu's ways to put songs in the queue
-export function playlists({ library, change, menu, show, trash, radio, queueing }) {
+export function playlists({ library, change, menu, show, trash, radio, queueing, linkable, copyLink }) {
   // a name asked for; `keep(name)` once there is one
   function ask(title, yes, value, keep) {
     const f = el("c-field", { label: "Name", value });
@@ -60,6 +60,7 @@ export function playlists({ library, change, menu, show, trash, radio, queueing 
     plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
     ofPlaylist: (button, p) => menu(button, [...(p.tracks.length ? queueing({ tracks: p.tracks }, p.name) : []),
       { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },
+      p.tracks.length && linkable() ? { label: "Copy a link to the list", onpick: () => copyLink([`playlist/${p.id}`]) } : null,
       { label: "Move to a folder…", onpick: () => placeIn(button, p) },
       { label: "Delete…", onpick: () => confirmPopup({ title: `Delete ${p.name}?`, text: "Its songs stay in your music.", yes: "Delete", onyes: async () => {
         if (await change({ op: "remove", id: p.id }, (l) => ({ ...l, playlists: l.playlists.filter((x) => x.id !== p.id) }))) show({ kind: "home" });

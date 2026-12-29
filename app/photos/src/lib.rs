@@ -11,6 +11,8 @@ mod e2e_tv;
 #[cfg(all(test, unix))]
 mod e2e_here;
 #[cfg(all(test, unix))]
+mod e2e_links;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -25,6 +27,7 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+mod photos_links;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
@@ -81,6 +84,9 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(photos_links::linked(device, from))
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

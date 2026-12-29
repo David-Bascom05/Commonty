@@ -33,6 +33,7 @@ pub mod hooks;
 pub mod instance;
 pub mod invites;
 pub mod kept;
+pub mod links;
 pub mod net;
 pub mod notes;
 pub mod notify;
@@ -85,6 +86,8 @@ mod e2e_no_lock;
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_take;
+#[cfg(all(test, unix))]
+mod e2e_links;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]

@@ -197,8 +197,19 @@ pub fn iso(ms: i64) -> String {
 /// The milliseconds of a date the apps sent (fractions of any length, `Z`
 /// or no zone meaning UTC); None for anything else
 pub fn parse_iso(s: &str) -> Option<i64> {
-    let s = s.strip_suffix('Z').unwrap_or(s);
-    let (date, time) = s.split_once('T')?;
+    let (date, time) = s.strip_suffix('Z').unwrap_or(s).split_once('T')?;
+    // or its own distance from UTC, as the command line client writes it: +00:00
+    let (time, away) = match time.find(['+', '-']) {
+        Some(at) => {
+            let (h, m) = time[at + 1..].split_once(':')?;
+            let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+            if h > 23 || m > 59 {
+                return None;
+            }
+            (&time[..at], (h * 60 + m) * if time[at..].starts_with('-') { -1 } else { 1 })
+        }
+        None => (time, 0),
+    };
     let mut d = date.split('-');
     let (y, mo, da): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
     let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
@@ -208,7 +219,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
         return None;
     }
     let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
-    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms)
+    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi - away) * 60_000 + se * 1000 + ms)
 }
 
 /// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
@@ -245,6 +256,19 @@ pub(crate) fn file_name(item: &str, att: &str) -> String {
 pub fn attachment_of(name: &str) -> Option<(&str, &str)> {
     let (item, att) = name.strip_prefix("files/")?.split_once('/')?;
     (valid_id(item) && valid_attachment_id(att)).then_some((item, att))
+}
+
+/// The Send a file of `files/sends/` belongs to
+pub fn file_of_send(name: &str) -> Option<&str> {
+    let id = name.strip_prefix("files/sends/")?;
+    Some(id.strip_suffix(".pub").unwrap_or(id)).filter(|id| valid_id(id))
+}
+
+/// Whether the day the person chose for a Send to be deleted has passed. A day
+/// ten years back was set by a clock that had stopped: nobody chose it
+pub fn send_over(send: &Value, now: i64) -> bool {
+    const NO_DAY: i64 = 10 * 365 * 86_400_000;
+    send["deletionDate"].as_str().and_then(parse_iso).is_some_and(|at| (1..NO_DAY).contains(&now.saturating_sub(at)))
 }
 
 /// Whether an entry's file, read from storage, names the attachment; None
@@ -887,6 +911,41 @@ impl Vault {
         Ok(gone)
     }
 
+    /// The Sends whose day has passed deleted, but for those of `open`, whose
+    /// link still opens; true when any went. Each is read again first: one that
+    /// any device gave a later day stays, and only the versions that were read
+    /// go. Its sealed file goes later, by itself (app/passwords, `let_files_go`).
+    /// `now`: a confirmed time, never only this device's clock
+    pub fn delete_past_sends(&mut self, store: &dyn Store, now: i64, open: &dyn Fn(&str) -> bool) -> Result<bool, VaultError> {
+        let past: Vec<String> = self.sends.iter().filter(|(id, r)| send_over(r, now) && !open(id)).map(|(id, _)| id.clone()).collect();
+        if past.is_empty() {
+            return Ok(false);
+        }
+        let stored = store.load().map_err(VaultError::Storage)?;
+        let mut any = false;
+        for id in past {
+            let name = format!("sends/{id}.json");
+            let there: Vec<&Stored> = stored.iter().filter(|s| s.name == name).collect();
+            if there.is_empty() || !there.iter().all(|s| parse_record(s, "sends").is_some_and(|r| send_over(&r, now))) {
+                continue;
+            }
+            let mut gone = true;
+            for s in there {
+                gone &= match &s.version {
+                    Some(v) => store.delete_version(&name, v),
+                    None => store.delete(&name).map(|()| true),
+                }
+                .map_err(VaultError::Storage)?;
+            }
+            if gone {
+                self.sends.remove(&id);
+                self.touch();
+                any = true;
+            }
+        }
+        Ok(any)
+    }
+
     /// Every item, conflict copies included (marked not editable)
     pub fn all_items(&self) -> Vec<(Value, bool)> {
         self.items.values().map(|r| (r.clone(), true)).chain(self.copies.values().map(|c| (c.record.clone(), false))).collect()
@@ -1096,6 +1155,10 @@ mod tests {
         }
         assert_eq!(parse_iso("2026-12-25T17:28:32Z"), Some(1_798_219_712_000));
         assert_eq!(parse_iso("2026-12-25T17:28:32.1234567Z"), Some(1_798_219_712_123));
+        for same in ["2026-12-25T17:28:32.123+00:00", "2026-12-25T19:28:32.123+02:00", "2026-12-25T11:58:32.123-05:30"] {
+            assert_eq!(parse_iso(same), Some(1_798_219_712_123), "{same}");
+        }
+        assert!(["2026-12-25T17:28:32+", "2026-12-25T17:28:32+0000", "2026-12-25T17:28:32+24:00"].iter().all(|bad| parse_iso(bad).is_none()));
         for bad in ["", "2026-13-01T00:00:00Z", "2026-12-25 17:28:32", "2026-12-25T17:28:32.x1Z"] {
             assert!(parse_iso(bad).is_none(), "{bad}");
         }

@@ -74,6 +74,7 @@ crate::music: impl commonty_app_device::sitting::OfSitting for Importing
 crate::music: impl commonty_app_device::sitting::OfSitting for PlayingFrom
 crate::music: impl commonty_app_device::sitting::OfSitting for QueueKept
 crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
+crate::music: impl commonty_app_device::sitting::OfSitting for UpToDate
 crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
 crate::music: pub fn revoked()

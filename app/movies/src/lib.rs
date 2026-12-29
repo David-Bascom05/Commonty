@@ -11,6 +11,8 @@ mod e2e_tv;
 #[cfg(all(test, unix))]
 mod named_on_a_device;
 #[cfg(all(test, unix))]
+mod e2e_links;
+#[cfg(all(test, unix))]
 mod no_wait;
 #[cfg(all(test, unix))]
 mod trash;
@@ -22,6 +24,7 @@ pub mod movies_on_tv;
 mod movies_tv;
 mod movies_named;
 pub mod movies_here;
+mod movies_links;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -58,6 +61,9 @@ impl Service for Movies {
     fn held(&self, device: &Device) -> u64 {
         movies::recent_held(device)
     }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(movies_links::linked(device, from))
+    }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
     }
@@ -70,6 +76,8 @@ impl Service for Movies {
     }
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("movies") {
+            // before a link says what is in it
+            movies::read_later(device);
             movies_here::read_again(device);
         }
     }

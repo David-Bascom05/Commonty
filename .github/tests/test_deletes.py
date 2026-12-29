@@ -74,6 +74,14 @@ MAY = {
     "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
+    "app/device/src/links.rs": {
+        CARRIES: "ask",
+        "the copy a conflict set aside, once read: an end in either stands": "keep_link",
+        "a person ended the link, or its end is past by the users service's signed time and in the index it holds; the order is given first, and only the link's sealed copy goes": "link_ends",
+        "the list now ordered names the pack no more, or none ever did; only a link's sealed copy goes": "link_show",
+        SPENT: "link_send",
+    },
+    "app/device/src/links/added.rs": {"the link ended, nothing waits for it at the links site, which said so just now, and two minutes went by: the key to what was added": "link_collects"},
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/on_tv.rs": {
         "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
@@ -136,7 +144,7 @@ MAY = {
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
         CARRIES: "delete delete_one",
-        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read; and a deleted Send's own file, by the same rule": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
@@ -262,6 +270,10 @@ MAY = {
     "core/git/remote/src/stars.rs": {ASKED: "list_shown star"},
     "core/git/remote/src/storage.rs": {CARRIES: "delete"},
     "core/git/view/src/search.rs": {OWN: "forget"},
+    "core/links/boxes/src/serving.rs": {CARRIES: "run"},
+    "core/links/src/door.rs": {OWN: "sweep", "the users service's signed answer says the list ended, or the room is full and it does not hold; the member's devices give it again": "refresh"},
+    "core/links/src/inbox.rs": {OWN: "leave take tidy", "a device of the account's says, signed, that it has the file in storage": "collected"},
+    "core/links/src/pieces.rs": {OWN: "keep_only new read trim"},
     "core/loopback/src/http.rs": {OWN: "drop"},
     "core/loopback/src/kept.rs": {CARRIES: "remove"},
     "core/monty/src/memory.rs": {ASKED: "delete_all"},
@@ -291,6 +303,7 @@ MAY = {
         CARRIES: "apply delete_version purge",
         # a person made one entry of the two versions; what it was made from stays in storage's history
         ASKED: "delete_folder delete_grant delete_send put_joined",
+        "a Send past the day the person chose for it, in every version there is, and its link opens no more": "delete_past_sends",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# The public Git page (git.commonty.org) gets every file it asks for: from
-# app/site/git.html on, each script, import, style, font and picture named by
+# The public Git page (git.commonty.org) and the page a link opens get every
+# file they ask for: from app/site/git.html and app/links-site/index.html on, each script, import, style, font and picture named by
 # address is followed as a browser would, and has to be in what
-# app/git-site.nix packs.
+# app/git-site.nix and app/links-site.nix pack.
 #   python3 -B .github/tests/test_git_site.py
 import posixpath
 import re
@@ -16,15 +16,15 @@ PACK = re.compile(r"cp (?:-r )?\$\{\./([^}]+)\} \$out/(\S+)")
 ASKS = {
     ".html": re.compile(r"""(?:src|href)=["'](/_/[^"'#?]+)"""),
     ".css": re.compile(r"""url\(\s*["']?([^"')#?]+)|@import\s+["']([^"']+)"""),
-    # import "x", import a from "x", export a from "x", import("x"), new URL("x", import.meta.url)
+    # import "x", import a from "x", export a from "x", import("x"), script("x") (app/links-site/page.js), new URL("x", import.meta.url)
     ".js": re.compile(r"""^\s*import\s*["']([^"'\n]+)["']|^\s*(?:import|export)\b[^;"'()=]*?\bfrom\s*["']([^"'\n]+)["']"""
-                      r"""|\bimport\(\s*["'`]([^"'`\n]+)["'`]|\bnew URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url""", re.M),
+                      r"""|\b(?:import|script)\(\s*["'`]([^"'`\n]+)["'`]|\bnew URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url""", re.M),
 }
 
 
-def site(root=ROOT):
+def site(root=ROOT, pack="git-site.nix", start=START):
     """What the page reaches, each with who asks for it, and what of it is not packed"""
-    packs = [(to, root / "app" / src) for src, to in PACK.findall((root / "app/git-site.nix").read_text())]
+    packs = [(to, root / "app" / src) for src, to in PACK.findall((root / "app" / pack).read_text())]
 
     def packed(path):
         for to, src in packs:
@@ -34,7 +34,7 @@ def site(root=ROOT):
                 return src / path[len(to) + 1:]
         return None
 
-    reached, missing, todo = {}, [], [(START, "")]
+    reached, missing, todo = {}, [], [(start, "")]
     while todo:
         path, by = todo.pop()
         if path in reached:
@@ -64,6 +64,13 @@ class GitSite(unittest.TestCase):
         for path in ("site/public.js", "screens/git/git.js", "kit/kit.css", "fonts/PublicSans.woff2"):
             self.assertIn(path, reached)
         self.assertEqual(missing, [], "\nnot in what app/git-site.nix packs: add a cp there\n" + "\n".join(missing))
+
+    def test_the_page_a_link_opens_has_its_files_too(self):
+        # its index.html is at the top too (app/links-site.nix)
+        reached, missing = site(pack="links-site.nix", start="site/index.html")
+        for path in ("site/page.js", "site/save.js", "site/ask.js", "site/letters.css", "kit/field.js", "shared/kit/kinds.js", "kit/kit.css", "fonts/PublicSans.woff2"):
+            self.assertIn(path, reached)
+        self.assertEqual(missing, [], "\nnot in what app/links-site.nix packs: add a cp there\n" + "\n".join(missing))
 
     def test_a_file_left_out_is_named_with_who_asks_for_it(self):
         with tempfile.TemporaryDirectory() as d:

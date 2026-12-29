@@ -27,6 +27,7 @@ crate: pub mod here
 crate: pub mod hooks
 crate: pub mod invites
 crate: pub mod kept
+crate: pub mod links
 crate: pub mod net
 crate: pub mod notes
 crate: pub mod notify
@@ -544,6 +545,7 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files: impl Linkable
 crate::files: pub fn shown(c: &Client) -> Vec<Shown>
 crate::files: pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String>
 crate::files_open: impl Device
@@ -614,6 +616,9 @@ crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
 crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String>
+crate::hooks: pub fn link_asks(device: &Device, name: &str, from: &[String]) -> Result<bool, String>
+crate::hooks: pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String>
+crate::hooks: pub fn links_open_so_often(name: &str) -> bool
 crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register<S: Service>(name: &'static str, service: &'static S)
@@ -643,6 +648,9 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn kept_files(&self, _device: &Device, _id: &str) -> Result<Option<Vec<String>>, String>
+crate::hooks: pub trait Service: Sync + Send :: fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String>
+crate::hooks: pub trait Service: Sync + Send :: fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>>
+crate::hooks: pub trait Service: Sync + Send :: fn links_open_so_often(&self) -> bool
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
@@ -724,6 +732,51 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::links: #[cfg(any(test, feature = "testing"))] impl Device
+crate::links: #[derive(Debug, Deserialize)] pub enum Action
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: End { id: String }
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: List {}
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Make { app: String, from: Vec<String>, opens: u32, until: u64, pin: Option<Zeroizing<String>>}
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: On {}
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Set { id: String, until: u64, password: Option<String>, adds: bool}
+crate::links: impl Device
+crate::links: impl Device :: pub fn link_keep(&self, app: &str, from: &str, until: u64, opens: u32, password: Option<&str>) -> Result<(), String>
+crate::links: impl Device :: pub fn link_let_go(&self, app: &str, from: &str) -> Result<(), String>
+crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Value, String>
+crate::links: impl Device :: pub fn links_kept(&self, app: &str) -> Result<Vec<Kept>, String>
+crate::links: impl Device :: pub fn links_look(&self)
+crate::links: impl Device :: pub fn links_now(&self)
+crate::links: impl Device :: pub fn links_there(&self) -> bool
+crate::links: impl Device :: pub fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String>
+crate::links: impl Looking
+crate::links: impl OfSitting for Looking
+crate::links: impl One
+crate::links: impl Seen
+crate::links: impl Want
+crate::links: impl std::convert::From<String> for Stop
+crate::links: pub enum From
+crate::links: pub enum From :: Made(Makes)
+crate::links: pub enum From :: Read(Reads, Makes)
+crate::links: pub enum From :: Stored(String)
+crate::links: pub fn stored(d: &Device, files: &[(String, String)]) -> Result<Vec<Want>, String>
+crate::links: pub struct Kept
+crate::links: pub struct Kept :: pub address: String
+crate::links: pub struct Kept :: pub from: String
+crate::links: pub struct Kept :: pub id: String
+crate::links: pub struct Kept :: pub password: bool
+crate::links: pub struct Kept :: pub until: u64
+crate::links: pub struct Want
+crate::links: pub struct Want :: pub about: Value
+crate::links: pub struct Want :: pub from: From
+crate::links: pub struct Want :: pub name: String
+crate::links: pub struct Want :: pub size: u64
+crate::links: pub struct Want :: pub thing: Option<String>
+crate::links: pub struct Want :: pub version: String
+crate::links: pub type Made = Vec<(String, Vec<u8>)>
+crate::links: pub use commonty_links::seal::WHOLE
+crate::links::added: impl Device
+crate::links::added: impl Read for FromBox<'_>
+crate::links::added: impl<R: Read> Read for Checked<R>
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
@@ -1216,6 +1269,7 @@ crate::testing: pub fn let_go(at: &Path) -> usize
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
+crate::testing: pub fn serve_box_of(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owners: &[Key], gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: pub fn space_writing(device: &Device, on: bool)
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn that_knows(dir: &Path, how: Known) -> Device
@@ -1226,6 +1280,7 @@ crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)
 crate::testing: pub fn until_whole(d: &Device)
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
 crate::testing: pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>)
+crate::testing: pub mod links
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>
@@ -1235,6 +1290,31 @@ crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
+crate::testing::links: pub fn ask(d: &Device, action: Value) -> Value
+crate::testing::links: pub fn known_to_both(w: &LinkWorld, id: &str)
+crate::testing::links: pub fn link(d: &Device, id: &str) -> Option<Value>
+crate::testing::links: pub fn opened(site: &str, address: &str, password: Option<&str>) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>
+crate::testing::links: pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn Fn()) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>
+crate::testing::links: pub fn put(d: &Device, name: &str, bytes: &[u8])
+crate::testing::links: pub fn ready(d: &Device, id: &str) -> Value
+crate::testing::links: pub fn sync(d: &Device)
+crate::testing::links: pub fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T
+crate::testing::links: pub fn world() -> LinkWorld
+crate::testing::links: pub fn world_with(other: Option<&str>) -> LinkWorld
+crate::testing::links: pub struct LinkWorld
+crate::testing::links: pub struct LinkWorld :: pub _one: MutexGuard<'static, ()>
+crate::testing::links: pub struct LinkWorld :: pub _svc: Box<dyn std::any::Any>
+crate::testing::links: pub struct LinkWorld :: pub ann: Device
+crate::testing::links: pub struct LinkWorld :: pub config: Box<dyn Fn() -> serving::Config>
+crate::testing::links: pub struct LinkWorld :: pub door: tokio::task::JoinHandle<Result<(), String>>
+crate::testing::links: pub struct LinkWorld :: pub listen: std::net::SocketAddr
+crate::testing::links: pub struct LinkWorld :: pub other: Option<Device>
+crate::testing::links: pub struct LinkWorld :: pub phone: Device
+crate::testing::links: pub struct LinkWorld :: pub rt: tokio::runtime::Runtime
+crate::testing::links: pub struct LinkWorld :: pub site: &'static str
+crate::testing::links: pub struct LinkWorld :: pub tmp: tempfile::TempDir
+crate::testing::links: pub struct LinkWorld :: pub url: String
+crate::testing::links: pub struct LinkWorld :: pub users: Users
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
 crate::trust: pub const ACCESS_SEEN: &str

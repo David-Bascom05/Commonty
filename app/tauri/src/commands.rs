@@ -625,6 +625,12 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     buckets::act(&Window(app.clone()), buckets::PORT, action)
 })}
 
+/// Links for people without Commonty (docs/design/links.md)
+#[tauri::command(async)]
+pub fn links(device: State<'_, Device>, action: commonty_app_device::links::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.links(&action)
+})}
+
 /// A file of anyone's public repository, from the site (`publicSave`), or of
 /// one of the member's own (`bytes`), saved where the person says (save.rs). The
 /// action is Git's own, checked as Git's are

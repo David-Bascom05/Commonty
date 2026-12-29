@@ -61,6 +61,7 @@ mod walk_backups;
 mod backups;
 #[cfg(desktop)]
 mod backupstest;
+mod walk_links;
 mod projects;
 mod walk_ai;
 mod save;
@@ -158,6 +159,7 @@ fn handler() -> Handler {
         commands::crash,
         commands::backups,
         commands::buckets,
+        commands::links,
         commands::git_keys,
         commands::git_save,
         commands::projects,
@@ -725,6 +727,8 @@ pub fn run() {
                 }
                 let device = handle.state::<Device>();
                 device.tick();
+                // links for people without Commonty (links.rs): what changed goes out
+                device.links_look();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open
                 #[cfg(desktop)]

@@ -18,6 +18,9 @@ commonty-accounts-keys = { path = "../../core/accounts/keys" }
 # the S3 address on this computer (buckets.rs)
 commonty-buckets = { path = "../../core/buckets" }
 commonty-buckets-files = { path = "../../core/buckets/files" }
+# links for people without Commonty (links.rs)
+commonty-links = { path = "../../core/links" }
+commonty-links-boxes = { path = "../../core/links/boxes" }
 commonty-accounts-limited = { path = "../../core/accounts/limited" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }

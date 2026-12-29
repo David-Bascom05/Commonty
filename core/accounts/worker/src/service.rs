@@ -2543,6 +2543,7 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
+            "ordered/read-many" if post => self.read_lists(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),

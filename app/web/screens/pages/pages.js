@@ -13,9 +13,10 @@ import { el, icon } from "../../kit/dom.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import "../../shared/kit/tones.js";
-import { invoke, go, here, fail, size, status, toast } from "../../app.js";
+import { invoke, go, here, fail, size, status, toast, when } from "../../app.js";
 import * as device from "../../here.js";
 import { currentSpace, spaceList } from "../../space.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { onlyHere, sender, unsaved } from "./edits.js";
@@ -1514,6 +1515,9 @@ async function sharePage(page, at) {
 }
 const topOf = (page) => { let n = tree.find((x) => x.id === page); while (n?.parent) n = tree.find((x) => x.id === n.parent); return n?.id ?? page; };
 
+// a link for people without Commonty (shared/links.js), offered once one would open
+let linking = false;
+const linkFor = async (from) => { try { await flush(); } catch (e) { fail(e); return; } await linkPopup("pages", from); };
 // what can be done with a page, and who has it
 // (one beside a table opens as a full page for what stands beside a page itself)
 function menuOf(page, spaces, aside = false) {
@@ -1556,6 +1560,8 @@ function menuItems(page, spaces, aside) {
     writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
+    linking && !node?.row && { label: "Link for anyone", icon: "link", run: () => linkFor([`page/${page}`]) },
+    linking && !node?.row && tree.some((n) => n.parent === page) && { label: "Link for anyone, with the pages inside", icon: "link", run: () => linkFor([`pages/${page}`]) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
     // its files, and those of the pages inside it: the words are here anyway
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
@@ -2350,6 +2356,8 @@ export const pages = {
   render(p) {
     // from now on: what comes in while this one is read must not bring back the one before
     drawn = p;
+    linksWith({ invoke, fail, size, when, go });
+    offered().then(({ on }) => { linking = on; });
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));

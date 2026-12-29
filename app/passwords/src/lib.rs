@@ -9,6 +9,7 @@ pub mod passwords;
 mod passwords_here;
 /// Reading other managers' files, as the server does (the window walk reads one with it)
 pub use commonty_passwords::import;
+mod passwords_links;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -55,6 +56,15 @@ impl Service for Passwords {
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
+    }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(passwords_links::linked(device, from))
+    }
+    fn links_open_so_often(&self) -> bool {
+        true
+    }
+    fn link_asks(&self, device: &Device, from: &[String]) -> Result<bool, String> {
+        passwords_links::asks(device, from)
     }
 }
 

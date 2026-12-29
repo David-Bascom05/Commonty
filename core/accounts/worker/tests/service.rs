@@ -4469,6 +4469,26 @@ fn lists_are_ordered_and_read_fresh() {
     assert!(order(&mut w, id, 3, 12, false, 51, id).is_err());
     assert!(order(&mut w, id, 3, 12, false, 50, [8; 32]).is_err());
     assert_eq!(read(&mut w, id, [3; 32]).map(|o| o.number), Some(2));
+    // many in one question: in the order asked, under one signature
+    {
+        let nonce = [4u8; 32];
+        let asked = [(account, [5u8; 32]), (account, id), (public(51), id)];
+        let lists: Vec<_> = asked.iter().map(|(a, i)| [hex::encode(a), hex::encode(i)]).collect();
+        let v = call(&mut w, "/v1/ordered/read-many", json!({ "lists": lists, "nonce": hex::encode(nonce) })).unwrap();
+        let heads: Vec<Option<commonty_accounts_worker::ordered::OrderJson>> = serde_json::from_value(v["heads"].clone()).unwrap();
+        let orders: Vec<Option<Order>> = heads.iter().map(|h| h.as_ref().map(|h| h.order().unwrap())).collect();
+        assert_eq!(orders, [None, Some(Order { number: 2, digest: [11; 32], public: true }), None]);
+        let mut s = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut s).unwrap();
+        let key = names.verifying_key().to_bytes();
+        let views = |orders: &[Option<Order>]| -> Vec<rule::View> { asked.iter().zip(orders).map(|((a, i), o)| (*a, *i, *o)).collect() };
+        let at = v["at"].as_u64().unwrap();
+        assert!(rule::viewed(&key, &rule::views_bytes(&fleet, &views(&orders), &nonce, at), &s));
+        assert!(!rule::viewed(&key, &rule::views_bytes(&fleet, &views(&[None, None, None]), &nonce, at), &s));
+        assert!(!rule::viewed(&key, &rule::views_bytes(&fleet, &views(&orders), &[0; 32], at), &s));
+        let many = vec![lists[0].clone(); commonty_accounts_worker::ordered::MOST_ASKED + 1];
+        assert_eq!(call(&mut w, "/v1/ordered/read-many", json!({ "lists": many, "nonce": hex::encode(nonce) })), Err(400));
+    }
     // and no more lists than an account may have
     for i in 1..commonty_accounts_worker::ordered::MOST {
         let mut other = [9u8; 32];

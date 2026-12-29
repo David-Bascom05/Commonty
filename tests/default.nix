@@ -672,6 +672,33 @@ in
     assert reached.systemd.services ? commonty-buckets-tunnel;
     pkgs.writeText "buckets-config" "ok";
 
+  # a box answers links only once its facts say so; the page it hands out is
+  # the one built here, and the tunnel runs only with its token
+  links-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+      };
+      place.links.boxes = [ "net:6666666666666666666666666666666666666666666666666666666666666666" ];
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      tunnel = builtins.toFile "box.yaml" "links-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place none;
+      reached = storageOf service place tunnel;
+      unit = box.systemd.services.commonty-links.serviceConfig;
+      settings = builtins.fromJSON (builtins.unsafeDiscardStringContext box.environment.etc."commonty-links/door.json".source.text);
+    in
+    assert !(storageOf service { } none).commonty.links.enable;
+    assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
+    assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
+    assert settings.boxes == place.links.boxes && settings.cache_bytes == 20000000000;
+    assert settings.page == "${pkgs.callPackage ../app/links-site.nix { }}";
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-links" && unit.MemoryMax == "1G" && unit.TasksMax == 256 && unit.CacheDirectory == "commonty-links";
+    assert !(box.systemd.services ? commonty-links-tunnel);
+    assert reached.systemd.services ? commonty-links-tunnel;
+    pkgs.writeText "links-config" "ok";
+
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
   # boots Windows guests and offers it; one with 8 GiB or an ARM box does not.
@@ -888,7 +915,8 @@ in
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
           repo/app/device/src repo/app/git/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
-          repo/fleet repo/docs/internal
+          repo/fleet repo/docs/internal repo/core/links/src
+        cp ${../core/links/src/door.rs} repo/core/links/src/door.rs
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
@@ -980,6 +1008,10 @@ in
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+
+  # links for people without Commonty: the seals, a door's limits, and a link
+  # over real boxes (docs/design/links.md)
+  links = pkgs.callPackage ../core/links/package.nix { runTests = true; };
 
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
@@ -1149,6 +1181,19 @@ in
   # window's width, results are short and open (tests/window/docs.mjs)
   docs-window = inBrowser "docs-window" [ ] ''
     node ${./window}/docs.mjs ${../app/web} ${../docs/guide} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the page a link opens, in a real Chromium: seen, played, saved, a password,
+  # and nothing shared is ever run (tests/links/page.mjs)
+  links-page = inBrowser "links-page" [ pkgs.python3 pkgs.ffmpeg-headless ] ''
+    mkdir -p links window core/boxes/src core/tests
+    cp ${./links/page.mjs} links/page.mjs
+    cp ${./window/corner.mjs} window/corner.mjs
+    cp ${../core/links/boxes/src/serving.rs} core/boxes/src/serving.rs
+    cp ${../core/links/tests/vectors.json} core/tests/vectors.json
+    export KIT=${../app/web/kit/kit.css}
+    node links/page.mjs ${pkgs.callPackage ../app/links-site.nix { }} "$PWD/core" "$chromium" ffmpeg > log
     cat log
     mv log $out
   '';

@@ -1183,8 +1183,11 @@ thread, as in Notion, or only its writer and the page's writers?
   people's cursors are never in it. Unpublishing deletes the copy.
 - Search engines cannot index a page whose key is after `#`; publishing to
   be found is open (below).
-- Public links are not built yet (photos.md, Built and not yet): publishing
-  waits for them.
+- Built: "Link for anyone" in a page's menu, and with the pages inside when it
+  has any (`app/pages/src/pages_linked.rs`, links.md); the files put into the
+  page go along. The copy is refreshed as the page is saved. Left out: photos
+  and files embedded from Photos and Files, and a person's own emoji, which
+  stand as their names.
 
 ## Export and import
 
@@ -1338,6 +1341,8 @@ T12 Concurrent formatting goes wrong   Peritext-style marks
     test: the formatting cases of the Benchmarks converge as listed
 T13 Publishing leaks other pages       a separate copy of the chosen pages
     test: a published page's copy holds no sub-page not chosen, no comment
+    (`a_page_opens_for_a_stranger_with_its_files_and_without_the_pages_not_chosen`,
+    `a_page_shown_outside_says_nothing_of_a_page_that_was_not_chosen`)
 T14 An embed grants more than its      references grant the referenced
     file                               objects only
     test: a page reader reads the embedded file and is refused its neighbour

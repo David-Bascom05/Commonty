@@ -127,6 +127,7 @@ crate::commands: pub fn git_save(app: tauri::AppHandle, device: State<'_, Device
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>)
+crate::commands: pub fn links(device: State<'_, Device>, action: commonty_app_device::links::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
@@ -361,6 +362,7 @@ crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
 crate::walk_here: pub fn here(action: &Value) -> Result<Value, String>
+crate::walk_links: pub fn links(action: &Value) -> Result<Value, String>
 crate::walk_monty: impl Answers for Made
 crate::walk_monty: impl Generate for Made
 crate::walk_monty: pub fn monty(action: &Value) -> Result<Value, String>

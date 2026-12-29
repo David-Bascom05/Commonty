@@ -69,6 +69,22 @@ pub trait Service: Sync + Send {
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self, _device: &Device) {}
+    /// What a link to `from` shows to people without Commonty, and what it is
+    /// headed with (links.rs); `from` is as the app's own screen named it.
+    /// None: the app has no links
+    fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
+        None
+    }
+    /// Its links hold secrets: each is made for so many openings, never for any
+    /// number
+    fn links_open_so_often(&self) -> bool {
+        false
+    }
+    /// Whether a link to `from` is made only once the person gave the device
+    /// PIN for it
+    fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String> {
+        Ok(false)
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -439,6 +455,22 @@ pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), S
 
 pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String> {
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("no app {name}")), |(_, s)| s.kept_files(device, id))
+}
+
+/// What a link of the app `name` shows, and what it is headed with
+#[allow(clippy::type_complexity)]
+pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String> {
+    services().into_iter().find(|(n, _)| *n == name).and_then(|(_, s)| s.linked(device, from)).ok_or("this app makes no links")?
+}
+
+/// Whether the links of the app `name` are each made for so many openings
+pub fn links_open_so_often(name: &str) -> bool {
+    services().into_iter().any(|(n, s)| n == name && s.links_open_so_often())
+}
+
+/// Whether the app `name` wants the device PIN for a link to `from`
+pub fn link_asks(device: &Device, name: &str, from: &[String]) -> Result<bool, String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or(Ok(false), |(_, s)| s.link_asks(device, from))
 }
 
 /// What the recently viewed copies of every service but those named hold; a

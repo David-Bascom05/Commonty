@@ -77,7 +77,8 @@ pub fn visitor(peer: SocketAddr, said: Option<&str>) -> SocketAddr {
     }
 }
 
-async fn through_tunnel(mut request: Request, next: Next) -> Response {
+/// Counts each visitor by [`visitor`]: a layer for a box's own router.
+pub async fn through_tunnel(mut request: Request, next: Next) -> Response {
     if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
         let said = request.headers().get(VISITOR).and_then(|v| v.to_str().ok());
         let who = visitor(peer, said);

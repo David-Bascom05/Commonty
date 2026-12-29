@@ -187,6 +187,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
         ("git_save", json!({ "action": { "do": "bytes", "repo": "x", "ref": "main", "path": "a.pdf" } })),
+        ("links", json!({ "action": { "do": "on" } })),
+        ("links", json!({ "action": { "do": "list" } })),
+        ("links", json!({ "action": { "do": "make", "app": "files", "from": [format!("{MARKER}.txt")] } })),
+        ("links", json!({ "action": { "do": "set", "id": id, "until": 0, "password": null } })),
+        ("links", json!({ "action": { "do": "end", "id": id } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -889,6 +894,7 @@ mod tests {
         assert_eq!(rows("files", "do"), variants::<commonty_app_device::files::Action>("do"));
         let asks: BTreeSet<String> = calls().iter().filter_map(|c| c.1["action"]["ask"]["do"].as_str().map(String::from)).collect();
         assert_eq!(asks, variants::<commonty_app_device::files::Sheet>("do"));
+        assert_eq!(rows("links", "do"), variants::<commonty_app_device::links::Action>("do"));
         assert_eq!(rows("git", "do"), variants::<Git>("do"));
         assert_eq!(rows("org", "do"), variants::<Org>("do"));
         for (command, args) in calls() {
@@ -898,6 +904,7 @@ mod tests {
                 "mail" => drop(serde_json::from_value::<Mail>(args["action"].clone()).unwrap()),
                 "admin" => drop(serde_json::from_value::<Admin>(args["action"].clone()).unwrap()),
                 "files" => drop(serde_json::from_value::<commonty_app_device::files::Action>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
+                "links" => drop(serde_json::from_value::<commonty_app_device::links::Action>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "git" => drop(commonty_app_git::git::action(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "org" => drop(serde_json::from_value::<Org>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 _ => {}

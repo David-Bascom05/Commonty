@@ -621,9 +621,9 @@ All three in version one:
 - A family library: a library in a family organisation's space, so everyone
   in the family sees it.
 - Links for people without Commonty: "anyone with the link can view", with
-  one photo's file key, or the album's epoch key, in the part of the link
-  that never reaches a server (after `#`), and optionally an expiry date and
-  a password.
+  the key in the part of the link that never reaches a server (after `#`),
+  and optionally an expiry date and a password. A link shows a sealed copy
+  and never gives a photo's own key or an album's ([links.md](links.md)).
 - Removing a photo from a shared album does not delete it from anyone's
   library. Only the photo's owner deletes it everywhere; while an album
   still references a photo, freeing it waits for the reference to go
@@ -785,7 +785,8 @@ Built:
   where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
-- Not yet: links for people without Commonty.
+- Links for people without Commonty: a photo, one's own album, or an
+  organisation's album by whoever manages it (links.md).
 
 Not yet: everything from the library on.
 
