@@ -493,7 +493,7 @@ function putTogether(videos) {
     } catch (e) { fail(e); save.disabled = false; }
   } });
   const p = popup({ title: "Put these episodes together", body: [name, el("div", { className: "mv-apart" }, ...rows)],
-    foot: [el("c-button", { label: "Cancel", onclick: () => p.close() }), save] });
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }), save] });
 }
 
 async function remove(t) {
