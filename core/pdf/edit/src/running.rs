@@ -1,4 +1,4 @@
-//! What runs over many pages: their numbers, and a watermark. Each is drawn after the page's own content, as an
+//! What runs over many pages: their numbers, words at the top or the bottom, and a watermark. Each is drawn after the page's own content, as an
 //! artifact (14.8.2.2) that says it is ours, so it can be changed and taken off again, and so that who has a page
 //! read aloud does not hear it.
 use crate::append::{may_append, Clean};
@@ -20,6 +20,7 @@ const SIZES: std::ops::RangeInclusive<f64> = 4.0..=72.0;
 // from the page's edge to the line, in points
 const EDGE: f64 = 28.0;
 const NUMBERS: &str = "CommontyNumbers";
+const WORDS: &str = "CommontyWords";
 const WATERMARK: &str = "CommontyWatermark";
 // how much of the page a watermark goes across, how tall it is at most and how much of it is seen
 const ACROSS: f64 = 0.75;
@@ -43,16 +44,19 @@ pub enum Running {
         from: usize,
         first: u32,
     },
+    /// the same words at the top or the bottom of each page, placed as numbers are
+    Words { text: String, top: bool, side: u8, size: f64, from: usize },
     /// large pale words from corner to corner
     Watermark { text: String },
     /// a pale picture in the middle, as a watermark
     Picture { photo: Arc<Photo> },
 }
 
-/// Which of the two
+/// Which of them
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runs {
     Numbers,
+    Words,
     Watermark,
 }
 
@@ -60,6 +64,7 @@ impl Runs {
     fn tag(self) -> &'static str {
         match self {
             Runs::Numbers => NUMBERS,
+            Runs::Words => WORDS,
             Runs::Watermark => WATERMARK,
         }
     }
@@ -69,6 +74,7 @@ impl Running {
     fn kind(&self) -> Runs {
         match self {
             Running::Numbers { .. } => Runs::Numbers,
+            Running::Words { .. } => Runs::Words,
             Running::Watermark { .. } | Running::Picture { .. } => Runs::Watermark,
         }
     }
@@ -145,7 +151,7 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
             let left = left_open(&ops).ok_or(Refused::CannotOn(n, "its content is not in order"))?;
             let mut end = "\nQ".repeat(left);
             // the page's content alone in a state of its own, so that ours begins as a page does
-            if !alone(&ops, &[spans(&ops, Runs::Numbers), spans(&ops, Runs::Watermark)].concat()) {
+            if !alone(&ops, &[Runs::Numbers, Runs::Words, Runs::Watermark].map(|r| spans(&ops, r)).concat()) {
                 let open = match &open {
                     Some(o) => o,
                     None => &*open.insert(out.add(Object::Stream(plain(b"q\n")))?),
@@ -215,6 +221,12 @@ fn said(what: &Running, count: usize) -> Result<Vec<String>, Refused> {
     let all: Vec<String> = match what {
         Running::Picture { .. } => return Ok(vec![PICTURED.to_string(); count]),
         Running::Watermark { text } => vec![text.trim().to_string(); count],
+        Running::Words { text, side, size, from, .. } => {
+            if *side > 2 || !SIZES.contains(size) || *from >= count {
+                return Err(Refused::TooMuch);
+            }
+            (0..count).map(|n| if n < *from { String::new() } else { text.trim().to_string() }).collect()
+        }
         Running::Numbers { text, side, size, from, first, .. } => {
             if *side > 2 || !SIZES.contains(size) || *from >= count {
                 return Err(Refused::TooMuch);
@@ -223,7 +235,7 @@ fn said(what: &Running, count: usize) -> Result<Vec<String>, Refused> {
             (0..count).map(|n| if n < *from { String::new() } else { filled(text.trim(), u64::from(*first) + (n - from) as u64, last) }).collect()
         }
     };
-    if matches!(what, Running::Numbers { text, .. } | Running::Watermark { text } if text.trim().is_empty()) || all.iter().any(|t| t.chars().count() > MOST_RUNNING) {
+    if matches!(what, Running::Numbers { text, .. } | Running::Words { text, .. } | Running::Watermark { text } if text.trim().is_empty()) || all.iter().any(|t| t.chars().count() > MOST_RUNNING) {
         return Err(Refused::TooMuch);
     }
     match all.iter().flat_map(|t| t.chars()).find(|c| code(*c).is_none()) {
@@ -343,7 +355,7 @@ fn drawn(what: &Running, line: &str, page: &Page) -> Result<Vec<u8>, Refused> {
     }
     // where the line begins as the page is shown, how large it is, and which way it goes (down is more)
     let (x, y, size, (cos, sin), kind) = match what {
-        Running::Numbers { top, side, size, .. } => {
+        Running::Numbers { top, side, size, .. } | Running::Words { top, side, size, .. } => {
             let wide = width(line, *size);
             let edge = EDGE.min(w / 4.0);
             let x = match side { 0 => edge, 1 => (w - wide) / 2.0, _ => w - edge - wide };

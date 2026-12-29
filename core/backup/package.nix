@@ -3,6 +3,8 @@
   pkgs,
   # the check runs every test of the crate; the package alone skips them
   runTests ? false,
+  # the program of the VM test (tests/backup), never in a package for members
+  testing ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -25,7 +27,9 @@ let
   };
   backup = members.workspaceMembers.commonty-backup;
 in
-if runTests then
+if testing then
+  (rust.workspace { }).workspaceMembers.commonty-backup-testing.build
+else if runTests then
   # the used-block maps are checked against each filesystem's own tools on
   # image files (tests/filesystems.rs); here a missing tool fails the test
   ((rust.tested backup).override {
@@ -36,6 +40,7 @@ if runTests then
       xfsprogs
       btrfs-progs
       cryptsetup
+      util-linux
     ];
     testPreRun = "set -o pipefail; export COMMONTY_BACKUP_TOOLS=require";
   }).test

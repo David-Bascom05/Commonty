@@ -50,6 +50,8 @@ pub trait Host: Send + Sync {
     fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
         None
     }
+    /// Something in the shared folders is different: the screen reads again
+    fn shared_changed(&self) {}
     /// Folders shared with the member (None: none, or not available yet)
     fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>> {
         None
@@ -159,6 +161,16 @@ fn grant_error(what: &str) -> Response {
     Response::json(400, &json!({ "error": what, "error_description": what }))
 }
 
+const CHANGED_THERE: &str = "Somebody else changed it meanwhile: look at it again first.";
+
+// a shared entry's date is what tells its versions apart: always later than the one before
+fn after(was: &Value) -> Value {
+    let was = was.as_str().and_then(crate::vault::parse_iso).unwrap_or(0);
+    // a date far ahead, which somebody's clock or hand wrote, is not counted on from
+    let now = now_ms();
+    if was >= now && was < now + 86_400_000 { iso(was + 1) } else { iso(now) }.into()
+}
+
 fn vault_error(e: VaultError) -> Response {
     match e {
         VaultError::NotFound => error(404, &e.to_string()),
@@ -185,6 +197,15 @@ fn form(body: &[u8]) -> Vec<(String, String)> {
             Some((decode(k)?, decode(v)?))
         })
         .collect()
+}
+
+// logins kept from a browser: so many in a minute, and no more
+fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
+    kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+    if kept.len() >= crate::rush::AT_ONCE {
+        return Err("many logins were saved just now: wait a minute".into());
+    }
+    Ok(())
 }
 
 impl Api {
@@ -283,6 +304,11 @@ impl Api {
         }
     }
 
+    /// The files the entries name, while open
+    pub fn files_named(&self) -> Vec<String> {
+        self.inner().open.as_ref().map(|o| o.vault.files_named()).unwrap_or_default()
+    }
+
     /// Whether anything is in Trash, while open
     pub fn has_trash(&self) -> bool {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
@@ -348,12 +374,14 @@ impl Api {
     /// Every unfinished entry saved as if Save were pressed on it, before
     /// Passwords is turned off on this device; how many are left that could not
     /// be: all of them while closed, one changed on another device since, one
-    /// in a folder that is gone, or none written at all. Those stay as they are
+    /// in a folder that is gone (a shared one: that takes no change now), or none written at all. Those stay as they are
     pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
         let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
         for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
             let mut item = d["item"].clone();
-            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
+            // typed in a shared folder: saved there or nowhere, never among the person's own
+            let folder = item["_shared"]["folder"].clone();
+            let gone = folder.is_null() && item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
             if let Some(m) = item.as_object_mut() {
                 // what the screen adds to an entry is not of it
                 m.retain(|k, _| !k.starts_with('_'));
@@ -368,7 +396,8 @@ impl Api {
                 }
             }
             let known = item["revisionDate"].clone();
-            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+            let what = if folder.is_null() { "save" } else { "sharedSave" };
+            if self.screen(&json!({ "do": what, "folder": folder, "item": item, "revisionDate": known })).is_ok() {
                 self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
             }
         }
@@ -439,10 +468,109 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
+    // The screen's writes into the shared folders, which wait for a box: nothing
+    // else of Passwords waits with them
+    fn shared_screen(&self, action: &Value) -> Result<Value, String> {
+        let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
+        let sh = self.host.shared().ok_or("no folders are shared with you")?;
+        let id = || action["id"].as_str().map(str::to_string).ok_or_else(|| "which item".to_string());
+        let folder = || {
+            let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+            if f.rung != crate::sharing::Rung::Write {
+                return Err("this folder is shared to view only".to_string());
+            }
+            Ok(f)
+        };
+        let out = match action["do"].as_str() {
+            // an item written in, or taken from, a folder shared with the member: at Write only
+            Some("sharedSave") => {
+                let f = folder()?;
+                let mut r = action["item"].clone();
+                crate::sharing::check(&r)?;
+                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
+                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
+                    return Err("no such item in this folder".into());
+                }
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
+                }
+                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
+                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
+                r["deletedDate"] = Value::Null;
+                r["folderId"] = Value::Null;
+                r["revisionDate"] = after(&old.as_ref().unwrap_or(&Value::Null)["revisionDate"]);
+                sh.put(&f.id, &r, old.is_some().then_some(&action["revisionDate"]))?
+            }
+            // into the folder's Trash for everybody, or back out of it
+            Some("sharedTrash") => {
+                let f = folder()?;
+                let id = id()?;
+                let mut r = f.items.iter().find(|x| x["id"] == id.as_str()).cloned().ok_or("no such item in this folder")?;
+                if r["revisionDate"] != action["revisionDate"] {
+                    return Err(CHANGED_THERE.into());
+                }
+                r["deletedDate"] = if action["on"] == true { iso(now_ms()).into() } else { Value::Null };
+                r["revisionDate"] = after(&r["revisionDate"]);
+                sh.put(&f.id, &r, Some(&action["revisionDate"]))?
+            }
+            // one of the member's own put into a shared folder: written there first, then taken from the
+            // vault, unless it was changed meanwhile
+            Some("sharedMove") => {
+                let id = id()?;
+                let (mut r, store) = {
+                    let i = self.inner();
+                    let o = i.open.as_ref().ok_or("Passwords is closed")?;
+                    (o.vault.items.get(&id).cloned().ok_or("no such item")?, o.store.clone())
+                };
+                if !crate::vault::attachments(&r).is_empty() {
+                    return Err("take its attached files off first: a shared folder keeps none".into());
+                }
+                let f = folder()?;
+                let was = r["revisionDate"].clone();
+                r["folderId"] = Value::Null;
+                r["favorite"] = false.into();
+                crate::sharing::check(&r)?;
+                let there = sh.put(&f.id, &r, None)?;
+                let mut i = self.inner();
+                let o = i.open.as_mut().ok_or("Passwords is closed")?;
+                if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
+                    o.vault.purge(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                }
+                there
+            }
+            // for good: only out of its Trash
+            Some("sharedDelete") => {
+                let f = folder()?;
+                let id = id()?;
+                if !f.items.iter().any(|x| x["id"] == id.as_str() && x["deletedDate"].is_string()) {
+                    return Err("only an entry in Trash is deleted for good".into());
+                }
+                sh.delete(&f.id, &id, &action["revisionDate"])?;
+                Value::Null
+            }
+            _ => return Err("not a request".into()),
+        };
+        self.hub.sync_vault(&user);
+        Ok(out)
+    }
+
+    /// The shared folders are different: the screen and the connected apps read again
+    pub fn shared_changed(&self) {
+        let Some(user) = self.inner().open.as_ref().map(|o| o.keys.user.clone()) else { return };
+        self.host.shared_changed();
+        self.hub.sync_vault(&user);
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
     pub fn screen(&self, action: &Value) -> Result<Value, String> {
+        if let Some("sharedSave" | "sharedTrash" | "sharedDelete" | "sharedMove") = action["do"].as_str() {
+            return self.shared_screen(action);
+        }
         let mut i = self.inner();
         let o = i.open.as_mut().ok_or("Passwords is closed")?;
         let store = o.store.clone();
@@ -465,7 +593,7 @@ impl Api {
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
-                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
+                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items, "unread": f.unread })).collect()).unwrap_or_default();
                 return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision, "away": o.vault.told_away() }));
             }
             // the browser extension (extension.md): what fits the browser's
@@ -492,6 +620,18 @@ impl Api {
                     return crate::rush::say(h);
                 }
                 return Ok(json!({ "logins": logins }));
+            }
+            // looked at in the popup, or one field of it to copy: a login as
+            // one filled is, for its own site. One that asks for the PIN: in the app alone
+            Some(what @ ("more" | "field")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => crate::fit::more(r, &page)?,
+                    _ => crate::fit::own_field(r, &page, action["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                return o.rush.login(Instant::now(), &id).map_or_else(crate::rush::say, |()| Ok(v));
             }
             Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
@@ -592,7 +732,7 @@ impl Api {
                 let into = into.unwrap_or_else(|| crate::fit::fresh(&page, "", wanted.user, ""));
                 let proved = o.rush.take(now, &id, &crate::passkey::once("newPasskey", &page.host, wanted.challenge), what);
                 if (action["verify"] == true || crate::fit::asks(&into)) && !proved {
-                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": wanted.rp } }));
                 }
                 let (r, answer) = crate::passkey::make(into, &wanted, proved, &crate::vault::iso(crate::vault::now_ms()))?;
                 changed(if id == "new" { o.vault.create(store.as_ref(), r) } else { o.vault.update(store.as_ref(), &id, r, None) })?;
@@ -635,15 +775,28 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                let p = match action["words"].as_u64() {
+                    Some(n) => crate::made::words(n as usize, action["digits"] != false),
+                    None => crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false),
+                };
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }
                 o.made.push(p.clone());
-                return Ok(json!({ "password": p }));
+                // `words`: that it makes those too, which a browser from after an app asks for only then
+                return Ok(json!({ "password": p, "words": true }));
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
+            // a password pasted on a site: whether it is another's
+            Some("elsewhere") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let now = Instant::now();
+                if let Err(h) = o.rush.site(now, &page.host).and_then(|()| o.rush.paste(now)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
@@ -652,16 +805,20 @@ impl Api {
                 if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
-                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+                let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
+                // where a new one may go: the person's own folders, by name
+                if v["state"] == "new" {
+                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+                    v["folders"] = all.into();
+                }
+                return Ok(v);
             }
             Some("keep") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().filter(|p| !p.is_empty()).ok_or("no password")?);
                 let now = Instant::now();
-                o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
-                if o.kept.len() >= crate::rush::AT_ONCE {
-                    return Err("many logins were saved just now: wait a minute".into());
-                }
+                room(&mut o.kept, now)?;
                 let made = match action["id"].as_str() {
                     Some(id) => {
                         let old = o.vault.items.get(id).ok_or("no such login")?;
@@ -672,12 +829,41 @@ impl Api {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
                             return Err("this login is saved already".into());
                         }
-                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                        let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
+                        // one deleted since it was named: saved all the same, in none
+                        if let Some(f) = action["folder"].as_str().filter(|f| o.vault.folders.contains_key(*f)) {
+                            r["folderId"] = f.into();
+                        }
+                        changed(o.vault.create(store.as_ref(), r))?
                     }
                 };
                 o.kept.push(now);
                 // its id alone: the answer goes to a browser
                 json!({ "id": made["id"] })
+            }
+            // the codes a site's QR picture sets up, for a login without: whose
+            // they are, and with `keep`, after a second press, kept. Never the key
+            Some("picture") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let (id, now) = (id()?, Instant::now());
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                // whether it may have them at all, before the picture is looked at
+                crate::fit::with_codes(r, &page, "")?;
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                let dots = |k: &str| action[k].as_u64().unwrap_or(0);
+                let Some(set_up) = crate::codes::SetUp::seen(dots("wide"), dots("high"), action["dots"].as_str().unwrap_or_default()) else {
+                    return Ok(json!({ "read": false }));
+                };
+                let with = crate::fit::with_codes(r, &page, &set_up.keep)?;
+                if action["keep"] != true {
+                    return Ok(json!({ "read": true, "site": set_up.site, "account": set_up.account }));
+                }
+                room(&mut o.kept, now)?;
+                changed(o.vault.update(store.as_ref(), &id, with, None))?;
+                o.kept.push(now);
+                json!({ "id": id })
             }
             Some("save") => {
                 let mut record = action["item"].clone();
@@ -843,45 +1029,6 @@ impl Api {
                 let mut all: Vec<(&str, &[u8])> = vec![("data.json", data.as_bytes())];
                 all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
                 return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
-            }
-            // an item written in, or taken from, a folder shared with the member: at Write only
-            Some("sharedSave") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                let mut r = action["item"].clone();
-                if r.as_object().is_none_or(Vault::key_fields) {
-                    return Err("an item never carries keys".into());
-                }
-                Self::check_shared_item(&r)?;
-                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
-                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
-                    return Err("no such item in this folder".into());
-                }
-                if let Some(m) = r.as_object_mut() {
-                    m.remove("editable");
-                }
-                if let Some(old) = &old {
-                    keep_password_before(old, &mut r);
-                }
-                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
-                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
-                r["deletedDate"] = Value::Null;
-                r["folderId"] = Value::Null;
-                r["revisionDate"] = iso(now_ms()).into();
-                sh.put(&f.id, &r)?;
-                r
-            }
-            Some("sharedDelete") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                sh.delete(&f.id, &id()?)?;
-                Value::Null
             }
             // an item's attachments from the screen: added, read back, taken off (own items only)
             Some("attachmentAdd") => {
@@ -1290,19 +1437,17 @@ impl Api {
         Ok(saved)
     }
 
-    fn check_shared_item(r: &Value) -> Result<(), String> {
-        let t = r["type"].as_i64().ok_or("an item has a type")?;
-        if !cipher::type_ok(t) || !r["name"].is_string() {
-            return Err("an item has a type and a name".into());
+    // An app names an entry by its id alone, and other people choose the ids in their
+    // folders: the member's own comes first, and one that is in two folders is neither's
+    fn shared_find(&self, o: &Open, id: &str) -> Option<(crate::sharing::Folder, Value)> {
+        if o.vault.items.contains_key(id) {
+            return None;
         }
-        Ok(())
-    }
-
-    fn shared_find(&self, id: &str) -> Option<(crate::sharing::Folder, Value)> {
-        self.host.shared()?.folders().into_iter().find_map(|f| {
+        let mut found = self.host.shared()?.folders().into_iter().filter_map(|f| {
             let r = f.items.iter().find(|r| r["id"] == id)?.clone();
             Some((f, r))
-        })
+        });
+        found.next().filter(|_| found.next().is_none())
     }
 
     /// The folder's writer, when the member's grant lets them write there
@@ -1439,13 +1584,15 @@ impl Api {
                 }
                 // items of shared folders (passwords.md, Sharing): the folder's rung decides what an app may do,
                 // and the host checks it again where the namespace is written
-                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(id).is_some() => {
-                    let (f, r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(o, id).is_some() => {
+                    let (f, r) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
-                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(id).is_some() => {
-                    let (f, old) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(o, id).is_some() => {
+                    let (f, old) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     let sh = self.shared_writable(&f)?;
+                    // as with one's own: an app that has not seen the newest version reads again first
+                    Vault::seen_newest(&old, last_known(&body)).map_err(vault_error)?;
                     let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
                     if r.as_object().is_none_or(Vault::key_fields) {
                         return Err(error(400, "an item never carries keys"));
@@ -1454,23 +1601,25 @@ impl Api {
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = old["deletedDate"].clone();
                     r["folderId"] = Value::Null;
-                    r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    r["revisionDate"] = after(&old["revisionDate"]);
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, Some(&old["revisionDate"])).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
-                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(id).is_some() => {
-                    let (f, mut r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(o, id).is_some() => {
+                    let (f, mut r) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     let sh = self.shared_writable(&f)?;
                     r["deletedDate"] = if parts.last() == Some(&"delete") { iso(now_ms()).into() } else { Value::Null };
-                    r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    let was = r["revisionDate"].clone();
+                    r["revisionDate"] = after(&was);
+                    let r = sh.put(&f.id, &r, Some(&was)).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     if parts.last() == Some(&"restore") { ok(self.shared_sealed(o, &f, &r)?) } else { Ok(Response::bare(200)) }
                 }
-                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(id).is_some() => {
-                    let (f, _) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
-                    self.shared_writable(&f)?.delete(&f.id, id).map_err(|e| error(503, &e))?;
+                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(o, id).is_some() => {
+                    let (f, old) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
+                    self.shared_writable(&f)?.delete(&f.id, id, &old["revisionDate"]).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     Ok(Response::bare(200))
                 }
@@ -1482,12 +1631,24 @@ impl Api {
                         return Err(error(400, "an item never carries keys"));
                     }
                     let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    // what the app sends is all that stays: it has seen the newest version, or, where it
+                    // does not say which it saw, sends all that is in it
+                    let known = last_known(&body);
+                    Vault::seen_newest(&old, known).map_err(vault_error)?;
+                    crate::vault::keep_highest_counters(&old, &mut r);
+                    if known.is_none() && !holds_all(&old, &r) {
+                        return Err(vault_error(VaultError::Stale));
+                    }
+                    if !crate::vault::attachments(&old).is_empty() {
+                        return Err(error(400, "Take its attached files off first: a shared folder keeps none."));
+                    }
                     r["id"] = (*id).into();
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = Value::Null;
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
                     o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
@@ -1499,7 +1660,7 @@ impl Api {
                     Err(error(400, "A shared folder is chosen in Commonty."))
                 }
                 ("PUT" | "POST", ["ciphers", id, "collections"]) => {
-                    if self.shared_find(id).is_some() {
+                    if self.shared_find(o, id).is_some() {
                         return Err(error(400, "Who a folder is shared with is changed in Commonty."));
                     }
                     let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
@@ -1517,7 +1678,8 @@ impl Api {
                     r["deletedDate"] = Value::Null;
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
@@ -1796,6 +1958,36 @@ pub(crate) fn keep_password_before(old: &Value, new: &mut Value) {
     if new["login"].is_object() {
         new["login"]["passwordRevisionDate"] = now.into();
     }
+}
+
+// the version of an item an app says it changes: beside its fields, which some calls send inside `cipher`
+fn last_known(body: &Value) -> Option<&str> {
+    body.get("cipher").and_then(|c| c.get("lastKnownRevisionDate")).or_else(|| body.get("lastKnownRevisionDate")).and_then(Value::as_str)
+}
+
+// whether everything `old` says is in `new` too. Not looked at: what a move sets anew, and the
+// attachments, which are asked for by themselves
+fn holds_all(old: &Value, new: &Value) -> bool {
+    fn empty(v: &Value) -> bool {
+        match v {
+            Value::Null => true,
+            Value::Bool(b) => !b,
+            Value::String(s) => s.is_empty(),
+            Value::Array(l) => l.is_empty(),
+            Value::Object(m) => m.values().all(empty),
+            Value::Number(n) => n.as_i64() == Some(0),
+        }
+    }
+    fn within(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            _ if empty(old) => true,
+            (Value::Object(a), Value::Object(b)) => a.iter().all(|(k, v)| within(v, b.get(k).unwrap_or(&Value::Null))),
+            (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| within(x, y)),
+            _ => old == new,
+        }
+    }
+    let anew = ["id", "creationDate", "revisionDate", "deletedDate", "folderId", "favorite", cipher::ATTACHMENTS];
+    old.as_object().is_some_and(|m| m.iter().all(|(k, v)| anew.contains(&k.as_str()) || within(v, new.get(k).unwrap_or(&Value::Null))))
 }
 
 // an item of its own (not a conflict copy, which is not edited), by the id in a path

@@ -60,6 +60,14 @@ pub trait Service: Sync + Send {
     fn kept_files(&self, _device: &Device, _id: &str) -> Result<Option<Vec<String>>, String> {
         Err("nothing of it is kept".into())
     }
+    /// The texts of this app's things, for a question the person asks of their
+    /// own things (docs/design/ai.md, Your data in chat): the person's own
+    /// alone, never a group's, and only what is on this device: no box is
+    /// asked. Of `wanted` those, else every one, given to `take` until it says
+    /// no. None by default: an app says itself what may be asked of it
+    fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+        Ok(())
+    }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
     fn client_synced(&self, _device: &Device, _client: &Client) {}
@@ -68,7 +76,7 @@ pub trait Service: Sync + Send {
     fn take_staged(&self, _device: &Device) {}
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
-    fn revoked(&self) {}
+    fn revoked(&self, _device: &Device) {}
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -120,6 +128,15 @@ pub trait Service: Sync + Send {
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// A thing of an app's and its text, as `Service::texts` gives it: `id` is
+/// what the app's page opens it by
+#[derive(Clone, Copy, Debug)]
+pub struct Said<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub text: &'a str,
 }
 
 /// One of the account's boxes, as `Service::boxes_known` hears of it
@@ -441,6 +458,13 @@ pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<St
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("no app {name}")), |(_, s)| s.kept_files(device, id))
 }
 
+/// The texts of `service`'s things, on the thread that asks, which is behind
+/// the window: they go by as they are read, and `take` ends it
+pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+    let Some((name, s)) = services().into_iter().find(|(n, _)| *n == service) else { return Ok(()) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.texts(device, wanted, take))).unwrap_or_else(|_| Err(format!("{name}: failed at texts, left out")))
+}
+
 /// What the recently viewed copies of every service but those named hold; a
 /// service that does not answer still holds what it last said
 pub fn held_except(device: &Device, except: &[&str]) -> u64 {
@@ -668,7 +692,8 @@ pub fn take_staged(device: &Device) {
 
 pub fn revoked(device: &Device) {
     let instead = [HOLDS_KEYS, &["revoked"]].concat();
-    tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
+    let d = device.clone();
+    tell(SITTING, &device.dir, "revoked", &instead, WAIT, move |s| s.revoked(&d));
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {

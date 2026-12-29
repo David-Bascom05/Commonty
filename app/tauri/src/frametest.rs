@@ -186,6 +186,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     crate::walk::signed_in();
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(240));

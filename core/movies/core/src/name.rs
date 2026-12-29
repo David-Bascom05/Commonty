@@ -20,7 +20,7 @@ impl Parsed {
     pub fn is_episode(&self) -> bool { self.season.is_some() || self.episode.is_some() }
 }
 
-struct Res { ext: Regex, ep: Regex, year: Regex, junk: Regex, season_dir: Regex }
+struct Res { ext: Regex, ep: Regex, year: Regex, junk: Regex, season_dir: Regex, inner_dir: Regex, season_tail: Regex }
 
 fn res() -> &'static Res {
     static R: OnceLock<Res> = OnceLock::new();
@@ -35,6 +35,10 @@ fn res() -> &'static Res {
             // a tag ends at a separator too: "_720p_" (\b sees "_" as a letter)
             junk: Regex::new(&format!(r"(?i)[ ._-]({TAGS})(?:[ ._\-)\]]|$)")).expect("junk"),
             season_dir: Regex::new(r"(?i)^(?:season|series|s)[ ._-]*(\d{1,2})$").expect("season"),
+            // a folder inside a show's own: "Season 1 1080p", "Disc 2", "Specials"
+            inner_dir: Regex::new(r"(?i)^(?:(?:season|series|s|disc|disk|dvd|cd)[ ._-]*\d{1,2}\b.*|specials|extras)$").expect("inner"),
+            // what a show's folder says after its name: "Bonanza S01 1080p", "Bonanza - Season 2"
+            season_tail: Regex::new(r"(?i)[ ._(\[-]+(?:season|series|s)[ ._-]*\d{1,2}\b.*$").expect("tail"),
         }
     })
 }
@@ -83,14 +87,30 @@ pub fn season_folder(name: &str) -> Option<u32> {
     res().season_dir.captures(name.trim()).and_then(|c| c[1].parse().ok())
 }
 
+/// The show the folders name, nearest last: the first that is no season's or
+/// disc's. None where that one only holds films and shows ("Downloads", "TV").
+pub(crate) fn show_folder(folders: &[&str]) -> Option<Parsed> {
+    const HOLDERS: [&str; 14] = ["downloads", "download", "desktop", "documents", "videos", "video", "movies", "films", "media", "tv", "tv shows", "tv series", "shows", "series"];
+    let dir = folders.iter().rev().map(|d| d.trim()).find(|d| !d.is_empty() && !res().inner_dir.is_match(d))?;
+    if HOLDERS.contains(&dir.to_lowercase().as_str()) { return None; }
+    let mut show = parse(&res().season_tail.replace(dir, ""));
+    show.year = parse(dir).year;
+    (!show.title.is_empty()).then_some(show)
+}
+
+// the season and episode are the first thing the name says: "S01E01 Pilot.mkv"
+fn names_no_show(name: &str) -> bool { is_mark(&res().ext.replace(name, "")) }
+
+/// A title that is an episode's mark and no show's name ("S01E01 Pilot"), as an
+/// episode was given that came in when its folder was not asked for the show.
+pub fn is_mark(title: &str) -> bool { res().ep.find(title).is_some_and(|m| clean(&title[..m.start()]).is_empty()) }
+
 /// A file with the folders it came in, nearest last ("Shows/Bonanza/Season 1"):
 /// a season folder gives the season, and its parent (or the file's own
 /// folder, for an episode) the show when the name has none.
 pub fn parse_in(folders: &[&str], name: &str) -> Parsed {
     let mut p = parse(name);
-    let mut dirs: Vec<&str> = folders.iter().copied().filter(|d| !d.is_empty()).collect();
-    let season = dirs.last().and_then(|d| season_folder(d));
-    if season.is_some() { dirs.pop(); }
+    let season = folders.iter().rev().find(|d| !d.is_empty()).and_then(|d| season_folder(d));
     if p.season.is_none() && season.is_some() {
         p.season = season;
         // an episode number alone: "04 - The Paiute War.mkv", "E04.mkv"
@@ -102,11 +122,10 @@ pub fn parse_in(folders: &[&str], name: &str) -> Parsed {
         }
     }
     if p.is_episode() {
-        if let Some(show) = dirs.last() {
-            let s = parse(show);
+        if let Some(s) = show_folder(folders) {
             // the folder names the show; the file's own words before the
-            // mark are often a shortened or dotted copy of it
-            if !s.title.is_empty() && (season.is_some() || p.title.is_empty() || same(&p.title, &s.title)) {
+            // mark are often a shortened or dotted copy of it, or none
+            if season.is_some() || names_no_show(name) || same(&p.title, &s.title) {
                 p.title = s.title;
                 if p.year.is_none() { p.year = s.year; }
             }

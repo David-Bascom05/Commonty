@@ -61,6 +61,13 @@ pub enum Action {
     Bin { space: String, items: Vec<crate::given::Binned> },
     /// and come back from there, by the names they have in it
     Unbin { space: String, items: Vec<crate::given::Binned> },
+    /// who could read files of a shared space once they are in another
+    AcrossReaders { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> },
+    /// files or folders of a shared space go to another, or into another
+    /// shared folder of it: the folder `into`, "" the top
+    Across { space: String, items: Vec<crate::given::Binned>, to: String, into: Option<String> },
+    /// and back, by what `Across` gave
+    AcrossBack { ids: Vec<String> },
     /// a save whose file in a shared space is gone, and where it goes
     Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
@@ -97,10 +104,48 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// how cells look
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    /// rows, or columns, put in before `at` or taken out from it on
+    Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
+    /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
+    Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 },
+    /// what would be filtered from the cells chosen: its area, with its headings
+    Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 },
+    /// one column, or all; `keep`: what is wanted of it, or all; `hidden`: the rows then hidden, from and to
+    Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
+    /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
+    Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
     Close { session: u64 },
+}
+
+/// The cells wanted of a column filtered: those that read so, those with
+/// nothing in them, and days: year, month, day
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keep {
+    pub texts: Vec<String>,
+    pub blank: bool,
+    pub days: Vec<(u32, u32, u32)>,
+}
+
+/// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
+/// or "right", and "" takes either off
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dress {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub under: Option<bool>,
+    pub colour: Option<String>,
+    pub ground: Option<String>,
+    pub across: Option<String>,
+    /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
+    /// "time", "text", or a digit "more" or "fewer" after the point
+    pub numbers: Option<String>,
 }
 
 impl Action {
@@ -535,6 +580,9 @@ impl Device {
             Action::Name { space, names } => return self.space_rename(space, names),
             Action::Bin { space, items } => return self.space_bin(space, items),
             Action::Unbin { space, items } => return self.space_unbin(space, items),
+            Action::AcrossReaders { space, items, to, into } => return self.across_readers(space, items, to, into.as_deref()),
+            Action::Across { space, items, to, into } => return self.space_across(space, items, to, into.as_deref()),
+            Action::AcrossBack { ids } => return self.space_across_back(ids),
             Action::Place { id, to } => {
                 self.space_place(id, *to)?;
                 return self.uploads();
@@ -688,7 +736,7 @@ mod tests {
     fn what_friends_keeps_is_no_file_of_the_persons() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
-        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab", ".commonty/people-lists/ab"];
         put(&d, &kept);
         put(&d, &["mine.txt"]);
         assert_eq!(all(&d), ["mine.txt"]);

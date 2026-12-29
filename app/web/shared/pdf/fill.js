@@ -11,6 +11,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 
 const OTHER = "\u0000other";   // in a list one may add to: words of the person's own
@@ -31,7 +32,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   let closed = false;
 
   // how large a point of the PDF is on the screen, for the letters
-  const wide = new ResizeObserver(() => near.forEach((p) => p.layer.style.setProperty("--pt", `${p.layer.clientWidth / p.size.w}px`)));
+  const wide = watchSizes(() => near.forEach((p) => p.layer.style.setProperty("--pt", `${p.layer.clientWidth / p.size.w}px`)));
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
@@ -137,8 +138,10 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       const size = f.size || (f.lines ? 12 : Math.max(4, Math.min(24, (b - t) / 1.35)));
       const c = control(f);
       const right = (l + r) / 2 > w / 2;
+      // in the font and the colour the file says; black is the window's own ink
+      const own = `${f.face.startsWith("serif") ? ";--face:Times New Roman,Tinos,serif" : ""}${f.face.endsWith("bold") ? ";--heavy:700" : ""}${f.color === "#000000" ? "" : `;--own:${f.color}`}`;
       c.addEventListener("focusin", () => { last = f; });
-      return [f, c, el("div", { className: `pdfv-place${f.kind === "tick" ? " pdfv-tick" : f.kind === "text" ? " pdfv-typed" : ""}`, style: `${right ? `right:${(w - r) / w * 100}%` : `left:${l / w * 100}%`};top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%;--size:${size};--align:${["left", "center", "right"][f.align]}` }, c)];
+      return [f, c, el("div", { className: `pdfv-place${f.kind === "tick" ? " pdfv-tick" : f.kind === "text" ? " pdfv-typed" : ""}`, style: `${right ? `right:${(w - r) / w * 100}%` : `left:${l / w * 100}%`};top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%;--size:${size};--align:${["left", "center", "right"][f.align]}${own}` }, c)];
     });
     p.layer.replaceChildren(...p.at.map(([, , place]) => place));
   }

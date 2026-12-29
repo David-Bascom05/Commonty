@@ -16,7 +16,8 @@ use commonty_voice::vocab::Vocabulary;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use live::Hearing;
+use live::{Hearing, InTurn, Turn};
+use std::collections::VecDeque;
 
 mod live;
 pub mod worker;
@@ -304,6 +305,35 @@ struct Active {
     started: std::time::Instant,
     /// a dictation is written down while it is spoken
     hearing: Option<Hearing>,
+    heard: Arc<Mutex<String>>,
+    /// for `quiet`, once it is asked
+    pauses: commonty_voice::pauses::Pauses,
+}
+
+pub const NONE_KEPT: &str = "There is no recording to try again";
+
+/// A recording that is over and not worked out yet (`Recorder::work_out`). Dropped, nothing of it is left.
+pub struct Ended {
+    kind: Kind,
+    buf: Arc<Mutex<AudioBuffer>>,
+    hearing: Option<Hearing>,
+    heard: Arc<Mutex<String>>,
+}
+
+impl Ended {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if let Some(h) = &self.hearing {
+            h.over(None);
+        }
+        self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 /// Where the models are and how to start the process that holds them.
@@ -319,10 +349,12 @@ pub struct Recorder {
     command: Mutex<Option<Supervision>>,
     // how many recordings were begun: the last one's number
     runs: std::sync::atomic::AtomicU64,
-    // a recording the engine could not recognise, in memory only, for one more try (`retry`)
-    kept: Mutex<Option<(Kind, Vec<f32>)>>,
+    // the recordings the engine could not recognise, in memory only, for another try (`end_kept`): what each was to be saved as
+    // (`Context::id`), and its sound
+    kept: Mutex<VecDeque<(Kind, String, Vec<f32>)>>,
+    turn: Arc<Turn>,
     // the words of a dictation so far, while it is spoken (zeroed when it ends), and what to expect of it
-    heard: Arc<Mutex<String>>,
+    heard: Mutex<Arc<Mutex<String>>>,
     hint: Mutex<(Vec<String>, Vec<String>)>,
 }
 
@@ -336,12 +368,12 @@ impl Drop for Recorder {
 
 impl Recorder {
     pub fn new(source: Arc<dyn Source>) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), runs: Default::default(), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), runs: Default::default(), kept: Mutex::default(), turn: Arc::default(), heard: Mutex::default(), hint: Mutex::new((Vec::new(), Vec::new())) }
     }
 
     /// Engines already loaded (the tests', or kept from a first run).
     pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), runs: Default::default(), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), runs: Default::default(), kept: Mutex::default(), turn: Arc::default(), heard: Mutex::default(), hint: Mutex::new((Vec::new(), Vec::new())) }
     }
 
     /// Runs the models in a process of their own, started with `command` (the app itself with its worker
@@ -370,27 +402,41 @@ impl Recorder {
     /// The words of the dictation so far, as the engine heard them a moment ago; empty when nothing is being said, when the engine is
     /// not up yet, or when this computer is too slow to hear while it is spoken.
     pub fn heard(&self) -> String {
-        self.heard.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let now = self.heard.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let words = now.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        words
     }
 
     /// Whether a recording is kept for `retry`.
     pub fn has_kept(&self) -> bool {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        !self.kept.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
-    /// One more try with the recording the engine could not recognise.
+    /// Whether the one that was to be saved as `id` is kept.
+    pub fn keeps(&self, id: &str) -> bool {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k.1 == id)
+    }
+
+    /// The first of those kept, for one more `work_out`, and the id it was to be saved as.
+    pub fn end_kept(&self) -> Option<(Ended, String)> {
+        let (kind, id, mut pcm) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).pop_front()?;
+        let mut buf = AudioBuffer::new(pcm.len().div_ceil(commonty_voice::audio::RATE as usize));
+        buf.push(&pcm);
+        pcm.iter_mut().for_each(|s| *s = 0.0);
+        Some((Ended { kind, buf: Arc::new(Mutex::new(buf)), hearing: None, heard: Arc::default() }, id))
+    }
+
+    /// One more try with it.
     pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String> {
-        let (kind, mut pcm) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("There is no recording to try again")?;
-        let result = self.finish(kind, &pcm, None, dir, ctx);
-        self.settle(kind, &mut pcm, &result);
-        result.map_err(|e| e.to_string())
+        let (e, _) = self.end_kept().ok_or(NONE_KEPT)?;
+        self.work_out(e, dir, ctx)
     }
 
     // zeroes the audio, unless the engine failed it (it did not start, has no model, said no or did not answer): then it is kept
     // in memory for `retry`. With no speech in it there is nothing to try again
-    fn settle(&self, kind: Kind, pcm: &mut Vec<f32>, result: &Result<Finished, Refused>) {
+    fn settle(&self, kind: Kind, id: &str, pcm: &mut Vec<f32>, result: &Result<Finished, Refused>) {
         if matches!(result, Err(Refused::Engine(_))) {
-            *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, std::mem::take(pcm)));
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).push_back((kind, id.into(), std::mem::take(pcm)));
         } else {
             pcm.iter_mut().for_each(|s| *s = 0.0);
         }
@@ -425,15 +471,19 @@ impl Recorder {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.run == run && (a.started.elapsed() >= a.most || a.buf.lock().unwrap_or_else(|e| e.into_inner()).is_full()))
     }
 
+    /// How long the person has said nothing in the recording `run`: none before the first word, or when it does not go on.
+    pub fn quiet(&self, run: u64) -> Option<std::time::Duration> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let a = active.as_mut().filter(|a| a.run == run)?;
+        a.pauses.hear(a.buf.lock().unwrap_or_else(|e| e.into_inner()).samples());
+        a.pauses.quiet().map(|n| std::time::Duration::from_secs_f64(n as f64 / commonty_voice::audio::RATE as f64))
+    }
+
     /// Opens the microphone, and says which recording this is. One at a time.
     pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<u64, String> {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if active.is_some() {
             return Err("Already recording".into());
-        }
-        // a new recording replaces the one kept for another try
-        if let Some((_, mut old)) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            old.iter_mut().for_each(|s| *s = 0.0);
         }
         let seconds = if kind == Kind::Meeting { MEETING_SECONDS } else { MAX_SECONDS };
         let buf = Arc::new(Mutex::new(AudioBuffer::new(seconds)));
@@ -441,14 +491,16 @@ impl Recorder {
         let capture = self.source.open(microphone, Box::new(move |s| {
             sink_buf.lock().unwrap_or_else(|e| e.into_inner()).push(s);
         }))?;
-        self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // its own: the one before may still be worked out
+        let heard = Arc::new(Mutex::new(String::new()));
+        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = heard.clone();
         let hearing = (kind == Kind::Dictation).then(|| {
             let hint = self.hint.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            Hearing::begin(buf.clone(), self.engines.clone(), self.heard.clone(), hint)
+            Hearing::begin(buf.clone(), self.engines.clone(), heard.clone(), hint, self.turn.clone())
         });
         let run = self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let most = std::time::Duration::from_secs(seconds as u64);
-        *active = Some(Active { run, most, kind, buf, capture, started: std::time::Instant::now(), hearing });
+        *active = Some(Active { run, most, kind, buf, capture, started: std::time::Instant::now(), hearing, heard, pauses: Default::default() });
         drop(active);
         self.warm(kind);
         Ok(run)
@@ -466,16 +518,34 @@ impl Recorder {
     }
 
     fn stop_if(&self, which: impl FnOnce(&Active) -> bool, dir: &Path, ctx: &Context) -> Result<Finished, String> {
+        self.work_out(self.end_if(which)?, dir, ctx)
+    }
+
+    /// Stops listening: the microphone is closed, and the next recording may begin while this one waits to be worked out.
+    pub fn end(&self) -> Result<Ended, String> {
+        self.end_if(|_| true)
+    }
+
+    /// The same for the recording `run` alone.
+    pub fn end_run(&self, run: u64) -> Result<Ended, String> {
+        self.end_if(|a| a.run == run)
+    }
+
+    fn end_if(&self, which: impl FnOnce(&Active) -> bool) -> Result<Ended, String> {
         let a = self.active.lock().unwrap_or_else(|e| e.into_inner()).take_if(|a| which(a)).ok_or("Not recording")?;
-        let Active { kind, buf, capture, hearing, .. } = a;
+        let Active { kind, buf, capture, hearing, heard, .. } = a;
         drop(capture);
-        let pcm: Vec<f32> = buf.lock().unwrap_or_else(|e| e.into_inner()).samples().to_vec();
-        let result = self.finish(kind, &pcm, hearing, dir, ctx);
-        self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        Ok(Ended { kind, buf, hearing, heard })
+    }
+
+    /// Recognises what was heard, and zeroes it.
+    pub fn work_out(&self, mut e: Ended, dir: &Path, ctx: &Context) -> Result<Finished, String> {
+        let mut pcm: Vec<f32> = e.buf.lock().unwrap_or_else(|e| e.into_inner()).samples().to_vec();
+        let result = self.finish(e.kind, &pcm, e.hearing.take(), dir, ctx);
+        let kind = e.kind;
+        drop(e);
         self.forget();
-        buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let mut pcm = pcm;
-        self.settle(kind, &mut pcm, &result);
+        self.settle(kind, ctx.id, &mut pcm, &result);
         result.map_err(|e| e.to_string())
     }
 
@@ -485,7 +555,7 @@ impl Recorder {
     pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String> {
         let engines = self.engines(dir, Kind::Meeting)?;
         let speech = speech_of(&engines, pcm)?;
-        let done = commonty_voice::recording::transcribe(engines.ears.as_ref(), pcm, &speech, device, vocab, still).map_err(|e| e.to_string());
+        let done = commonty_voice::recording::transcribe(&self.in_turn(&engines), pcm, &speech, device, vocab, still).map_err(|e| e.to_string());
         self.forget();
         done
     }
@@ -503,11 +573,9 @@ impl Recorder {
         self.throw_away(a);
     }
 
-    /// Throws the recording away, and the one kept for another try.
+    /// Throws the recording away, and those kept for another try.
     pub fn cancel(&self) {
-        if let Some((_, mut pcm)) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            pcm.iter_mut().for_each(|s| *s = 0.0);
-        }
+        while self.end_kept().is_some() {}
         let a = self.active.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.throw_away(a);
     }
@@ -520,13 +588,20 @@ impl Recorder {
                 h.over(engines.as_ref().map(|e| e.ears.as_ref()));
             }
             self.forget();
-            self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            a.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
             a.buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
 
-    // the engine keeps nothing of a recording that is over
+    fn in_turn<'a>(&'a self, engines: &'a Engines) -> InTurn<'a> {
+        InTurn { ears: engines.ears.as_ref(), turn: &self.turn }
+    }
+
+    // the engine keeps nothing of a recording that is over. With another going on, this is done at that one's end
     fn forget(&self) {
+        if self.active.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return;
+        }
         let engines = self.engines.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(e) = engines {
             let _ = e.ears.clear(0);
@@ -560,10 +635,11 @@ impl Recorder {
                 };
             }
         };
+        let in_turn = self.in_turn(&engines);
         match kind {
             // the text at once; the clean-up model, if it has something to do, runs behind it (`Recorder::tidy`)
             Kind::Dictation => dictate::dictate_now(
-                &hearing.unwrap_or_default().finish(engines.ears.as_ref(), pcm),
+                &hearing.unwrap_or_default().finish(engines.ears.as_ref(), &in_turn, pcm),
                 engines.brain.as_deref(),
                 pcm,
                 ctx.app,
@@ -577,7 +653,7 @@ impl Recorder {
             .map(|d| Finished::Dictation(Box::new(d))),
             Kind::Meeting => {
                 let speech = speech_of(&engines, pcm).map_err(Refused::Engine)?;
-                dictate::meeting(engines.ears.as_ref(), pcm, &speech, ctx.notes, ctx.title, ctx.id, ctx.now, ctx.device, ctx.vocab)
+                dictate::meeting(&in_turn, pcm, &speech, ctx.notes, ctx.title, ctx.id, ctx.now, ctx.device, ctx.vocab)
                     .map(Finished::Meeting)
             }
         }

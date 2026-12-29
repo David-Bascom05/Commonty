@@ -2241,3 +2241,94 @@ fn records_signed_again_go_on_past_a_box_that_takes_none() {
         assert!(bs.iter().all(|b| record(b)));
     }
 }
+
+// What a device that left had signed (storage.md): the line another writes is
+// read by every device, one that joined since too, and goes on once the one
+// that wrote it leaves; until an app is through, it is told of the device
+#[test]
+fn what_a_device_that_left_had_signed_is_written_down() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let gone = phone.device_key().public();
+    phone.put("notes/one", b"one").unwrap();
+    phone.put("notes/two", b"two").unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    let hash = |b: &[u8]| *blake3::hash(b).as_bytes();
+    let (files, whole) = a.left_files(&|p| p == "notes/one");
+    assert!(whole && files == [hash(b"one")].into());
+    assert!(a.keep_left(gone, &files).is_err(), "it has not left");
+    assert!(a.left_waiting("notes").unwrap().is_empty());
+    a.revoke("phone").unwrap();
+    assert_eq!(a.left_waiting("notes").unwrap().iter().map(|w| w.device).collect::<Vec<_>>(), [gone]);
+    assert!(!a.left_counts(&gone, &hash(b"one")));
+    assert_eq!((a.keep_left(gone, &files).unwrap(), a.left_lines()), (1, 1));
+    assert_eq!((a.keep_left(gone, &files).unwrap(), a.left_lines()), (0, 1), "nothing is said twice");
+    // found later: one more line
+    a.keep_left(gone, &[hash(b"two")].into()).unwrap();
+    assert!(a.left_done(&a.left_waiting("notes").unwrap()[0], "notes").unwrap());
+    assert!(a.left_waiting("notes").unwrap().is_empty());
+    assert_eq!(a.left_waiting("letters").unwrap().len(), 1, "each app for itself");
+    a.sync().unwrap();
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    tablet.sync().unwrap();
+    let both = |c: &Client| (c.left_counts(&gone, &hash(b"one")), c.left_counts(&gone, &hash(b"two")));
+    assert_eq!(both(&tablet), (true, true));
+    assert!(tablet.signers_and_left().counts(&gone, || hash(b"one")));
+    assert!(!tablet.left_counts(&gone, &hash(b"three")) && !tablet.signers().accepts(&gone));
+    // the one that wrote it leaves. Its word is no word: what it said of the
+    // phone is looked at again, and what it said of itself is nothing
+    for w in tablet.left_waiting("notes").unwrap() {
+        assert!(tablet.left_done(&w, "notes").unwrap());
+    }
+    assert!(tablet.left_waiting("notes").unwrap().is_empty());
+    let first = a.device_key().public();
+    let held_back = hash(b"never shown");
+    for (of, records) in [(first, [held_back].into()), (gone, [hash(b"one"), hash(b"two"), held_back].into())] {
+        let line = commonty_storage::left::Line::sign(a.owner(), of, 9, &records, a.device_key().as_ref()).unwrap().encode();
+        a.put(&format!(".commonty/left/{}/{}", hex::encode(of), hex::encode(hash(&line))), &line).unwrap();
+    }
+    a.sync().unwrap();
+    tablet.sync().unwrap();
+    tablet.revoke("laptop").unwrap();
+    assert_eq!(both(&tablet), (false, false), "lines by listed devices only");
+    let mut waiting = tablet.left_waiting("notes").unwrap();
+    waiting.sort_by_key(|w| w.device != gone);
+    assert_eq!(waiting.iter().map(|w| w.device).collect::<Vec<_>>(), [gone, first]);
+    assert!(waiting.iter().all(|w| !w.named.contains(&held_back)));
+    for w in &waiting {
+        tablet.keep_left(w.device, &if w.device == gone { files.clone() } else { Default::default() }).unwrap();
+        assert!(tablet.left_done(w, "notes").unwrap());
+    }
+    assert!(tablet.left_waiting("notes").unwrap().is_empty());
+    assert_eq!(both(&tablet), (true, false), "only what was found there");
+    assert!(!tablet.left_counts(&first, &held_back) && !tablet.left_counts(&gone, &held_back));
+}
+
+// A line this device cannot read just now: it is through with that device
+// only once it has read it
+#[test]
+fn a_line_that_cannot_be_read_keeps_the_look_open() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    let gone = phone.device_key().public();
+    a.revoke("phone").unwrap();
+    a.keep_left(gone, &[[7; 32]].into()).unwrap();
+    a.sync().unwrap();
+    tablet.sync().unwrap();
+    let away = |on: bool| bs.iter().for_each(|b| b.offline.store(on, Ordering::SeqCst));
+    away(true);
+    assert_eq!((tablet.left_lines(), tablet.left_counts(&gone, &[7; 32])), (1, false), "listed, and not here");
+    let w = tablet.left_waiting("notes").unwrap();
+    assert!(!tablet.left_done(&w[0], "notes").unwrap());
+    away(false);
+    let w = tablet.left_waiting("notes").unwrap();
+    assert_eq!(w.len(), 1);
+    assert!(tablet.left_done(&w[0], "notes").unwrap());
+    assert!(tablet.left_waiting("notes").unwrap().is_empty() && tablet.left_counts(&gone, &[7; 32]));
+}

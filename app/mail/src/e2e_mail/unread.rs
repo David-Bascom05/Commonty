@@ -37,7 +37,7 @@ fn aside(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn save(d: &Device, id: &str, body: &str, on: Option<&str>, files: Vec<DraftFile>) -> Result<Value, String> {
-    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files };
+    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files, ..DraftText::default() };
     d.mail(&Mail::DraftSave { id: id.into(), text, on: on.map(str::to_string) })
 }
 
@@ -167,6 +167,23 @@ fn a_damaged_draft_nobody_has_open_is_said_by_the_list() {
 }
 
 #[test]
+fn what_is_pasted_is_attached_beside_what_there_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let paste = |files: &Value, name: &str, base64: &str| {
+        let ask = json!({ "do": "attachPasted", "files": files, "pasted": [{ "name": name, "base64": base64 }] });
+        ann.mail(&serde_json::from_value(ask).unwrap())
+    };
+    let one = paste(&json!([]), "../image.png", "c2hvdA==").unwrap();
+    let two = paste(&one, "image.png", "c2hvdHM=").unwrap();
+    let said: Vec<_> = two.as_array().unwrap().iter().map(|f| (f["mime"].as_str().unwrap(), f["size"].as_u64().unwrap())).collect();
+    assert_eq!(said, [("image/png", 4), ("image/png", 5)]);
+    assert!(!one[0]["name"].as_str().unwrap().contains('/'));
+    assert!(paste(&one, "image.png", "no base64!").is_err());
+}
+
+#[test]
 fn no_attached_file_goes_while_a_draft_cannot_be_read() {
     let tmp = tempfile::tempdir().unwrap();
     let w = world(tmp.path());
@@ -219,7 +236,7 @@ fn a_sent_copy_that_cannot_be_listed_is_said() {
     let (ann, _) = &w.member("ann");
     let (_bob, _) = &w.member("bob");
     pump(&w.svc, &w.mail, now());
-    let send = |subject: &str| ann.mail(&Mail::Send { to: "bob".into(), subject: subject.into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    let send = |subject: &str| ann.mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: subject.into(), body: "hello".into(), confirm: Default::default(), files: vec![], draft: None }).unwrap();
     let part = no_list(ann);
     let said = send("not listed");
     assert!(said["ok"] == true && said["notKept"].is_string(), "sent, and said to be missing from Sent: {said}");
@@ -235,7 +252,7 @@ fn mail_taken_in_and_not_listed_is_taken_in_again() {
     let (ann, _) = &w.member("ann");
     let (bob, bob_box) = &w.member("bob");
     pump(&w.svc, &w.mail, now());
-    ann.mail(&Mail::Send { to: "bob".into(), subject: "once".into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    ann.mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "once".into(), body: "hello".into(), confirm: Default::default(), files: vec![], draft: None }).unwrap();
     bob.test_box_fetch(bob_box);
     let part = no_list(bob);
     assert_eq!(bob.take_in_mail().unwrap(), 0, "nothing new to show");

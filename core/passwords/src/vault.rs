@@ -549,19 +549,24 @@ impl Vault {
         let old = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         Self::check_record(&record)?;
         self.settle_folder(&mut record)?;
-        if let Some(known) = last_known {
-            let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
-            let current = old.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
-            if known.div_euclid(1000) < current.div_euclid(1000) {
-                return Err(VaultError::Stale);
-            }
-        }
+        Self::seen_newest(&old, last_known)?;
         record["id"] = id.into();
         keep_highest_counters(&old, &mut record);
         for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
             record[keep] = old.get(keep).cloned().unwrap_or(Value::Null);
         }
         self.save_item(store, record)
+    }
+
+    /// Whether the app that changes an item had seen the version that is there
+    pub fn seen_newest(there: &Value, last_known: Option<&str>) -> Result<(), VaultError> {
+        let Some(known) = last_known else { return Ok(()) };
+        let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
+        let current = there.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
+        if known.div_euclid(1000) < current.div_euclid(1000) {
+            return Err(VaultError::Stale);
+        }
+        Ok(())
     }
 
     /// The version of the entry `id` there is now, where the store has versions
@@ -722,6 +727,14 @@ impl Vault {
         let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
         r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
         self.save_item(store, r)
+    }
+
+    /// The files the entries name, Trash and conflict copies too
+    pub fn files_named(&self) -> Vec<String> {
+        let copies = self.copies.values().filter_map(|c| Some((c.of.strip_prefix("items/")?.strip_suffix(".json")?, &c.record)));
+        (self.items.iter().map(|(id, r)| (id.as_str(), r)).chain(copies))
+            .flat_map(|(id, r)| attachments(r).into_iter().filter_map(|a| a["id"].as_str().filter(|a| valid_attachment_id(a)).map(|a| file_name(id, a))).collect::<Vec<_>>())
+            .collect()
     }
 
     /// An attachment's name and its plain bytes

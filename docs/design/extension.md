@@ -80,6 +80,9 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
+| A login's note and own fields are read in bulk, or by a page | Only in the popup, after a press on that login; by its own site, and counted as a login filled. A list says only that there are some. Of a hidden field the popup has the name alone: the app copies it. One that asks for the PIN is looked at in the app alone. Another program that poses as the browser gets what a login filled gives it, and the note | `a_note_and_own_fields_are_shown_and_a_hidden_one_is_not`, `copied from the popup` |
+| A page's picture is made to harm the app, or to change a login | The size is checked before anything is made of it; no `unsafe`; every loop has a bound that the picture does not set; what cannot be put right is not read. Words that set up no codes are told to nobody. What the picture calls itself is the page's word: it is shown beside the login a person chose, and codes already there are never written over | `hostile_pictures_end_soon`, `a_damaged_picture_is_read_right_or_not_at_all`, `a_picture_adds_codes_to_a_login_without`, `a code's QR picture, from the popup` |
+| A person pastes a saved password on another site | The script there sees a person's paste into a password field and gives it to the app, which says for which other site it is kept; the question names both sites, and one press empties the field. A warning, not a lock: the page has the password by then, and the words say so. No word where a login of this site has it too, below eight letters, of a login that asks for the PIN, or while Passwords is closed. Ten a minute over all sites, as an answer is a yes or no to "is this a password here?": the page can see that the question came up, and a program that poses as the browser is told the login's name and site. It can be turned off | `a_password_of_another_site_is_known_by_that_site`, `a_pasted_password_is_looked_for_a_few_times_a_minute`, `a password pasted on another site` |
 | A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight (in a company's frame on a shop's page, as far as the shop is honest); https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
@@ -145,10 +148,10 @@ so anyone can compare them.
   the message; a sandboxed frame has no site, and one inside another frame is
   not looked at: both get nothing. Such a frame is often as low as its one
   field, so the menu is drawn in the window's page. The frame says a word made
-  for this once to that page, and the browser says which frame it came from; a
-  frame that is hidden or covered there gets nothing. After one yes each frame
-  of that very site on the page gets what its own fields show, and no other
-  frame gets anything.
+  for this once to that page, and the browser says which frame it came from (a
+  message the page made itself is not heard); a frame that is hidden or
+  covered there gets nothing. After one yes each frame of that very site on
+  the page gets what its own fields show, and no other frame gets anything.
 - **What that sight is worth**: it keeps a card out of a frame that is hidden
   by chance or forgotten, not out of one the shop means to hide. The shop's
   page hears the word too, can keep it from us and have a frame in sight say
@@ -195,12 +198,27 @@ page, every no alike, the site by the browser's word.
 - **The question** names the site and the user name the site gives, and says
   where it is kept: that person's login for this very site, or a new one.
 - **Kept first**, then the site hears of it. If it cannot be saved, there is none.
-- **For the exact site only**, until there is a public list of domain endings:
-  `www.shop.example` cannot have one for `shop.example`. The browser's own
-  window comes up there, as it does for a security key.
+- **For the site's name or one it is under**, as browsers have it:
+  `www.shop.example` may have one for `shop.example`. Never for a name under
+  which others get theirs, as `github.io`: the app holds it against the public
+  suffix list. The question and the PIN's name the one it is for, and the
+  question who asks. For a security key the browser's own window comes up.
 - The site gets the public half, and no word of what made it. "The person is
   proven" is said as above, after the PIN for that one request: the PIN to make
   one is not good to sign in, nor the other way round.
+
+**A code's QR picture.** A site that sets up one-time codes shows their key as
+a QR code. In the popup, a login without codes offers "Add a code from this
+page". After that press the square pictures in sight on the page, six at most
+and 1024 dots a side, go to the app as dark and light dots. The app reads them
+(`core/passwords/src/qr.rs`, our own: flat and upright, as pages draw them, no
+camera's) and tells the popup the site and the account that the picture names,
+never the key. A second press keeps that same picture's codes in the login,
+whatever the page shows by then. Only `otpauth://totp` is taken, on https, for
+a login of that site. A login that has codes keeps them, and one that asks for
+the PIN is changed in the app. A picture from another address is not the
+page's to read, nor is one in a frame: there, and for all that is not read,
+the popup says to type the key in Commonty. No new permission.
 
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,
@@ -212,8 +230,8 @@ the window in front copy, the popup says so and nothing is copied.
 **Settings** (`settings.js`) are the one thing the extension stores, in the
 browser on this computer: whether it signs in by itself, off until a person
 turns it on in the popup; which kinds it does not offer by itself, by our own
-six words for them (logins with their codes, passkeys, new passwords, cards,
-addresses, the question to save); and the names of the sites where a person pressed
+seven words for them (logins with their codes, passkeys, new passwords, cards,
+addresses, the question to save, the warning of a password of another site); and the names of the sites where a person pressed
 "Not on this site", as `shop.example`, never a page's address. There no menu,
 code or question to save comes by itself, and the app is not asked; the popup
 and a right-click work as before: a right-click is the person asking, and
@@ -274,6 +292,13 @@ In `app/extension/`:
 - **Sent** (`sent.js`; the same frames): reads the user name and password as
   a person sends them, never while they are typed, and gives them to the
   worker.
+- **Pasted** (`pasted.js`; the same frames): a password that a person pastes
+  into a password field, given to the worker for the app to compare; it is
+  held by neither. No clipboard permission: the browser hands a paste to the
+  page's scripts.
+- **The question to save** has the names of the person's own folders for a new
+  login, so that one can be picked. The site's page never has them; the
+  browser's extension does, and so would a program that poses as the browser.
 - **Worker** (background): the one part that speaks to the app; adds the site
   as the browser knows it. Ends when idle.
 - **Menu, save question, popup, options, first start**: the extension's own
@@ -283,8 +308,8 @@ In `app/extension/`:
 **Shared with the app**, one Rust part under `core/passwords/`: which items
 fit a site, the generator, codes, passkey signing, later the report on weak
 ones. The Passwords screen is to use the same. Built: which items fit
-(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). Without the public list of domain endings (Mozilla's, a new file
-to agree on) "another host of the same site" means one name inside the other.
+(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). For
+logins "another host of the same site" means one name inside the other.
 
 **Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields
 ≤ 10 ms the first time and ≤ 1 MB; press to menu ≤ 100 ms; popup ≤ 150 ms;
@@ -325,7 +350,10 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   the page cuts off to nothing is a trap, and left alone.
 - In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
   menu, the keyboard, a login filled and saved, a one-time code, another site
-  refused, a page that covers the menu, and locked.
+  refused, a page that covers the menu, and locked; a passkey made and
+  signed in with; a card and an address;
+  the browser's own right-click menu; the popup by its button and by its key
+  (Ctrl+Shift+L on Linux, where Firefox has Ctrl+Shift+Y for its downloads).
 - Windows' own start of the command, without a browser (`app/agent/tests/browser_start.rs`):
   a program named as a browser starts it through the system's shell, itself, and
   as Firefox does, from a folder with a space in its name. Each is answered; a
@@ -336,5 +364,5 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 
 Not tried: the running app itself with a real login (its part is compiled,
 and its reads are tested in `core/passwords`); Edge, Brave, Safari, Mac, Snap, Flatpak;
-in Firefox a passkey, the right-click menu and the popup. On Windows CI runs a new login
-saved, one filled and another site refused; no person has used it there.
+a payment company's frames in Firefox. On Windows CI runs
+`firefox.mjs` and a small part of `fill.mjs`; no person has used it there.

@@ -284,7 +284,8 @@ page shows the banner on every screen of the app while one does not answer.
 - Member mail: the recipient's account from this device's own checked users
   log, and its mail key as one of its devices signed it (checked against
   that log; never older than one seen before, kept in
-  `mail-keys-seen.json`); the mail Worker's `lookup` only routes, and a send
+  `mail-keys-seen.json`, and the keys themselves in `mail-keys-whole.json`,
+  on this device only); the mail Worker's `lookup` only routes, and a send
   stops if it routes a username elsewhere or holds another key. To an alias,
   whose owner only the mail service knows, the person confirms the username
   it reaches before anything is sealed. Sealed here (`seal_for_member`),
@@ -485,8 +486,8 @@ Someone with grants only is sent their own grants and nothing of anyone
 else.
 
 Settings, Organisations: families, then the other organisations, each with
-its own New; an organisation's page has People, Teams, Storage and a
-leaver's things; a person's page has their role, grants and removal; Add a
+its own New; an organisation's page has People, Teams and Storage; a
+person's page has their role, grants and removal; Add a
 person (or a grant) and New team are pages of their own. Not done: naming
 a single thing (a repository, folder or album) for a grant, as services do
 not yet name the things organisations own (a grant's thing shows a short
@@ -546,6 +547,12 @@ its look is chosen.
   ms to 107-223 ms on CI. Before this, a walk asked the real
   git.commonty.org for the talk of the walk's repositories, again on every
   redraw, and the updater asked for real releases.
+- The other UI tests (`--frame-test`, `--door-test`, `--agent-test`,
+  `--tv-test`) open Home on the real commands, and Home asks for every game's
+  cover ahead: those are the walk's made-up ones in all of them. What would
+  still ask another host through `commonty_app_device::outside::may_ask`
+  (covers, whether a service answers) is refused before its name is looked
+  up, and turns the test red with the address in its output.
 - `WALK_SKIP=Mail,Photo,Video,Files` leaves steps out of a local walk (the
   local walk has no GStreamer, so Photos stops the page). The test agent
   must be on PATH: `cargo build -p commonty-git -p commonty-git-testing --bins`.

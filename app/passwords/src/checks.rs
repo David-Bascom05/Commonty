@@ -4,16 +4,37 @@
 //! after only where the person turned that on
 use commonty_accounts::strength;
 use commonty_passwords::{api::Api, leaks};
+use commonty_web::{Fetch, Web};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+/// The service that knows the leaked passwords, given five characters of a
+/// hash (core leaks.rs). Its answer is padded, so that its length says nothing
+/// to whoever watches the line
+pub fn leaks_with(prefix: &str) -> Result<String, String> {
+    if prefix.len() != 5 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("five characters of a hash, no more".into());
+    }
+    let max = 1 << 20;
+    let r = Web::default().saying("Add-Padding", "true").get(&format!("https://api.pwnedpasswords.com/range/{prefix}"), max)?;
+    match r.status {
+        200 if r.body.len() <= max => String::from_utf8(r.body).map_err(|e| e.to_string()),
+        200 => Err("the service answered too much".into()),
+        other => Err(format!("the service answered {other}")),
+    }
+}
+
 // the logins looked at: their ids and passwords
-fn logins(items: &Value) -> Vec<(&str, &str, &Value)> {
-    let own = items["items"].as_array().into_iter().flatten().filter(|r| r["editable"] != false);
-    let shared = items["shared"].as_array().into_iter().flatten().flat_map(|f| f["items"].as_array().into_iter().flatten());
+fn logins(items: &Value) -> Vec<(String, &str, &Value)> {
+    // as the screen tells them (draft.js, keyOf): in a shared folder, the folder's id before it
+    let own = items["items"].as_array().into_iter().flatten().filter(|r| r["editable"] != false).map(|r| (None, r));
+    let shared = items["shared"].as_array().into_iter().flatten().flat_map(|f| f["items"].as_array().into_iter().flatten().map(|r| (f["id"].as_str(), r)));
     own.chain(shared)
-        .filter(|r| r["type"] == 1 && r["deletedDate"].is_null())
-        .filter_map(|r| Some((r["id"].as_str()?, r["login"]["password"].as_str().filter(|p| !p.is_empty())?, r)))
+        .filter(|(_, r)| r["type"] == 1 && r["deletedDate"].is_null())
+        .filter_map(|(folder, r)| {
+            let id = r["id"].as_str()?;
+            Some((folder.map_or(id.into(), |f| format!("{f}-{id}")), r["login"]["password"].as_str().filter(|p| !p.is_empty())?, r))
+        })
         .collect()
 }
 
@@ -22,14 +43,14 @@ fn logins(items: &Value) -> Vec<(&str, &str, &Value)> {
 pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String> {
     let all: Vec<_> = logins(items).into_iter().map(|(id, pw, _)| (id, leaks::hash(pw))).collect();
     let (bad, more, failed) = api.leaked(&all.iter().map(|(_, h)| *h).collect::<Vec<_>>(), ask)?;
-    let ids: Vec<&str> = all.iter().filter(|(_, h)| bad.contains(h)).map(|(id, _)| *id).collect();
+    let ids: Vec<&String> = all.iter().filter(|(_, h)| bad.contains(h)).map(|(id, _)| id).collect();
     Ok(json!({ "leaked": ids, "more": more, "failed": failed }))
 }
 
 /// `{ weak: [id], reused: [[id]] }` of the answer the screen's `items` gets:
 /// logins only, not those in Trash, nor another device's version of one
 pub fn of(items: &Value) -> Value {
-    let mut by: BTreeMap<&str, Vec<(&str, &Value)>> = BTreeMap::new();
+    let mut by: BTreeMap<&str, Vec<(String, &Value)>> = BTreeMap::new();
     for (id, pw, r) in logins(items) {
         by.entry(pw).or_default().push((id, r));
     }
@@ -40,11 +61,11 @@ pub fn of(items: &Value) -> Value {
             // what the password should not lean on: who and where it is for
             let about: Vec<&str> = [&r["name"], &r["login"]["username"]].into_iter().filter_map(|v| v.as_str()).collect();
             if strength::easy(pw, &about) {
-                weak.push(*id);
+                weak.push(id);
             }
         }
         if those.len() > 1 {
-            reused.push(those.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+            reused.push(those.iter().map(|(id, _)| id).collect::<Vec<_>>());
         }
     }
     json!({ "weak": weak, "reused": reused })
@@ -69,10 +90,11 @@ mod tests {
                 with(login("copy", strong), "editable", false.into()),
                 { "id": "note", "type": 2, "name": "x" },
             ],
-            "shared": [{ "items": [login("s", strong)] }],
+            // one there has the id of one's own, and a good password
+            "shared": [{ "id": "f1", "items": [login("s", strong), login("a", "T4&mN8*vB1^kQs")] }],
         });
         let said = of(&items);
-        assert_eq!(said, json!({ "weak": ["e", "a"], "reused": [["b", "c", "s"]] }));
+        assert_eq!(said, json!({ "weak": ["e", "a"], "reused": [["b", "c", "f1-s"]] }));
         assert!(!said.to_string().contains(strong));
         assert_eq!(of(&json!({})), json!({ "weak": [], "reused": [] }));
     }

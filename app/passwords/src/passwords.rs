@@ -3,6 +3,7 @@
 //! own storage, sealed like any other; its PIN step is the key store's own
 //! check of the device's Bitwarden keys; its questions reach the window as
 //! events, through the `Shell` the window gives it
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::devkey::DEVICE_KEY;
 use commonty_app_device::sitting::OfSitting;
@@ -79,11 +80,33 @@ pub(crate) fn locked(dir: &Path) {
 pub(crate) fn left() {
     if let Some(p) = SERVER.get() {
         commonty_passwords::recent::drop_all(p.dir());
+        crate::folders::drop_all(p.dir());
     }
 }
 
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
+}
+
+/// The shared folders read again, one or all, behind whatever goes on; the
+/// screen and the connected apps are told when something is different
+pub(crate) fn folders_read(d: &Device, one: Option<&Namespace>) {
+    if !d.settings().passwords {
+        return;
+    }
+    let read = match one {
+        Some(ns) => crate::folders::refresh_one(d, ns),
+        None => crate::folders::refresh(d),
+    };
+    match read {
+        Ok(true) => {
+            if let Some(api) = server(&d.dir).api() {
+                api.shared_changed();
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("passwords: the shared folders were not read: {e}"),
+    }
 }
 
 /// The server's host: the window's events and the member's storage
@@ -129,6 +152,14 @@ impl Host for PwHost {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
     }
 
+    fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
+        Some(Arc::new(crate::folders::Folders(self.0.clone())))
+    }
+
+    fn shared_changed(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-shared'));");
+    }
+
     fn behind(&self, work: Box<dyn FnOnce() + Send>) {
         self.with(|d| d.behind("passwords", move |_| work()));
     }
@@ -142,7 +173,7 @@ impl Host for PwHost {
     }
 
     fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
-        Some(Arc::new(crate::icons::Web))
+        Some(Arc::new(commonty_web::Web::default()))
     }
 
     fn data_dir(&self) -> Option<std::path::PathBuf> {
@@ -451,6 +482,12 @@ pub(crate) fn let_files_go(device: &Device) {
     device.behind("passwords", |s| {
         let d = s.device();
         let heard = d.heard_whole();
+        let named = SERVER.get().and_then(|p| p.api()).map(|a| a.files_named()).unwrap_or_default();
+        if d.with_client(|c| Ok(!files_to_bring_back(c, &named).is_empty())) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(|c| bring_back(c, &named)) {
+                eprintln!("attachments are not back for now: {e}");
+            }
+        }
         // out of the memory while it is worked on: the storage takes its time
         let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
         let known = &mut noted;
@@ -463,6 +500,28 @@ pub(crate) fn let_files_go(device: &Device) {
         }
         s.memory(|u: &mut Unnamed| u.0 = noted);
     });
+}
+
+// The files that entries name and that are only in the storage's history: an entry
+// that is there has its files
+fn files_to_bring_back(c: &Client, named: &[String]) -> Vec<(String, commonty_storage::VersionId)> {
+    let lost = |name: &String| {
+        let file = format!("{FOLDER}{name}");
+        if !c.heads_of(&file).is_empty() {
+            return None;
+        }
+        let last = c.versions_of(&file).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| (v.time, v.id.device, v.id.seq))?;
+        Some((file, last.id))
+    };
+    named.iter().filter_map(lost).collect()
+}
+
+fn bring_back(c: &mut Client, named: &[String]) -> Result<(), String> {
+    let files = files_to_bring_back(c, named);
+    for (file, version) in &files {
+        c.restore(file, *version).map_err(|e| e.to_string())?;
+    }
+    if files.is_empty() { Ok(()) } else { c.save().map_err(|e| e.to_string()) }
 }
 
 // Whether every version of every entry could be read, and so is on this device
@@ -754,6 +813,7 @@ impl PasswordsExt for Device {
                     // unfinished entries are not kept for a Passwords that is off
                     commonty_passwords::draft::drop_all(&self.dir);
                     commonty_passwords::recent::drop_all(&self.dir);
+                    crate::folders::forget(self);
                 }
                 follow(p);
                 view(p, on)
@@ -812,7 +872,7 @@ impl PasswordsExt for Device {
             Some("leaks") if !self.settings().passwords_leaks => Err("looking for leaked passwords is off".into()),
             Some("leaks") => {
                 let api = p.api().ok_or("the app is still starting")?;
-                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::icons::leaks_with)
+                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::checks::leaks_with)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
@@ -861,6 +921,18 @@ impl PasswordsExt for Device {
             Some("trash") => {
                 let done = p.api().ok_or("the app is still starting")?.screen(action)?;
                 look_through(self);
+                Ok(done)
+            }
+            // the shared folders themselves, only while Passwords is open like its entries
+            Some("sharedPlaces" | "sharedRefresh" | "sharedNew" | "sharedPeople" | "sharedInvite" | "sharedUninvite") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                if !api.is_open() {
+                    return Err("Passwords is closed".into());
+                }
+                let done = crate::folders::ask(self, action).ok_or("not a request")??;
+                if done["changed"] == true || action["do"] == "sharedNew" {
+                    api.shared_changed();
+                }
                 Ok(done)
             }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
@@ -1027,6 +1099,18 @@ mod tests {
                     })
                     .unwrap(),
                 Phone(c) => drop(c.lock().unwrap().sync().unwrap()),
+            }
+        }
+        fn reads<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, String> {
+            match self {
+                Laptop(_, d) => d.with_client(|c| Ok(f(c))),
+                Phone(c) => Ok(f(&c.lock().unwrap())),
+            }
+        }
+        fn lent(&self, f: impl FnOnce(&mut Client) -> Result<(), String>) -> Result<(), String> {
+            match self {
+                Laptop(_, d) => d.with_client_lent(f),
+                Phone(c) => f(&mut c.lock().unwrap()),
             }
         }
     }
@@ -1704,7 +1788,7 @@ mod tests {
         *service.lock().unwrap() = Some(0);
         d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
         wait("the password noted", &seen);
-        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+        for ends in [&|| crate::Passwords.revoked(&d), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
             d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
@@ -1968,20 +2052,32 @@ mod tests {
         }
         fn sync(&mut self) {
             let began = Instant::now();
-            let d = self.device();
-            let whole = d.with_client_mut(|c| {
-                commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
-                c.sync().map(|s| s.whole).map_err(|e| e.to_string())
-            });
-            if whole.unwrap() {
+            let whole = match self.0 {
+                Laptop(_, d) => d.with_client_mut(|c| {
+                    commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
+                    c.sync().map(|s| s.whole).map_err(|e| e.to_string())
+                }).unwrap(),
+                Phone(c) => c.lock().unwrap().sync().unwrap().whole,
+            };
+            if whole {
                 self.2 = Some(began);
             }
             self.look().unwrap();
         }
         fn look(&mut self) -> Result<(), String> {
-            let (d, heard) = (self.device().clone(), self.2);
-            let ready = d.with_client(|c| Ok(look_for_unnamed(c, &mut self.1, heard, true) && entries_read(c)))?;
-            if ready { d.with_client_lent(|c| drop_unnamed(c, &mut self.1, heard, &|| entry_waits(&d))) } else { Ok(()) }
+            let (of, heard) = (self.0, self.2);
+            let named = Vault::load(of)?.files_named();
+            if of.reads(|c| !files_to_bring_back(c, &named).is_empty())? {
+                of.lent(|c| bring_back(c, &named))?;
+            }
+            if !of.reads(|c| look_for_unnamed(c, &mut self.1, heard, true) && entries_read(c))? {
+                return Ok(());
+            }
+            // the phone here is a storage alone: nothing waits beside it
+            of.lent(|c| drop_unnamed(c, &mut self.1, heard, &|| match of {
+                Laptop(_, d) => entry_waits(d),
+                Phone(_) => Ok(false),
+            }))
         }
     }
 
@@ -2181,6 +2277,44 @@ mod tests {
             here.sync();
             assert_eq!(Vault::load(&a).unwrap().attachment(&a, &id, &"ab".repeat(16)).unwrap().1, b"the deed", "{case}");
         }
+    }
+
+    // An entry has the files it names, on every device, also when two look for them at
+    // once. One taken off by a person stays off
+    #[test]
+    fn an_entry_has_the_files_it_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let (id, file) = with_a_deed(&a, &b);
+        let mut r = Vault::load(&b).unwrap().item(&id).unwrap().0;
+        r["name"] = "Bank, changed".into();
+        Vault::load(&b).unwrap().update(&b, &id, r, None).unwrap();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        let (mut here, mut there) = (Sitting(&a, BTreeMap::new(), None), Sitting(&b, BTreeMap::new(), None));
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert!(a.get(&file).is_err());
+        b.sync();
+        a.sync();
+        b.sync();
+        here.look().unwrap();
+        there.look().unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        let att = file.rsplit('/').next().unwrap();
+        for d in [&a, &b] {
+            let (_, bytes) = Vault::load(d).unwrap().attachment(d, &id, att).unwrap();
+            assert_eq!(bytes, b"the deed");
+        }
+        Vault::load(&a).unwrap().remove_attachment(&a, &id, att).unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        assert!(a.get(&file).is_err() && b.get(&file).is_err());
     }
 
     // In the app: a box that says nothing takes nothing, however often it is

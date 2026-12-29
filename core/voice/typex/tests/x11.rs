@@ -81,7 +81,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
     let mut t = Typer::open(Some(&name)).expect("the display opens");
     pointer_in(&mut t, &rx);
     let p = plan("Hello, World 42!\nok", Mode::Clean);
-    t.type_plan(&p).unwrap();
+    t.type_plan(&p, &|| true).unwrap();
     // KeyPress lines carry the keysym; releases are separate lines and are not counted
     let seen: String = {
         let mut s = String::new();
@@ -141,7 +141,7 @@ fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).unwrap();
     pointer_in(&mut t, &rx);
-    t.type_plan(&plan("é你😀a", Mode::Clean)).unwrap();
+    t.type_plan(&plan("é你😀a", Mode::Clean), &|| true).unwrap();
     // one press for each character, on a key of its own for each that the layout lacks.
     // (What xev says of a lent key's symbol is not asked: it reads the symbol when it gets round to the
     // press, and tells "no symbol" for every other lent key whatever was lent. Real programs follow the
@@ -169,7 +169,7 @@ fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
         assert_eq!(t.symbol_of(*k), 0, "key {k} was not given back");
     }
     // a control character is never a key
-    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())]), Err(Error::NoKey('\u{7}')));
+    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())], &|| true), Err(Error::NoKey('\u{7}')));
 }
 
 #[test]
@@ -185,11 +185,11 @@ fn nothing_is_typed_while_ctrl_is_held() {
     for key in [0xffe3, 0xffe9, 0xffe1, 0xffeb] {
         hand.hold(key, true).unwrap();
         assert!(t.keys_held(), "{key:#x}");
-        assert_eq!(t.type_plan(&plan), Err(Error::KeysHeld));
+        assert_eq!(t.type_plan(&plan, &|| true), Err(Error::KeysHeld));
         hand.hold(key, false).unwrap();
         assert!(!t.keys_held(), "{key:#x}");
     }
-    t.type_plan(&plan).unwrap();
+    t.type_plan(&plan, &|| true).unwrap();
     // the state xev saw with each press of a letter: never one with a modifier
     let (mut state, mut typed) = (String::new(), Vec::new());
     while typed.len() < 2 {
@@ -205,6 +205,26 @@ fn nothing_is_typed_while_ctrl_is_held() {
         }
     }
     assert_eq!(typed, ["0x0", "0x0"]);
+}
+
+#[test]
+fn a_lock_in_the_middle_ends_the_typing_at_that_key() {
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    // 你 is on a key lent for the moment; locked before the fourth key
+    let asked = std::cell::Cell::new(0);
+    let still = || asked.replace(asked.get() + 1) < 3;
+    assert_eq!(t.type_plan(&plan(&"a你bcd".repeat(100), Mode::Clean), &still), Err(Error::Stopped));
+    let (mut codes, mut press) = (vec![], false);
+    while let Ok(line) = rx.recv_timeout(Duration::from_secs(1)) {
+        press = line.starts_with("KeyPress") || press && !line.starts_with("KeyRelease");
+        if let (true, Some(rest)) = (press, line.split("keycode ").nth(1)) {
+            codes.push(rest.split_whitespace().next().unwrap().parse::<u32>().unwrap());
+        }
+    }
+    assert_eq!(codes.len(), 3, "not one key more: {codes:?}");
+    assert_eq!((codes[0], codes[2], t.symbol_of(codes[1])), (38, 56, 0), "a, the lent key given back, b");
 }
 
 #[test]
@@ -240,4 +260,74 @@ fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(50)).unwrap();
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
+}
+
+/// An xterm that has `text` selected, as a mouse would: it takes the selection when it is told so by what runs in it.
+fn selects(name: &str, at: &str, text: &str) -> Kill {
+    let say = "printf '\\033]52;p;%s\\007' \"$(printf %s \"$0\" | base64 -w0)\"; sleep 60";
+    Kill(Command::new("xterm").args(["-display", name, "-geometry", at, "-xrm", "XTerm*allowWindowOps: true", "-xrm", "XTerm*disallowedWindowOps:", "-e", "sh", "-c", say, text]).env("LC_ALL", "C.UTF-8").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xterm on the path"))
+}
+
+#[test]
+fn the_selected_text_is_read_only_from_the_app_that_has_the_keyboard() {
+    use commonty_voice::select::{Unread, MOST};
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).expect("the display opens");
+    pointer_in(&mut t, &rx);
+    assert_eq!(t.selected(), Err(Unread::Nothing), "nothing is selected anywhere yet");
+    // reads until it is what is awaited, or ten seconds are over
+    let until = |t: &Typer, want: &dyn Fn(&Result<String, Unread>) -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = t.selected();
+            if want(&got) || std::time::Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    {
+        let _term = selects(&name, "30x10+400+0", "it are late, wörld 会");
+        t.pointer_to(450, 50);
+        assert_eq!(until(&t, &|r| r.is_ok()).as_deref(), Ok("it are late, wörld 会"));
+        // the other window has the keyboard now, and the terminal's selection is still there
+        pointer_in(&mut t, &rx);
+        assert_eq!(t.selected(), Err(Unread::Nothing));
+    }
+    let _term = selects(&name, "30x10+400+0", &"0123456789".repeat(MOST / 10 + 1));
+    t.pointer_to(450, 50);
+    assert_eq!(until(&t, &|r| *r != Err(Unread::Nothing)), Err(Unread::TooLong));
+}
+
+#[test]
+fn a_text_stands_before_the_cursor_until_anything_but_the_shortcut_is_pressed() {
+    use commonty_voice_typex::since::Since;
+    const CTRL: u64 = 0xffe3;
+    const ALT: u64 = 0xffe9;
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    // the shortcut is held by the app, which hides its events from every other program but not these
+    let mut hotkey = commonty_voice_typex::hotkey::Hotkey::grab(Some(&name), "Ctrl+Alt+Space").unwrap();
+    let after = |t: &mut Typer| {
+        t.type_plan(&plan("One.", Mode::Clean), &|| true).unwrap();
+        Since::now(Some(&name), "Ctrl+Alt+Space").expect("this server says it")
+    };
+    let mut s = after(&mut t);
+    assert!(s.untouched());
+    t.chord(&[CTRL, ALT], 0x20, Duration::from_millis(700)).unwrap();
+    assert!(hotkey.next(Duration::from_secs(2)).is_some());
+    assert!(s.untouched(), "the shortcut, held");
+    t.pointer_to(130, 100);
+    assert!(s.untouched(), "the pointer moved inside the window");
+    t.chord(&[], 0x61, Duration::from_millis(20)).unwrap();
+    assert!(!s.untouched(), "a letter");
+    assert!(!s.untouched(), "and it stays so");
+    let mut s = after(&mut t);
+    t.chord(&[CTRL], 0x20, Duration::from_millis(20)).unwrap();
+    assert!(!s.untouched(), "another shortcut");
+    // nothing is focused here: the window under the pointer has the keyboard
+    let mut s = after(&mut t);
+    t.pointer_to(700, 500);
+    assert!(!s.untouched(), "no window, or another one, has the keyboard");
 }

@@ -61,6 +61,30 @@ fn a_season_follows_and_with_watched_ones_going_the_next_come() {
     assert!(m.kept_videos(&Kept::Film(show)).is_none(), "a show is no film");
 }
 
+// episodes that came in as a show each and were kept here as that show's
+// season, or its next ones, are kept on once they are put together
+#[test]
+fn what_is_kept_stays_kept_when_episodes_are_put_together() {
+    let (dir, b) = (tempfile::tempdir().unwrap(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let mut one = |n: &str, t: &str| {
+        let a = Adding { name: n.into(), size: 4, kind: Kind::Show, title: t.into(), year: None, parsed: parse(n), container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![], unread: vec![] };
+        let show = m.title_for(&b, Kind::Show, t, None, 100).unwrap();
+        let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(t.as_bytes().to_vec()))) };
+        let v = m.add_file(&b, &open, a, &show, 100).unwrap();
+        (show, v)
+    };
+    let (_, e1) = one("S01E01 Pilot.mp4", "S01E01 Pilot");
+    let (was, e2) = one("S01E02 Home.mp4", "S01E02 Home");
+    let show = m.together(&b, &[e1.clone(), e2.clone()], "Dark").unwrap();
+    assert_ne!(show, was);
+    for kept in [Kept::Season(was.clone(), 1), Kept::Next(was.clone())] { assert_eq!(ids(&m, &kept), std::slice::from_ref(&e2)); }
+    assert_eq!(ids(&m, &Kept::Season(show.clone(), 1)), [e1, e2.clone()]);
+    // and not once it is in Trash
+    m.trash(&b, &show, 400).unwrap();
+    assert!(m.kept_videos(&Kept::Season(was, 1)).is_none());
+}
+
 #[test]
 fn a_film_in_trash_is_not_kept_and_is_again_once_put_back() {
     let (dir, b) = (tempfile::tempdir().unwrap(), Mem::default());

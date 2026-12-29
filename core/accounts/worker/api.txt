@@ -687,7 +687,7 @@ crate::orgs: pub const ATTEST_DOMAIN: &[u8]
 crate::orgs: pub const AT_SLACK: u64
 crate::orgs: pub const DAY: u64
 crate::orgs: pub const DAY_CHANGES: usize
-crate::orgs: pub const HIDEABLE: [&str; 7]
+crate::orgs: pub const HIDEABLE: [&str; 8]
 crate::orgs: pub const INDEX: &str
 crate::orgs: pub const KEYSET_BYTES: usize
 crate::orgs: pub const LATER: [&str; access::SERVICES - 4]
@@ -697,6 +697,7 @@ crate::orgs: pub const NAMES_BEHIND: u64
 crate::orgs: pub const OP_MAX: usize
 crate::orgs: pub const PAGE: u64
 crate::orgs: pub const PAGE_DOMAIN: &[u8]
+crate::orgs: pub const PASSWORDS: Service
 crate::orgs: pub const READ_DOMAIN: &[u8]
 crate::orgs: pub const RECORD_CHANGES: u64
 crate::orgs: pub const RECORD_DOMAIN: &[u8]
@@ -712,6 +713,7 @@ crate::orgs: pub fn day_full(changes: &[Stored], at: u64) -> bool
 crate::orgs: pub fn day_full_recent(recent: &[(u64, bool)], at: u64) -> bool
 crate::orgs: pub fn hidden_mask(names: &[&str]) -> Option<u8>
 crate::orgs: pub fn hidden_names(mask: u8) -> Vec<&'static str>
+crate::orgs: pub fn hide_json(names: &[String]) -> Value
 crate::orgs: pub fn mine_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8>
 crate::orgs: pub fn op_from(text: &str) -> Result<Parsed, Failure>
 crate::orgs: pub fn page_bytes(owner: &Key, record: &Key, from: u64, account: &Key, by: &Key, at: u64) -> Vec<u8>

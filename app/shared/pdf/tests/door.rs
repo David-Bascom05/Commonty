@@ -3,9 +3,13 @@ use commonty_shared_pdf::{asked, placed, Failure, Sessions, Viewer, Which, MAX_O
 use serde_json::{json, Value};
 
 fn file() -> Vec<u8> {
+    file_with("")
+}
+// the same with more in its catalog
+fn file_with(more: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
     let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R {more}>>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Rotate 90 /Contents 4 0 R >>".to_string(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
@@ -129,9 +133,9 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["pages"], json!([{ "w": 200.0, "h": 100.0 }]));
     // asked of one that is open: an error without the password
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
-    // the bytes a copy is made of are the locked file's, and it cannot be changed yet
+    // the bytes a copy is made of are the locked file's. This one has no cross-reference data, and that alone keeps it from being changed
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("damaged"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
@@ -381,6 +385,59 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
 }
 
 #[test]
+fn the_white_edges_are_found_part_by_part_or_on_one_page() {
+    let s = Sessions::new();
+    // the same page with a box on it in place of its word, which lies off the page
+    let (word, drawn) = ("BT /F1 12 Tf 72 700 Td (Hello) Tj ET", format!("{:36}", "0 g 60 260 80 40 re f"));
+    let id = s.open(String::from_utf8(file()).unwrap().replace(word, &drawn).into_bytes(), &Cancel::new()).unwrap();
+    let ask = |id: u64, from: usize, one: bool| s.handle(&json!({ "do": "edges", "session": id, "from": from, "one": one })).unwrap();
+    // turned by a quarter: 10 points are left around it
+    let all = json!({ "pages": [[0, [250.0, 50.0, 310.0, 150.0]]], "next": null });
+    assert_eq!((ask(id, 0, false), ask(id, 0, true)), (all.clone(), all));
+    assert_eq!(ask(id, 99, false), json!({ "pages": [], "next": null }));
+    let bare = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(ask(bare, 0, false), json!({ "pages": [[0, null]], "next": null }));
+}
+
+#[test]
+fn links_are_put_on_changed_and_taken_off_as_the_window_says() {
+    let s = Sessions::new();
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let change = |v: &Viewer, to: Value| v.changed(&json!({ "links": to }), &Default::default(), &Cancel::new());
+    let told = |v: &Viewer| {
+        let id = s.open(v.document().data().to_vec(), &Cancel::new()).unwrap();
+        s.handle(&json!({ "do": "links", "session": id, "page": 0 })).unwrap()["links"].clone()
+    };
+    let one = change(&v, json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": "https://example.org/a" } }])).unwrap();
+    assert_eq!(told(&one), json!([{ "box": [10.0, 20.0, 60.0, 40.0], "address": "https://example.org/a" }]));
+    let to = change(&one, json!([{ "page": 0, "at": 0, "to": { "page": 0, "down": 30 } }])).unwrap();
+    assert_eq!(told(&to), json!([{ "box": [10.0, 20.0, 60.0, 40.0], "page": 0, "down": 30.0 }]));
+    let moved = change(&to, json!([{ "page": 0, "at": 0, "box": [20, 20, 70, 40] }])).unwrap();
+    assert_eq!(told(&moved), json!([{ "box": [20.0, 20.0, 70.0, 40.0], "page": 0, "down": 30.0 }]));
+    assert_eq!(told(&change(&moved, json!([{ "page": 0, "at": 0, "off": true }])).unwrap()), json!([]));
+    for bad in [
+        json!({}), json!([]), json!([{}]), json!([{ "page": 0 }]), json!([{ "page": 0, "off": true }]), json!([{ "page": 0, "at": 7, "off": true }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40] }]), json!([{ "page": 0, "box": [10, 20, 60], "to": { "page": 0 } }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "page": 99 } }]), json!([{ "page": 99, "box": [10, 20, 60, 40], "to": { "page": 0 } }]),
+        json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": "javascript:alert(1)" } }]), json!([{ "page": 0, "box": [10, 20, 60, 40], "to": { "address": 5 } }]),
+    ] {
+        assert!(change(&v, bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_page_says_what_it_makes_of_its_points() {
+    let size = |unit: &str| {
+        let text = String::from_utf8_lossy(&file()).replacen("/Type /Page ", &format!("/Type /Page {unit} "), 1);
+        Viewer::open(text.into_bytes(), &Cancel::new()).unwrap().info().sizes()[0]["unit"].clone()
+    };
+    assert_eq!(size("/UserUnit 10"), json!(10.0));
+    for none in ["", "/UserUnit 1", "/UserUnit 0", "/UserUnit -2", "/UserUnit (a)", "/UserUnit 1000000"] {
+        assert_eq!(size(none), Value::Null, "{none}");
+    }
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
@@ -410,6 +467,21 @@ fn a_form_is_made_and_adds_up() {
     assert_eq!((list.len(), &read["sums"], &list[2]["total"], &list[0]["total"]), (4, &json!(false), &json!(true), &json!(false)));
     let of = |i: usize| list[i]["of"].clone();
     assert_eq!(new.totals(&json!({ "fields": [[of(0), "2"], [of(1), "3.5"]] })).unwrap(), json!([[of(2), "5.5"]]));
+    let dressed = |l: Value| save(&new, json!({ "make": [one("E", 140, json!({ "letters": l }))], "off": [] }));
+    let e = dressed(json!({ "face": "serif-bold", "size": 14, "color": "#1d4ed8" })).unwrap().fields().unwrap()["pages"][0][4].clone();
+    assert_eq!([&e["face"], &e["size"], &e["color"]], [&json!("serif-bold"), &json!(14.0), &json!("#1d4ed8")]);
+    for bad in [json!({ "face": "comic", "size": 14, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 1e9, "color": "#1d4ed8" }), json!({ "face": "sans", "size": 14, "color": "blue" }), json!(7)] {
+        assert!(dressed(bad.clone()).is_err(), "{bad}");
+    }
+    // and of a field that is there
+    let again = |of: Value, l: Value| save(&new, json!({ "make": [], "off": [], "letters": [[of, l]] }));
+    let b = again(of(1), json!({ "face": "serif", "size": 9, "color": "#c81e1e" })).unwrap().fields().unwrap()["pages"][0].clone();
+    assert_eq!([&b[1]["face"], &b[1]["size"], &b[1]["color"]], [&json!("serif"), &json!(9.0), &json!("#c81e1e")]);
+    assert_eq!((&b[0], &b[2]), (&list[0], &list[2]));
+    for (at, l) in [(json!(999_999), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!(null)), (json!("x"), json!({ "face": "sans", "size": 9, "color": "#000000" })), (of(1), json!({ "face": "comic", "size": 9, "color": "#000000" }))] {
+        assert!(again(at.clone(), l.clone()).is_err(), "{at} {l}");
+    }
+    assert!(save(&new, json!({ "make": [], "off": [], "letters": 5 })).is_err());
     let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
     assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
     for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
@@ -441,6 +513,8 @@ fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
     assert_eq!((asked("/3/2/mark5"), asked("/3/photo/1")), (Some((3, Which::Mark(2, 5))), Some((3, Which::Photo(1)))));
     assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
+    assert_eq!(asked("/3/0/1.5/bare/4-7"), Some((3, Which::Bare(0, 1.5, vec![4, 7]))));
+    assert_eq!((asked("/3/0/1.5/bare/"), asked("/3/0/1.5/bare/4-x")), (None, None));
     for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole", "/3/0/mark", "/3/0/mark-1", "/3/photo/x", "/3/photo"] {
         assert_eq!(asked(bad), None, "{bad}");
     }
@@ -540,4 +614,26 @@ fn every_place_of_a_name_is_found_however_it_is_set() {
     for none in ["", "  ", "Jones"] {
         assert_eq!(ask(none, true), json!({ "boxes": [], "next": null }));
     }
+}
+
+#[test]
+fn a_layer_is_switched_for_reading_and_saved_only_when_asked() {
+    let s = Sessions::new();
+    // its page as the layer: any object that has a dictionary will do
+    let id = s.open(file_with("/OCProperties << /OCGs [3 0 R] /D << /OFF [3 0 R] >> >> "), &Cancel::new()).unwrap();
+    let ask = |a: Value| { let mut a = a; a["session"] = json!(id); s.handle(&a) };
+    assert_eq!(ask(json!({ "do": "info" })).unwrap()["layers"], true);
+    let is = |on: bool| json!({ "layers": [{ "name": "", "depth": 0, "id": 3, "on": on, "locked": false }], "other": on });
+    assert_eq!(ask(json!({ "do": "layers" })).unwrap(), is(false));
+    let v = s.get(id).unwrap();
+    assert!(v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).is_err());
+    assert_eq!(ask(json!({ "do": "layer", "layer": 3, "on": true })).unwrap(), is(true));
+    let new = v.changed(&json!({ "layers": true }), &Default::default(), &Cancel::new()).unwrap();
+    assert_eq!(new.layers().unwrap()["other"], false);
+    assert_eq!(ask(json!({ "do": "layer", "layer": null })).unwrap(), is(false));
+    for bad in [json!(9), json!("4"), json!(-1), json!(1e20)] {
+        assert!(ask(json!({ "do": "layer", "layer": bad, "on": true })).is_err(), "{bad}");
+    }
+    let plain = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "info", "session": plain })).unwrap()["layers"], false);
 }

@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod agent;
 mod monty;
+mod rewrite;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -13,14 +14,19 @@ mod opened;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
+mod page_own;
 mod doortest;
 // the test device and its boxes are Unix's alone
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod keymap;
 mod notes;
 mod livecheck;
 mod oslock;
@@ -29,6 +35,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(desktop)]
+mod print;
 mod smoke;
 mod tell;
 mod testexit;
@@ -54,6 +62,10 @@ mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
+mod walk_backups;
+mod backups;
+#[cfg(desktop)]
+mod backupstest;
 mod projects;
 mod walk_ai;
 mod save;
@@ -119,6 +131,7 @@ fn handler() -> Handler {
         commands::manage,
         commands::mail,
         commands::monty,
+        commands::rewrite,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -132,6 +145,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::opened_code,
+        commands::opened_note,
         commands::org,
         commands::games,
         commands::guests,
@@ -148,9 +162,11 @@ fn handler() -> Handler {
         commands::computers,
         commands::ai,
         commands::crash,
+        commands::backups,
         commands::buckets,
-        commands::git_keys,
+        commands::api_keys,
         commands::git_save,
+        commands::git_add,
         commands::projects,
         commands::passwords,
         commands::people,
@@ -190,6 +206,24 @@ fn gated(real: Handler) -> Handler {
     })
 }
 
+/// Archive in mails' notices, behind the screen: each stays until it is done,
+/// also over a lock. One that does not work is said again as new
+#[cfg(target_os = "android")]
+fn archive_noted(device: &Device) {
+    let presses = &commonty_app_device::presses::ARCHIVED;
+    while let Some(note) = device.is_unlocked().then(|| presses.first()).flatten() {
+        let mark = commonty_app_core::commands::Mail::MarkAll { ids: vec![note.id.clone()], read: None, spam: None, archived: Some(true), trashed: None };
+        if let Err(e) = device.in_one_sitting(|| device.mail(&mark)) {
+            if !device.is_unlocked() {
+                return;
+            }
+            eprintln!("mail: not archived from its notice: {e}");
+            android::notify_mail(serde_json::json!({ "count": 1 }));
+        }
+        presses.done(&note);
+    }
+}
+
 /// Phones: mail the boxes hold is taken in after each sync, and a
 /// notification says how many arrived while the app is not in front. The
 /// app stays unlocked off the screen for the idle window (the same setting
@@ -201,7 +235,11 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
     // the push address taken back (docs/design/app.md, Apps)
     let on = device.app_on("mail");
     if on {
-        android::new_mail(|| device.take_in_mail());
+        // its words only where the person lets notices say them; one a filter
+        // put away at once leaves an older one the newest, which is not said
+        let newest = || device.settings().preview_on("mail").then(|| device.to_say()).flatten();
+        let before = newest().map_or(0, |n| n.0);
+        android::new_mail(|| device.take_in_mail(), || newest().filter(|n| n.0 > before).map(|n| n.1));
     } else if let Err(e) = device.take_in_mail() {
         eprintln!("mail not taken in: {e}");
     }
@@ -228,6 +266,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.try_state::<Device>().is_none() {
         return;
     }
+    // one for printing goes when it is closed, and nothing else with it
+    #[cfg(desktop)]
+    if print::is_one(window.label()) {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -246,6 +289,8 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            #[cfg(desktop)]
+            print::close(&app);
             // the page saves what it has not (Mail's draft)
             if let Some(page) = app.get_webview_window("main") {
                 let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
@@ -379,7 +424,11 @@ pub fn run() {
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
-    let builder = background::plugins(tauri::Builder::default())
+    let builder = background::plugins(tauri::Builder::default());
+    // a message's page on its way to paper, to its own window alone (print.rs)
+    #[cfg(desktop)]
+    let builder = builder.register_uri_scheme_protocol("print", |ctx, request| print::scheme(ctx.app_handle(), ctx.webview_label(), request.uri().path()));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
@@ -454,8 +503,9 @@ pub fn run() {
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games_covers.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs); a UI
+                // test's are made up, as Home asks for them in every one
+                let found = if kind == "gc" { if commonty_app_device::outside::is_shut() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
@@ -467,8 +517,9 @@ pub fn run() {
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
+                // and a photo that stands in a page, drawn into its export (pages/export.js)
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -542,6 +593,7 @@ pub fn run() {
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
+            services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -553,16 +605,19 @@ pub fn run() {
             } else {
                 commonty_app_files::start(&app.state::<Device>());
             }
-            // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs), and an import that did not finish
+            // Photos' and Music's watched folders, looked through every few minutes while
+            // unlocked (photos_backup.rs, music_folders.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
+                    device.music_folders_look();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    // device backups' schedule, and one a lock stopped (backups.rs)
+                    backups::BackupsExt::backups_tick(&*device, &handle);
                 });
             }
 
@@ -630,6 +685,9 @@ pub fn run() {
                                 off = Default::default();
                             }
                             android::unlocked(device.is_unlocked());
+                            // Archive in mails' notices
+                            android::gather_presses();
+                            archive_noted(&device);
                             // an FCM ping while unlocked: follow and look again now
                             if device.is_unlocked() && android::push_woken() {
                                 device.feed.signal(feed::Pending { gap: true, ..Default::default() });

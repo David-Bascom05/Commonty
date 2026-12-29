@@ -517,3 +517,92 @@ fn a_recording_says_when_nothing_more_of_it_is_kept() {
         r.cancel();
     }
 }
+
+/// Hears each recording by its loudness, in its own time, and gives up what runs when it is told to hurry, whosever it is.
+#[derive(Default)]
+struct Loudness {
+    free: AtomicBool,
+    hurried: AtomicBool,
+    runs: std::sync::Mutex<Vec<f32>>,
+}
+
+impl commonty_ai_runtime::backend::Backend for Loudness {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "l".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
+        let loud = pcm.iter().copied().fold(0.0, f32::max);
+        self.hurried.store(false, Ordering::SeqCst);
+        self.runs.lock().unwrap().push(loud);
+        let began = std::time::Instant::now();
+        while !self.free.load(Ordering::SeqCst) && began.elapsed().as_secs() < 30 {
+            if self.hurried.load(Ordering::SeqCst) {
+                return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("loud {loud}"), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn hurry(&self) {
+        self.hurried.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Each recording is louder than the one before.
+struct Louder(std::sync::atomic::AtomicUsize);
+impl Source for Louder {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
+        let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        sink(&vec![n as f32 / 10.0; 32_000]);
+        Ok(Box::new(Open(Default::default())))
+    }
+}
+
+#[test]
+fn a_recording_begun_and_ended_while_the_last_one_is_worked_out_takes_no_word_from_it() {
+    let nowhere = std::path::Path::new("/nonexistent");
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let text = |f: Result<Finished, String>| match f {
+        Ok(Finished::Dictation(done)) => done.outcome.text,
+        Ok(_) => panic!("not a dictation"),
+        Err(e) => format!("lost: {e}"),
+    };
+    for thrown_away in [false, true] {
+        let ears = Arc::new(Loudness::default());
+        let r = Recorder::with_engines(Arc::new(Louder(Default::default())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
+        let first = r.start(Kind::Dictation, None).unwrap();
+        std::thread::scope(|s| {
+            let one = s.spawn(|| text(r.stop_run(first, nowhere, &ctx(&a, &d, &v))));
+            let began = std::time::Instant::now();
+            while ears.runs.lock().unwrap().is_empty() || r.recording().is_some() {
+                assert!(began.elapsed().as_secs() < 30);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let second = r.start(Kind::Dictation, None).unwrap();
+            // it is listened to while it is spoken, and waits for the engine
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if thrown_away {
+                r.cancel_run(second);
+            } else {
+                let (r, a, d, v) = (&r, &a, &d, &v);
+                let two = s.spawn(move || text(r.stop_run(second, nowhere, &ctx(a, d, v))));
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                ears.free.store(true, Ordering::SeqCst);
+                assert_eq!(two.join().unwrap(), "loud 0.2");
+            }
+            ears.free.store(true, Ordering::SeqCst);
+            assert_eq!(one.join().unwrap(), "loud 0.1", "thrown away: {thrown_away}");
+        });
+        assert!(!r.has_kept());
+    }
+}

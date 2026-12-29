@@ -25,7 +25,8 @@ fn an_organisation_from_founding_to_a_contractor() {
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
     // the Worker's clock is this machine's: changes carry the device's time
-    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // forty days back: the service's clock goes on below, and is never ahead of the app's
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 40 * 86400;
     local.service.lock().unwrap().set_names_key(key(77));
     let u = Users::new(Box::new(local.clone()), fleet, admins);
     u.set_names_key(Some(Speaker::public(&key(77))));
@@ -72,6 +73,21 @@ fn an_organisation_from_founding_to_a_contractor() {
     u.access_read(&rec, &r, &ravi_dev).unwrap();
     u.access_read(&rec, &d, &david_dev).unwrap();
     assert!(u.everybody_knows(&rec, later), "ravi's app is new");
+
+    // another device of ravi's, off since before the service asked: it may have an old
+    // app, until it reads itself or 37 days of asking are over
+    let tablet = key(44);
+    u.add_way(&r, &ravi_dev, &tablet, commonty_accounts_core::signin::DEVICE, None).unwrap();
+    u.access_read(&rec, &d, &david_dev).unwrap();
+    assert!(!u.everybody_knows(&rec, later), "ravi's other device was never heard of");
+    let day = 86400;
+    *local.now.lock().unwrap() += 36 * day;
+    u.access_read(&rec, &r, &ravi_dev).unwrap();
+    u.access_read(&rec, &d, &david_dev).unwrap();
+    assert!(!u.everybody_knows(&rec, later), "still within the 37 days");
+    *local.now.lock().unwrap() += 2 * day;
+    u.access_read(&rec, &d, &david_dev).unwrap();
+    assert!(u.everybody_knows(&rec, later), "not heard of for 37 days");
 
     // taking it back moves Git's keys on
     let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();

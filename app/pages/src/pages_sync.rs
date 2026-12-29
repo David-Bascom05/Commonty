@@ -23,7 +23,7 @@ use commonty_pages_core::layout;
 use commonty_pages_core::update::{self, Ledger, Read, Record, MAX_UPDATE};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 /// Where Pages keeps its documents: update objects and snapshots, each
 /// device writing under its own name so no two devices write one path
@@ -56,6 +56,11 @@ impl Chain {
         if self.links.last().is_none_or(|l| l.contains(d)) { return None; }
         let last = self.links.iter().rposition(|l| l.contains(d))?;
         Some(self.start + last as u64 + 1)
+    }
+    /// The same account with a device in every link, for an object of its that counts
+    fn with(&self, d: &DeviceKey) -> Chain {
+        let all = |l: &Vec<DeviceKey>| l.iter().copied().chain(std::iter::once(*d)).collect();
+        Chain { start: self.start, links: self.links.iter().map(all).collect() }
     }
     /// The devices it listed once and does not now
     pub fn removed(&self) -> HashSet<DeviceKey> {
@@ -100,12 +105,23 @@ pub trait Objects {
     fn delete(&mut self, _path: &str) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// In a shared content: how many objects its list holds, which has an end. There a document
+    /// is made whole after fewer of them (`layout::should_compact_shared`)
+    fn crowd(&self) -> Option<usize> { None }
+    /// Whether an object of a device that left the account counts all the same: a listed
+    /// device wrote down what that one had signed (docs/design/storage.md, What a device
+    /// that left had signed). `object`: as `get` gives it
+    fn counts(&self, _device: &DeviceKey, _object: &[u8]) -> bool { false }
+    /// How many such lines are here: when there are more, what was refused is asked for again
+    fn lines(&self) -> u64 { 0 }
     /// this device's signature, made where its key is kept; all zeros once
     /// it is locked: what would carry that is not written
     fn sign(&self, message: &[u8]) -> [u8; 64];
     fn device(&self) -> DeviceKey;
     /// the account's device lists, link by link
     fn chain(&self) -> Chain;
+    /// every device the account has or had
+    fn own(&self) -> Vec<DeviceKey> { self.chain().links.concat() }
     /// A file of this device's own, sealed to its key and on disk before this
     /// returns; what is kept so an edit survives a failed save, a lock and a crash
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
@@ -185,6 +201,11 @@ const LAST: u64 = 9_999_999_999_999_999;
 // how far past the number before it a name that cannot be read counts
 const NEAR: u64 = 1_000;
 
+/// The device whose object a path is; None: not one of Pages
+pub fn parse_object(path: &str) -> Option<DeviceKey> {
+    parse_path(path).map(|f| f.2)
+}
+
 // not an object that `dev` signed for this document under this number
 fn not_signed(bytes: &[u8], id: &DocId, dev: &DeviceKey, seq: u64) -> bool {
     update::unpack(bytes).map_or(true, |(s, _)| s.header.device != *dev || s.header.seq != seq || update::signed_by_its_device(&s, id).is_err())
@@ -238,7 +259,7 @@ pub struct Syncing {
     missed: HashSet<String>,
     // refused objects that this device did not sign, also under its name:
     // any device of the account can put one there. They hold no edit back
-    foreign: HashSet<String>,
+    pub(super) foreign: HashSet<String>,
     // the highest listed name of this device's that cannot be read now
     named: HashMap<(DocId, bool), u64>,
     // whether storage's list was looked at for this device's own names since
@@ -246,7 +267,7 @@ pub struct Syncing {
     numbered: bool,
     // others' changes too many for the journal: no edit is kept before the
     // documents are whole
-    base_unkept: bool,
+    pub(super) base_unkept: bool,
     // the journal on the disk lacks something
     unkept: bool,
     // see `read_own_first`
@@ -259,17 +280,22 @@ pub struct Syncing {
     refused: usize,
     own_seq: HashMap<DocId, u64>,
     // devices whose updates were taken in each document
-    writers: HashMap<DocId, HashSet<DeviceKey>>,
-    snap_writers: HashMap<DocId, HashSet<DeviceKey>>,
+    pub(super) writers: HashMap<DocId, HashSet<DeviceKey>>,
+    pub(super) snap_writers: HashMap<DocId, HashSet<DeviceKey>>,
     // compaction: objects and bytes written since this device's last snapshot
     since: HashMap<DocId, (usize, u64)>,
     snap_seq: HashMap<DocId, u64>,
     // (snapshot number, own updates it covers) and how far deletion has got
     snaps: HashMap<DocId, Vec<(u64, u64)>>,
     deleted_upto: HashMap<DocId, u64>,
+    // in a shared content: what each compaction of this device's wrote, for `covered`
+    covers: HashMap<DocId, Vec<Cover>>,
     pub(super) snapshot_due: HashSet<DocId>,
     // this device's snapshots that are nowhere any more (`number_on`)
     lost: HashMap<DocId, Vec<String>>,
+    // documents taken in from other pages (`take_in`), with who wrote in them: all of it goes
+    // out in snapshots, as those devices' own objects are not here
+    pub(super) arrived: HashMap<DocId, HashSet<DeviceKey>>,
     // how many changes of a removed device's this device's snapshots hold
     snapped_to: HashMap<(DocId, DeviceKey), i32>,
     // refused as too late, with what it brings: nothing to say once that has come another way
@@ -280,9 +306,38 @@ pub struct Syncing {
     problems: Vec<String>,
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
-    refused_at: HashMap<String, (u64, Vec<u8>)>,
+    pub(super) refused_at: HashMap<String, (u64, u64, Vec<u8>)>,
     // which writing of an object was refused: another under its name is read
     refused_as: HashMap<String, Option<(u64, u64)>>,
+}
+
+/// One compaction of a document by this device, in a shared content: the numbers of its
+/// snapshot objects, whether that is the whole document, the last of the device's update objects
+/// whose changes are in it, and which of its changes: from this count to that. `all`: how far the
+/// whole document was, of every device
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Cover { snaps: Vec<u64>, whole: bool, upto: u64, from: i32, to: i32, all: String }
+
+/// Objects of this device's that may go from a shared content once `proof`, as read back from
+/// the boxes, has all that was in them (`proves`)
+pub struct Covered { id: DocId, cover: Cover, pub proof: Vec<String>, pub gone: Vec<String> }
+
+impl Covered {
+    /// Whether these are the objects this device wrote, whole, and hold every change that they are
+    /// to hold: of its own, and a snapshot of the whole everybody's that was here. `read`: what `proof` names, in its order
+    pub fn proves(&self, me: &DeviceKey, read: &[Vec<u8>]) -> bool {
+        let mut at = self.cover.from;
+        if read.len() != self.cover.snaps.len() || read.is_empty() { return false; }
+        for (bytes, n) in read.iter().zip(&self.cover.snaps) {
+            let Some(body) = update::unpack(bytes).ok().filter(|(s, b)| s.header.device == *me && s.header.seq == *n && update::is_signed(s, &self.id, b)).map(|x| x.1) else { return false };
+            if self.cover.whole {
+                // as a device that has nothing yet reads it
+                return read.len() == 1 && Doc::new(self.id, me).is_ok_and(|mut d| d.import(body).is_ok() && !d.waiting() && d.own_counter() >= self.cover.to && unb64(&self.cover.all).is_ok_and(|v| d.reaches(&v)));
+            }
+            match commonty_pages_engine::span_of(body, &self.id, me) { Ok((from, to)) if from <= at => at = at.max(to), _ => return false }
+        }
+        at >= self.cover.to
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -300,10 +355,14 @@ struct Saved {
     snap_seq: Vec<(String, u64)>,
     snaps: Vec<(String, Vec<(u64, u64)>)>,
     deleted_upto: Vec<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    covers: Vec<(String, Vec<Cover>)>,
     #[serde(default)]
     missed: Vec<String>,
     #[serde(default)]
     snapped_to: Vec<(String, String, i32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    arrived: Vec<(String, Vec<String>)>,
     resume: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     icons: Vec<String>,
@@ -343,8 +402,8 @@ impl Pages {
     }
 
     // where the list of pages and the account stand: what a refusal for want of either waits on
-    fn context(&self, chain: &Chain) -> (u64, Vec<u8>) {
-        (chain.position(), self.sidebars.get(PRIVATE).map(|d| d.version()).unwrap_or_default())
+    fn context(&self, chain: &Chain, lines: u64) -> (u64, u64, Vec<u8>) {
+        (chain.position(), lines, self.sidebars.get(PRIVATE).map(|d| d.version()).unwrap_or_default())
     }
 
     pub fn refused(&self) -> usize {
@@ -426,6 +485,13 @@ impl Pages {
             if let Err(e) = self.save(o, true) { eprintln!("pages: its copy of the documents is written later: {e}"); }
         }
         Ok(())
+    }
+
+    /// After an edit in shared content, whose objects core's saves do not hold: in the journal
+    /// before the call returns, and in an object with the next `push`
+    pub fn keep_here(&mut self, o: &mut dyn Objects) -> Result<(), String> {
+        self.journal_touched();
+        self.keep_edits(o)
     }
 
     // Each document's edits that are not saved, given to core as this
@@ -519,6 +585,19 @@ impl Pages {
         self.sync.journal.iter().map(|(_, b)| b.len()).sum::<usize>().saturating_sub(self.sync.waiting)
     }
 
+    /// Whether anything of this device's has not gone to storage
+    pub fn unsent(&self) -> bool {
+        !self.sync.arrived.is_empty() || self.all_ids().iter().any(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0)))
+    }
+
+    /// The pages with something of this device's that has not gone to storage, `waiting` being
+    /// objects that are made and wait
+    pub fn with_unsent(&self, waiting: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut of: HashSet<DocId> = waiting.iter().filter_map(|p| parse_path(p)).map(|f| f.0).collect();
+        of.extend(self.all_ids().into_iter().filter(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0))));
+        of.iter().map(hex).collect()
+    }
+
     /// This device's changes that are not saved yet, in an object for each
     /// document that has any, more where one would be too large. A failure
     /// leaves every range as it was. What goes out is in the journal or the
@@ -561,25 +640,41 @@ impl Pages {
     fn compact(&mut self, o: &mut dyn Objects) -> Result<(), String> {
         let me = o.device();
         let removed: Vec<DeviceKey> = o.chain().removed().into_iter().collect();
+        let crowd = o.crowd();
+        // counted in the list itself: a device that lost what it kept counts right too
+        let mut listed: HashMap<DocId, usize> = HashMap::new();
+        if crowd.is_some() {
+            for (id, what, dev, seq) in o.list(ROOT).iter().filter_map(|p| parse_path(p)) {
+                if what == Put::Update && dev == me && self.sync.covers.get(&id).and_then(|c| c.last()).is_none_or(|c| seq > c.upto) { *listed.entry(id).or_default() += 1; }
+            }
+        }
         for id in self.all_ids() {
             let (count, bytes) = self.sync.since.get(&id).copied().unwrap_or((0, 0));
             // one of several lost: all of them again
             let lost = self.sync.lost.contains_key(&id);
             if lost { self.sync.snapped_to.retain(|(of, _), _| *of != id); }
-            let grown = lost || layout::should_compact(count, bytes);
-            if !(grown || self.sync.snapshot_due.contains(&id)) { continue; }
+            let arrived = self.sync.arrived.get(&id).cloned();
+            let grown = lost || match crowd {
+                None => layout::should_compact(count, bytes),
+                Some(all) => layout::should_compact_shared(count.max(listed.get(&id).copied().unwrap_or(0)), || self.doc_ref(&id).and_then(|d| d.snapshot().ok()).map_or(0, |b| b.len()), all),
+            };
+            if !(grown || arrived.is_some() || self.sync.snapshot_due.contains(&id)) { continue; }
             let Some(d) = self.doc_ref(&id) else { continue };
             let mut of = removed.clone();
             if grown { of.push(me); }
+            for w in arrived.into_iter().flatten() { if !of.contains(&w) { of.push(w); } }
             // its first history is not here: others write it
             let body = if d.shortened() { None } else { Some(d.snapshot().map_err(err)?) };
             let mut last = None;
+            let (whole, before) = (body.as_ref().is_some_and(|b| b.len() <= MAX_UPDATE), self.sync.snapped_to.get(&(id, me)).copied().unwrap_or(0));
+            let mut mine = vec![];
             match body {
                 None => {}
                 Some(b) if b.len() <= MAX_UPDATE => {
                     if !of.contains(&me) { of.push(me); }
                     last = self.put_snapshot(o, &id, &b)?;
                     if last.is_none() { continue; }
+                    mine.extend(last);
                     for w in &of {
                         if let Some(c) = self.doc_ref(&id).map(|d| d.counter_of(w)).filter(|c| *c > 0) { self.sync.snapped_to.insert((id, *w), c); }
                     }
@@ -591,15 +686,24 @@ impl Pages {
                         let Some(n) = self.put_snapshot(o, &id, &b)? else { break };
                         self.sync.snapped_to.insert((id, *w), to);
                         last = Some(n);
+                        if *w == me { mine.push(n); }
                     }
                 },
+            }
+            if let (Some(_), false, Some(upto)) = (crowd, mine.is_empty(), self.sync.own_seq.get(&id).copied()) {
+                let (from, to) = (if whole { 0 } else { before }, self.sync.snapped_to.get(&(id, me)).copied().unwrap_or(0));
+                let all = self.doc_ref(&id).map(|d| b64(&d.version())).unwrap_or_default();
+                self.sync.covers.entry(id).or_default().push(Cover { snaps: mine, whole, upto, from, to, all });
             }
             if let Some(n) = last.filter(|_| of.contains(&me)) { self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0))); }
             self.sync.since.insert(id, (0, 0));
             self.sync.snapshot_due.remove(&id);
             // noted as lost until then, whatever ends the app
             if last.is_some() { for p in self.sync.lost.remove(&id).unwrap_or_default() { self.sync.seen.remove(&p); } }
+            self.sync.arrived.remove(&id);
         }
+        // (a shared content: `covered`)
+        if crowd.is_some() { return Ok(()); }
         // the update objects of this device's that an old enough snapshot covers
         for (id, list) in self.sync.snaps.clone() {
             for (n, covered) in list {
@@ -614,6 +718,57 @@ impl Pages {
             }
         }
         Ok(())
+    }
+
+    /// What of this device's own may go from a shared content, `there` being the objects it lists:
+    /// the update objects before the last one each snapshot covers (a device that lost what it kept
+    /// counts on from that one), and the snapshots before one of the whole document. Nothing of
+    /// anybody else's, and nothing before `proves`
+    pub fn covered(&self, there: &BTreeSet<String>) -> Vec<Covered> {
+        let me = self.device;
+        let mut mine: HashMap<DocId, Vec<(Put, u64, &String)>> = HashMap::new();
+        for p in there { if let Some((id, what, _, n)) = parse_path(p).filter(|f| f.2 == me && self.sync.seen.contains(p)) { mine.entry(id).or_default().push((what, n, p)); } }
+        let mut out = vec![];
+        for (id, covers) in &self.sync.covers {
+            // from the last snapshot of the whole on: what is before it is in it
+            let first = covers.iter().rposition(|c| c.whole).unwrap_or(0);
+            // (from, to): the update objects and the changes the ones before cover
+            let (mut from, mut to) = (0, 0);
+            for c in &covers[first..] {
+                // one whose changes do not go on from those: what is before it is not known to be kept
+                if !c.whole && c.from > to { break; }
+                let proof: Vec<String> = c.snaps.iter().map(|n| snapshot_path(id, &me, *n)).collect();
+                let gone: Vec<String> = mine.get(id).into_iter().flatten().filter(|(what, n, _)| match what {
+                    Put::Update => (from..c.upto).contains(n),
+                    Put::Snapshot => c.whole && c.snaps.first().is_some_and(|s| n < s),
+                }).map(|x| x.2.clone()).collect();
+                (from, to) = (c.upto + 1, c.to);
+                if !gone.is_empty() && proof.iter().all(|p| there.contains(p)) { out.push(Covered { id: *id, cover: c.clone(), proof, gone }); }
+            }
+        }
+        out
+    }
+
+    /// What the list of a shared content no longer has: the changes in it are in a snapshot now.
+    /// It is not waited for, not asked for again, and nothing more is said of it
+    pub fn let_go(&mut self, there: &BTreeSet<String>) {
+        let me = self.device;
+        let went = |p: &String| !there.contains(p) && parse_path(p).is_some_and(|f| f.2 != me);
+        let mut old: Vec<String> = self.sync.seen.iter().chain(self.sync.waits.keys()).chain(self.sync.refused_at.keys()).filter(|p| went(p)).cloned().collect();
+        old.sort();
+        old.dedup();
+        for p in old {
+            let Some(what) = parse_path(&p).map(|f| f.1) else { continue };
+            self.done_with(&p, what);
+            self.sync.seen.remove(&p);
+            self.sync.late.remove(&p);
+        }
+        for (id, covers) in &mut self.sync.covers {
+            // the snapshots before one of the whole, once they are gone
+            if let Some(i) = covers.iter().rposition(|c| c.whole) {
+                if covers[..i].iter().flat_map(|c| &c.snaps).all(|n| !there.contains(&snapshot_path(id, &me, *n))) { covers.drain(..i); }
+            }
+        }
     }
 
     // one object of a snapshot, under the next number
@@ -652,7 +807,7 @@ impl Pages {
     // what a pull asks for, in its order
     fn not_taken(&self, o: &dyn Objects) -> Vec<(DocId, Put, DeviceKey, u64, String)> {
         let side = sidebar_id(PRIVATE);
-        let now = self.context(&o.chain());
+        let now = self.context(&o.chain(), o.lines());
         let stamps = if self.sync.refused_at.is_empty() { HashMap::new() } else { o.stamps(ROOT) };
         let other = |p: &String| self.sync.refused_as.get(p).is_some_and(|s| *s != stamps.get(p).copied());
         let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
@@ -685,8 +840,9 @@ impl Pages {
     fn number_on(&mut self, o: &dyn Objects) {
         let (me, all) = (o.device(), o.list(ROOT));
         // a snapshot noted as written that is in neither storage nor core's
-        // saves was lost with those: it is written again
-        if !all.is_empty() {
+        // saves was lost with those: it is written again. (In a shared content one goes
+        // when a later one has all that was in it: `covered`)
+        if !all.is_empty() && o.crowd().is_none() {
             let there: HashSet<&String> = all.iter().collect();
             let mut gone: Vec<(DocId, String)> = self.sync.seen.iter().filter(|p| !there.contains(p)).filter_map(|p| parse_path(p).filter(|f| f.2 == me && f.1 == Put::Snapshot).map(|f| (f.0, p.clone()))).collect();
             gone.sort();
@@ -763,6 +919,7 @@ impl Pages {
     /// were taken
     pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
         let chain = o.chain();
+        self.own.extend(o.own());
         let side = sidebar_id(PRIVATE);
         let me = o.device();
         self.number_on(o);
@@ -778,7 +935,7 @@ impl Pages {
         // that this pull read after it
         for pass in 0..2 {
             if pass == 1 {
-                let now = self.context(&chain);
+                let now = self.context(&chain, o.lines());
                 found = o.list(ROOT).into_iter()
                     .filter(|p| !self.sync.seen.contains(p))
                     .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
@@ -809,7 +966,13 @@ impl Pages {
                     let ledger = if what == Put::Update { self.sync.ledgers.entry(id).or_default() } else { self.sync.snap_ledgers.entry(id).or_default() };
                     let missed = Ledger::default();
                     let ledger = if self.sync.missed.contains(&path) { &missed } else { &*ledger };
-                    update::check(&signed, &id, kind, body, &Read { peers: &peers, creates_pages: false }, &chain, ledger).map_err(|r| {
+                    let read = Read { peers: &peers, creates_pages: false };
+                    update::check(&signed, &id, kind, body, &read, &chain, ledger).or_else(|r| {
+                        // its device has left: only what was written down of it counts, in whatever order it comes
+                        let left = chain.links.last().is_some_and(|l| !l.contains(&dev));
+                        if !left || !o.counts(&dev, &bytes) { return Err(r); }
+                        update::check(&signed, &id, kind, body, &read, &chain.with(&dev), &Ledger::default())
+                    }).map_err(|r| {
                         if what == Put::Update && matches!(r, update::Refusal::Backdated | update::Refusal::AfterRevoke) { old = Some(body.to_vec()); }
                         format!("refused ({r:?})")
                     })?;
@@ -828,7 +991,7 @@ impl Pages {
                     Err(why) => {
                         self.sync.refused += 1;
                         if let Some(b) = late { self.sync.late.insert(path.clone(), (id, b)); }
-                        let at = self.context(&chain);
+                        let at = self.context(&chain, o.lines());
                         self.sync.waits.remove(&path);
                         if not_signed(&bytes, &id, &dev, seq) { self.sync.foreign.insert(path.clone()); } else { self.sync.foreign.remove(&path); }
                         self.sync.refused_at.insert(path.clone(), at);
@@ -848,7 +1011,7 @@ impl Pages {
                 let Some(doc) = doc else { continue };
                 if let Err(e) = doc.import(&body) {
                     self.sync.refused += 1;
-                    let at = self.context(&chain);
+                    let at = self.context(&chain, o.lines());
                     self.sync.refused_at.insert(path.clone(), at);
                     let of = stamps.get_or_insert_with(|| o.stamps(ROOT)).get(&path).copied();
                     self.sync.refused_as.insert(path.clone(), of);
@@ -901,6 +1064,13 @@ impl Pages {
                 let j = self.sync.journaled.entry(id).or_insert(0);
                 *j = (*j).max(c);
             }
+        }
+        // where two devices wrote in one cell or title at once, the later one stands
+        // (who may only read there writes nothing: one who may write settles it)
+        let settles = !self.reads_only;
+        for id in given.iter().filter(|_| settles) {
+            let Some(d) = (if self.kind_of(id) == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else { self.pages.get_mut(id) }) else { continue };
+            if let Err(e) = d.settle() { self.problem(format!("{}: what was written at once was left as it is ({e})", hex(id))); }
         }
         // a device that wrote in a document and has been removed: this device
         // holds what it took, and writes it into a snapshot so a device that
@@ -960,8 +1130,10 @@ impl Pages {
         s.snap_seq = self.sync.snap_seq.iter().map(|(i, c)| (hex(i), *c)).collect();
         s.snaps = self.sync.snaps.iter().map(|(i, c)| (hex(i), c.clone())).collect();
         s.deleted_upto = self.sync.deleted_upto.iter().map(|(i, c)| (hex(i), *c)).collect();
+        s.covers = self.sync.covers.iter().map(|(i, c)| (hex(i), c.clone())).collect();
         s.missed = self.sync.missed.iter().cloned().collect();
         s.snapped_to = self.sync.snapped_to.iter().map(|((i, d), c)| (hex(i), dev_hex(d), *c)).collect();
+        s.arrived = self.sync.arrived.iter().map(|(i, w)| (hex(i), w.iter().map(dev_hex).collect())).collect();
         s.resume = self.prefs.resume;
         s.icons = self.prefs.icons.clone();
         s.shortcuts = self.prefs.shortcuts;
@@ -1003,7 +1175,9 @@ impl Pages {
             for (i, c) in &s.snap_seq { self.sync.snap_seq.insert(id(i)?, *c); }
             for (i, c) in s.snaps { self.sync.snaps.insert(id(&i)?, c); }
             for (i, c) in &s.deleted_upto { self.sync.deleted_upto.insert(id(i)?, *c); }
+            for (i, c) in s.covers { self.sync.covers.insert(id(&i)?, c); }
             self.sync.missed = s.missed.into_iter().collect();
+            for (i, w) in &s.arrived { self.sync.arrived.insert(id(i)?, w.iter().filter_map(|w| unhex32(w)).collect()); }
             // Before 3 a page too large for one object was written without its history: again, in several
             let large: HashSet<&String> = s.pages.iter().filter(|(_, b)| s.repair < 3 && b.len() / 4 * 3 > MAX_UPDATE).map(|(i, _)| i).collect();
             for (i, d, c) in s.snapped_to.iter().filter(|x| !large.contains(&x.0)) { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }

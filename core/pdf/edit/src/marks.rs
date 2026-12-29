@@ -24,6 +24,13 @@ const DRESS: [&str; 12] = ["C", "RC", "DS", "BS", "BE", "Border", "CL", "LE", "I
 pub const SIGN: f64 = 20.0;
 // what a reader neither shows nor prints: hidden, and not to be viewed (12.5.3)
 const HIDDEN: i64 = 2 | 32;
+// what its author let nobody change: read only, locked, and its words locked
+const LOCKED: i64 = 64 | 128 | 512;
+// the marks among the annotations (table 171), as their kinds are named
+const KEPT: [&str; 15] = ["FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut", "Stamp", "Caret", "FileAttachment", "Sound", "Redact"];
+// where else an annotation says its place, beside `Rect`: lists of places, and lists of such lists
+const PLACES: [&str; 4] = ["L", "Vertices", "QuadPoints", "CL"];
+const LISTS: [&str; 2] = ["InkList", "Path"];
 
 /// `[left, top, right, bottom]`
 pub type Bounds = [f64; 4];
@@ -45,6 +52,21 @@ pub struct Found {
     /// who made it, as the file says
     pub by: String,
     pub answers: Vec<Answer>,
+    /// why it can only be read and answered: `mark` changes nothing else of it
+    pub stays: Option<Stays>,
+}
+
+/// Why a mark stays as it is
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stays {
+    /// its author locked it (12.5.3)
+    Locked,
+    /// it and another are one, as a word struck out and the one to put there (12.5.6.2)
+    Grouped,
+    /// it holds a file or a sound
+    File,
+    /// it says what another program is to black out
+    Redaction,
 }
 
 /// What was answered to a mark
@@ -89,6 +111,26 @@ pub enum Shape {
     /// a picture, its left top and its right bottom. One the file has comes without its `photo` (`pictured` shows it),
     /// and keeps it where `Change::To` has none
     Picture { from: [f64; 2], to: [f64; 2], photo: Option<Arc<Photo>> },
+    /// one this program would not draw alike: it keeps its look, wherever it goes, and is never made here
+    Kept(Kept),
+}
+
+/// A mark known by its look alone
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    /// the annotation's kind, as the file names it
+    pub kind: &'static str,
+    /// its left top and its right bottom
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// the lines it is taken by, where there is nothing between them
+    pub lines: Vec<Vec<[f64; 2]>>,
+    /// whether it can be made larger with nothing about it untrue
+    pub grows: bool,
+    /// whether what it says stands on the page, and is no comment
+    pub worded: bool,
+    /// whether its look is mixed with what is under it
+    pub mixed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,10 +284,28 @@ pub fn marks(doc: &Document, page: &Page) -> Vec<Found> {
     let list: Vec<(Object, Dict)> = annotations(doc, page).into_iter().take(MOST).map(|a| { let d = doc.resolve(&a).as_dict().cloned().unwrap_or_default(); (a, d) }).collect();
     let answers = answers(doc, &list);
     let layers = Layers::of(doc);
+    let grouped = grouped(doc, &list);
     list.iter().enumerate().filter(|(at, (_, d))| !answers.contains_key(at) && !layers.hides(doc, d.get(&key("OC")))).filter_map(|(at, (_, d))| {
         let of = answers.iter().filter(|(_, to)| **to == at).map(|(i, _)| Answer { at: *i, by: text(doc, &list[*i].1, "T"), text: text(doc, &list[*i].1, "Contents") });
-        Some(Found { at, mark: read(doc, page, d)?, by: text(doc, d, "T"), answers: of.collect() })
+        let mark = read(doc, page, d)?;
+        let flags = doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0);
+        let kept = if let Shape::Kept(k) = &mark.shape { Some(k.kind) } else { None };
+        let stays = match kept {
+            Some("FileAttachment" | "Sound") => Some(Stays::File),
+            Some("Redact") => Some(Stays::Redaction),
+            _ if flags & LOCKED != 0 => Some(Stays::Locked),
+            Some(_) if grouped.contains(&at) => Some(Stays::Grouped),
+            _ => None,
+        };
+        Some(Found { at, mark, by: text(doc, d, "T"), answers: of.collect(), stays })
     }).collect()
+}
+
+// those that are one with another: each that says so, and the one it names
+fn grouped(doc: &Document, list: &[(Object, Dict)]) -> BTreeSet<usize> {
+    let at: BTreeMap<ObjId, usize> = list.iter().enumerate().filter_map(|(i, (o, _))| Some((o.as_ref()?, i))).collect();
+    list.iter().enumerate().filter(|(_, (_, d))| doc.dict_get(d, "RT").is_some_and(|r| r.as_name().is_some_and(|r| r == "Group")))
+        .filter_map(|(i, (_, d))| Some([i, *at.get(&d.get(&key("IRT"))?.as_ref()?)?])).flatten().collect()
 }
 
 // the notes that answer another annotation (12.5.6.2), each with the place of
@@ -284,11 +344,12 @@ pub(crate) fn numbers(doc: &Document, d: &Dict, k: &str) -> Vec<f64> {
     list.iter().take(MOST * 8).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect()
 }
 
-/// The page without the marks `marks` reads: the window draws those itself, so
-/// that one can be changed without the page being drawn again
-pub fn unmarked(doc: &Document, page: &Page) -> Page {
+/// The page without the marks the window draws itself, so that one can be
+/// changed without the page being drawn again: all but those that keep their
+/// look, of which only the ones at `gone` are left out
+pub fn unmarked(doc: &Document, page: &Page, gone: &[usize]) -> Page {
     let mut page = page.clone();
-    let ours: BTreeSet<usize> = marks(doc, &page).into_iter().map(|f| f.at).collect();
+    let ours: BTreeSet<usize> = marks(doc, &page).into_iter().filter(|f| !matches!(f.mark.shape, Shape::Kept(_)) || gone.contains(&f.at)).map(|f| f.at).collect();
     if !ours.is_empty() {
         let list = annotations(doc, &page);
         // answers are read with what they answer
@@ -300,7 +361,68 @@ pub fn unmarked(doc: &Document, page: &Page) -> Page {
     page
 }
 
+// as this program would draw it, or else by its look
 fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
+    drawn(doc, page, d).or_else(|| {
+        let k = kept(doc, page, d)?;
+        Some(Mark { color: color(doc, d), shape: Shape::Kept(k), text: text(doc, d, "Contents") })
+    })
+}
+
+// the look an annotation has, if it is one alone
+fn look_of(doc: &Document, d: &Dict) -> Option<Dict> {
+    match &*doc.dict_get(doc.dict_get(d, "AP")?.as_dict()?, "N")? {
+        Object::Stream(s) => Some(s.dict.clone()),
+        _ => None,
+    }
+}
+
+// a look mixed with what is under it, as a marker's ink is, by itself or by a form in it
+fn mixes(doc: &Document, look: &Dict, deep: usize) -> bool {
+    let Some(all) = doc.dict_get(look, "Resources") else { return false };
+    let Some(all) = all.as_dict() else { return false };
+    let each = |k: &str| -> Vec<Arc<Object>> { doc.dict_get(all, k).and_then(|d| Some(d.as_dict()?.values().take(100).map(|o| doc.resolve(o)).collect())).unwrap_or_default() };
+    let multiply = |o: &Object| o.as_name().is_some_and(|n| n == "Multiply" || n == "Darken");
+    each("ExtGState").iter().any(|g| g.as_dict().and_then(|g| doc.dict_get(g, "BM")).is_some_and(|b| multiply(&b) || b.as_array().and_then(|b| b.first()).is_some_and(|b| multiply(&doc.resolve(b)))))
+        || deep > 0 && each("XObject").iter().any(|x| if let Object::Stream(s) = &**x { mixes(doc, &s.dict, deep - 1) } else { false })
+}
+
+/// Whether an annotation is one that keeps its look
+pub(crate) fn is_kept(doc: &Document, page: &Page, d: &Dict) -> bool {
+    read(doc, page, d).is_some_and(|m| matches!(m.shape, Shape::Kept(_)))
+}
+
+fn kept(doc: &Document, page: &Page, d: &Dict) -> Option<Kept> {
+    if doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0) & HIDDEN != 0 {
+        return None;
+    }
+    let kind = doc.dict_get(d, "Subtype")?;
+    let kind = KEPT.into_iter().find(|k| kind.as_name().is_some_and(|n| n == *k))?;
+    // without a look there is nothing on the page
+    let look = look_of(doc, d)?;
+    let [a, b, c, e] = numbers(doc, d, "Rect")[..] else { return None };
+    let [l, t, r, b] = to_view(page, [a, b, c, e]).map(|v| (v * 100.0).round() / 100.0);
+    if r - l < 0.1 || b - t < 0.1 {
+        return None;
+    }
+    let (from, to) = ([l, t], [r, b]);
+    let filled = !numbers(doc, d, "IC").is_empty();
+    let seen = |k: &str| -> Vec<[f64; 2]> { numbers(doc, d, k).chunks_exact(2).map(|p| page.to_view(p[0], p[1]).into()).collect() };
+    let mut line = match kind {
+        "Line" => seen("L"),
+        "PolyLine" => seen("Vertices"),
+        "Polygon" if !filled => seen("Vertices"),
+        "Square" | "Circle" if !filled => vec![from, [r, t], to, [l, b], from],
+        _ => vec![],
+    };
+    if kind == "Polygon" {
+        line.extend(line.first().copied());
+    }
+    let ours = doc.dict_get(d, "Name").is_some_and(|n| n.as_name().is_some_and(|n| n == STAMP));
+    Some(Kept { kind, from, to, lines: if line.len() > 1 { vec![line] } else { vec![] }, grows: kind == "Stamp", worded: kind == "FreeText" || ours, mixed: mixes(doc, &look, 2) })
+}
+
+fn drawn(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
     if doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0) & HIDDEN != 0 {
         return None;
     }
@@ -506,6 +628,9 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
             if !(there.contains_key(at) || answer) || (!matches!(c, Change::Answer(..)) && !met.insert(*at)) {
                 return Err(Refused::OtherFile);
             }
+            if !matches!(c, Change::Answer(..)) && there.get(at).is_some_and(|f| f.stays.is_some()) {
+                return Err(Refused::OtherFile);
+            }
             if let Change::Off(at) = c {
                 gone.insert(*at);
             }
@@ -527,8 +652,8 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         if changes.iter().any(|c| matches!(c, Change::Answer(at, _) if gone.contains(at))) {
             return Err(Refused::OtherFile);
         }
-        // so does a picture
-        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty() || there.get(g).is_some_and(|f| matches!(f.mark.shape, Shape::Picture { .. })));
+        // so does a picture, and what a look may show
+        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty() || there.get(g).is_some_and(|f| matches!(f.mark.shape, Shape::Picture { .. } | Shape::Kept(_))));
         let mut new = vec![];
         for c in &changes {
             let (was, m) = match c {
@@ -540,7 +665,16 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
                 return Err(Refused::TooMuch);
             }
             let was_picture = was.is_some_and(|at| matches!(there[&at].mark.shape, Shape::Picture { .. }));
-            let (made, look) = if let Shape::Picture { from, to, photo } = &m.shape {
+            let was_kept = was.and_then(|at| if let Shape::Kept(k) = &there[&at].mark.shape { Some((k, there[&at].mark.text != m.text)) } else { None });
+            let (made, look) = if let (Shape::Kept(k), Some((old, said))) = (&m.shape, was_kept) {
+                // what stands on the page is said by its look
+                if old.worded && said {
+                    return Err(Refused::OtherFile);
+                }
+                (moved(doc, &all[was.unwrap_or_default()].1, old, k, page)?, None)
+            } else if was_kept.is_some() {
+                return Err(Refused::OtherFile);
+            } else if let Shape::Picture { from, to, photo } = &m.shape {
                 if photo.is_none() && !was_picture {
                     return Err(Refused::OtherFile);
                 }
@@ -551,7 +685,9 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
             };
             let mut d = was.and_then(|at| doc.resolve(&list[at]).as_dict().cloned()).unwrap_or_default();
             // its strength was made part of its colour
-            d.remove(&key("CA"));
+            if was_kept.is_none() {
+                d.remove(&key("CA"));
+            }
             if was.map_or("", |at| there[&at].mark.text.as_str()) != m.text {
                 words_went |= was.is_some_and(|at| !there[&at].mark.text.is_empty());
                 // the words again, with their looks
@@ -618,7 +754,7 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
 // the update made and read back; where words were taken off, the file then
 // written anew without them
 pub(crate) fn finish(doc: &Document, pages: &[Page], out: Out, words_went: bool, dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
-    let new = Document::open(append(doc, &out.changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &out.changed)?, cancel)?;
     check(doc, &new, &out.changed)?;
     let (root, there) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
     if !there.iter().map(|p| p.id).eq(pages.iter().map(|p| p.id)) {
@@ -661,6 +797,50 @@ impl Out {
     }
 }
 
+// the places of a mark that keeps its look, made those of `new`: a reader fits the look into `Rect` (12.5.5)
+fn moved(doc: &Document, d: &Dict, old: &Kept, new: &Kept, page: &Page) -> Result<Dict, Refused> {
+    let same = |a: f64, b: f64| (a - b).abs() < 0.02;
+    let size = |k: &Kept| [k.to[0] - k.from[0], k.to[1] - k.from[1]];
+    let (was, is) = (size(old), size(new));
+    let (w, h) = page.size();
+    if ![new.from, new.to].iter().flatten().all(|v| v.is_finite()) || is[0] < 0.1 || is[1] < 0.1 || new.to[0] < 0.0 || new.to[1] < 0.0 || new.from[0] > w || new.from[1] > h {
+        return Err(Refused::OtherFile);
+    }
+    let grown = !same(was[0], is[0]) || !same(was[1], is[1]);
+    if grown && !old.grows {
+        return Err(Refused::OtherFile);
+    }
+    if !grown && same(old.from[0], new.from[0]) && same(old.from[1], new.from[1]) {
+        return Ok(Dict::new());
+    }
+    let on = |k: &Kept| bounds(from_view(page, k.from[0], k.from[1]), from_view(page, k.to[0], k.to[1]));
+    let (from, to) = (on(old), on(new));
+    if grown {
+        return Ok(Dict::from([(key("Rect"), reals(&to))]));
+    }
+    // as finely as the file had them
+    let by = [to[0] - from[0], to[1] - from[1]];
+    let shifted = |list: &[Object]| -> Result<Object, Refused> {
+        list.iter().enumerate().map(|(i, x)| match doc.resolve(x).as_f64() {
+            Some(x) if x.is_finite() => Ok(Object::Real(((x + by[i % 2]) * 1e4).round() / 1e4)),
+            _ => Err(Refused::Damaged("an object to change was not read whole")),
+        }).collect::<Result<_, _>>().map(Object::Array)
+    };
+    let mut out = Dict::new();
+    for k in PLACES.iter().chain(&["Rect"]) {
+        if let Some(Object::Array(list)) = doc.dict_get(d, k).as_deref() {
+            out.insert(key(k), shifted(list)?);
+        }
+    }
+    for k in LISTS {
+        if let Some(Object::Array(lists)) = doc.dict_get(d, k).as_deref() {
+            let all = lists.iter().map(|l| shifted(doc.resolve(l).as_array().unwrap_or_default())).collect::<Result<_, _>>()?;
+            out.insert(key(k), Object::Array(all));
+        }
+    }
+    Ok(out)
+}
+
 // the annotation but for its words, and its look: a form (8.10)
 fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
     match &m.shape {
@@ -671,8 +851,8 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Figure { figure, from, to, width } => figure_on(m.color, *figure, *from, *to, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
         Shape::Stamp { at, size } => stamp(m, *at, *size, page),
-        // `mark` has the objects it goes into
-        Shape::Picture { .. } => Err(Refused::OtherFile),
+        // `mark` has the objects it goes into, and the look that is kept
+        Shape::Picture { .. } | Shape::Kept(_) => Err(Refused::OtherFile),
     }
 }
 

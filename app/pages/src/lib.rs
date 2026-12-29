@@ -13,12 +13,16 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
+mod asked;
 pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
 mod pages_here;
 pub mod pages_md;
 pub mod pages_pdf;
+mod pages_pictures;
+pub mod preview;
+mod shared;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -54,6 +58,10 @@ impl Drop for Docs {
     }
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
+}
+
 fn read_prefs(p: &mut Pages, b: &Boxes) {
     if let Ok(bytes) = b.get(PREFS) {
         if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
@@ -66,7 +74,7 @@ fn read_prefs(p: &mut Pages, b: &Boxes) {
 
 /// What the window may change in Pages: saved at once, and in storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "undo" | "redo" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "move_lines" | "delete_page" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "form_add" | "form_set" | "own_form" | "unsync" | "from_form" | "duplicate" | "undo" | "redo" | "history_restore" | "history_put_back" | "import_plan" | "import_page" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "star" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -96,6 +104,9 @@ fn open_with(dir: PathBuf, client: &Client, saves: &Arc<Folder>) -> Result<Open,
 
 impl PagesExt for Device {
     fn pages(&self, action: &Value) -> Result<Value, String> {
+        if let Some(s) = self.this_sitting() {
+            if let Some(done) = shared::action(self, &s, action) { return done; }
+        }
         if let Some(done) = attach::action(self, action) { return done; }
         self.unlocked_here()?;
         let s = self.this_sitting().ok_or("locked")?;
@@ -104,10 +115,12 @@ impl PagesExt for Device {
         // while a box is waited for: an edit gets to them, and to the disk,
         // whatever else goes on
         if !s.memory(|d: &mut Docs| d.0.is_some()).ok_or("locked")? {
+            // (asked in every app: no reason to open the documents)
+            if action["do"] == "reminders" { return Ok(json!({ "reminders": [], "shut": true })); }
             let o = open_with(self.dir.join("pages"), &client, &saves)?;
             s.memory(|d: &mut Docs| { d.0.get_or_insert(o); }).ok_or("locked")?;
         }
-        s.memory(|d: &mut Docs| {
+        let mut out = s.memory(|d: &mut Docs| {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
             // `each`: the window keeps what is not taken now and sends it again (edits.js)
             let each = action["each"] == true;
@@ -132,7 +145,9 @@ impl PagesExt for Device {
                 }
             }
             Ok(out)
-        }).ok_or("locked")?
+        }).ok_or("locked")??;
+        shared::add(&s, action, &mut out);
+        Ok(out)
     }
 }
 
@@ -207,6 +222,28 @@ fn sync_steps(held: Documents, dir: &Path, client: &Client, saves: &Arc<Folder>,
     step(&mut |o| o.pages.push(&mut boxes(o)).map(|_| ()))
 }
 
+// What devices that left the account wrote in Pages stays: their objects are written down as
+// counting (docs/design/storage.md, What a device that left had signed). It is read beside the
+// client, for nobody waits for it, and by the objects' names, so Pages need not have been opened
+fn left(sitting: &Sitting) {
+    let d = sitting.device();
+    let Ok(copy) = d.read_copy() else { return };
+    for gone in copy.left_waiting("pages").unwrap_or_default() {
+        let (records, whole) = copy.left_files(&|p| pages::parse_object(p) == Some(gone.device));
+        let done = d.with_client_away(|c| -> Result<(), String> {
+            let say = |e: commonty_storage::Error| e.to_string();
+            if c.keep_left(gone.device, &records).map_err(say)? > 0 {
+                c.save().map_err(say)?;
+                sync_pages(sitting, c);
+            }
+            // (a file or a line a box could not give now is looked for again after the next sync)
+            if whole { c.left_done(&gone, "pages").map_err(say)?; }
+            Ok(())
+        });
+        if let Some(Err(e)) = done { eprintln!("pages: what a device that left wrote is not written down yet: {e}"); }
+    }
+}
+
 struct PagesService;
 
 impl commonty_app_device::hooks::Service for PagesService {
@@ -217,10 +254,19 @@ impl commonty_app_device::hooks::Service for PagesService {
         attach::give_now(device);
         let (Some(sitting), Ok(client)) = (device.this_sitting(), device.read_copy()) else { return };
         sync_pages(&sitting, &client);
+        device.behind("pages", |s| {
+            left(s);
+            shared::sync(s);
+        });
         // with the pages it brought
         device.here_soon();
     }
+    // somebody wrote in a space's pages (a feed signal)
+    fn shared_changed(&self, device: &Device, ns: &commonty_accounts_worker::content::Namespace) -> Option<Result<(), String>> {
+        shared::changed(device, ns)
+    }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> { pages_here::kept_files(device, id) }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> { asked::texts(device, wanted, take) }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
     fn records_changed(&self, device: &Device) {
@@ -248,6 +294,10 @@ mod e2e_hold;
 mod e2e_kept;
 #[cfg(all(test, unix))]
 mod e2e_files;
+#[cfg(all(test, unix))]
+mod e2e_shared;
+#[cfg(all(test, unix))]
+mod e2e_away;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_here;
 #[cfg(test)]
@@ -380,6 +430,53 @@ mod tests {
             }
             assert_eq!(std::fs::read(dir.join(format!("{name}.unread-0"))).unwrap(), bent);
         }
+    }
+
+    // The kept copy does not read, and core gives storage this device's last object just after
+    // Pages took its copy of the storage's list: neither list names it then. Nothing may be
+    // written before that object is read
+    #[test]
+    fn an_object_given_while_pages_opens_is_waited_for() {
+        let mut apart = vec![];
+        for name in ["state", "journal"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+            let dir = app_a.join("pages");
+            let mut o = Some(open_with(dir.clone(), &mut a));
+            let page = id(&o.as_mut().unwrap().pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            let block = o.as_mut().unwrap().pages.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].clone();
+            let typed = |o: &mut Option<Open>, c: &Client, text: &str| {
+                let o = o.as_mut().unwrap();
+                o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": block, "text": text }] })).unwrap();
+                kept(o, c).unwrap();
+            };
+            typed(&mut o, &a, "first");
+            sync_open(&mut o, &app_a, &mut a);
+            a.sync().unwrap();
+            folder(a.dir()).give(&mut a, true);
+            typed(&mut o, &a, "first, typed last");
+            std::mem::forget(o.take());
+            std::fs::write(dir.join(name), vec![7u8; 500]).unwrap();
+            let before = a.read_copy();
+            let saves = folder(a.dir());
+            saves.give(&mut a, true);
+            let mut o = Some(super::open_with(dir.clone(), &before, &saves).unwrap());
+            let shown = |o: &mut Option<Open>| o.as_mut().unwrap().pages.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"].clone();
+            if !o.as_ref().unwrap().pages.behind() {
+                typed(&mut o, &a, "a wholly new text");
+            }
+            for _ in 0..3 {
+                sync_open(&mut o, &app_a, &mut a);
+                a.sync().unwrap();
+                b.sync().unwrap();
+            }
+            let mut ob = Some(open_with(app_b.join("pages"), &mut b));
+            sync_open(&mut ob, &app_b, &mut b);
+            let (here, there) = (shown(&mut o), shown(&mut ob));
+            if here != there { apart.push((name, here, there)); }
+        }
+        assert!(apart.is_empty(), "the two devices show different texts: {apart:?}");
     }
 
     fn id(v: &Value) -> String {

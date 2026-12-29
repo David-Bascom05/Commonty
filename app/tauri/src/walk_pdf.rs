@@ -50,6 +50,18 @@ pub fn file(n: usize) -> Vec<u8> {
 }
 
 // one page with one paragraph of three lines, and a line under it
+// a plan: its walls, and two layers, the pipes shown and the wires not
+fn plan() -> Vec<u8> {
+    let text = "0 g 40 100 220 4 re f /OC /P BDC 0 0 1 rg 60 200 60 60 re f BT /F1 12 Tf 60 180 Td (Pipes here) Tj ET EMC /OC /W BDC 1 0 0 rg 180 200 60 60 re f BT /F1 12 Tf 180 180 Td (Wires here) Tj ET EMC";
+    written(&["<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [7 0 R] /Order [[(House) 6 0 R 7 0 R]] >> >> >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> /Properties << /P 6 0 R /W 7 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /OCG /Name (Pipes) >>".into(),
+        "<< /Type /OCG /Name (Wires) >>".into()])
+}
+
 fn paragraph() -> Vec<u8> {
     said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET")
 }
@@ -77,6 +89,23 @@ fn written(objects: &[String]) -> Vec<u8> {
     let (at, size) = (out.len(), objects.len() + 1);
     out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n{rows}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").as_bytes());
     out
+}
+
+// a page another program marked: a filled cloud with a comment, a stamp, and an outline it locked
+fn foreign() -> Vec<u8> {
+    let look = |paint: &str| format!("<< /Type /XObject /Subtype /Form /BBox [0 0 100 50] /Length {} >>\nstream\n{paint}\nendstream", paint.len());
+    let mark = |kind: &str, rect: &str, look: usize, more: &str| format!("<< /Type /Annot /Subtype /{kind} /Rect [{rect}] /T (Bo) /AP << /N {look} 0 R >> {more} >>");
+    let text = "BT /F1 12 Tf 40 350 Td (The plan of the garden) Tj ET";
+    written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [6 0 R 7 0 R 8 0 R] >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        mark("Polygon", "40 260 140 310", 9, "/IC [1 0.8 0] /BE << /S /C /I 1 >> /Vertices [40 260 140 260 140 310 40 310] /Contents (Is this the pond?)"),
+        mark("Stamp", "160 260 260 310", 10, "/Name /Approved"),
+        mark("Polygon", "40 120 140 170", 9, "/F 128 /Vertices [40 120 140 120 140 170 40 170]"),
+        look("1 0.8 0 rg 0 0.4 0 RG 3 w 2 2 96 46 re B"),
+        look("0.8 0 0 RG 0.8 0 0 rg 3 w 2 2 96 46 re S BT /F1 14 Tf 12 20 Td (LOOKS OK) Tj ET")])
 }
 
 // a page with one photo, 900 by 600 dots over 3 by 2 inches, as a program that packs nothing writes it
@@ -145,6 +174,13 @@ fn beach() -> Result<Vec<u8>, String> {
     b.to_png().map_err(|e| e.to_string())
 }
 
+/// The PDF of four pages, cut off in what the last one says
+fn torn() -> Vec<u8> {
+    let mut f = file(4);
+    f.truncate(f.windows(8).position(|w| w == b"(Page 4)").unwrap_or(f.len()));
+    f
+}
+
 /// How many pages were drawn since the walk began
 static DRAWN: AtomicUsize = AtomicUsize::new(0);
 
@@ -153,7 +189,11 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("scans.pdf") => scans(),
         Some("photo.pdf") => photo(),
         Some("text.pdf") => paragraph(),
+        Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
+        Some("torn.pdf") => torn(),
+        Some("marked.pdf") => foreign(),
+        Some("torn (mended).pdf") => Viewer::open(torn(), &commonty_pdf::Cancel::new()).and_then(|v| v.made_mended(&commonty_pdf::Cancel::new())).map_err(|e| e.to_string())?.0,
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
     };
@@ -200,7 +240,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         if action["replace"] != true {
             return Ok(json!({ "name": "lease (redacted).pdf" }));
         }
-        let new = Viewer::open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let new = sessions().get(id).ok_or("this PDF is not open")?.made(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
@@ -219,6 +259,11 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         viewer.made_bare(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "text (no hidden information).pdf", "signed": false }));
     }
+    if action["do"] == "mended" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let (_, lost, signed) = viewer.made_mended(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "torn (mended).pdf", "signed": signed, "lost": lost }));
+    }
     if action["do"] == "flat" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
         viewer.made_flat(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
@@ -233,6 +278,29 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     if action["do"] == "album" {
         commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
         return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));
+    }
+    if action["do"] == "each" {
+        let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
+        let viewer = Viewer::open(file(2), &cancel).map_err(|e| e.to_string())?;
+        // the second has a password already
+        if name.ends_with("receipt.pdf") && action["what"] == "watermark" {
+            return Err("This PDF is locked with a password.".into());
+        }
+        let what = match action["what"].as_str() {
+            Some("locked") => viewer.with_password(action["password"].as_str().ok_or("no password")?, &[7; commonty_shared_pdf::SEAL_RANDOM], &cancel).map(|_| "locked"),
+            Some("watermark") => viewer.watermarked(action["text"].as_str().ok_or("no words")?, &cancel).map(|_| "watermark"),
+            _ => Ok("smaller"),
+        }.map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": name.replace(".pdf", &format!(" ({what}).pdf")), "signed": false }));
+    }
+    if action["do"] == "numberable" || action["do"] == "numbered" {
+        let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
+        let viewer = Viewer::open(file(if name.ends_with("receipt.pdf") { 2 } else { 4 }), &cancel).map_err(|e| e.to_string())?;
+        if action["do"] == "numberable" {
+            return Ok(json!({ "pages": viewer.numberable(&cancel).map_err(|e| e.to_string())? }));
+        }
+        let next = viewer.numbered(action, &cancel).map_err(|e| e.to_string())?.1;
+        return Ok(json!({ "name": name.replace(".pdf", " (numbered).pdf"), "next": next }));
     }
     if action["do"] == "asPicture" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;

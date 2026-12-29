@@ -124,6 +124,16 @@ fn fifty_thousand_real_messages() {
         let (calls, found) = timed(what, || search(ann, text));
         println!("  {calls} calls, {found} found");
     }
+    // Select all, and what is done with them
+    let all = timed("list, every row", || ask(ann, json!({ "do": "list", "filter": {} })));
+    let ids: Vec<&str> = all["entries"].as_array().unwrap().iter().flat_map(|e| e["conversation"].as_array().filter(|c| !c.is_empty()).map_or(vec![e["id"].as_str().unwrap()], |c| c.iter().map(|i| i.as_str().unwrap()).collect())).collect();
+    println!("  {} rows, {} KB, {} messages", all["entries"].as_array().unwrap().len(), all.to_string().len() >> 10, ids.len());
+    timed("all of them marked read", || ask(ann, json!({ "do": "markAll", "ids": ids, "read": true })));
+    timed("all of them given a label", || ask(ann, json!({ "do": "label", "ids": ids, "label": "old", "on": true })));
+    timed("and it taken off", || ask(ann, json!({ "do": "label", "ids": ids, "label": "old", "on": false })));
+    for on in [true, false] {
+        timed(&format!("all of them archived: {on}"), || ask(ann, json!({ "do": "markAll", "ids": ids, "archived": on })));
+    }
     // folder after folder, then what is done with a message
     for folder in ["sent", "spam", "archived", "unread"] {
         timed(&format!("folder: {folder}"), || ask(ann, json!({ "do": "list", "filter": { folder: true, "limit": 100 } })));
@@ -182,7 +192,7 @@ fn fifty_thousand_real_messages() {
             }
         });
         // most messages left this device now: no search fetches them again
-        for (what, text) in [("search after it: a common word", "garden"), ("search after it: only the oldest", "aardvark"), ("search after it: nothing", "zyzzyva"), ("search after it: nothing, another", "zyzzyvb")] {
+        for (what, text) in [("search after it: a common word", "garden"), ("search after it: only the oldest", "aardvark"), ("search after it: nothing", "zyzzyva"), ("search after it: nothing, another", "zyzzyvb"), ("search after it: three words", "garden zyzzyvc market"), ("search after it: a sender's, nothing", "from:nobody")] {
             let (calls, found) = timed(what, || search(ann, text));
             println!("  {calls} calls, {found} found");
         }

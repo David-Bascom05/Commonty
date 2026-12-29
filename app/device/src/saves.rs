@@ -203,12 +203,13 @@ enum Kind {
 // Which rules a text goes by
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum How {
-    // the person's own: typed on, it outlives a removal on another device
+    // the person's own: typed on, or changed by their hand in a record
+    // (`Saves::change_on`), it outlives a removal on another device
     Typed,
     // never changed once sent (`Saves::grow`)
     Grows,
-    // one every device changes (`Saves::update`): a change to one that was
-    // removed meanwhile brings nothing back
+    // one every device changes (`Saves::update`): a change an app makes by
+    // itself to one that was removed meanwhile brings nothing back
     Record,
 }
 
@@ -357,8 +358,8 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder, `<app>/` or `.commonty/<app>/`, or one file
-// beside it, `.commonty/<app>-…`
+// a name of the app's own: in its folder, `<app>/` or `.commonty/<app>/`, which no
+// version shows in Files, or one file beside that, `.commonty/<app>-…`
 fn under(app: &str, name: &str) -> bool {
     let (hidden, rest) = name.strip_prefix(commonty_app_core::apps::FOLDER).map_or((false, name), |r| (true, r));
     rest.strip_prefix(app).is_some_and(|r| r.starts_with('/') || (hidden && r.starts_with('-'))) && commonty_storage::client::safe_name(name.as_bytes())
@@ -1466,16 +1467,11 @@ impl Folder {
         let on = made_from(c, &name, &k);
         k.gone.retain(|v| live.contains(v));
         if k.kind == Kind::Text {
-            let over = !k.gone.is_empty() && live.first().copied() == k.base && k.gone.iter().all(|v| Some(*v) != k.base);
-            let v = match over {
-                // one commit: a record's history says what it was joined from
-                true => c.put_over(&name, &bytes, k.base, &std::mem::take(&mut k.gone)),
-                false => c.put_saved(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }),
-            };
-            let id = v.map_err(text)?;
+            // one commit: a record's history says what it was joined from, and
+            // what it was typed over goes with it
+            k.gone.append(&mut unsaid);
+            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &std::mem::take(&mut k.gone)).map_err(text)?;
             k.given = Some((k.at, id));
-            // what it was typed over goes once it is there itself
-            k.gone.extend(unsaid.into_iter().filter(|v| *v != id));
         }
         for v in std::mem::take(&mut k.gone) {
             c.delete_version(&name, v).map_err(text)?;
@@ -1534,6 +1530,14 @@ impl Folder {
                 false => names.remove(&name),
             };
         }
+        // a caller's copy can be from before storage took one: it names it all
+        // the same, and cannot read it
+        for (file, v) in here.iter().filter(|(_, k)| k.kind == Kind::Sent).filter_map(|(f, k)| Some((f, k.given?.1))) {
+            let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
+            if !c.versions_of(&name).iter().any(|x| x.id == v) {
+                names.insert(name);
+            }
+        }
         Ok(names)
     }
 
@@ -1560,6 +1564,11 @@ impl Folder {
         Ok((c, name, stamp, here))
     }
 
+    // the files of what `app` has waiting
+    fn waiting_names(&self, app: &str) -> BTreeSet<Arc<str>> {
+        self.heads(Some(app)).into_iter().filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Removed)).map(|(f, _)| f).collect()
+    }
+
     // A whole file in the place of the one its name reads, as storage writes
     // it (`put`): every other version of the name stays, for whoever has not
     // read it yet
@@ -1583,7 +1592,7 @@ impl Folder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
+    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, how: How, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
@@ -1656,12 +1665,14 @@ impl Folder {
             return Ok(Some(new));
         }
         let at = guard(&self.state).stamp(old.as_ref().map_or(0, |k| k.at + 1));
+        // what the person changed stays theirs, whatever the app adds to it
+        let how = if old.as_ref().is_some_and(|k| (k.kind, k.how) == (Kind::Text, How::Typed)) { How::Typed } else { how };
         let mut old = old.unwrap_or_else(|| Kept::none(app));
         old.gone.extend(over);
         old.gone.retain(|v| Some(*v) != base);
         old.gone.sort();
         old.gone.dedup();
-        self.keep(&file, app, name, &bytes, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
+        self.keep(&file, app, name, &bytes, at, base, how, Some(old)).map_err(|e| e.to_string())?;
         *read = Some((Stamp { at, base }, new.clone()));
         Ok(Some(new))
     }
@@ -1920,7 +1931,7 @@ impl Saves {
         self.known().map_err(|e| e.to_string())?;
         let s = self.device.this_sitting().ok_or("locked")?;
         let mut read = s.memory_of(self.app, |r: &mut Records| r.0.get(name).cloned()).flatten().and_then(|(of, v)| Some((of, v.downcast().ok()?)));
-        let done = self.change(name, &Rules::typed(), &mut read, change);
+        let done = self.change(name, How::Record, &Rules::typed(), &mut read, change);
         s.memory_of(self.app, |r: &mut Records| match read {
             Some((of, v)) => drop(r.0.insert(name.into(), (of, v))),
             None => drop(r.0.remove(name)),
@@ -1958,7 +1969,7 @@ impl Saves {
     /// `update` for a record known by its bytes and their `join`
     pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
         self.known().map_err(|e| e.to_string())?;
-        let new = self.change(name, &Rules::joined(join), &mut None, |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))?;
+        let new = self.change(name, How::Record, &Rules::joined(join), &mut None, |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))?;
         Ok(new.map(Arc::unwrap_or_clone))
     }
 
@@ -1966,8 +1977,11 @@ impl Saves {
     /// (`merged::stamp`; none when not known), joined with what is there: kept
     /// as `update_joined` keeps it. No box is asked: where another device's
     /// version is not on this one, it is put beside it (`merged::change_on`).
+    /// Deleted on another device meanwhile, it is not dropped: it stands, and
+    /// `outlived` has it. Not so with `person` false, where the app made the
+    /// change by itself.
     /// The record's stamp in storage, none while it waits here, and the record
-    pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let on = seen.and_then(merged::of_stamp);
         if !self.reads_here(name, on)? {
             return self.device.by(self.app).change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now));
@@ -1975,7 +1989,7 @@ impl Saves {
         let gone = "another device removed it";
         // what it was made from is known, and not read again
         let mut read = on.map(|v| (Stamp::stored(v), Arc::new(before.to_vec())));
-        let now = self.change(name, &Rules::joined(join), &mut read, |now| {
+        let now = self.change(name, if person { How::Typed } else { How::Record }, &Rules::joined(join), &mut read, |now| {
             join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
         })?;
         let stored = read.and_then(|(s, _)| s.version().filter(|_| !s.waits()));
@@ -1989,6 +2003,26 @@ impl Saves {
             return self.device.by(self.app).update_here(name, join, change);
         }
         self.update_joined(name, join, change)
+    }
+
+    /// The records under `prefix` that stand though another device deleted them
+    /// (`merged::outlived`), but for those with something still waiting here
+    pub fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String> {
+        self.known().map_err(|e| e.to_string())?;
+        if !under(self.app, &format!("{prefix}x")) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        let waiting = self.folder().waiting_names(self.app);
+        let mut all = merged::outlived(&*self.device.read_copy()?, prefix);
+        all.retain(|o| !waiting.contains(file_of(&o.name).as_str()));
+        Ok(all)
+    }
+
+    /// Such a record is to stay (`merged::stands`). False, and nothing done,
+    /// while the client is not free: `outlived` still has it
+    pub fn stands(&self, name: &str) -> Result<bool, String> {
+        self.owns(name)?;
+        self.at_once(name, |c| merged::stands(c, name))
     }
 
     /// `write` of a new file, and its stamp once storage has it: none while it
@@ -2008,10 +2042,10 @@ impl Saves {
         Ok((heads.len() == 1 && Some(heads[0].id) == seen) || merged::here(&c, name))
     }
 
-    fn change<T: Clone>(&self, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
+    fn change<T: Clone>(&self, name: &str, how: How, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
         let mut new = false;
         let seen = |now: Option<&T>| change(now).inspect(|c| new = c.is_some());
-        let done = self.folder().update(|| self.device.read_copy(), self.app, name, rules, read, seen, |put| self.device.if_home(put));
+        let done = self.folder().update(|| self.device.read_copy(), self.app, name, how, rules, read, seen, |put| self.device.if_home(put));
         if new { self.told(name, done) } else { done }
     }
 
@@ -2529,7 +2563,7 @@ mod tests {
                 assert_eq!(record(&a).as_deref(), copy.then_some("phone"), "let go (later {later})");
                 let again = String::from_utf8(t.bytes).unwrap();
                 let whole = if copy { format!("{again} phone") } else { again.clone() };
-                let made = at(&a).update(|| Ok(&a), "photos", R, &Rules::joined(join), &mut None, |_| Ok(Some(whole.clone().into_bytes())), |_| false).unwrap();
+                let made = at(&a).update(|| Ok(&a), "photos", R, How::Record, &Rules::joined(join), &mut None, |_| Ok(Some(whole.clone().into_bytes())), |_| false).unwrap();
                 assert_eq!(made.unwrap().to_vec(), whole.as_bytes());
                 assert_eq!(record(&a).as_ref(), Some(&whole));
                 assert!(f.waits(None), "nothing sent yet");
@@ -2799,7 +2833,7 @@ mod tests {
 
     fn change(c: &Client, on: &str, off: &str) -> String {
         let now = at(c)
-            .update(|| Ok(c), "photos", "photos/marks", &Rules::joined(join), &mut None, |was| {
+            .update(|| Ok(c), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |was| {
                 let now = String::from_utf8(was.cloned().unwrap_or_default()).unwrap();
                 let mut all: BTreeSet<&str> = now.split_whitespace().filter(|w| *w != off).collect();
                 all.extend(Some(on).filter(|w| !w.is_empty()));
@@ -2810,7 +2844,7 @@ mod tests {
     }
 
     fn record(c: &Client) -> Option<String> {
-        let now = at(c).update(|| Ok(c), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(None), |_| false).unwrap();
+        let now = at(c).update(|| Ok(c), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |_| Ok(None), |_| false).unwrap();
         now.map(|b| String::from_utf8(b.to_vec()).unwrap())
     }
 
@@ -2866,6 +2900,36 @@ mod tests {
         assert_eq!(change(&a, "three", ""), "one three");
         sent(&mut a);
         assert_eq!(a.heads_of("photos/marks").len(), 1);
+    }
+
+    // A person's change, still waiting here when the removal comes: it is not
+    // dropped, also with one an app made by itself before or after it
+    #[test]
+    fn a_persons_change_to_a_record_removed_elsewhere_stands() {
+        const R: &str = "photos/marks";
+        for apps in [None, Some(false), Some(true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let f = at(&a);
+            change(&a, "one", "");
+            sent(&mut a);
+            b.sync().unwrap();
+            if apps == Some(false) { change(&a, "app", ""); }
+            f.update(|| Ok(&a), "photos", R, How::Typed, &Rules::joined(join), &mut None, |was| Ok(Some([was.unwrap(), &b" mine"[..]].concat())), |_| false).unwrap();
+            if apps == Some(true) { change(&a, "app", ""); }
+            b.delete(R).unwrap();
+            b.sync().unwrap();
+            a.sync().unwrap();
+            let there = f.names(&a, "photos", "photos/").unwrap();
+            assert_eq!(there.into_iter().collect::<Vec<_>>(), [R], "{apps:?}");
+            sent(&mut a);
+            b.sync().unwrap();
+            for c in [&a, &b] {
+                let text = String::from_utf8(c.get(R).unwrap()).unwrap();
+                assert!(text.contains("mine") && text.contains("one"), "{apps:?}: {text}");
+                assert_eq!(merged::outlived(c, "photos/").len(), 1, "{apps:?}");
+            }
+        }
     }
 
     #[test]
@@ -3229,7 +3293,7 @@ mod tests {
             let (mut a, _b) = two_devices(tmp.path());
             let made = |a: &mut Client, to: &str| {
                 let (copy, to) = (a.read_copy(), to.as_bytes().to_vec());
-                at(&copy).update(|| Ok(&copy), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(Some(to)), |put| put(a)).unwrap();
+                at(&copy).update(|| Ok(&copy), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |_| Ok(Some(to)), |put| put(a)).unwrap();
             };
             let f = at(&a);
             f.save("photos", "photos/marks", b"one", None).unwrap();
@@ -3430,7 +3494,7 @@ mod tests {
                     let of = Words([format!("k{i}")].into());
                     let rules = Rules::typed();
                     let more = |now: Option<&Words>| Ok(Some(Words(now.unwrap_or(&of).0.union(&of.0).cloned().collect())));
-                    m.folder().update(|| d.read_copy(), "mail", name, &rules, &mut None, more, |_| false).unwrap();
+                    m.folder().update(|| d.read_copy(), "mail", name, How::Record, &rules, &mut None, more, |_| false).unwrap();
                 }
                 3 => drop(d.give_saves()),
                 4 => d.with_client_mut(|c| {
@@ -3443,7 +3507,7 @@ mod tests {
                 _ => {}
             }
             let kept = m.record::<Words>(name).unwrap();
-            let read = m.folder().update(|| d.read_copy(), "mail", name, &Rules::typed(), &mut None, |_| Ok(None), |_| false).unwrap();
+            let read = m.folder().update(|| d.read_copy(), "mail", name, How::Record, &Rules::typed(), &mut None, |_| Ok(None), |_| false).unwrap();
             assert_eq!(kept, read, "after step {i}");
             let again = m.record::<Words>(name).unwrap();
             from_memory += u32::from(kept.zip(again).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b)));

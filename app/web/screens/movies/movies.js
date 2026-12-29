@@ -243,11 +243,20 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// names and pictures for what has none yet, behind the page
+const lookUp = () => ask({ do: "lookup" }).catch(() => {});
+
 // storage's copy behind the one drawn. An entry that does not come is left
 // out, said, and asked for again by itself, less often each time
 function refreshed(page, again, tries) {
   const space = libSpace;
   ask({ do: "refresh" }).then((n) => {
+    // changed here while another device deleted them, files and all: said once
+    if (n.gone?.length) {
+      const more = n.gone.length - 3;
+      toast(`${n.gone.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""} ${n.gone.length > 1 ? "were" : "was"} deleted on another device.`);
+      ask({ space, do: "goneSaid" }).catch(() => {});
+    }
     if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
     if (n.unread) {
       say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
@@ -255,7 +264,7 @@ function refreshed(page, again, tries) {
     } else if (tries) {
       say(page, "");
     }
-    if (!tries) ask({ do: "lookup" }).catch(() => {});
+    if (!tries) lookUp();
   }, (e) => {
     // the app locked meanwhile: the lock screen is on its way (app.js)
     if (String(e) === "locked") return;
@@ -335,6 +344,7 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    may() && r.apart?.length ? outline("Put these episodes together", () => putTogether(r.apart)) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
@@ -362,8 +372,8 @@ async function openTitle(id, at, quiet = false) {
   if (next) warm([next]);
 }
 function onTitleKey(e) {
-  // the player over the card has Esc for itself
-  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
+  // the player or a popup over the card has Esc for itself
+  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player, .c-popup")) { e.stopPropagation(); closeRibbon(); }
 }
 // Download a film or a season, as every app keeps things on this device
 // (here.js); none in a family's library, which has the one below
@@ -476,6 +486,34 @@ function under(on) {
   if (!m) return;
   m.inert = on;
   m.classList.toggle("under", on);
+}
+
+// Episodes that came in as a show each ("S01E01 Pilot"), put into one. Two of
+// the same number are of two shows: only the first of them is ticked
+function putTogether(videos) {
+  const name = el("c-field", { label: "Name of the show", required: true, maxlength: 199 });
+  const seen = new Set();
+  const rows = videos.map((v) => {
+    const at = `${v.season ?? 1} ${v.episode ?? v.id}`, first = !seen.has(at);
+    seen.add(at);
+    return el("c-check", { label: `S${v.season ?? 1} E${v.episode ?? "?"}`, line: v.file, checked: first });
+  });
+  const save = el("c-button", { label: "Put together", variant: "primary", onclick: async () => {
+    const picked = videos.filter((_, i) => rows[i].checked).map((v) => v.id);
+    name.error = name.value.trim() ? null : "Give the show a name";
+    if (name.error || !picked.length) return;
+    save.disabled = true;
+    try {
+      const r = await ask({ do: "together", videos: picked, name: name.value.trim() });
+      p.close();
+      closeRibbon();
+      lookUp();
+      await behind();
+      openTitle(r.id);
+    } catch (e) { fail(e); save.disabled = false; }
+  } });
+  const p = popup({ title: "Put these episodes together", body: [name, el("div", { className: "mv-apart" }, ...rows)],
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }), save] });
 }
 
 async function remove(t) {

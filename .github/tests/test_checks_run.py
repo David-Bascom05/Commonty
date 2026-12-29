@@ -93,6 +93,7 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
+    "tests/kit/bar-end.sh": ("tests/default.nix", "${./kit/bar-end.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
@@ -113,6 +114,12 @@ FILES = {
     "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
+    "tests/dictation/gnome.sh": None,  # by hand: root, a 2 GB GNOME folder and a speech model
+    "tests/dictation/session.sh": None,  # run by gnome.sh, inside that folder
+    "tests/dictation/plasma.sh": None,  # by hand: root, a 2 GB KDE folder and a speech model
+    "tests/dictation/plasma_session.sh": None,  # run by plasma.sh, inside that folder
+    "tests/dictation/x11.sh": None,  # by hand: root, gnome.sh's folder and a speech model
+    "tests/dictation/x11_session.sh": None,  # run by x11.sh, inside that folder
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)

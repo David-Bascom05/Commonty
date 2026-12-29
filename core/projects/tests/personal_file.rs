@@ -7,7 +7,7 @@ use commonty_projects::model::*;
 use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach};
 use commonty_projects::store::Person;
 use commonty_projects::Workspace;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 const NOW: i64 = 1_766_200_000;
@@ -107,6 +107,40 @@ fn nothing_is_shown_as_saved_before_it_is_on_the_disk() {
 fn shape(w: &mut Workspace, place: &str, group: &str, now: i64) -> i64 {
     let shape = json!({ "layout": "board", "group": group, "lanes": "", "order": "due", "filter": "is:open", "hide": ["due"] });
     w.handle(&json!({ "do": "shape", "place": place, "shape": shape }), now).unwrap()["at"].as_i64().unwrap()
+}
+
+fn folded(w: &mut Workspace) -> Value {
+    w.handle(&json!({ "do": "home" }), NOW).unwrap()["shapes"]["list t"][1]["folded"].clone()
+}
+
+// folded.json: which groups of a list are folded, by this version; then the
+// one before (main at c10d516c8), which knows nothing of it, grouped the list
+// by something else
+#[test]
+fn the_version_before_keeps_which_groups_are_folded() {
+    let disk = Arc::new(Mutex::new(Disk { bytes: Some(include_bytes!("folded.json").to_vec()), ..Default::default() }));
+    let mut w = ws(&disk);
+    w.load_personal().unwrap();
+    assert_eq!(w.handle(&json!({ "do": "home" }), NOW).unwrap()["shapes"]["list t"][1]["group"], "label");
+    assert_eq!(folded(&mut w), json!({ "status": ["done", "todo"] }));
+}
+
+#[test]
+fn which_groups_are_folded_is_kept_with_the_list() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    let set = |w: &mut Workspace, folded: Value| w.handle(&json!({ "do": "shape", "place": "list t", "shape": { "layout": "list", "group": "status", "lanes": "", "order": "manual", "filter": "", "hide": [], "folded": folded } }), NOW).unwrap();
+    set(&mut w, json!({ "status": ["done", 4, "x".repeat(201)], "assignee": [], "label": "home", "priority": ["1"] }));
+    let mut again = ws(&disk);
+    again.load_personal().unwrap();
+    assert_eq!(folded(&mut again), json!({ "status": ["done"], "priority": ["1"] }));
+    // opened again, nothing is left of it in the file
+    set(&mut w, json!({}));
+    assert_eq!(folded(&mut w), Value::Null);
+    assert!(!String::from_utf8_lossy(disk.lock().unwrap().bytes.as_ref().unwrap()).contains("folded"));
+    // and never more than a list has use for
+    set(&mut w, json!({ "status": (0..500).map(|n| n.to_string()).collect::<Vec<_>>() }));
+    assert_eq!(folded(&mut w)["status"].as_array().unwrap().len(), 200);
 }
 
 #[test]

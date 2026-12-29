@@ -17,8 +17,12 @@ tests: `cargo test -p commonty-app-device --doc`.
 - One file that several devices change (a list, marks, settings): `update`, and
   `record` to read it. The record's type says how two sides are joined
   (`Mergeable`); what another device changed meanwhile is joined in, nothing is
-  refused. A change still waiting when another device removed the record goes
-  with it.
+  refused. A change an app made by itself that still waits when another device
+  removed the record goes with it. What the person changed, `change_on`, does
+  not: it stands in storage beside the deletion, as one storage already had
+  does. `outlived` lists such records, on any device; the app says `stands` for
+  one that stays and deletes the others again. By what each device had seen,
+  no clock.
 - A whole file a screen writes or deletes: `write` and `delete`. At once in
   storage when it is free; while a sync has it, kept here. Either way that one
   version is replaced or deleted: what another device left beside it stays, for

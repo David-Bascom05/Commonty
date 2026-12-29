@@ -5,9 +5,11 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, fail, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
 import { placer } from "./place.js";
+import { allowed, refuse } from "./dictation.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -70,19 +72,21 @@ export function talkButton(field, { size } = {}) {
   const here = () => seen(field) && seen(b);
   const drop = () => { going?.cancel(); over(); };
   // told at once when a panel closes over it or the page goes; `talk` asks too
-  const watch = new ResizeObserver(() => { if (going && !here()) drop(); });
+  const watch = watchSizes(() => { if (going && !here()) drop(); });
   const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
     b.disabled = true;
+    const tell = going ? fail : refuse;
     try {
       // from here on the microphone is closed: what was said is still put there if the panel goes meanwhile
       if (going) { watch.disconnect(); await going.stop(); } else {
         words = placer(field);
         going = await talk({ here, gone: over, heard: place, done: (t) => { if (t) words.put(t); over(); }, failed: (e) => { over(); if (here()) fail(e); } });
+        allowed();
         watch.observe(field);
         paint();
       }
-    } catch (e) { over(); fail(e); }
+    } catch (e) { over(); tell(e); }
     b.disabled = false;
     if (here()) field.focus();
   };

@@ -29,6 +29,8 @@ in
       networking.firewall.enable = false;
       networking.defaultGateway = { address = "81.2.0.1"; interface = "eth2"; };
       environment.systemPackages = [ pkgs.curl ];
+      # the rules fail to load at boot, until the test allows it
+      systemd.services.commonty-compute-firewall.serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/test -e /run/rules-may-load";
     }
     (addr "eth1" [ "44.10.0.5" ] [ "2a02:1234:5678::5" ])
     (addr "eth2" [ "81.2.0.5" ] [ ])

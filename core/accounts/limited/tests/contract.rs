@@ -30,8 +30,8 @@ fn grant(actions: &[&str]) -> Grant {
     Grant {
         name: "backup".into(),
         reach: vec![
-            Reach { service: "bucket".into(), thing: DOCS, parts: vec!["laptop/*".into(), "note".into()] },
-            Reach { service: "repo".into(), thing: DOCS, parts: vec!["agent/*".into(), "docs".into()] },
+            Reach { service: "bucket".into(), thing: DOCS, parts: vec!["laptop/*".into(), "note".into()], level: None },
+            Reach { service: "repo".into(), thing: DOCS, parts: vec!["agent/*".into(), "docs".into()], level: None },
         ],
         actions,
         level: Level::All,
@@ -185,6 +185,109 @@ fn a_keys_level_is_the_programs_level() {
     assert_eq!(at(Level::Ask, true), [Err(No), Err(No), Err(No)]);
 }
 
+// a bucket of its own level beside a repository of another
+fn mixed(bucket: Level, repo: Level) -> Grant {
+    let part = |service: &str, thing, actions: &[&str], level| Part {
+        reach: vec![Reach { service: service.into(), thing, parts: vec!["*".into()], level: None }],
+        actions: actions.iter().map(|a| a.to_string()).collect(),
+        level,
+        max_bytes: 100,
+    };
+    Grant::of("both", vec![
+        part("bucket", DOCS, &["bucket.read", "bucket.delete"], bucket),
+        part("repo", OTHER, &["repo.fetch", "repo.force-push"], repo),
+    ], DEFAULT_LIFE, 1000)
+}
+
+#[test]
+fn each_thing_is_held_to_its_own_level() {
+    use Verdict::{Allow, Ask};
+    let delete = |g: &Grant| ask(g, "bucket.delete", &DOCS, "x", &now());
+    let force = |g: &Grant| ask(g, "repo.force-push", &OTHER, "x", &now());
+    let g = mixed(Level::Default, Level::All);
+    assert_eq!(g.check(), Ok(()));
+    assert_eq!((delete(&g), force(&g)), (Ok(Ask), Ok(Allow)));
+    let g = mixed(Level::All, Level::Default);
+    assert_eq!((delete(&g), force(&g)), (Ok(Allow), Ok(Ask)));
+    let g = mixed(Level::All, Level::Read);
+    assert_eq!((delete(&g), force(&g)), (Ok(Allow), Err(Refused::Level)));
+    // the key's own is the most careful of them: what reads that alone asks more, never less
+    assert_eq!(mixed(Level::Default, Level::All).level, Level::Default);
+    // and neither is reached by the other's actions
+    let g = mixed(Level::All, Level::All);
+    assert_eq!(ask(&g, "bucket.read", &OTHER, "x", &now()), Err(Refused::Reach));
+    assert_eq!(ask(&g, "repo.fetch", &DOCS, "", &now()), Err(Refused::Reach));
+}
+
+#[test]
+fn of_several_that_match_the_most_careful_is_gone_by() {
+    let mut g = mixed(Level::All, Level::All);
+    g.level = Level::Ask;
+    let at = |levels: &[Option<Level>], g: &Grant| {
+        let mut g = g.clone();
+        g.reach = levels.iter().map(|l| Reach { level: *l, ..g.reach[0].clone() }).collect();
+        ask(&g, "bucket.delete", &DOCS, "x", &now())
+    };
+    use Level::{All, Default, Read};
+    assert_eq!(at(&[Some(All)], &g), Ok(Verdict::Allow));
+    for both in [[Some(All), Some(Default)], [Some(Default), Some(All)], [Some(All), None]] {
+        assert_eq!(at(&both, &g), Ok(Verdict::Ask), "{both:?}");
+    }
+    assert_eq!(at(&[Some(All), Some(Read)], &g), Err(Refused::Level));
+    assert_eq!(at(&[None, Some(Read)], &g), Err(Refused::Level), "asked about at one, refused at the other");
+    // a thing it does not match has no say
+    g.reach[1].level = Some(Read);
+    g.reach[0].level = Some(All);
+    assert_eq!(ask(&g, "bucket.delete", &DOCS, "x", &now()), Ok(Verdict::Allow));
+}
+
+// A list as the app wrote it before a thing could have a level: read, and
+// written again byte for byte, so its head and what the keys may do stand.
+// A list with a level is one that app cannot read, which refuses every key.
+#[test]
+fn a_list_from_before_levels_of_things_is_the_same_list() {
+    let old = r#"{"number":1,"keys":{"CMTYAAAAAAAAAAAAAAAA":{"grant":{"name":"nightly","reach":[{"service":"bucket","thing":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"parts":["*"]}],"actions":["bucket.delete","bucket.read"],"level":"default","no_asking":false,"made":1000,"ends":2592000,"from":[],"max_bytes":100},"auth":{"secret":{"sealed":{}}}}}}"#;
+    let list: KeyList = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_string(&list).unwrap(), old);
+    let g = &list.keys["CMTYAAAAAAAAAAAAAAAA"].grant;
+    assert_eq!(ask(g, "bucket.delete", &DOCS, "x", &now()), Ok(Verdict::Ask));
+    assert_eq!(ask(g, "bucket.read", &DOCS, "x", &now()), Ok(Verdict::Allow));
+
+    // a key whose parts agree is written as that app writes one
+    assert!(!serde_json::to_string(&mixed(Level::All, Level::All).reach).unwrap().contains("level"));
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Before {
+        service: String,
+        thing: [u8; 32],
+        parts: Vec<String>,
+    }
+    let new = serde_json::to_string(&mixed(Level::Default, Level::All).reach).unwrap();
+    assert!(serde_json::from_str::<Vec<Before>>(&new).is_err());
+}
+
+#[test]
+fn a_thing_taken_out_leaves_a_key_the_rest_and_nothing_more() {
+    let mut list = KeyList::default();
+    let id = token::new_id().unwrap();
+    let whole = mixed(Level::Default, Level::All);
+    list.apply(&Change::Make { id: id.clone(), entry: Entry { grant: whole.clone(), auth: secret("01") } }, 1000).unwrap();
+    let out = |service: &str, thing| Change::Unreach { id: id.clone(), service: service.into(), thing };
+    // the same id in another service is another thing
+    assert_eq!(list.apply(&out("repo", DOCS), 1000), Err(Refused2::Unknown));
+    list.apply(&out("bucket", DOCS), 1000).unwrap();
+    let left = &list.keys[&id].grant;
+    assert_eq!(ask(left, "repo.force-push", &OTHER, "x", &now()), Ok(Verdict::Allow));
+    assert_eq!(ask(left, "bucket.read", &DOCS, "x", &now()), Err(Refused::Action));
+    assert_eq!(left.actions, ["repo.fetch", "repo.force-push"]);
+    assert_eq!((left.ends, left.level, left.check()), (whole.ends, whole.level, Ok(())));
+    assert_eq!(list.apply(&out("bucket", DOCS), 1000), Err(Refused2::Unknown), "once");
+    list.apply(&out("repo", OTHER), 1000).unwrap();
+    assert!(list.keys.is_empty(), "a key left with nothing goes");
+    assert_eq!(list.number, 3);
+}
+
 #[test]
 fn a_queued_question_is_answered_once_and_silence_is_no() {
     let mut q = Queue::default();
@@ -235,6 +338,7 @@ fn a_grant_is_refused_unless_well_formed() {
     assert_eq!(bad(|g| g.actions = vec!["account.open".into()]), Malformed::Actions);
     assert_eq!(bad(|g| g.actions = vec!["bucket.read".into(), "bucket.read".into()]), Malformed::Actions);
     assert_eq!(bad(|g| g.reach.retain(|r| r.service == "repo")), Malformed::Actions);
+    assert_eq!(bad(|g| (g.level, g.reach[0].level) = (Level::Default, Some(Level::Read))), Malformed::Level);
     assert_eq!(bad(|g| g.ends = g.made), Malformed::Life);
     assert_eq!(bad(|g| g.ends = g.made + MAX_LIFE + 1), Malformed::Life);
     assert_eq!(bad(|g| g.from = vec![Net { ip: "192.0.2.0".parse().unwrap(), bits: 33 }]), Malformed::From);
@@ -365,28 +469,34 @@ fn secrets_and_ids_are_recognisable_and_a_damaged_one_is_not_one() {
 }
 
 proptest! {
-    // whatever the changes, every key listed has exactly the powers some
+    // whatever the changes, every key listed has no more than the powers some
     // change made it with: none is widened, and none outlives its life
     #[test]
-    fn no_change_widens_a_key(ops in proptest::collection::vec((0..3u8, 0..6usize, 0..6usize, 0..9000u64), 0..60)) {
+    fn no_change_widens_a_key(ops in proptest::collection::vec((0..4u8, 0..6usize, 0..6usize, 0..9000u64), 0..60)) {
         let ids: Vec<String> = ["A", "B", "C", "D", "E", "F"].iter().map(|c| format!("CMTY{}", c.repeat(16))).collect();
         let mut list = KeyList::default();
-        let original = entry().grant;
+        let original = mixed(Level::Default, Level::All);
         let mut time = 1000;
         for (op, a, b, later) in ops {
             time += later;
             let change = match op {
                 0 => Change::Make { id: ids[a].clone(), entry: Entry { grant: Grant { made: time, ends: time + DEFAULT_LIFE, ..original.clone() }, auth: secret("01") } },
                 1 => Change::Cancel { id: ids[a].clone() },
-                _ => Change::Replace { old: ids[a].clone(), id: ids[b].clone(), auth: secret("02") },
+                2 => Change::Replace { old: ids[a].clone(), id: ids[b].clone(), auth: secret("02") },
+                _ => {
+                    let r = &original.reach[b % 2];
+                    Change::Unreach { id: ids[a].clone(), service: r.service.clone(), thing: r.thing }
+                }
             };
             let before = list.clone();
             if list.apply(&change, time).is_err() {
                 prop_assert_eq!(&list, &before);
             }
             for e in list.keys.values() {
-                prop_assert_eq!(&e.grant.reach, &original.reach);
-                prop_assert_eq!(&e.grant.actions, &original.actions);
+                prop_assert!(e.grant.reach.iter().all(|r| original.reach.contains(r)));
+                prop_assert!(e.grant.actions.iter().all(|a| original.actions.contains(a)));
+                prop_assert_eq!(e.grant.check(), Ok(()));
+                prop_assert_eq!(e.grant.level, original.level);
                 prop_assert_eq!(e.grant.max_bytes, original.max_bytes);
                 prop_assert_eq!(e.grant.ends - e.grant.made, DEFAULT_LIFE);
             }

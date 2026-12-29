@@ -402,7 +402,8 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
     let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    // its own connections, as each box has, not the process's
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))])
 }
 
@@ -549,6 +550,8 @@ pub struct Slow {
     whole: std::sync::Condvar,
     // done as something of the first name's kind is read next
     then: std::sync::Mutex<Option<Then>>,
+    // how the device of `with_slow_box` reaches it
+    reach: std::sync::OnceLock<std::sync::Weak<crate::net::Reach>>,
 }
 
 // Whether this call to a box can be left for someone who waits (net.rs, its
@@ -570,6 +573,7 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
     d.unlock(Some(PIN)).unwrap();
     let slow = std::sync::Arc::new(Slow::default());
     let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+    let _ = slow.reach.set(std::sync::Arc::downgrade(&reach));
     d.with_client_mut(|c| {
         c.attach(PLACE, "r", "h", "box", reach);
         Ok(())
@@ -743,6 +747,13 @@ impl Slow {
     /// Unplugged, or back: every call fails while it is
     pub fn off(&self, off: bool) {
         self.off.store(off, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// Back, and on a new network: the device leaves a box that did not answer
+    /// alone for half a minute, then a whole one (core::sync, next_wait), and
+    /// a new network ends that (Net::reset). Only a test of the wait waits it out
+    pub fn back(&self) {
+        self.off(false);
+        self.reach.get().and_then(std::sync::Weak::upgrade).expect("the box of with_slow_box").reset();
     }
     fn plugged(&self) -> std::io::Result<()> {
         if self.off.load(std::sync::atomic::Ordering::SeqCst) { Err(std::io::ErrorKind::ConnectionRefused.into()) } else { Ok(()) }

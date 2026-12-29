@@ -2,7 +2,7 @@
 // syncing each keep their change, in any order of syncing, again and again,
 // offline for long, and across a crash in the middle of the merge.
 use commonty_storage::boxes::{Faults, MemStore};
-use commonty_storage::client::Client;
+use commonty_storage::client::{Client, Saved};
 use commonty_storage::keys::Keys;
 use commonty_storage::merged::{self, Mergeable, Merged};
 use std::collections::{BTreeMap, BTreeSet};
@@ -310,6 +310,97 @@ fn a_change_of_a_record_removed_meanwhile_is_refused() {
     c.delete(PATH).unwrap();
     assert!(merged::change_on(c, PATH, join, Some(first), &on(&["was"]), &on(&["mine", "was"])).is_err());
     assert!(c.get(PATH).is_err());
+}
+
+// A joined record waited, and storage takes it in later: what it let go of
+// stays gone also where another device went on from the copy it was joined with
+#[test]
+fn a_joined_record_that_waited_still_knows_what_it_replaced() {
+    for cut in [false, true] {
+        let mut w = world(2);
+        w.set(0, &[("was", true)]);
+        w.sync(&[0, 1]);
+        w.set(0, &[("one", true)]);
+        w.set(1, &[("two", true)]);
+        w.sync(&[0, 1]);
+        let two = w.devices[1].put("mail/other", b"x").unwrap().device;
+        let heads: Vec<_> = w.devices[0].heads_of(PATH).iter().map(|v| v.id).collect();
+        let (theirs, own): (Vec<_>, Vec<_>) = heads.iter().partition(|v| v.device == two);
+        let mine = Marks([("one", true), ("two", false), ("was", true)].map(|(k, v)| (k.to_string(), v)).into()).encode();
+        let c = &mut w.devices[0];
+        let at = c.clock.unwrap() + 1;
+        let saved = Saved { at, after: None };
+        c.clock = Some(at + 500);
+        let id = match cut {
+            false => c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(),
+            // an earlier version was cut off between the two
+            true => {
+                let id = c.put_saved(PATH, &mine, Some(own[0]), saved).unwrap();
+                assert_eq!(c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(), id);
+                id
+            }
+        };
+        assert_eq!(c.heads_of(PATH).iter().map(|v| (v.id, v.time)).collect::<Vec<_>>(), [(id, at)]);
+        assert_eq!(c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(), id, "given twice");
+        if cut {
+            continue;
+        }
+        // offline, on the copy it had
+        let late = Marks([("two", true), ("was", true), ("late", true)].map(|(k, v)| (k.to_string(), v)).into()).encode();
+        w.devices[1].put_on(PATH, &late, Some(theirs[0])).unwrap();
+        w.sync(&[1, 0]);
+        for d in 0..2 {
+            assert_eq!(w.get(d), marks(&[("late", true), ("one", true), ("two", false), ("was", true)]));
+        }
+    }
+}
+
+// Deleted on one device and changed on another, neither knowing: every device
+// names it, until one says that it stays. A copy that was joined, or a deletion
+// that was known of, is none
+#[test]
+fn a_record_that_outlived_a_deletion_is_named_until_it_is_said_to_stay() {
+    let named = |w: &World| w.devices.iter().map(|c| merged::outlived(c, "mail/").into_iter().map(|o| o.name).collect::<Vec<_>>()).collect::<Vec<_>>();
+    for (first, twice) in [([0, 1], false), ([1, 0], false), ([0, 1], true)] {
+        let mut w = world(2);
+        let was = w.devices[0].put(PATH, &on(&["was"])).unwrap();
+        w.sync(&[0, 1]);
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
+        assert_eq!(named(&w), [[""; 0]; 2]);
+        if twice { w.devices[0].put(PATH, &on(&["last", "was"])).unwrap(); }
+        w.devices[0].delete(PATH).unwrap();
+        merged::change_on(&mut w.devices[1], PATH, join, Some(was), &on(&["was"]), &on(&["mine", "was"])).unwrap();
+        w.sync(&first);
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
+        assert_eq!(named(&w), [[PATH]; 2], "{first:?}");
+        for (d, own) in [(0, false), (1, true)] {
+            let o = merged::outlived(&w.devices[d], "mail/").remove(0);
+            assert_eq!((o.own, o.now, o.before), (own, on(&["mine", "was"]), Some(on(&["was"]))));
+            assert_eq!(o.was, Some(if twice { on(&["last", "was"]) } else { on(&["was"]) }));
+        }
+        merged::stands(&mut w.devices[1], PATH).unwrap();
+        w.sync(&first);
+        assert_eq!(named(&w), [[""; 0]; 2], "it stays");
+        for c in &w.devices {
+            assert_eq!(c.get(PATH).unwrap(), on(&["mine", "was"]));
+            assert_eq!(c.heads_of(PATH).len(), 1);
+        }
+        // deleted by one who knows it, it is gone
+        w.devices[0].delete(PATH).unwrap();
+        w.sync(&first);
+        assert!(w.devices.iter().all(|c| c.get(PATH).is_err()));
+        assert_eq!(named(&w), [[""; 0]; 2]);
+    }
+    // both changed it, and one joined the two
+    let mut w = world(2);
+    w.set(0, &[("was", true)]);
+    w.sync(&[0, 1]);
+    for d in 0..2 { w.set(d, &[(["one", "two"][d], true)]); }
+    w.sync(&[0, 1]);
+    assert!(merged::settle::<Marks>(&mut w.devices[0], PATH).unwrap());
+    w.set(0, &[("three", true)]);
+    w.sync(&[0, 1]);
+    assert_eq!(named(&w), [[""; 0]; 2], "a copy joined is no deletion");
 }
 
 // Prepared beside the client, written only on what it was made from

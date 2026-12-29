@@ -36,6 +36,13 @@ fn typeable(c: char) -> bool {
     }
 }
 
+/// Whether a space belongs between two texts typed one after the other: not where the first ends with one or with a line break, and not
+/// beside a script that writes none between words or sentences (Chinese, Japanese, Thai, Lao, Khmer, Burmese).
+pub fn spaced(before: &str, after: &str) -> bool {
+    let none = |c: char| c.is_whitespace() || matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{2e80}'..='\u{312f}' | '\u{31a0}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}');
+    before.chars().next_back().is_some_and(|c| !none(c)) && after.chars().next().is_some_and(|c| !none(c))
+}
+
 /// The text on one line: a space for every line break, of whatever kind, and for every tab, and none at its end. What goes anywhere a line break may
 /// run what was typed or send it, typed or pasted.
 pub fn on_one_line(text: &str) -> String {
@@ -80,6 +87,18 @@ pub fn plan(text: &str, mode: Mode) -> Vec<Action> {
         out.retain(|a| !matches!(a, Action::Text(t) if t.is_empty()));
     }
     out
+}
+
+/// Presses the keys one after the other. `still` is asked before each (a long text takes a while): the first no ends it there, with
+/// `stopped`.
+pub fn while_still<K, E>(keys: impl IntoIterator<Item = K>, still: &dyn Fn() -> bool, stopped: E, mut press: impl FnMut(K) -> Result<(), E>) -> Result<(), E> {
+    for k in keys {
+        if !still() {
+            return Err(stopped);
+        }
+        press(k)?;
+    }
+    Ok(())
 }
 
 /// How a layer gets the text in.
@@ -134,6 +153,29 @@ pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_space_stands_between_two_texts_where_their_script_has_one() {
+        for (a, b, yes) in [("matter.", "Near the fire", true), ("one", "two", true), ("Ja.", "\u{201e}Gut\u{201c}", true), ("\u{c88b}\u{c544}\u{c694}.", "\u{b124}", true), ("matter. ", "Near", false), ("matter.\n", "Near", false),
+            ("one", " two", false), ("", "two", false), ("one", "", false), ("\u{4f60}\u{597d}\u{3002}", "\u{518d}\u{89c1}", false), ("OK", "\u{597d}", false), ("\u{597d}\u{ff01}", "OK", false), ("\u{e14}\u{e35}", "\u{e04}\u{e23}", false)] {
+            assert_eq!(super::spaced(a, b), yes, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_lock_in_the_middle_ends_the_typing_at_that_key() {
+        let typed = std::cell::Cell::new(0);
+        let press = |_| {
+            typed.set(typed.get() + 1);
+            Ok(())
+        };
+        assert_eq!(while_still(0..MOST, &|| typed.get() < 7, "locked", press), Err("locked"));
+        assert_eq!(typed.get(), 7, "not one key more");
+        assert_eq!(while_still(0..3, &|| false, "locked", |_| Ok(())), Err("locked"));
+        // a key the system refuses ends it with its own reason
+        assert_eq!(while_still(0..9, &|| true, "locked", |k| if k == 2 { Err("refused") } else { Ok(()) }), Err("refused"));
+        assert_eq!(while_still(0..9, &|| true, "locked", |_| Ok(())), Ok(()));
+    }
 
     fn texts(a: &[Action]) -> String {
         a.iter().map(|x| match x { Action::Text(t) => t.clone(), Action::Return => "<RET>".into() }).collect()

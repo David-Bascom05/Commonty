@@ -41,6 +41,7 @@ const named = (label) => {
   is(s.select.labels[0]?.querySelector(".label")?.textContent ?? s.select.ariaLabel, label, `the name of "${label}"`);
   return s;
 };
+const press = async (label) => { [...work.querySelectorAll("button")].find((b) => b.textContent === label).click(); await settle(); };
 const send = async (form) => { form.requestSubmit(); await settle(); };
 
 try {
@@ -60,9 +61,10 @@ try {
   await send(work.querySelector(".new-branch"));
 
   await page(to.releases("david", "garden"));
+  await press("New release");
   is(named("Tag").value, "v2", "a release's tag");
   await pick(named("Tag"), "v1");
-  await send(work.querySelector(".new-branch"));
+  await press("Publish");
 
   await page(to.newPull("david", "fork"));
   is([...named("Into").select.options].map((o) => o.value).join(), "beans,main,theirs", "the original's branches");
@@ -79,7 +81,7 @@ try {
   await page(to.pull("david", "garden", 2));
   is(named("How to merge").value, "merge", "how to merge");
   await pick(named("How to merge"), "squash");
-  work.querySelector(".tside.merge .gbtn").click();
+  work.querySelector(".tside.merge c-button button").click();
   await settle();
   is(called.join("; "), "watch ignore; onFailure stop; newBranch peas beans; newRelease v1; newForkPull theirs main; merge garden 2 squash", "what was asked for");
 } catch (e) { bad.push(String(e.stack ?? e)); }

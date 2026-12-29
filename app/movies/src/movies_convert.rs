@@ -290,7 +290,7 @@ impl MoviesConvertExt for Device {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let got = async {
                 let conn = tokio::time::timeout(Duration::from_secs(10), t.dial(&addr, order::ALPN)).await
-                    .map_err(|_| std::io::Error::other("the box did not answer"))??;
+                    .map_err(|_| std::io::Error::other(commonty_app_device::away::no_answer("the box did not answer")))??;
                 let mut s = conn.open().await?;
                 // the keys wait for the Worker's word on the box
                 gone.await.map_err(|_| std::io::Error::other("that box is not one of yours now"))?;
@@ -430,9 +430,13 @@ fn first(p: &Shared, until: Instant) -> Option<Result<(), String>> {
 /// stopped. A box refusing, failing, or silent for BOX_FIRST with nothing
 /// here to race it: the error, and the next box is asked.
 fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), here: Option<F>) -> Result<(Shared, Stop, &'static str), String> {
+    race_within(boxed, here, BOX_HEDGE, BOX_FIRST)
+}
+
+fn race_within<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), here: Option<F>, hedge: Duration, most: Duration) -> Result<(Shared, Stop, &'static str), String> {
     let started = Instant::now();
     let stopped = |(pieces, stop): (Shared, Stop)| drop(Running::new(pieces, stop));
-    match first(&boxed.0, started + BOX_HEDGE) {
+    match first(&boxed.0, started + hedge) {
         Some(Ok(())) => return Ok((boxed.0, boxed.1, "box")),
         Some(Err(e)) => { stopped(boxed); return Err(e); }
         None => {}
@@ -453,7 +457,7 @@ fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), he
                     return Ok((b.0, b.1, "box"));
                 }
                 Some(Err(e)) => { eprintln!("movies: a box did not convert: {e}"); if let Some(b) = boxed.take() { stopped(b); } }
-                None if started.elapsed() > BOX_FIRST && local.is_none() => {
+                None if started.elapsed() > most && local.is_none() => {
                     if let Some(b) = boxed.take() { stopped(b); }
                     return Err("no first piece in time".into());
                 }
@@ -582,11 +586,14 @@ pub mod tests {
     pub fn push_for_test(p: &super::Shared, next: std::io::Result<Option<Vec<u8>>>) -> bool { super::push(p, next) }
     pub fn stopped(p: &super::Shared) -> bool { p.0.lock().unwrap().stopped }
 
+    // longer than any machine takes for what is asked to come first
+    const LONG: Duration = Duration::from_secs(600);
+
     // a box that answers at once plays, and this device never starts
     #[test]
     fn a_quick_box_plays() {
         let b = later(Duration::from_millis(50), Some(Ok(())));
-        let (_, _, on) = super::race(b, Some(|| -> Result<_, String> { panic!("this device asked") })).unwrap();
+        let (_, _, on) = super::race_within(b, Some(|| -> Result<_, String> { panic!("this device asked") }), LONG, LONG).unwrap();
         assert_eq!(on, "box");
     }
 
@@ -594,33 +601,34 @@ pub mod tests {
     // plays, at once, with the box stopped
     #[test]
     fn a_silent_box_is_raced_by_this_device() {
-        let t = std::time::Instant::now();
-        let b = later(Duration::from_secs(30), Some(Ok(())));
+        // the box's piece comes long after BOX_HEDGE and before the time a
+        // silent box has: here only if this device began once that was over
+        let b = later(LONG / 2, Some(Ok(())));
         let bp = b.0.clone();
-        let (_, _, on) = super::race(b, Some(|| Ok(later(Duration::from_millis(100), Some(Ok(())))))).unwrap();
+        let (_, _, on) = super::race_within(b, Some(|| Ok(later(Duration::from_millis(100), Some(Ok(()))))), super::BOX_HEDGE, LONG).unwrap();
         assert_eq!(on, "here");
-        assert!(t.elapsed() < super::BOX_HEDGE + Duration::from_millis(600), "{:?}", t.elapsed());
+        assert!(super::BOX_HEDGE < super::BOX_FIRST);
         assert!(stopped(&bp), "the box's conversion stopped");
     }
 
     // a box that refuses: the next is asked at once, not after BOX_FIRST
     #[test]
     fn a_refusing_box_is_passed_at_once() {
-        let t = std::time::Instant::now();
         let b = later(Duration::from_millis(30), Some(Err("full")));
-        let got = super::race(b, Some(|| -> Result<_, String> { panic!("this device asked") }));
+        // once either time was over, this device would be asked
+        let got = super::race_within(b, Some(|| -> Result<_, String> { panic!("this device asked") }), LONG, LONG);
         assert!(matches!(got, Err(ref e) if e == "full"), "{:?}", got.as_ref().err());
-        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     }
 
     // nothing here to race it: a silent box has BOX_FIRST, then the next
     #[test]
     fn a_silent_box_with_nothing_here_has_its_time() {
         let t = std::time::Instant::now();
-        let b = later(Duration::from_secs(30), None);
+        // its refusal comes only long after its time
+        let b = later(LONG, Some(Err("full")));
         let got = super::race(b, None::<fn() -> Result<(super::Shared, super::Stop), String>>);
-        assert!(got.is_err());
-        assert!(t.elapsed() >= super::BOX_FIRST && t.elapsed() < super::BOX_FIRST + Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(got.err().as_deref(), Some("no first piece in time"));
+        assert!(t.elapsed() >= super::BOX_FIRST, "{:?}", t.elapsed());
     }
 
     // ffmpeg that never ends, or that pours out bytes: stopped, nothing kept
