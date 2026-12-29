@@ -65,7 +65,7 @@ function whoSees(m) {
   if (m.space || !status?.organisations) return null;
   const spaces = spaceList().filter((s) => s.id && s.sections.includes("files"));
   // others come through a family or an organisation: the first is made there
-  if (!spaces.length) return section("People", row("Only you", el("c-button", { label: "Add people", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs" }) }), face(m.people[0]?.name ?? "")));
+  if (!spaces.length) return section("People", row("Only you", null, face(m.people[0]?.name ?? "")), addLine("Add people", () => toApp("settings", { tab: "orgs" })));
   const who = choice("Who sees it", "", [["", "Only you", () => face(m.people[0]?.name ?? "")], ...spaces.map((s) => [s.id, `Everyone in ${s.title}`, s.kind === "family" ? "team" : "all"])], (to) => {
     const s = spaces.find((x) => x.id === to);
     if (!s) return;
