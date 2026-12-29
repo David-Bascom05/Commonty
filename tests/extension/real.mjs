@@ -1,4 +1,4 @@
-// Thirty sign-in and sign-up pages shaped like the ones people meet, written
+// Sign-in and sign-up pages shaped like the ones people meet, written
 // by us: no site's own code. Each has a site of its own, p01.test and on, and
 // goes through a login's whole life in fill.mjs ("a real page"): saved,
 // offered, filled, sent, its password changed. `got` is what the page itself
@@ -26,6 +26,18 @@ const hold = (e, k, then) => {
   e.addEventListener("input", () => { const now = real.get.call(e); if (now === last) return; last = now; state[k] = now; then?.(); });
   setInterval(() => { if (real.get.call(e) !== state[k]) e.value = state[k]; }, 60);
 };</script>`;
+// a form that is drawn from the page's state, all of it, when the name is in.
+// The page puts the focus back where a person pressed
+const REDRAWN = (how) => `${GOT}<main id="app"></main><script>const s = { username: "" }; let last = "";
+addEventListener("mousedown", (e) => { last = e.target.id; }, true);
+const draw = () => {
+  app.innerHTML = '<form><label>User name <input id="u"></label><label>Password <input id="p" type="password"></label><button id="go">Sign in</button></form>';
+  const f = app.firstChild; f[0].value = s.username;
+  f[0].onchange = () => { s.username = f[0].value; ${how}; };
+  f.onsubmit = (e) => { e.preventDefault(); sentNow({ username: s.username, password: f[1].value }); };
+  setTimeout(() => document.getElementById(last)?.focus());
+};
+draw();</script>`;
 const pair = (u, p) => `<label>${u} <input id="u" name="username"></label><label>${p} <input id="p" name="password" type="password"></label>`;
 const at = (name, html, o = {}) => ({ name, kind: "login", u: "#u", p: "#p", go: "#go", ...o, html });
 
@@ -75,6 +87,8 @@ export const real = [
   at("the password shown by its eye, sent with Enter", doc(`${GOT}<main><form><label>Email <input id="u" name="email" type="email"></label><label>Password <input id="p" name="pwd" type="password"></label><button type="button" id="eye" aria-label="Show password">Show</button><button id="go">Log in</button></form></main><script>eye.onclick = () => { p.type = p.type === "text" ? "password" : "text"; }; document.forms[0].onsubmit = (e) => { e.preventDefault(); sentNow({ username: u.value, password: p.value }); };</script>`), { go: "Enter", eye: "#eye", email: true }),
   at("a company beside the name, and Remember me", doc(`<form action="/done"><label>Company code <input id="t" name="tenant" data-trap></label><label>User name <input id="u" name="username"></label><label>Password <input id="p" name="password" type="password"></label><label><input type="checkbox" name="keep" style="width:auto;height:auto"> Remember me</label><button id="go">Log in</button></form>`)),
   at("the password's field drawn anew as the name is typed", doc(`${GOT}<main id="app"><form><label>User name <input id="u" name="username"></label><div id="w"></div><button id="go">Sign in</button></form></main><script>const f = document.forms[0], draw = () => { w.innerHTML = '<label>Password <input id="p" type="password"></label>'; }; draw(); u.oninput = () => queueMicrotask(draw); f.onsubmit = (e) => { e.preventDefault(); sentNow({ username: u.value, password: p.value }); };</script>`)),
+  at("the whole form drawn anew once the name is in", doc(REDRAWN("draw()")), {}),
+  at("the whole form drawn anew a moment later, the password forgotten", doc(REDRAWN("setTimeout(draw, 60)")), {}),
 ];
 const no = (i) => `p${String(i + 1).padStart(2, "0")}`;
 export const site = (r) => no(real.indexOf(r));

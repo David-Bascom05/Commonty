@@ -101,6 +101,9 @@ struct World {
     password: bool,
     offline: bool,
     clock_wrong: bool,
+    // files saved here and not in storage yet, as the locked device says
+    files_alone: usize,
+    apps_alone: usize,
     space: Option<String>,
     // a slow network: each of the window's git calls waits this long first,
     // as a far box would make it
@@ -134,6 +137,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     password: true,
     offline: false,
     clock_wrong: false,
+    files_alone: 0,
+    apps_alone: 0,
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
@@ -212,6 +217,8 @@ fn status_now() -> Value {
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
         "clockWrong": w.clock_wrong && w.unlocked,
+        "filesAlone": if w.unlocked { 0 } else { w.files_alone },
+        "appsAlone": if w.unlocked { 0 } else { w.apps_alone },
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         "filesFolder": { "path": "/home/you/Commonty", "mounted": false, "problem": "no-fuse" },
@@ -1354,6 +1361,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         // whether this device has the whole copy
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
+        }
+        if let Some(n) = value["filesAlone"].as_u64() {
+            w.files_alone = n as usize;
+        }
+        if let Some(n) = value["appsAlone"].as_u64() {
+            w.apps_alone = n as usize;
         }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
@@ -3870,6 +3883,12 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over c-button button', 'Cancel')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
+        s("ForgotPin", "__w.click('.locked .link', 'Forgot PIN? Sign in another way')", "=document.querySelector('.gate h1')?.textContent === 'Sign in another way' && !document.querySelector('#left-behind')"),
+        s("ForgotPinBack", "__w.click('.gate .link', 'Back')", ".locked c-pin#pin"),
+        s("ForgotPinFiles", "__w.world({ filesAlone: 3 }).then(async () => { await (await import('./app.js')).refresh(); __w.click('.locked .link', 'Forgot PIN? Sign in another way'); })", "=document.querySelector('#left-behind')?.textContent.includes('3 files on this device are not in your storage yet. If you sign in another way they are lost. Unlock with your PIN to keep them.')"),
+        s("ForgotPinFilesBack", "__w.click('.gate .link', 'Back'); __w.world({ filesAlone: 0, appsAlone: 2 }).then(async () => (await import('./app.js')).refresh())", ".locked c-pin#pin"),
+        s("ForgotPinApps", "__w.click('.locked .link', 'Forgot PIN? Sign in another way')", "=document.querySelector('#left-behind')?.textContent.includes('2 changes in apps such as Passwords and Pages are not in your storage yet. If you sign in another way they are lost. Unlock with your PIN to keep them.')"),
+        s("ForgotPinAppsBack", "__w.click('.gate .link', 'Back'); __w.world({ appsAlone: 0 }).then(async () => (await import('./app.js')).refresh())", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
         still("UnlockSlowNetwork", "__w.world({ netSlow: 800 })", ".locked c-pin#pin", "only the walk's network changes: the page stays as it is"),
