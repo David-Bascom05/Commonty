@@ -17,7 +17,8 @@ trap 'rm -rf "$at"' EXIT
 is() { python3 -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' "$1" "$2" || { echo "$1 is not the pinned one" >&2; exit 1; }; }
 curl -sSfL --retry 5 -o "$at/wintun.zip" "https://www.wintun.net/builds/wintun-$version.zip"
 is "$at/wintun.zip" "$zip_sha"
-unzip -q "$at/wintun.zip" -d "$at"
+# (GitHub's Windows has no unzip)
+python3 -m zipfile -e "$at/wintun.zip" "$at"
 is "$at/wintun/bin/amd64/wintun.dll" "$dll_sha"
 cp "$at/wintun/bin/amd64/wintun.dll" "$to/wintun.dll"
 cp "$at/wintun/LICENSE.txt" "$to/wintun-LICENSE.txt"
