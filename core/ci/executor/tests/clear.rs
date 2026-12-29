@@ -172,6 +172,29 @@ fn two_attempts_of_a_job_share_its_source() {
     assert!(!b.has(&first) && b.has(&second) && b.source(1).exists());
     b.clear(&[&second], &[], &ALL);
     assert!(!b.source(1).exists());
+
+    // the second's record cannot be read: the source it may name stays
+    let (first, second) = (b.job(2, 1, 0), b.job(2, 2, 0));
+    let record = b.config.private_dir.join("transfers").join(format!("{second}.json"));
+    let was = fs::read(&record).unwrap();
+    fs::write(&record, b"{").unwrap();
+    let c = b.clear(&[&first], &[], &ALL);
+    assert!(!b.has(&first) && b.has(&second) && b.source(2).exists());
+    assert!(c.taken == 1 && c.bytes < 200_000, "{c:?}");
+    fs::write(&record, was).unwrap();
+    b.clear(&[&second], &[], &ALL);
+    assert!(!b.has(&second) && !b.source(2).exists());
+    // its record is gone for good: the source goes once it is old
+    let only = b.job(3, 1, 0);
+    let other = b.config.private_dir.join("transfers").join(format!("{}.json", "ee".repeat(32)));
+    fs::write(&other, b"{").unwrap();
+    b.clear(&[&only], &[], &ALL);
+    b.dated(&b.source(3), 20);
+    b.clear(&[], &[], &ALL);
+    assert!(b.source(3).exists());
+    fs::remove_file(&other).unwrap();
+    b.clear(&[], &[], &ALL);
+    assert!(!b.source(3).exists());
 }
 
 #[test]

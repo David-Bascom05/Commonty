@@ -258,7 +258,9 @@ pub fn clear(config: &Config, ask: &Ask, most: &Most, now: u64) -> Result<Cleare
                 if let Some(s) = &j.source {
                     let file = (INPUTS, s.clone());
                     match sources.get(s) {
-                        Some(1) => places.push(file),
+                        // a record that was not read may name it too: then it
+                        // stays, and goes as a stray once all can be read
+                        Some(1) if whole => places.push(file),
                         _ => freed = freed.saturating_sub(folders.size(&file).map_err(|e| e.to_string())?),
                     }
                 }

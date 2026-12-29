@@ -745,7 +745,8 @@ Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
 - All finished jobs together keep at most 500 jobs' files, 50 GiB and a
   twentieth of the disk; past that the oldest go first.
 - Nothing goes while the box still asks for the job, its unit runs, or it is
-  about to start; nor anything a record names that cannot be read.
+  about to start; nor anything a record names that cannot be read. While one
+  cannot be, no job's sealed source goes: two attempts of a job share it.
 - The box looks after each job and every hour. Clearing writes nothing before
   the files are gone, so it works on a full disk too.
 - The box's report counts what was cleared: how many jobs, by which of the
