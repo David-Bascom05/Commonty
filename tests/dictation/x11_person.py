@@ -14,6 +14,14 @@ def read(name):
         return f.read()
 
 
+def stands(name, want):
+    """Whether it comes to that within three seconds: the keys were sent, and the program has yet to read them."""
+    end = time.monotonic() + 3
+    while read(name) != want and time.monotonic() < end:
+        time.sleep(0.02)
+    return read(name) == want
+
+
 def field(name, text):
     subprocess.Popen(["python3", "/root/x11_field.py", name, text], stderr=subprocess.DEVNULL)
     return x("search", "--sync", "--onlyvisible", "--class", f"^{name}$").split()[-1]
@@ -111,10 +119,10 @@ step("the selected text and what was said of it are here", taken["text"] == "it 
 print(f"   {time.monotonic() - began:.1f} s from the press, said as {taken['say']!r}")
 go(other)
 said = d.ask(do="writeTaken", id=taken["id"], text="It is late, 会")
-step("the answer takes the words' place", read("Letter") == "Dear Ann, It is late, 会. Bye", (said, read("Letter")))
+step("the answer takes the words' place", stands("Letter", "Dear Ann, It is late, 会. Bye"), (said, read("Letter")))
 go(other)
 said = d.ask(do="writeBack", id=taken["id"])
-step("Undo brings the old words back", read("Letter") == TEXT, (said, read("Letter")))
+step("Undo brings the old words back", stands("Letter", TEXT), (said, read("Letter")))
 step("nothing went to the window in between", read("Window") == "", read("Window"))
 
 go(letter)

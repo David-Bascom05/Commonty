@@ -1,4 +1,5 @@
 """A program with a text and a password in it, which writes its text to a file whenever it changes: x11_field.py NAME TEXT"""
+import os
 import sys
 import gi
 gi.require_version("Gdk", "3.0")
@@ -15,8 +16,10 @@ box.pack_start(secret, False, False, 0)
 w.add(box)
 b = t.get_buffer()
 def save(*_):
-    with open(f"/tmp/{name}", "w") as f:
+    # whole, whenever it is read
+    with open(f"/tmp/{name}.new", "w") as f:
         f.write(b.get_text(b.get_start_iter(), b.get_end_iter(), True))
+    os.replace(f"/tmp/{name}.new", f"/tmp/{name}")
 b.connect("changed", save)
 b.set_text(text)
 save()
