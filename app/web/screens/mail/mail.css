@@ -238,6 +238,11 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 @media (max-width: 720px) {
   .cmdbar { display: none; }
   /* only while a finger is on it: text that cannot be selected is not found */
+  .items { overflow-x: clip; }
+  .msg { touch-action: pan-y; }
+  .msg.pushed { position: relative; background: var(--paper); }
+  .pushed-to { position: absolute; inset: 0 100% 0 -100%; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; background: var(--green); color: var(--paper); font-size: var(--t); font-weight: 600; }
+  .pushed-to.left { inset: 0 -100% 0 100%; justify-content: flex-start; }
   .msg.held { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .mail.picking .list .phone-tabs { display: none; }
   .folders { display: none; }

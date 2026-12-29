@@ -560,6 +560,36 @@ await look({
         await p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
         await see(`!document.querySelector(".c-menu")`, "Esc leaves the menu open");
       }
+      // on a phone a finger pushes a message out of the inbox, to either side;
+      // a little, or up and down, it does nothing, and none of it opens one
+      if (width < 720) {
+        const push = async (id, x, y = 0, half = null) => {
+          const at = await p.run(`(() => { const r = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+          const touch = (type, n) => p.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: at[0] + x * n, y: at[1] + y * n }] });
+          await touch("touchStart", 0);
+          for (let i = 1; i <= 8; i++) { await touch("touchMove", i / 8); await p.run("new Promise((r) => setTimeout(r, 40))"); }
+          await half?.();
+          await touch("touchEnd", 1);
+          await p.run("new Promise((r) => setTimeout(r, 300))");
+        };
+        const opened = `document.querySelector(".mail.reading")`;
+        for (const by of [170, -170]) {
+          await mail();
+          await see(there("1"), "the first message is not listed");
+          await push("1", by, 0, async () => {
+            if (process.argv[4]) writeFileSync(`${process.argv[4]}/pushed${by}-${width}.png`, await p.shot());
+            if (!await p.run(`(() => { const r = document.querySelector(".pushed-to").getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && document.querySelector(".items").scrollLeft === 0 && (${by} > 0 ? Math.round(r.right) === ${by} : Math.round(r.left) === innerWidth + ${by}); })()`)) found.push("what a pushed message uncovers is not beside it");
+          });
+          await see(`!${there("1")} && !${opened} && window.__mail.some((a) => a.do === "markAll" && a.archived === true && a.ids.join() === "41,40,1")`, "a message pushed aside is not archived");
+          await undo();
+          await see(there("1"), "Undo does not bring a pushed message back");
+        }
+        await p.run("window.__mail.length = 0");
+        await push("1", 60);
+        await push("1", 0, 120);
+        await push("3", 200);
+        if (await p.run(`Boolean(${opened} || document.querySelector(".pushed, .pushed-to") || document.querySelector('.msg[style*="translate"]') || window.__mail.some((a) => a.archived)) || !${there("1")} || !${there("3")}`)) found.push("a message pushed a little, scrolled past or sent is archived, opened or left aside");
+      }
       // several at once: picked by their boxes (a held finger on a phone), one
       // act for all of them, one Undo
       await mail();
