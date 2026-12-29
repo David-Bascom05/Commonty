@@ -485,6 +485,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub username: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub users_forked: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub version: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub way_out: Option<bool>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub label: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub name: String

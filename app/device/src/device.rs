@@ -359,6 +359,7 @@ pub struct Parts {
     pub privnet: crate::privnet::Privnet,
     /// the devices at home of the account's boxes (homes.rs)
     pub(crate) homes: crate::homes::Homes,
+    pub(crate) way_outs: crate::way_outs::WayOuts,
     /// signing in another way to set this device up again (a forgotten PIN,
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
@@ -756,6 +757,7 @@ impl Device {
             telling: Default::default(),
             privnet: Default::default(),
             homes: Default::default(),
+            way_outs: Default::default(),
             again: Default::default(),
             mail_key_due: Default::default(),
             setting_up: Default::default(),
@@ -860,6 +862,7 @@ impl Device {
             apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| commonty_app_core::apps::fits(a, phone_memory())).map(|a| a.to_string()).collect() },
             guest,
             network_stays,
+            way_out: self.way_out_view(),
             network_tell: unlocked && network_stays && self.network_untold(),
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),

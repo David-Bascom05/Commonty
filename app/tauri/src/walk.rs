@@ -239,6 +239,7 @@ fn status_now() -> Value {
         "offline": w.offline && w.unlocked,
         "clockWrong": w.clock_wrong && w.unlocked,
         "networkStays": w.set_up && network_up(),
+        "wayOut": crate::walk_games::way_out(),
         "networkTell": w.unlocked && network_up() && !crate::walk_games::TOLD.load(Ordering::SeqCst),
         "filesAlone": if w.unlocked { 0 } else { w.files_alone },
         "appsAlone": if w.unlocked { 0 } else { w.apps_alone },
@@ -1599,7 +1600,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
         }
-        for (name, of) in [("networkStays", &crate::walk_games::STAYS), ("networkTold", &crate::walk_games::TOLD), ("networkWaits", &crate::walk_games::WAITS), ("networkPhone", &crate::walk_games::PHONE)] {
+        for (name, of) in [("networkStays", &crate::walk_games::STAYS), ("networkTold", &crate::walk_games::TOLD), ("networkWaits", &crate::walk_games::WAITS), ("networkPhone", &crate::walk_games::PHONE), ("wayOutHere", &crate::walk_games::WAY_HERE), ("wayOutAway", &crate::walk_games::WAY_AWAY)] {
             if let Some(v) = value[name].as_bool() {
                 of.store(v, Ordering::SeqCst);
             }
@@ -3468,6 +3469,15 @@ fn desktop() -> Vec<Step> {
         s("NetworkStaysOn", "__w.world({ networkWaits: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=[...document.querySelectorAll('.network-stays .meta')].some((m) => m.textContent === 'Stays open while locked') && [...document.querySelectorAll('.network-stays .title .text')].some((t) => t.textContent === '127.0.0.1:40001 to db.david.internal, port 5432')"),
         s("NetworkPhone", "__w.world({ networkPhone: true }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'network' }))", "=[...document.querySelectorAll('.network-tab .nets .card')].map((c) => c.textContent.includes('On this phone it works inside Commonty only, while your private network stays on.')).join() === 'false,true'"),
         s("NetworkStaysBack", "__w.world({ networkPhone: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.network-stays [role=switch]')"),
+        // internet through home: nothing of it until a box offers it; its sentence before it is on; this device
+        // through it; the box away, said wherever one is; and this connection instead
+        s("WayOutNone", "import('./app.js').then((m) => m.go('settings', { tab: 'network' }))", "=!!document.querySelector('.network-tab .fwd') && !document.querySelector('.internet-home .sect')"),
+        s("WayOutBox", "__w.world({ wayOutHere: true }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'network' }))", "=document.querySelector('[data-way-box] .meta')?.textContent.includes('whoever has the internet contract there') && !document.querySelector('[data-way-here]')"),
+        s("WayOutAllowed", "document.querySelector('[data-way-box] [role=switch]').click()", "=document.querySelector('[data-way-here] [role=switch]')?.ariaChecked === 'false'"),
+        s("WayOutOn", "document.querySelector('[data-way-here] [role=switch]').click()", "=document.querySelector('[data-way-here] .meta')?.textContent === \"All of this device's internet goes this way\" && document.getElementById('banner').hidden"),
+        s("WayOutStopped", "__w.world({ wayOutAway: true }).then(() => import('./app.js')).then((m) => m.refresh())", "=document.querySelector('[data-way-here] .meta')?.textContent === 'attic does not answer. Internet is stopped.' && !document.getElementById('banner').hidden"),
+        s("WayOutInstead", "__w.click('#banner c-button button', 'Use this connection instead')", "=document.getElementById('banner').hidden && document.querySelector('[data-way-here] [role=switch]')?.ariaChecked === 'false'"),
+        s("WayOutGone", "__w.world({ wayOutHere: false, wayOutAway: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.network-stays [role=switch]')"),
         s("NetworkStaysOff", "document.querySelector('.network-stays [role=switch]').click()", "=document.querySelector('.network-stays .meta')?.textContent === 'It ends when Commonty locks' && document.querySelectorAll('.network-stays c-row').length === 1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),

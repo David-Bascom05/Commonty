@@ -416,6 +416,7 @@ async function readStatus() {
   }
 }
 
+let wayAgain = 0;
 export async function refresh() {
   const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
@@ -429,6 +430,9 @@ export async function refresh() {
   settle();
   countFriends();
   renderBanner();
+  // whether it goes is asked again while it is on
+  clearTimeout(wayAgain);
+  if (status.wayOut != null) wayAgain = setTimeout(() => refresh().catch(() => {}), 5000);
   offline = Boolean(status.offline);
   clockWrong = Boolean(status.clockWrong);
   renderOffline();
@@ -583,10 +587,17 @@ function renderBanner() {
   const ready = status?.updateReady;
   // the users service showed two histories (accounts.md, Names: copies)
   const forked = status?.usersForked;
-  b.hidden = !(ready || forked) || current?.screen.frame !== "app";
-  b.classList.toggle("offline", Boolean(forked));
+  // the person's word was that nothing goes out another way: said wherever they are
+  const stopped = status?.unlocked && status.wayOut === false;
+  b.hidden = !(ready || forked || stopped) || current?.screen.frame !== "app";
+  b.classList.toggle("offline", Boolean(forked || stopped));
   if (forked) {
     b.replaceChildren(el("span", { text: "The users service showed two different histories. Account changes are stopped; tell your fleet's admins." }));
+  } else if (stopped) {
+    b.replaceChildren(el("span", { text: "Your box at home does not answer. Internet is stopped." }),
+      el("c-button", { label: "Use this connection instead", size: "tiny", onclick: async () => {
+        try { await invoke("network", { action: { do: "wayOut", box: null } }); await refresh(); } catch (e) { fail(e); }
+      } }));
   } else if (ready) {
     b.replaceChildren(el("span", { text: `Commonty ${ready} is ready` }),
       el("c-button", { label: "Lock to update", size: "tiny", onclick: lock }));

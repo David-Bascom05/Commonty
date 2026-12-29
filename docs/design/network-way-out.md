@@ -1,8 +1,8 @@
 # Internet through home
 
-Design, 2026-12-29. David decided the points at the end. The box's side is
-built and off on every box (`commonty.storage.wayOut`); a device cannot use it
-yet.
+Design, 2026-12-29. David decided the points at the end. The box's side and
+the device's on Linux are built. It is off on every box
+(`commonty.storage.wayOut`), and no device shows it until a box offers it.
 It builds on [compute.md](compute.md), Networking, and on
 [network-locked.md](network-locked.md).
 
@@ -81,6 +81,47 @@ leads there. Android itself lets a few checks of its own past even that.
 At a lock it stays on, or a phone would be offline in a pocket. So a stolen,
 locked device can use the home's internet until it is removed. It could not have
 switched the box on: that needs an unlocked device.
+
+### On a Linux computer
+
+- **What holds everything else shut** (`core/network/src/out/closed.rs`) is one
+  interface, `cmtyout`, with routing rules and a firewall table that refuses
+  whatever would leave another way: programs that choose the Wi-Fi's interface
+  themselves, names asked of the Wi-Fi's server, printers and all that is said
+  to everybody on the Wi-Fi. Each packet is looked at where it leaves. What
+  needs an administrator is made once, by the helper that makes the private
+  networks' interfaces.
+- No program of ours stays with those rights. systemd runs a short script of
+  the system's own tools, which puts back a rule that went missing and takes
+  everything away once the interface is gone. If the script is killed, all
+  stays shut and systemd starts it again.
+- **The networks' service carries it** ([network-locked.md](network-locked.md)),
+  so it goes on while Commonty is locked or closed. A computer that cannot run
+  that service does not offer it, and the private network is not turned off
+  beside it. The interface is the person's, so turning it off asks for no
+  administrator.
+- **Commonty's own connections go directly** from that service alone, known by
+  where the kernel started it. The app itself goes through home like every
+  other program, or a browser it opens would go directly with it.
+- Turning it off needs an unlocked app: whoever holds a locked computer cannot
+  lead its traffic onto the Wi-Fi.
+- **It ends when the person signs out**, or others who use the computer would
+  have no internet, and when the computer restarts or the device is removed. It
+  is then off until it is turned on again.
+
+What it does not do yet:
+
+- While it is on, the app reaches the person's own boxes at that home through a
+  relay, as the box refuses its own home.
+- Where the computer asks its names through a program of its own
+  (systemd-resolved), relays known by name alone are not found while the box is
+  away. Those of our boxes are known by address.
+- Containers and virtual machines on the computer have no internet meanwhile.
+- "Reach devices on this Wi-Fi" and "Sign in to this Wi-Fi" are not built: turn
+  it off for that.
+- While Commonty is closed or locked nobody is told that the internet stopped;
+  the lock screen says it.
+- A program with an administrator's rights can go round it.
 
 ## So that it does not crowd out the box
 
@@ -206,13 +247,13 @@ to a nearer place than the device's, which favours it.
 
 ## Threats, each with its test
 
-Those of the device's side have none yet.
-
 | Threat | Test |
 |---|---|
-| a packet or a name leaves beside the tunnel: at the start, at the end, when the box or the app dies, at a change of network | a machine test records everything on the device's outer link: only the tunnel |
-| IPv6 leaks where the home has none | the same, with IPv6 on the Wi-Fi alone |
-| the Wi-Fi hands out routes or a name server of its own | the same, with a hostile DHCP server |
+| a packet or a name leaves beside the tunnel: at the start, at the end, when the box or the app dies, at a change of network | `tests/network/way-out-device.py` records everything on a computer's outer link: only the tunnel, also with the app, the box, the script or its rules gone |
+| IPv6 leaks where the home has none | the same, with IPv6 on the Wi-Fi |
+| the Wi-Fi hands out routes or a name server of its own | the same, with such routes and a name server of the Wi-Fi's |
+| the person is told that it goes when it does not, or a relay carries it | `core/network/tests/out_device.rs` |
+| locked, closed or killed it goes another way; signed out it leaves others without internet | `tests/network/locked.py` |
 | somebody else's device, a removed one, a network key that asks to switch it on | `only_the_owners_own_devices_use_it_and_a_locked_one_changes_nothing` (`core/storage/net/tests/way_out.rs`) |
 | the way out reaches the home, the router, the box or the fleet's addresses | `tests/network/way-out-box.py`: program and firewall together, and the firewall alone |
 | data from outside takes over the program, which then asks the storage authority to read, write or delete | `tests/network/way-out.py`: from inside this unit and the one that looks at the home, the authority's socket refuses, also after the authority restarts |
@@ -222,8 +263,8 @@ Those of the device's side have none yet.
 
 ## Order
 
-Measured, the two queues mended, the limit and the box's side built. Next the
-device on Linux, where a machine can test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
+Measured, the two queues mended, the limit, the box's side and the device on
+Linux built. Next the phone, where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.
 

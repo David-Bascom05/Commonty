@@ -47,6 +47,7 @@ pub mod plans;
 pub mod played;
 pub mod privnet;
 pub mod homes;
+pub mod way_outs;
 pub mod reads;
 pub mod recovery_test;
 pub mod saves;

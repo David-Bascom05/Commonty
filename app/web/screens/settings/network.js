@@ -5,6 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
+import { internetHome } from "./internet-home.js";
 
 const ask = (action) => invoke("network", { action });
 
@@ -75,6 +76,8 @@ export function networkSwitch(title) {
 
 export function networkTab() {
   const body = el("c-sections", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
+  // drawn by itself: a forward added does not begin it anew
+  const home = internetHome();
   const draw = () => ask({ do: "status" }).then((s) => {
     const nets = s.networks.length ? s.networks.map((n) => networkCard(n, s)) : [el("div", { className: "empty", text: "No networks yet" })];
     const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {
@@ -86,7 +89,8 @@ export function networkTab() {
     body.replaceChildren(
       section("Networks", el("div", { className: "nets" }, ...nets)),
       section("Forwards", s.forwards.length ? fwds : el("div", { className: "empty", text: "None" }), forwardForm(draw)),
-      section("This device", el("div", { className: "card rows" }, systemRow(s, draw))));
+      section("This device", el("div", { className: "card rows" }, systemRow(s, draw))),
+      home);
   }).catch((e) => { body.replaceChildren(el("div", { className: "empty", text: "Networks could not be read" })); fail(e); });
   draw();
   return body;

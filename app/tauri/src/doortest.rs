@@ -450,7 +450,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore",
             "delete", "undelete", "settings", "suggest", "chooseFolders", "addFolders",
         ]),
-        ("network", &["status", "forward", "unforward", "system", "stays", "staysTold", "invites", "home", "homeScan", "homeSwitch"]),
+        ("network", &["status", "forward", "unforward", "system", "stays", "staysTold", "invites", "home", "homeScan", "homeSwitch", "wayOuts", "wayOutAllow", "wayOut"]),
         ("nas", &["all", "begin", "waiting", "allow", "set", "remove", "list", "save"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),

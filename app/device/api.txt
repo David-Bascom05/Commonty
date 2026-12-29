@@ -51,6 +51,7 @@ crate: pub mod trust
 crate: pub mod tv_page
 crate: pub mod tvs
 crate: pub mod uploads
+crate: pub mod way_outs
 crate: pub use commonty_accounts::away
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
@@ -1347,3 +1348,9 @@ crate::uploads: impl Root
 crate::uploads: impl Taken
 crate::uploads: impl<R: Read> Read for Counted<'_, R>
 crate::uploads_folder: impl Known
+crate::way_outs: #[derive(Default)] pub struct WayOuts
+crate::way_outs: impl Device
+crate::way_outs: impl Device :: pub fn way_out_allow(&self, key: &str, on: bool) -> Result<(), String>
+crate::way_outs: impl Device :: pub fn way_out_ends(&self) -> Result<(), String>
+crate::way_outs: impl Device :: pub fn way_out_through(&self, key: &str) -> Result<(), String>
+crate::way_outs: impl Device :: pub fn way_outs_shown(&self) -> Result<Value, String>

@@ -46,12 +46,13 @@ impl Drop for Busy {
     }
 }
 
-async fn asked(t: Arc<dyn Transport>, addr: NodeAddr, ask: Ask, wait: Duration) -> Result<Value, String> {
+/// One ask of a box, and its answer
+pub(crate) async fn asked(t: Arc<dyn Transport>, addr: NodeAddr, alpn: &[u8], ask: &impl serde::Serialize, wait: Duration) -> Result<Value, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let out = tokio::time::timeout(wait, async {
-        let conn = t.dial(&addr, ALPN).await.map_err(|e| e.to_string())?;
+        let conn = t.dial(&addr, alpn).await.map_err(|e| e.to_string())?;
         let mut s = conn.open().await.map_err(|e| e.to_string())?;
-        s.send.write_all(&serde_json::to_vec(&ask).map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?;
+        s.send.write_all(&serde_json::to_vec(ask).map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?;
         s.send.shutdown().await.map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         (&mut s.recv).take(1 << 20).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
@@ -113,7 +114,7 @@ impl Device {
         let (keeper, said, waiting) = (keeper.clone(), self.homes.said.clone(), self.privnet.home.clone());
         rt.spawn(async move {
             let _busy = busy;
-            let r = settle(&keeper, &account, &key, &*device, || waiting.of(&key), |took| waiting.done(&key, took), |a| asked(t.clone(), addr.clone(), a, ASK_WAIT)).await;
+            let r = settle(&keeper, &account, &key, &*device, || waiting.of(&key), |took| waiting.done(&key, took), |a| { let (t, addr) = (t.clone(), addr.clone()); async move { asked(t, addr, ALPN, &a, ASK_WAIT).await } }).await;
             if let Err(e) = &r {
                 eprintln!("home: {}: {e}", hex::encode(&key[..4]));
             }
@@ -158,7 +159,7 @@ impl Device {
     pub fn home_scan(&self, key: &str) -> Result<Value, String> {
         let key = self.home_box(key)?;
         let (addr, t, rt) = self.with_client(|c| self.net.box_dial_key(c, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
-        let v = crate::net::off_runtime(|| rt.block_on(asked(t, addr, Ask::Scan, SCAN_WAIT)))?;
+        let v = crate::net::off_runtime(|| rt.block_on(asked(t, addr, ALPN, &Ask::Scan, SCAN_WAIT)))?;
         let found: Vec<Found> = serde_json::from_value(v["found"].clone()).map_err(|_| "the box said something else".to_string())?;
         // the box's words, made fit to show here too
         let found: Vec<Value> = found.into_iter().filter(|f| commonty_network::home::valid_mac(&f.mac)).map(|f| {
@@ -194,7 +195,7 @@ impl Device {
         Ok(())
     }
 
-    fn home_box(&self, key: &str) -> Result<Key, String> {
+    pub(crate) fn home_box(&self, key: &str) -> Result<Key, String> {
         self.home_boxes()?.into_iter().map(|(k, _)| k).find(|k| hex::encode(k) == key).ok_or_else(|| "no box of yours by that key".into())
     }
 }

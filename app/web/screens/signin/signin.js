@@ -547,7 +547,9 @@ export const locked = {
       below: [
         ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,
         forgot,
-        status?.networkStays ? networkOn() : null,
+        status?.wayOut === false ? el("c-notice", { tone: "warn", text: "Your box at home does not answer. Internet is stopped. Unlock to use this connection instead." }) : null,
+        // it carries the internet meanwhile, and is not turned off beside it
+        status?.networkStays && status.wayOut == null ? networkOn() : null,
       ],
       unlock: async (pin) => {
         try {

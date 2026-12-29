@@ -186,6 +186,9 @@ pub struct Status {
     /// the private network is up and stays so while Commonty is locked
     /// (docs/design/network-locked.md), also shown while it is
     pub network_stays: bool,
+    /// all of this device's internet goes through a box at home: whether it
+    /// goes now, or is stopped
+    pub way_out: Option<bool>,
     /// unlocked, it is, and the person has not been told yet
     pub network_tell: bool,
     /// what this device still has to upload, and why it waits, if it does

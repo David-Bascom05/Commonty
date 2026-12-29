@@ -1432,6 +1432,21 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             device.home_switch(action["box"].as_str().ok_or("which box")?, &action["device"], on)?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        // internet through home: which boxes let this account's devices use
+        // theirs, one told so, and this device going through one
+        Some("wayOuts") => device.way_outs_shown(),
+        Some("wayOutAllow") => {
+            device.way_out_allow(action["box"].as_str().ok_or("which box")?, action["on"].as_bool().ok_or("on or off")?)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        Some("wayOut") => {
+            match &action["box"] {
+                // this device's own connection instead
+                serde_json::Value::Null => device.way_out_ends()?,
+                b => device.way_out_through(b.as_str().ok_or("which box")?)?,
+            }
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // a game server's invite list: the members it lets join, signed here
         Some("invites") => {
             let keys = |v: &serde_json::Value| -> Result<Vec<[u8; 32]>, String> {

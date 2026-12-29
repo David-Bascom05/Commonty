@@ -635,12 +635,33 @@ pub static WAITS: AtomicBool = AtomicBool::new(false);
 /// as on a phone, which has one VPN, with a network of one's own and an organisation's
 pub static PHONE: AtomicBool = AtomicBool::new(false);
 
+/// internet through home: a box offers it, and is away
+pub static WAY_HERE: AtomicBool = AtomicBool::new(false);
+pub static WAY_AWAY: AtomicBool = AtomicBool::new(false);
+// allowed on the box, and this device through it
+static WAY_ALLOWED: AtomicBool = AtomicBool::new(false);
+static WAY_ON: AtomicBool = AtomicBool::new(false);
+
+/// As the status says it
+pub fn way_out() -> Option<bool> {
+    WAY_ON.load(Ordering::SeqCst).then(|| !WAY_AWAY.load(Ordering::SeqCst))
+}
+
+fn way_outs() -> Value {
+    let boxes = if WAY_HERE.load(Ordering::SeqCst) { vec![json!({ "key": "a1", "name": "attic", "on": WAY_ALLOWED.load(Ordering::SeqCst), "devices": 1, "today": 1_200_000_000u64 })] } else { vec![] };
+    let now = way_out().map(|goes| json!({ "box": "a1", "name": "attic", "is": if goes { "through" } else { "trying" } }));
+    json!({ "offered": true, "up": true, "now": now, "boxes": boxes, "asking": false })
+}
+
 pub fn network(action: &Value) -> Result<Value, String> {
     static ON: AtomicBool = AtomicBool::new(false);
     match action["do"].as_str() {
         Some("system") => ON.store(action["on"] == true, Ordering::SeqCst),
         Some("stays") => STAYS.store(action["on"] == true, Ordering::SeqCst),
         Some("staysTold") => TOLD.store(true, Ordering::SeqCst),
+        Some("wayOuts") => return Ok(way_outs()),
+        Some("wayOutAllow") => WAY_ALLOWED.store(action["on"] == true, Ordering::SeqCst),
+        Some("wayOut") => WAY_ON.store(!action["box"].is_null(), Ordering::SeqCst),
         _ => {}
     }
     let (stays, waits) = (STAYS.load(Ordering::SeqCst), WAITS.load(Ordering::SeqCst));
