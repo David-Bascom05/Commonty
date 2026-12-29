@@ -34,3 +34,4 @@ The first time, the app asks whether git may use Commonty. Choose **Allow**.
 ## Related
 
 - [Clone a repository](clone.md)
+- [Give a program an API key](../../developers/api-keys.md)

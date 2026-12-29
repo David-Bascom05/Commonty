@@ -9,10 +9,10 @@ class Notice extends Kit {
     this.classList.remove("ok", "warn");
     if (tone !== "wait") this.classList.add(tone);
     this.role = tone === "warn" ? "alert" : "status";
-    this.append(icon({ wait: "clock", ok: "ok", warn: "warn" }[tone] ?? "clock"), el("span", { text: wrong ? wrong.text ?? String(wrong) : this.opt("text", "") }));
-    // asked for only when something is wrong; one taken away meanwhile, as by
-    // a lock, is not kept after it
-    if (wrong) import("./failure.js").then((m) => { if (this._failure === wrong && this.isConnected && !this.querySelector(".c-copy")) this.append(m.copyDetails(m.keep(m.failure(wrong)))); });
+    // (one taken away meanwhile, as by a lock, is not kept after it)
+    this.append(icon({ wait: "clock", ok: "ok", warn: "warn" }[tone] ?? "clock"), this.said = el("span", { text: wrong ? wrong.text ?? String(wrong) : this.opt("text", "") }));
+    // asked for only when something is wrong
+    if (wrong) import("./failure.js").then((m) => { if (this._failure !== wrong || !this.isConnected || this.querySelector(".c-copy")) return; const f = m.keep(m.failure(wrong)); this.said.textContent = f.text; this.append(...m.beside(f)); });
   }
 }
 prop(Notice, "tone", "text", "failure");

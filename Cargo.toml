@@ -14,19 +14,40 @@ members = [
     "core/vmm",
     "core/control/worker",
     "core/control/agent",
+    "core/records/core",
+    "core/records/sim",
+    "core/records/rules",
+    "core/records/store",
     "core/control/jobs",
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",
+    "core/storage/sim",
+    "core/sim",
+    "core/drive",
+    "core/backup",
+    "core/backup/testing",
     "core/storage/convert",
     "core/storage/ffmpeg",
     "core/storage/media",
+    "core/translate",
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/people",
+    "core/contacts",
+    "core/calendar",
     "core/ai/runtime",
     "core/ai/engine",
     "core/ai/device",
+    "core/ai/box",
+    "core/voice",
+    "core/voice/mic",
+    "core/voice/run",
+    "core/voice/typex",
+    "core/voice/portal",
+    "core/voice/typewin",
+    "core/voice/typemac",
     "core/monty/api",
     "core/monty/all",
 
@@ -74,7 +95,12 @@ members = [
     "core/pages/core",
     "core/pdf",
     "core/pdf/edit",
+    "app/shared/notify",
+    "core/sheets",
+    "core/words",
     "app/shared/pdf",
+    "app/shared/take",
+    "app/shared/cast",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",
@@ -91,6 +117,7 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/loopback",
+    "core/web",
     "core/monty",
 
     "core/passwords",
@@ -99,6 +126,7 @@ members = [
     "core/power",
     "core/shapes",
     "app/core",
+    "app/backup",
     "app/keystore",
     "app/authn",
     "app/device",
@@ -108,6 +136,7 @@ members = [
     "app/files",
     "app/music",
     "app/pages",
+    "app/people",
     "app/mail",
     "app/projects",
     "app/ai",
@@ -115,6 +144,8 @@ members = [
     "app/computers",
     "app/passwords",
     "app/games",
+    "app/dictation",
+    "app/translate",
     "app/updater",
     "app/tauri",
     "app/agent",
@@ -141,6 +172,66 @@ debug = "line-tables-only"
 
 [profile.test]
 opt-level = 1
+
+# the app's own crates, all of app/, are built as they are written: half of the
+# tests' build, and what takes a test's time is in core/ (docs/design/ci.md,
+# Debug information and optimisation; .github/tests/test_test_rustc.py)
+[profile.test.package.commonty-agent]
+opt-level = 0
+[profile.test.package.commonty-app]
+opt-level = 0
+[profile.test.package.commonty-app-ai]
+opt-level = 0
+[profile.test.package.commonty-app-authn]
+opt-level = 0
+[profile.test.package.commonty-app-backup]
+opt-level = 0
+[profile.test.package.commonty-app-computers]
+opt-level = 0
+[profile.test.package.commonty-app-core]
+opt-level = 0
+[profile.test.package.commonty-app-device]
+opt-level = 0
+[profile.test.package.commonty-app-dictation]
+opt-level = 0
+[profile.test.package.commonty-app-files]
+opt-level = 0
+[profile.test.package.commonty-app-games]
+opt-level = 0
+[profile.test.package.commonty-app-git]
+opt-level = 0
+[profile.test.package.commonty-app-keystore]
+opt-level = 0
+[profile.test.package.commonty-app-mail]
+opt-level = 0
+[profile.test.package.commonty-app-movies]
+opt-level = 0
+[profile.test.package.commonty-app-music]
+opt-level = 0
+[profile.test.package.commonty-app-org]
+opt-level = 0
+[profile.test.package.commonty-app-pages]
+opt-level = 0
+[profile.test.package.commonty-app-passwords]
+opt-level = 0
+[profile.test.package.commonty-app-people]
+opt-level = 0
+[profile.test.package.commonty-app-photos]
+opt-level = 0
+[profile.test.package.commonty-app-projects]
+opt-level = 0
+[profile.test.package.commonty-app-translate]
+opt-level = 0
+[profile.test.package.commonty-app-updater]
+opt-level = 0
+[profile.test.package.commonty-shared-cast]
+opt-level = 0
+[profile.test.package.commonty-shared-notify]
+opt-level = 0
+[profile.test.package.commonty-shared-pdf]
+opt-level = 0
+[profile.test.package.commonty-shared-take]
+opt-level = 0
 
 # dependencies: opt-level 1, and no debug information nobody reads
 [profile.dev.package."*"]

@@ -122,8 +122,7 @@ impl World {
         u.sign_up(&bob.account, "bob", bob.keys.signer(), bob.device(), None).unwrap();
         let acme = u.found(&a, alice.device(), "acme").unwrap();
         let record = u.access_create(&a, alice.device(), &acme, AccessKind::Work).unwrap();
-        let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
-        u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
+        u.comes_in(&record, (&a, alice.device()), (&bob.id(), bob.device()), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
         let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
         World { u, local, alice, bob, acme, record, signers }
     }
@@ -473,7 +472,10 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     assert!(w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Invite { thing: bobs, token: hex::encode([45u8; 32]) }).is_err());
     let proof = commonty_accounts_guests::prove(&secret, &gus.id());
     let ledger = w.u.guest_step(&gus.id(), gus.device(), &G::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
-    let rec = ledger.to_string().into_bytes();
+    // his answer is that server's record alone
+    let [rec] = &kept::guest_records(&ledger)[..] else { panic!("{ledger}") };
+    let rec = rec.clone();
+    assert!(matches!(Rec::decode(&rec), Some(Rec::GuestsAt { .. })));
     // the newer log (gus's account) and his chain, then the ledger
     w.u.state().unwrap();
     let mut recs = kept::log_records(&w.u.records(), w.u.signed_head());
@@ -486,13 +488,34 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     }
     let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
     assert!(game(&k).carries(&nk(gus.device())), "gus reaches alice's server");
-    // what a box's relay asks of a guest's key: the ledger's grant to the
-    // account whose chain lists it, for that thing only
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(true));
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &commonty_accounts_guests::game_thing(&w.alice.id(), "other")), Some(false));
-    assert_eq!(k.guest_reaches(&nk(w.alice.device()).0, &craft), Some(false));
-    // what the Worker serves a member's device is the same ledger, unchanged
-    assert_eq!(w.u.guests_ledger(&w.alice.id(), w.alice.device()).unwrap(), ledger);
+    // what a box's relay asks of a guest's key: on a game server's network
+    // now; a member's device is there too, and is no guest's
+    let served = |k: &Keeper| k.guest_devices(now()).into_iter().collect::<Vec<_>>();
+    assert_eq!(served(&k), [nk(gus.device()).0]);
+    // whose chain is a guest's: gus's at the root the log holds, no member's,
+    // no stranger's, and nobody's while no log is held
+    assert!(k.is_guests(&gus.chain) && !k.is_guests(&w.alice.chain) && !w.keeper().is_guests(&gus.chain));
+    assert!(!k.is_guests(&Person::new(7, &[("pc", 77)]).chain));
+    // a grant alone lets nobody through a relay: his own chain must be held
+    let without = w.keeper();
+    without.take(&w.all(), now());
+    let his = kept::chain_record(&gus.chain);
+    without.take(&recs.iter().filter(|r| **r != his).cloned().collect::<Vec<_>>(), now());
+    assert!(game(&without).carries(&nk(w.alice.device())) && served(&without).is_empty());
+    without.take(&[his], now());
+    assert_eq!(served(&without), [nk(gus.device()).0]);
+    // what the Worker serves a member's device is the same record, unchanged,
+    // after the whole ledger
+    let read = kept::guest_records(&w.u.guests_ledger(&w.alice.id(), w.alice.device()).unwrap());
+    assert!(matches!(Rec::decode(&read[0]), Some(Rec::Guests { .. })) && read[1..] == [rec.clone()]);
+    // a box of an earlier release puts him there by the whole ledger alone
+    let old = w.keeper();
+    old.take(&recs, now());
+    old.take(&read[..1], now());
+    assert!(game(&old).carries(&nk(gus.device())));
+    // and what the feed carries his device has no more of the ledger than that
+    let his = k.for_device(&nk(gus.device()).0, now());
+    assert!(his.iter().any(|r| Rec::decode(r) == Rec::decode(&rec)) && !his.iter().any(|r| matches!(Rec::decode(r), Some(Rec::Guests { .. }))));
     // guests' names and grants go to no one else: not unsigned, not the old
     // GET, not a guest, not a key that is not the account's device
     use commonty_accounts::transport::Transport as _;
@@ -510,10 +533,73 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     assert_eq!(k.take(&[rec], now()).1, vec![Refused::Stale]);
     // revoked: the next version, and gus is off at once
     let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft.clone() }).unwrap();
-    assert!(k.take(&[after.to_string().into_bytes()], now()).1.is_empty());
+    assert!(k.take(&kept::guest_records(&after), now()).1.is_empty());
     assert!(!game(&k).carries(&nk(gus.device())));
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(false));
-    assert_eq!(w.keeper().guest_reaches(&nk(gus.device()).0, &craft), None, "no ledger held, no answer");
+    assert!(served(&k).is_empty() && k.is_guests(&gus.chain), "off every server: no relay serves him, though he is a guest still");
+}
+
+// Of a server's guests the newer of the whole ledger and the server's own
+// record is the word, whichever comes first, and after a restart; a revoke
+// holds against every older record of either kind, and one server's record
+// says nothing of another's. A guest's device is never sent the whole ledger
+#[test]
+fn a_servers_own_record_and_the_whole_ledger_agree_on_who_is_off() {
+    use commonty_accounts_worker::guestbook::{short_key, ServerGrant, ServerGuests};
+    use commonty_network::book::Records as _;
+    let w = World::new();
+    let (craft, other) = (commonty_accounts_guests::game_thing(&w.alice.id(), "craft"), commonty_accounts_guests::game_thing(&w.alice.id(), "other"));
+    let by = w.alice.id();
+    let grant = |g: u8, thing: &str| Grant { guest: [g; 32], thing: thing.into(), by, at: 1 };
+    let whole = |v: u64, grants: Vec<Grant>| kept::sign_guests(&key(NAMES), &Ledger::of(v, &Guests { grants, ..Guests::default() })).encode();
+    let at = |v: u64, thing: &str, guests: &[u8]| {
+        let grants = guests.iter().map(|g| ServerGrant { guest: short_key(&[*g; 32]), name: format!("g{g}"), by: short_key(&by), at: 1 }).collect();
+        kept::sign_server_guests(&key(NAMES), &ServerGuests { thing: thing.into(), version: v, grants }).encode()
+    };
+    let on = |k: &Keeper| {
+        let mut v: Vec<(u8, bool)> = k.guests().grants.iter().map(|g| (g.guest[0], g.thing == craft)).collect();
+        v.sort();
+        v
+    };
+    // 7 on craft and 8 on other; then 7 off craft at version 5; 9 on it at 6
+    let steps = [
+        whole(4, vec![grant(7, &craft), grant(8, &other)]),
+        at(4, &craft, &[7]),
+        at(3, &other, &[8]),
+        at(5, &craft, &[]),
+        whole(5, vec![grant(8, &other)]),
+        at(6, &craft, &[9]),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = 1u32;
+    for turn in 0..200 {
+        let mut order: Vec<usize> = (0..steps.len()).collect();
+        for i in (1..order.len()).rev() {
+            rng = rng.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            order.swap(i, (rng >> 16) as usize % (i + 1));
+        }
+        let path = dir.path().join(format!("{turn}.json"));
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        let mut off = false;
+        for i in order {
+            k.take(&[steps[i].clone()], now());
+            off |= i >= 3;
+            assert!(!off || !on(&k).contains(&(7, true)), "off, whatever else comes");
+        }
+        assert_eq!(on(&k), [(8, false), (9, true)]);
+        assert_eq!(on(&Keeper::new(w.signers.clone(), Some(path))), [(8, false), (9, true)]);
+    }
+    // forged, changed, for no game server
+    let k = w.keeper();
+    let Some(Rec::GuestsAt { body, sig }) = Rec::decode(&at(7, &craft, &[7])) else { unreachable!() };
+    for (rec, why) in [
+        (Rec::GuestsAt { body: body.replace("\"version\":7", "\"version\":8"), sig: sig.clone() }.encode(), Refused::Forged),
+        // the whole ledger's signature is not a server's, nor the other way
+        (Rec::Guests { body, sig }.encode(), Refused::Forged),
+        (at(7, "photos:x", &[7]), Refused::Malformed),
+    ] {
+        assert_eq!(k.take(&[rec], now()).1, [why]);
+    }
+    assert!(on(&k).is_empty());
 }
 
 // One owner who made servers under ever new names has used up their own

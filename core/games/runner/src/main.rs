@@ -35,7 +35,25 @@ fn main() {
         wrap,
         xvfb: std::env::var("COMMONTY_GAME_XVFB").ok(),
     };
+    // systemd's word as the VM goes off, waited for by one thread. Blocked
+    // before any other starts; what is spawned gets it back
+    let off = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    };
     let runner = Runner::new(layout, spec);
+    let ends = runner.clone();
+    std::thread::spawn(move || {
+        let mut sig = 0;
+        while unsafe { libc::sigwait(&off, &mut sig) } != 0 {}
+        if let Some(c) = ends.control() {
+            c.off();
+        }
+        std::process::exit(0)
+    });
     runner.begin().unwrap_or_else(|e| panic!("{e}"));
     if let Some(port) = channel {
         let r = runner.clone();

@@ -1,6 +1,7 @@
 # What takes minutes to build and changes only with a lock file, kept in
 # main's cache for every run: the few parts of the VM tests' machines
-# (tests/kept.nix) and the outside crates of os.yml's checks. GitHub lets no
+# (tests/kept.nix), the outside crates of os.yml's checks, the AI engine's C
+# and C++ and the translator's ONNX Runtime. GitHub lets no
 # branch write what main's runs saved
 name: kept
 on:
@@ -10,10 +11,16 @@ on:
       - flake.lock
       - Cargo.nix
       - core/rust.nix
+      - core/ai/engine/native/**
+      - core/ai/engine/vendor/**
       - tests/kept.nix
+      - core/translate/native/listen.nix
+      - core/translate/native/onnxruntime/**
+      - app/android.nix
       - os/base/system/kernel.nix
       - .github/kept.py
       - .github/nix-crates.py
+      - .github/translate-kept.py
       - .github/workflows/kept.yml
   # GitHub drops what no run read for a week
   schedule:
@@ -80,4 +87,31 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/crates
+          key: ${{ steps.key.outputs.key }}
+
+  translate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - id: key
+        run: echo "key=$(python3 -B .github/translate-kept.py key)" >> "$GITHUB_OUTPUT"
+      - id: there
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/translate
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.there.outputs.cache-hit != 'true'
+        run: python3 -B .github/translate-kept.py make "$RUNNER_TEMP/translate" && du -sh "$RUNNER_TEMP/translate"
+      - if: github.ref == 'refs/heads/main' && steps.there.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/translate
           key: ${{ steps.key.outputs.key }}

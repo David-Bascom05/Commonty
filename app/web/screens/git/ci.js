@@ -124,11 +124,11 @@ function secretsCard(p, host) {
   const branches = text({ ariaLabel: "Branches", placeholder: "any branch" });
   const workflows = text({ ariaLabel: "Workflows", placeholder: "any workflow" });
   const said = el("span", { className: "said", role: "alert" });
-  const save = el("button", { type: "submit", className: "gbtn primary", text: "Save secret" });
+  const save = el("c-button", { type: "submit", size: "tiny", label: "Save secret" });
   let all = [];
   const draw = () => rows.replaceChildren(...(all.length ? all.map((s) => {
-    const remove = el("button", { type: "button", className: "gbtn", text: "Delete", onclick: async () => {
-      if (remove.textContent === "Delete") { remove.textContent = `Delete ${s.name}?`; remove.classList.add("danger"); return; }
+    const remove = el("c-button", { variant: "secondary", size: "tiny", label: "Delete", onclick: async () => {
+      if (remove.label === "Delete") { remove.label = `Delete ${s.name}?`; remove.variant = "danger"; remove.focus(); return; }
       remove.disabled = true;
       try { await host.data.deleteSecret(p.repo, s.name); all = all.filter((x) => x !== s); host.toast("Secret deleted"); draw(); }
       catch (e) { host.fail(e); remove.disabled = false; }
@@ -153,8 +153,8 @@ function secretsCard(p, host) {
   } }, field("Name", name), field("Value", value), field("Only on these branches", branches), field("Only for these workflows", workflows),
     el("div", { className: "buttons" }, save), said);
   host.data.secrets(p.repo).then((s) => { all = s; draw(); }).catch((e) => rows.replaceChildren(says(el("span", { className: "note" }), e)));
-  return el("section", { className: "card set ci-secrets" }, el("h2", { text: "CI secrets" }),
-    el("p", { className: "note", text: "Given to jobs on your own boxes, never to a pull request from someone else. A value cannot be read back." }), rows, form);
+  return el("section", { className: "sect ci-secrets" }, el("h2", { text: "CI secrets" }),
+    el("p", { className: "note", text: "Given to jobs on your own boxes, never to a pull request from someone else. A value cannot be read back." }), el("div", { className: "card" }, rows, form));
 }
 
 function onFailureCard(p, host) {
@@ -168,8 +168,7 @@ function onFailureCard(p, host) {
     finally { select.disabled = false; }
   });
   host.data.onFailure(p.repo).then((r) => { kept = r.onFailure ?? "default"; select.value = kept; select.disabled = false; }).catch((e) => host.fail(e));
-  return el("section", { className: "card set inline" }, el("div", { className: "grow-row ci-fails" }, el("h2", { text: "When a job fails" }),
-    el("p", { className: "note", text: "A workflow that says otherwise is followed." })), select);
+  return el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", {}, "When a job fails", el("p", { className: "note", text: "A workflow that says otherwise is followed." })), select));
 }
 
 // a button that asks once more before it deletes
@@ -223,8 +222,8 @@ function environmentsCard(p, host) {
     el("p", { className: "note", text: "Without approval, anyone who may push to an allowed branch can use its secrets." }),
     el("div", { className: "buttons" }, el("c-button", { type: "submit", label: "Save environment" })), said);
   load();
-  return el("section", { className: "card set ci-secrets" }, el("h2", { text: "Environments" }),
-    el("p", { className: "note", text: "A job that names one runs only from a branch it allows, on your own boxes, and never for a pull request." }), rows, el("h3", { text: "New environment" }), form);
+  return el("section", { className: "sect ci-secrets" }, el("h2", { text: "Environments" }),
+    el("p", { className: "note", text: "A job that names one runs only from a branch it allows, on your own boxes, and never for a pull request." }), el("div", { className: "card" }, rows, form));
 }
 
 // the runs held for the owner's approval; nothing is shown when there is none

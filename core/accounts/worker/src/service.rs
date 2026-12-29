@@ -639,6 +639,8 @@ pub struct Service {
     // said so, by account and way (`kinds_known`): an app from before it said
     // so counts as the first four
     pub(crate) kinds: BTreeMap<(Key, Key), (u8, u64)>,
+    // the day the first of them said so
+    pub(crate) kinds_from: Option<u64>,
     // the names table must be published again (mailside.rs); the last seq
     pub(crate) dir_dirty: bool,
     pub(crate) dir_seq: u64,
@@ -733,6 +735,7 @@ impl Service {
             opaque: None,
             mail_keys: BTreeMap::new(),
             kinds: BTreeMap::new(),
+            kinds_from: None,
             dir_dirty: false,
             dir_seq: 0,
             dir_next_at: 0,
@@ -878,7 +881,9 @@ impl Service {
     // many kinds it knows, kept per device, written when it changes and once a
     // week. The answer carries the least any app of the record's people knows,
     // of those that still speak for them and read a record in the last 30 days
-    // (and the week a row may be old); somebody never heard of counts as an old app
+    // (and the week a row may be old); somebody never heard of counts as an old app,
+    // and so does each device never heard of while devices have been asked for less
+    // than that long: it may only have been off
     fn kinds_known(&mut self, mut reply: Reply, body: &[u8], now: u64) -> Reply {
         use commonty_accounts_core::access::{Who, NAMED, SERVICES};
         #[derive(Deserialize)]
@@ -903,6 +908,10 @@ impl Service {
             self.kinds.remove(&(account, b));
             reply.writes.delete.push(format!("z:{}:{}", hex::encode(account), hex::encode(b)));
         }
+        let from = *self.kinds_from.get_or_insert_with(|| {
+            reply.writes.put.insert("s:kindsfrom".into(), day.to_string());
+            day
+        });
         let Some(held) = self.access.held(&record) else { return reply };
         let people = held.access.org.members.iter().map(|m| m.key).chain(held.access.grants.iter().filter_map(|g| match g.who {
             Who::Person(p) => Some(p),
@@ -910,6 +919,14 @@ impl Service {
         }));
         let least = people
             .map(|p| {
+                let silent = day < from + 37
+                    && signin::find(&self.state.signin, &p).is_some_and(|i| {
+                        let ways = &self.state.signin.accounts[i].ways;
+                        ways.iter().any(|w| w.kind == signin::DEVICE && !self.kinds.contains_key(&(p, w.key)))
+                    });
+                if silent {
+                    return first;
+                }
                 let rows = self.kinds.range((p, [0; 32])..=(p, [255; 32]));
                 rows.filter(|((_, by), (_, d))| d + 37 >= day && signin::speaker_ok(&self.state.signin, &self.state.names, &p, by)).map(|(_, (k, _))| *k).min().unwrap_or(first)
             })
@@ -945,11 +962,9 @@ impl Service {
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
-        if prefix == crate::allowance::SPENT {
-            self.allowance.supply_list(prefix, keys);
-            return;
+        if !self.allowance.supply_list(prefix, keys.clone()) {
+            self.access.listed = Some((prefix.to_string(), keys));
         }
-        self.access.listed = Some((prefix.to_string(), keys));
     }
 
     // The object's storage, every key and value, as `handle`'s writes left
@@ -974,6 +989,9 @@ impl Service {
                 || k.starts_with(crate::orgs::SNAPSHOT)
                 || k.starts_with(crate::orgs::MARK)
                 || k.starts_with(crate::orgs::INDEX)
+                || k.starts_with(crate::invited::STORED)
+                || k.starts_with(crate::invited::MARK)
+                || k.starts_with(crate::invited::YES)
             {
                 access.push((k, v));
                 continue;
@@ -1030,6 +1048,8 @@ impl Service {
                 let (account, by) = key.split_once(':').ok_or_else(bad)?;
                 let (knows, day) = v.split_once(':').ok_or_else(bad)?;
                 s.kinds.insert((hex32(account).map_err(|_| bad())?, hex32(by).map_err(|_| bad())?), (knows.parse().map_err(|_| bad())?, day.parse().map_err(|_| bad())?));
+            } else if k == "s:kindsfrom" {
+                s.kinds_from = Some(v.parse().map_err(|_| bad())?);
             } else if k == "s:dir" {
                 s.dir_dirty = v == "1";
             } else if k == "s:dirseq" {
@@ -2099,6 +2119,7 @@ impl Service {
         w.delete.push(format!("{}{hexed}", crate::ordered::COUNT));
         let id = crate::orgs::record_id(&self.owner, account);
         self.access.forget(&id, account);
+        self.access.forget_invited(&self.owner, account, w);
         let id = hex::encode(id);
         w.delete_prefix.push(format!("{}{id}:", crate::orgs::STORED));
         w.delete.push(format!("{}{id}", crate::orgs::SNAPSHOT));
@@ -2475,6 +2496,10 @@ impl Service {
         let Some(rest) = path.strip_prefix("/v1/") else {
             return Reply::error(404, "not found");
         };
+        // blind tokens (allowance.rs): allowance and stamps
+        if let Some(r) = self.tokens_route(method, rest, query, body, now, rng) {
+            return r;
+        }
         let post = method == "POST";
         let got = |r: Result<Reply, Failure>| r.unwrap_or_else(Reply::failure);
         match rest {
@@ -2485,6 +2510,8 @@ impl Service {
                 "count": self.len(),
                 // how many kinds of shared things this service takes
                 "kinds": commonty_accounts_core::access::SERVICES,
+                // nobody comes into an organisation without their own yes (invited.rs)
+                "invitations": true,
                 "head": hex::encode(self.head),
             })),
             "log" if method == "GET" => {
@@ -2522,12 +2549,10 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
-            "allowance/key" if method == "GET" => self.allowance_key(query, now),
-            "allowance/issue" if post => self.allowance_issue(body, now, rng),
-            "allowance/check" if post => self.allowance_check(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),
+            "guests/box" if post => self.guests_box(body, now),
             "git/visibility/read" if post => self.git_visibility_read(body, now),
             "git/visibility/migrated" if post => self.git_visibility_migrated(body, now),
             "access" if post && crate::orgs::ROUTES => {
@@ -2538,6 +2563,16 @@ impl Service {
                 got(self.access.post(&self.owner, &self.state, &holds, &self.records, body, now))
             }
             "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, &self.held(), body, now)),
+            "access/invite" | "access/invited" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                let holds = self.held();
+                got(match rest {
+                    "access/invite" => self.access.invite(&self.owner, &self.state, &holds, body, now),
+                    _ => self.access.invited(&self.owner, &self.state, &holds, body, now),
+                })
+            }
             "access/read" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
                     return r;

@@ -392,6 +392,112 @@ test('the relay holds every sender and every box to its budget, refusing before 
 // Spraying made-up sender keys (each signs its own frame) resets nobody's
 // count: a stranger is refused before it is counted, and a full map of
 // senders lets the one heard from longest ago go, never all of them
+// "My servers" (games.md): a guest's device no box knows yet
+test('the relay passes a guest\'s one ask by their chain, and nothing else of theirs', async () => {
+  const { RELAY_GUEST, RELAY_GUESTS_BOX, RELAY_SAVE_EVERY } = await import('./worker.js');
+  const guest = fixture.account.other_owner;
+  const device = key(fixture.account.other_seed);
+  const names = key(seed(0x31));
+  const chain = Buffer.from(fixture.account.other, 'hex').toString('base64');
+  const { env } = await service({ NAMES_KEY: names.pub });
+  let guests = { [guest]: guest };
+  let reads = 0;
+  env.USERS = {
+    fetch: async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path !== '/v1/roots') {
+        const table = JSON.stringify(path === '/v1/policies'
+          ? { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 } }, count: 9, issued: now() } : { removed: [], count: 9 });
+        const context = path === '/v1/policies' ? POLICY_CONTEXT : REMOVED_CONTEXT;
+        return new Response(JSON.stringify({ table, signature: hex(await names.sign(new TextEncoder().encode(context + table))) }));
+      }
+      reads += 1;
+      const table = JSON.stringify({ roots: { [owner.pub]: owner.pub }, ...(guests ? { guests } : {}), count: 9 });
+      return new Response(JSON.stringify({ table, signature: hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + table))) }));
+    },
+  };
+  const got = [];
+  fakeBox(env, boxA, (op) => {
+    got.push(op);
+    return [0, new Uint8Array([7])];
+  });
+  const bytes = (v) => new TextEncoder().encode(JSON.stringify(v));
+  const post = (frame, box = boxA, headers = {}) => worker.fetch(new Request(`https://storage/relay/send/${box.pub}`, { method: 'POST', headers, body: frame }), env);
+  const ask = async (who, body, more = {}) => (await sealRequest({ op: OP.servers, name: '', to: unhex(boxA.pub), body, ...more }, who.sign, unhex(who.pub))).frame;
+  const good = bytes({ chain, records: [], key: '00'.repeat(32) });
+  later(86400 - (now() % 86400));
+  assert.equal((await post(await ask(device, good))).status, 200);
+  assert.deepEqual(got, [OP.servers]);
+
+  const refused = async (frame, box) => assert.equal((await post(frame, box)).status, 403);
+  // someone else showing it, a member's device without it, a chain changed,
+  // cut or missing, another box, a body put under another's signature
+  await refused(await ask(stranger, good));
+  await refused(await ask(owner, good));
+  const bad = Buffer.from(fixture.account.other, 'hex');
+  bad[bad.length - 5] ^= 1;
+  await refused(await ask(device, bytes({ chain: bad.toString('base64') })));
+  await refused(await ask(device, bytes({ chain: chain.slice(0, 200) })));
+  await refused(await ask(device, bytes({})));
+  await refused(await ask(device, good), boxB);
+  const swapped = await ask(device, good);
+  swapped[swapped.length - 3] ^= 1;
+  await refused(swapped);
+  await refused(await ask(device, good, { name: 'x' }));
+  // any other operation of theirs
+  for (const op of [OP.list, OP.get, OP.put, OP.disks, 11, 28, 29]) await refused(await ask(device, good, { op }));
+  assert.equal(got.length, 1, 'none of it reached the box');
+
+  // a device's own count, however often it asks
+  let status = 200;
+  let n = 1;
+  while (status === 200) {
+    status = (await post(await ask(device, good))).status;
+    n += 1;
+  }
+  assert.deepEqual([status, n], [429, RELAY_GUEST.minute + 1]);
+  // members are counted elsewhere: the owner still gets through
+  const member = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
+  assert.equal((await post(member.frame)).status, 200);
+  // none while the fleet is quiet, urgent or not
+  later(60);
+  const kv = env.CONTROL;
+  env.CONTROL = { get: async () => String(now() + 600) };
+  later(301);
+  assert.equal((await post(await ask(device, good), boxA, { 'x-commonty-urgent': '1' })).status, 429);
+  env.CONTROL = kv ?? { get: async () => null };
+  later(700);
+
+  // removed, or a users Worker of before: refused once the table is read
+  // again; the table is read for guests' asks alone and not for each
+  assert.equal((await post(await ask(device, good))).status, 200);
+  const before = reads;
+  for (let i = 0; i < 20; i += 1) await refused(await ask(stranger, good));
+  assert.equal(reads, before);
+  for (const gone of [{}, null, { [guest]: '00'.repeat(32) }]) {
+    guests = gone;
+    later(61);
+    await refused(await ask(device, good));
+  }
+
+  // the box's own count for all guests, kept over an eviction
+  const mailbox = env.MAILBOX.get(boxB.pub);
+  later(86400 - (now() % 86400));
+  let k = 0;
+  const send = (cls) => mailbox.fetch('https://mailbox/send', {
+    method: 'POST', body: new Uint8Array(8), headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': `d${(k += 1) % 30}`, 'x-commonty-relay-class': cls },
+  });
+  let through = 0;
+  for (let minute = 0; minute < 40; minute += 1) {
+    for (let i = 0; i < RELAY_GUESTS_BOX.minute + 2; i += 1) if ((await send('guest')).status === 502) through += 1;
+    if (through === 60) mailbox.restart();
+    later(60);
+  }
+  assert.equal(through, RELAY_GUESTS_BOX.day);
+  assert.equal(RELAY_GUESTS_BOX.day % RELAY_SAVE_EVERY, 0);
+  assert.equal((await send('reserved')).status, 502, 'members and boxes have their whole budget');
+});
+
 test('made-up senders can neither reset a real sender\'s count nor be counted', async () => {
   const { RELAY_BOX, RELAY_SHARE, relayTake, relayCountsFor } = await import('./worker.js');
   const { env } = await service();
@@ -2547,4 +2653,11 @@ test('a new account asked about too soon is told to ask again, then taken', asyn
   clock += 2000;
   assert.equal((await take()).status, 200);
   assert.equal(reads, before + 1);
+});
+
+// the numbers of the requests, here and in the boxes' own code
+test('a request has one number, here and at the boxes', () => {
+  const wire = readFileSync(new URL('../../core/storage/net/src/wire.rs', import.meta.url), 'utf8');
+  const theirs = Object.fromEntries([...wire.matchAll(/^    ([A-Z][A-Za-z]*) = (\d+),$/gm)].map(([, n, v]) => [n.toLowerCase(), Number(v)]));
+  for (const [name, n] of Object.entries(OP)) assert.equal(theirs[name], n, name);
 });

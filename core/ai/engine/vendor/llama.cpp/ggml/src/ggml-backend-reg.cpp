@@ -4,7 +4,9 @@
 #include "ggml-impl.h"
 #include <algorithm>
 #include <cstring>
+#ifdef GGML_BACKEND_DL // Commonty
 #include <filesystem>
+#endif
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -90,6 +92,7 @@
 #include "ggml-et.h"
 #endif
 
+#ifdef GGML_BACKEND_DL // Commonty
 namespace fs = std::filesystem;
 
 static std::string path_str(const fs::path & path) {
@@ -106,6 +109,7 @@ static std::string path_str(const fs::path & path) {
         return std::string();
     }
 }
+#endif
 
 struct ggml_backend_reg_entry {
     ggml_backend_reg_t reg;
@@ -217,6 +221,7 @@ struct ggml_backend_registry {
         devices.push_back(device);
     }
 
+#ifdef GGML_BACKEND_DL // Commonty
     ggml_backend_reg_t load_backend(const fs::path & path, bool silent) {
         dl_handle_ptr handle { dl_load_library(path) };
         if (!handle) {
@@ -262,6 +267,7 @@ struct ggml_backend_registry {
 
         return reg;
     }
+#endif
 
     void unload_backend(ggml_backend_reg_t reg, bool silent) {
         auto it = std::find_if(backends.begin(), backends.end(),
@@ -389,6 +395,13 @@ ggml_backend_t ggml_backend_init_best(void) {
     return ggml_backend_dev_init(dev, nullptr);
 }
 
+// Commonty: a build with every backend linked in loads none, from the working folder or one the environment names
+#ifndef GGML_BACKEND_DL
+ggml_backend_reg_t ggml_backend_load(const char *) { return nullptr; }
+void ggml_backend_unload(ggml_backend_reg_t reg) { get_reg().unload_backend(reg, true); }
+void ggml_backend_load_all() {}
+void ggml_backend_load_all_from_path(const char *) {}
+#else
 // Dynamic loading
 ggml_backend_reg_t ggml_backend_load(const char * path) {
     return get_reg().load_backend(path, false);
@@ -591,3 +604,4 @@ void ggml_backend_load_all_from_path(const char * dir_path) {
         ggml_backend_load(backend_path);
     }
 }
+#endif

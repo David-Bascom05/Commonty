@@ -5,7 +5,7 @@
 use bytes::Bytes;
 use commonty_network::addr::NetId;
 use commonty_network::packet::{addrs, make_udp, udp};
-use commonty_network::rules::{Entry, Kind, Network, Role};
+use commonty_network::rules::{Entry, Kind, Network, Open, Role};
 use commonty_network::{NetTrust, Router};
 use commonty_transport::mem::Hub;
 use commonty_transport::NodeKey;
@@ -30,7 +30,7 @@ fn game() -> Network {
         NetId::of("game", b"game/craft"),
         Kind::Game,
         "alice",
-        vec![e("craft", "alice", 1, Role::Hub, true), e("pc", "gus", 3, Role::Spoke, false), e("laptop", "alice", 2, Role::Spoke, false)],
+        vec![e("craft", "alice", 1, Role::Hub, true), e("pc", "gus", 3, Role::Guest, false), e("laptop", "alice", 2, Role::Spoke, false)],
     )
 }
 
@@ -123,6 +123,20 @@ async fn strangers_and_guests() {
     let mut alice_on_game = laptop.attach(&g.id, "laptop.alice").unwrap();
     let mut pc = gus.attach(&g.id, "pc.gus").unwrap();
 
+    // nobody said which ports are open: closed to the guest, not to a player
+    let p = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25565, b"join").unwrap();
+    assert!(deliver(&gus, &g.id, "pc.gus", &p, &mut craft).await.is_none());
+    let al = make_udp(v6(&g, "laptop"), 1, v6(&g, "craft"), 22, b"mine").unwrap();
+    assert!(deliver(&laptop, &g.id, "laptop.alice", &al, &mut craft).await.is_some());
+    // said, but not of a node that is no server here
+    let open = Open { tcp: vec![], udp: vec![25565] };
+    assert!(!gus.open(&g.id, "craft.alice", open.clone()) && !bx.open(&member(true).id, "db.blog.alice", open.clone()));
+    assert!(bx.open(&g.id, "craft.alice", open));
+    let admin = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25575, b"rcon").unwrap();
+    assert!(deliver(&gus, &g.id, "pc.gus", &admin, &mut craft).await.is_none());
+    let into = make_udp(v6(&g, "craft"), 4000, v6(&g, "pc"), 22, b"psst").unwrap();
+    assert!(deliver(&bx, &g.id, "craft.alice", &into, &mut pc).await.is_none());
+
     // the guest reaches the server, and the server the guest
     let p = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25565, b"join").unwrap();
     assert!(deliver(&gus, &g.id, "pc.gus", &p, &mut craft).await.is_some());
@@ -161,6 +175,15 @@ async fn a_packet_for_a_node_with_no_port_wakes_it_once_a_while() {
     let mut pc = gus.attach(&g.id, "pc.gus").unwrap();
     // the server is asleep: nothing attached for craft.alice on the box
     let p = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25565, b"join").unwrap();
+    // to a guest its ports are closed until they are said, and a closed port
+    // wakes nothing
+    gus.send(&g.id, "pc.gus", Bytes::copy_from_slice(&p));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(bx.open(&g.id, "craft.alice", Open { tcp: vec![], udp: vec![25565] }));
+    let admin = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25575, b"rcon").unwrap();
+    gus.send(&g.id, "pc.gus", Bytes::copy_from_slice(&admin));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(woken.lock().unwrap().is_empty());
     for _ in 0..20 {
         gus.send(&g.id, "pc.gus", Bytes::copy_from_slice(&p));
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -188,4 +211,41 @@ async fn a_packet_for_a_node_with_no_port_wakes_it_once_a_while() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(woken.lock().unwrap().len(), 2);
     assert!(next(&mut pc).await.is_none());
+}
+
+// The compute service's line on the attach socket (the same as
+// core/compute/box/src/attach.rs, `the_ports_line`), and that it attaches
+// nothing
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_ports_line() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let hub = Hub::new();
+    let bx = router(&hub, 1);
+    bx.set(vec![member(true), game()]);
+    let g = game();
+    let mut craft = bx.attach(&g.id, "craft.alice").unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let at = d.path().join("attach");
+    tokio::spawn(commonty_network::vm::serve_attach(bx.clone(), tokio::net::UnixListener::bind(&at).unwrap()));
+    let say = |net: String, node: &'static str| {
+        let at = at.clone();
+        async move {
+            let mut s = tokio::net::UnixStream::connect(at).await.unwrap();
+            s.write_all(format!("{{\"open\":{{\"network\":\"{net}\",\"node\":\"{node}\",\"ports\":{{\"tcp\":[25565],\"udp\":[25565,2457]}}}}}}\n").as_bytes()).await.unwrap();
+            let mut said = String::new();
+            s.read_to_string(&mut said).await.unwrap();
+            said
+        }
+    };
+    assert_eq!(say(hex::encode(g.id.0), "craft.alice").await, "{\"open\":true}\n");
+    assert_eq!(say(hex::encode(g.id.0), "pc.gus").await, "{\"open\":false}\n");
+    assert_eq!(say(hex::encode(member(true).id.0), "db.blog.alice").await, "{\"open\":false}\n");
+    assert_eq!(say("ab".repeat(32), "craft.alice").await, "{\"open\":false}\n");
+    assert_eq!(say("no".into(), "craft.alice").await, "");
+    // its VM's end is as it was
+    let p = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 2457, b"query").unwrap();
+    let gus = router(&hub, 3);
+    gus.set(vec![game()]);
+    assert!(deliver(&gus, &g.id, "pc.gus", &p, &mut craft).await.is_some());
 }
