@@ -355,6 +355,54 @@ fn a_joined_record_that_waited_still_knows_what_it_replaced() {
     }
 }
 
+// Deleted on one device and changed on another, neither knowing: every device
+// names it, until one says that it stays. A copy that was joined, or a deletion
+// that was known of, is none
+#[test]
+fn a_record_that_outlived_a_deletion_is_named_until_it_is_said_to_stay() {
+    let named = |w: &World| w.devices.iter().map(|c| merged::outlived(c, "mail/").into_iter().map(|o| o.name).collect::<Vec<_>>()).collect::<Vec<_>>();
+    for (first, twice) in [([0, 1], false), ([1, 0], false), ([0, 1], true)] {
+        let mut w = world(2);
+        let was = w.devices[0].put(PATH, &on(&["was"])).unwrap();
+        w.sync(&[0, 1]);
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
+        assert_eq!(named(&w), [[""; 0]; 2]);
+        if twice { w.devices[0].put(PATH, &on(&["last", "was"])).unwrap(); }
+        w.devices[0].delete(PATH).unwrap();
+        merged::change_on(&mut w.devices[1], PATH, join, Some(was), &on(&["was"]), &on(&["mine", "was"])).unwrap();
+        w.sync(&first);
+        for d in &w.devices[..2] { d.get(PATH).unwrap(); }
+        assert_eq!(named(&w), [[PATH]; 2], "{first:?}");
+        for (d, own) in [(0, false), (1, true)] {
+            let o = merged::outlived(&w.devices[d], "mail/").remove(0);
+            assert_eq!((o.own, o.now, o.before), (own, on(&["mine", "was"]), Some(on(&["was"]))));
+            assert_eq!(o.was, Some(if twice { on(&["last", "was"]) } else { on(&["was"]) }));
+        }
+        merged::stands(&mut w.devices[1], PATH).unwrap();
+        w.sync(&first);
+        assert_eq!(named(&w), [[""; 0]; 2], "it stays");
+        for c in &w.devices {
+            assert_eq!(c.get(PATH).unwrap(), on(&["mine", "was"]));
+            assert_eq!(c.heads_of(PATH).len(), 1);
+        }
+        // deleted by one who knows it, it is gone
+        w.devices[0].delete(PATH).unwrap();
+        w.sync(&first);
+        assert!(w.devices.iter().all(|c| c.get(PATH).is_err()));
+        assert_eq!(named(&w), [[""; 0]; 2]);
+    }
+    // both changed it, and one joined the two
+    let mut w = world(2);
+    w.set(0, &[("was", true)]);
+    w.sync(&[0, 1]);
+    for d in 0..2 { w.set(d, &[(["one", "two"][d], true)]); }
+    w.sync(&[0, 1]);
+    assert!(merged::settle::<Marks>(&mut w.devices[0], PATH).unwrap());
+    w.set(0, &[("three", true)]);
+    w.sync(&[0, 1]);
+    assert_eq!(named(&w), [[""; 0]; 2], "a copy joined is no deletion");
+}
+
 // Prepared beside the client, written only on what it was made from
 #[test]
 fn what_was_prepared_is_not_written_over_a_later_version() {

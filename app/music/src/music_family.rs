@@ -49,6 +49,7 @@ struct Mem {
     // the list of what waits is changed by one at a time, and sent to a family by one at a time
     turn: Arc<Mutex<()>>,
     stood: Option<Stood>,
+    stood_kept: bool,
     queued: BTreeSet<String>,
     sends: HashMap<String, Arc<Mutex<()>>>,
 }
@@ -249,13 +250,16 @@ fn stood(device: &Device) -> Result<Stood, String> {
 }
 fn keep_stood(device: &Device, space: &str, position: u64, me: &Standing) -> Result<(), String> {
     let now = stood(device)?;
-    if now.get(space) == Some(&(position, me.role, me.rung)) { return Ok(()); }
-    let all = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| {
+    let s = device.this_sitting().ok_or("Commonty is locked")?;
+    if now.get(space) == Some(&(position, me.role, me.rung)) && s.memory(|m: &mut Mem| m.stood_kept) == Some(true) { return Ok(()); }
+    let all = s.memory(|m: &mut Mem| {
         let all = m.stood.get_or_insert(now);
         all.insert(space.into(), (position, me.role, me.rung));
         all.clone()
-    })).ok_or("Commonty is locked")?;
-    device.saves("music").keep_here(STOOD, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }).ok_or("Commonty is locked")?;
+    device.saves("music").keep_here(STOOD, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    s.memory(|m: &mut Mem| m.stood_kept = true);
+    Ok(())
 }
 /// Where the person stands, for a change made here: no network is asked. Whether it may go out is asked as it is sent.
 fn stands(device: &Device, space: &str) -> Result<(u64, Standing), String> {
@@ -263,13 +267,25 @@ fn stands(device: &Device, space: &str) -> Result<(u64, Standing), String> {
     let (record, account) = (Record::held(device, space)?, device.account_key()?);
     Ok((record.position(), record.me(&account)))
 }
+/// The same for a change; in a family this device never read, that is read first, once.
+fn stands_now(device: &Device, space: &str, lib: &RwLock<Music>) -> Result<(u64, Standing), String> {
+    stands(device, space).or_else(|_| session(device, space, lib, false, |_, _| Ok(())).and_then(|()| stands(device, space)))
+}
+/// The record just read. Read again by somebody else in the same moment, it is not there for a moment.
+fn just_read(device: &Device, space: &str) -> Result<Record, String> {
+    for _ in 0..100 {
+        if let Ok(r) = Record::held(device, space) { return Ok(r); }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Record::held(device, space)
+}
 
 /// One session of a family's library, which then knows where the person stands.
 fn session<T>(device: &Device, space: &str, lib: &RwLock<Music>, writing: bool, f: impl FnOnce(&InShared, &Record) -> Result<T, String>) -> Result<T, String> {
     let account = device.account_key()?;
     device.with_shared(family(space)?, writing, |content| {
         // just read again by the shared part
-        let record = Record::held(device, space)?;
+        let record = just_read(device, space)?;
         let me = record.me(&account);
         if let Err(e) = keep_stood(device, space, record.position(), &me) { eprintln!("music: where the person stands in a family is not kept: {e}"); }
         lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(record.position(), me, now() as i64);
@@ -342,7 +358,7 @@ impl Blobs for Written {
 /// A change of the library: on this device's disk when it returns, and shown. It goes to the family behind
 /// that (`send`), now or when they can be reached; no network is asked here.
 pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: impl FnOnce(&mut Music, &dyn Blobs) -> Result<T, String>) -> Result<T, String> {
-    let (position, me) = stands(device, space)?;
+    let (position, me) = stands_now(device, space, lib)?;
     let out = {
         let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
         m.set_standing(position, me, now() as i64);
@@ -440,7 +456,14 @@ fn send_part(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap
 
 /// What became of `waits`
 fn answered(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap<String, Wait>, done: Result<(), String>) -> Result<(), String> {
-    let gone = |l: &mut Late| for (name, w) in waits { if l.waits.get(name).is_some_and(|now| now.n == w.n) { l.waits.remove(name); } };
+    let gone = |l: &mut Late| for (name, w) in waits {
+        match l.waits.get_mut(name) {
+            Some(now) if now.n == w.n => { l.waits.remove(name); }
+            // changed again while this went out: that change waits, of the song as the family has it by now
+            Some(now) => (now.was, now.also, now.files) = (Some(w.text.clone()), BTreeMap::new(), Vec::new()),
+            None => {}
+        }
+    };
     let Err(e) = done else {
         late_changed(device, space, |l| { gone(l); l.full = None; })?;
         waits.values().for_each(|w| let_go(device, space, &w.files));
@@ -517,20 +540,16 @@ fn may_write(device: &Device, space: &str) -> Result<bool, String> {
 // small copy have one name (docs/design/music.md, Names)
 fn kept(device: &Device, space: &str, name: &str) -> Result<KeptFiles, String> {
     let kind = ["o", "c", "art"].into_iter().find(|k| name.strip_prefix("music/").and_then(|n| n.strip_prefix(k)).is_some_and(|n| n.starts_with('/'))).ok_or("not a file of a song")?;
-    Ok(KeptFiles { app: "music", dir: device.dir.join("music").join("out").join(space).join(kind), id: |n| n.rsplit_once('/').map(|p| p.1) })
+    Ok(KeptFiles { app: "music", dir: device.dir.join("music").join("out").join(space).join(kind), id: |n| n.rsplit_once('/').map(|p| p.1.to_string()) })
 }
 fn let_go(device: &Device, space: &str, files: &[String]) {
     for f in files { if let Some(at) = kept(device, space, f).ok().and_then(|k| k.at(f)) { if let Err(e) = std::fs::remove_file(at) { eprintln!("music: a song's file is still on this device: {e}"); } } }
 }
 /// Part of a file that is kept here still; None: it is not
 fn from_kept(device: &Device, space: &str, name: &str, offset: u64, len: u64) -> Result<Option<Vec<u8>>, String> {
-    use std::io::Read;
     let Ok(k) = kept(device, space, name) else { return Ok(None) };
     if k.at(name).is_none() { return Ok(None); }
-    let Some(mut f) = k.open(name, device.read_copy()?.device_key())? else { return Ok(None) };
-    let mut out = Vec::new();
-    std::io::copy(&mut (&mut f).take(offset), &mut std::io::sink()).and_then(|_| f.take(len).read_to_end(&mut out)).map_err(|e| e.to_string())?;
-    Ok(Some(out))
+    k.range(name, device.read_copy()?.device_key(), offset, len)
 }
 
 /// What an add writes: its files kept on this device, its texts held for the list.
@@ -557,7 +576,7 @@ impl Blobs for Adding<'_> {
 /// One file into it, none where it is a song of it already: on this device, whole and shown, when it returns, with
 /// the library free for the screens meanwhile. It goes to the family's boxes behind that, as a change does.
 pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &commonty_shared_take::picked::Picked, now: i64) -> Result<Option<String>, String> {
-    let (position, me) = stands(device, space)?;
+    let (position, me) = stands_now(device, space, lib)?;
     lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(position, me, now);
     let b = Adding { d: device, space, texts: Default::default(), files: Default::default() };
     let added = crate::music::store_one(lib, &b, song, now);

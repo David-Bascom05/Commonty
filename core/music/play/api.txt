@@ -13,6 +13,7 @@ crate: pub mod decode
 crate: pub mod encode
 crate: pub mod equalizer
 crate: pub mod gain
+crate: pub mod loudness
 crate: pub mod ogg
 crate: pub mod output
 crate: pub mod player
@@ -65,6 +66,14 @@ crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Des
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Off
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Track
 crate::gain: pub fn factor(mode: Gain, tags: &Tags) -> f32
+crate::loudness: impl Filter
+crate::loudness: impl Meter
+crate::loudness: impl Meter :: pub fn add(&mut self, samples: &[f32])
+crate::loudness: impl Meter :: pub fn loud(&self) -> Option<Loud>
+crate::loudness: impl Meter :: pub fn loudness(&self) -> Option<f64>
+crate::loudness: impl Meter :: pub fn new(rate: u32, channels: usize) -> Meter
+crate::loudness: pub fn measure(track: &Track, src: Arc<dyn RangeSource>) -> Result<Option<Loud>, Error>
+crate::loudness: pub struct Meter
 crate::ogg: #[derive(Clone, Debug)] pub struct Page
 crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub at: u64
 crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub data: Vec<u8>

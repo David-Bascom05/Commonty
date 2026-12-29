@@ -26,7 +26,7 @@ impl Committer {
     /// it will be final then is final now. Its last word may still grow, so it
     /// waits.
     pub fn begin(&mut self, made: &str, last: bool) {
-        let mut units = text::units(made);
+        let mut units = text::units(whole(made, last));
         units.pop();
         let upto = if last { units.len() } else { self.agreed(&units) };
         self.take(&units, upto);
@@ -35,7 +35,7 @@ impl Committer {
     /// Takes a new translation of the whole line. `last`: nothing follows, so
     /// all of it is final.
     pub fn offer(&mut self, translation: &str, last: bool) {
-        let units = text::units(translation);
+        let units = text::units(whole(translation, last));
         let have = self.committed.len();
         self.seen.resize(units.len().saturating_sub(have), 0);
         self.seen.iter_mut().for_each(|n| *n += 1);
@@ -58,9 +58,25 @@ impl Committer {
     }
 }
 
+/// Where the line still goes on, "…" stands for words not said yet, and what
+/// comes after it is a guess
+fn whole(translation: &str, last: bool) -> &str {
+    let upto = ["…", "..."].iter().filter_map(|gap| translation.find(gap)).min().filter(|_| !last);
+    upto.map_or(translation, |upto| &translation[..upto])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_for_words_not_said_yet_is_never_final() {
+        let said = offered(&["我们的航班在……", "我们的航班在……", "我们的航班在……", "我们的航班在……", "我们的航班在12:50。"]);
+        assert_eq!(said, ["", "我们的航班在", "我们的航班在", "我们的航班在", "我们的航班在"]);
+        let mut c = Committer::default();
+        c.offer("Well…", true);
+        assert_eq!(c.committed(), "Well…");
+    }
 
     fn offered(translations: &[&str]) -> Vec<String> {
         let mut c = Committer::default();

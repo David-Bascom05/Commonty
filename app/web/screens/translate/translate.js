@@ -8,6 +8,7 @@ import { invoke, fail, go, size, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { phrasesFor } from "./phrases.js";
+import { wordsOf } from "./words.js";
 
 const ask = (action) => invoke("translate", { action });
 const NAMES = { en: "English", zh: "中文" };
@@ -56,7 +57,7 @@ async function act(action = { do: "state" }) {
   }
   if (at !== page || !at) return;
   draw();
-  if (seen?.running || seen?.models.downloading || seen?.models.adding || seen?.typed.working) timer = setTimeout(act, EVERY);
+  if (seen?.running || seen?.models.downloading || seen?.models.adding || seen?.typed.working || seen?.typed.checking) timer = setTimeout(act, EVERY);
 }
 
 const button = (label, onclick, props = {}) => el("c-button", { label, onclick, ...props });
@@ -129,12 +130,12 @@ function setup() {
   const theirs = c.yours === "en" ? "zh" : "en";
   const all = seen.typed.tongues;
   const spoken = all.filter((t) => SPOKEN.includes(t[0])).map(named);
-  // the two sit as the talk shows them: theirs above, yours below. A language
-  // that cannot be listened to is for typed text, which opens with it
+  // the two sit as the talk shows them: theirs above, yours below. With a language
+  // that cannot be listened to, a talk opens that both type
   const pickTheirs = async (lang) => {
     if (SPOKEN.includes(lang)) { if (lang === c.yours) act({ do: "set", yours: theirs }); return; }
     await act({ do: "set", into: lang });
-    write();
+    act({ do: "open", with: lang });
   };
   const start = button("Start", async () => {
     // the models take a few seconds to load
@@ -179,6 +180,8 @@ function typed() {
   // what was typed since the last pause goes first
   into.addEventListener("change", async (e) => { clearTimeout(late); others(e.detail); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
   const means = el("div", { className: "tr-means", dir: "auto" });
+  // what that says in the person's own language: how they see a wrong word in one they don't read
+  const back = el("p", { className: "tr-back" });
   // the other one answers: what was meant is now the text, marked to be typed
   // over, and goes back into the first one's language
   const swap = button("Swap", async () => {
@@ -196,7 +199,7 @@ function typed() {
     try { await navigator.clipboard.writeText(seen.typed.said); toast("Copied"); } catch { fail("Could not copy"); }
   }, { full: true, className: "tr-copy" });
   const close = button("Close", () => { clearTimeout(late); typing = null; act({ do: "clear" }); }, { variant: "secondary", full: true });
-  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, turn, copy, close], draw() {
+  return { box, all: [box, el("div", { className: "tr-into" }, into, swap), means, back, turn, copy, close], draw() {
     const t = seen.typed;
     const none = !t.said && !t.draft;
     into.value = t.lang; // text that is in the picked language already goes into the other
@@ -205,6 +208,8 @@ function typed() {
       el("span", { className: "grey", text: none && t.working ? "Translating…" : t.draft }),
       t.error ? el("c-notice", { tone: "warn", text: t.error }) : null].filter(Boolean));
     means.lang = none ? "" : t.lang;
+    back.textContent = t.back ? `Translated back: ${t.back}` : "";
+    back.hidden = !t.back && !t.checking; // its place is kept while it comes
     copy.disabled = turn.disabled = !t.said || t.working;
     swap.disabled = t.working;
   } };
@@ -214,14 +219,14 @@ function typed() {
 // translation, what is being heard. A tap shows what was said, to hear or copy.
 // The reader's own (`mine`): what was understood, small; a tap shows what the
 // other reads. The same elements for as long as it stands: a press is not lost to a new word
-function line(number, lang, mine) {
+function line(number, lang, from, mine) {
   const key = `${mine} ${number}`; // open in this half, not in the other person's
-  const words = lang === "zh" ? ["再说一遍", "复制"] : ["Say again", "Copy"];
-  const said = el("button", { type: "button", // a whole line of words, tapped for its original
+  const words = wordsOf(lang);
+  const said = el("button", { type: "button", dir: "auto", // a whole line of words, tapped for its original
     onclick: () => { if (opened.has(key)) opened.delete(key); else opened.add(key); drawn = ""; draw(); } });
   const acts = el("div", { className: `tr-acts${mine ? " mine" : ""}`, lang },
-    seen.voice.can ? button(words[0], () => act({ do: "again", line: number }), { variant: "secondary", size: "small" }) : null,
-    button(words[1], async () => {
+    seen.voice.can ? button(words.again, () => act({ do: "again", line: number }), { variant: "secondary", size: "small" }) : null,
+    button(words.copy, async () => {
       try { await navigator.clipboard.writeText(lines.get(number).said); toast("Copied"); } catch { fail("Could not copy"); }
     }, { variant: "quiet", size: "small" }));
   const node = el("div", {}, said);
@@ -233,8 +238,9 @@ function line(number, lang, mine) {
     const open = (tapped || (l.typed && !mine && meant)) && l.said !== l.heard;
     said.className = `tr-line${mine ? " mine" : meant ? "" : " waiting"}`;
     said.ariaExpanded = String(!!tapped);
-    said.lang = mine || meant ? lang : lang === "en" ? "zh" : "en";
+    said.lang = mine || meant ? lang : from;
     said.replaceChildren(el("span", { className: "solid", text: own ? l.heard : l.said }), el("span", { className: "grey", text: own ? l.hearing : l.draft }),
+      mine && l.back ? el("span", { className: "tr-original", text: `Translated back: ${l.back}` }) : "",
       open ? el("span", { className: "tr-original", text: mine ? l.said + l.draft : l.heard + l.hearing }) : "");
     if (!tapped || !l.said) acts.remove(); else if (!acts.isConnected) node.append(acts);
   } };
@@ -244,9 +250,9 @@ function line(number, lang, mine) {
 // understood of their own words, as they speak. It stays the same element
 // for the whole talk, and only the lines that changed are drawn again: one who
 // went back to an earlier line stays there, also with a finger on it
-function pane(reader, lang) {
+function pane(reader, lang, from) {
   const list = el("div", { className: "tr-lines" });
-  const newest = el("div", { className: "tr-newest", hidden: true }, button(lang === "zh" ? "最新" : "Newest", () => { follows = true; toEnd(); }, { variant: "secondary", size: "small" }));
+  const newest = el("div", { className: "tr-newest", hidden: true }, button(wordsOf(lang).newest, () => { follows = true; toEnd(); }, { variant: "secondary", size: "small" }));
   const node = el("div", { className: `tr-pane ${reader}` }, list, newest);
   newest.lang = lang;
   const shown = new Map(); // line number: what draws it, and what it was drawn from
@@ -261,13 +267,14 @@ function pane(reader, lang) {
   // what the phone says aloud itself it does not hear, nor who talks over it. Its
   // place is kept while it may come: the lines do not jump at every sentence
   const speaks = el("p", { className: "tr-speaking", lang, text: lang === "zh" ? "正在朗读，请稍等。" : "Speaking. Please wait a moment." });
-  return { node, draw() {
-    node.classList.toggle("beside", reader === "theirs" && seen.choices.beside);
+  return { node, draw(writes) {
+    // who types has the phone in hand
+    node.classList.toggle("beside", reader === "theirs" && (seen.choices.beside || writes));
     for (const l of lines.values()) {
-      if (!l.side || (l.side === reader && seen.choices.listenOnly)) continue;
+      if (!l.side || (l.side === reader && alone())) continue;
       const from = JSON.stringify([l, opened.has(`${l.side === reader} ${l.line}`)]), was = shown.get(l.line);
       if (was?.from === from) continue;
-      const it = was?.it ?? line(l.line, lang, l.side === reader);
+      const it = was?.it ?? line(l.line, lang, from, l.side === reader);
       if (!was) list.append(it.node);
       it.draw(l);
       shown.set(l.line, { it, from });
@@ -314,50 +321,66 @@ function saving(closing) {
     closing ? button("Don't save", () => { p.close(); act({ do: "clear" }); }, { variant: "danger" }) : button("Cancel", () => p.close(), { variant: "quiet" }), keep] });
 }
 
+// a lecture is listened to: one half, and no second person
+const alone = () => seen.choices.listenOnly && !seen.with;
+
 // the talk on the screen: a half for each, and between them what changes
 function talk() {
   const c = seen.choices;
-  const top = c.listenOnly ? null : pane("theirs", c.yours === "en" ? "zh" : "en");
-  const between = el("div", { className: "tr-between" }), own = pane("yours", c.yours);
+  const theirs = seen.with ?? (c.yours === "en" ? "zh" : "en");
+  const top = alone() ? null : pane("theirs", theirs, c.yours);
+  const between = el("div", { className: "tr-between" }), own = pane("yours", c.yours, theirs);
   // its box stays the same element while the talk goes on around it
-  const tell = c.listenOnly ? null : tells();
-  return { id: seen.talk, tell, all: [top?.node, between, tell?.node, own.node].filter(Boolean), draw() {
+  const tell = alone() ? null : tells("yours", wordsOf("en"));
+  const answer = seen.with ? tells("theirs", wordsOf(seen.with), seen.with) : null;
+  // both type: the first word is the person's own
+  if (seen.with && !lines.size) setTimeout(() => { if (talked?.tell === tell && tell.node.hidden) tell.open(); }, 0);
+  return { id: seen.talk, tell, answer, all: [top?.node, between, answer?.node, tell?.node, own.node].filter(Boolean), draw() {
     between.replaceChildren(...middle().filter(Boolean));
-    top?.draw();
+    top?.draw(answer && !answer.node.hidden);
     own.draw();
   } };
 }
 
-// a line typed into the talk, for the other one to read
-let telling = ""; // what stands in its box, over a Stop and a Start; none once shown
-function tells() {
-  const box = el("c-field", { label: "To show them", bare: true, lines: 2, maxlength: 500, placeholder: "Type or paste text" });
-  box.value = telling;
-  box.addEventListener("input", () => { telling = box.value; });
-  const hide = () => { node.hidden = true; };
-  const node = el("div", { className: "tr-tell", hidden: !telling }, box, el("div", { className: "tr-acts" },
-    button("Show", async () => {
+// a line typed into the talk by one of the two (`side`), for the other one to read
+let telling = {}; // what stands in each one's box, over a Stop and a Start; none once shown
+function tells(side, words, lang = "") {
+  const box = el("c-field", { label: side === "yours" ? "To show them" : words.write, bare: true, lines: 2, maxlength: 500, placeholder: words.here });
+  box.value = telling[side] ?? "";
+  box.addEventListener("input", () => { telling[side] = box.value; });
+  const hide = () => { node.hidden = true; drawn = ""; draw(); };
+  const node = el("div", { className: `tr-tell ${side}`, lang, hidden: !telling[side] }, box, el("div", { className: "tr-acts" },
+    button(words.show, async () => {
       if (!box.value.trim()) return;
       const text = box.value;
-      try { await call({ do: "tell", text }); } catch (e) { fail(e); return; }
-      box.value = telling = "";
+      try { await call({ do: "tell", text, side }); } catch (e) { fail(e); return; }
+      box.value = telling[side] = "";
       hide();
       act();
     }, { size: "small" }),
-    button("Cancel", () => { box.value = telling = ""; hide(); }, { variant: "quiet", size: "small" })));
-  return { node, open() { node.hidden = !node.hidden; if (!node.hidden) box.focus(); } };
+    button(words.cancel, () => { box.value = telling[side] = ""; hide(); }, { variant: "quiet", size: "small" })));
+  return { node, open() {
+    node.hidden = !node.hidden;
+    // one at a time has the phone
+    const others = side === "yours" ? talked?.answer : talked?.tell;
+    if (!node.hidden && others) others.node.hidden = true;
+    drawn = "";
+    draw();
+    if (!node.hidden) box.focus();
+  } };
 }
 
 function middle() {
   const c = seen.choices;
   const bar = el("div", { className: "tr-bar" },
-    seen.running ? button("Stop", () => act({ do: "stop" }), { variant: "danger", size: "small" })
+    seen.with ? button(wordsOf(seen.with).write, () => talked?.answer?.open(), { size: "small", className: "tr-answer", lang: seen.with, title: "They type" })
+      : seen.running ? button("Stop", () => act({ do: "stop" }), { variant: "danger", size: "small" })
       : button("Start", () => act({ do: "start" }), { size: "small" }),
     button("Aa", () => act({ do: "set", textSize: (c.textSize + 1) % 4 }), { variant: "quiet", size: "small", className: "tr-size", title: "Text size" }),
     seen.unsaved ? button("Save", () => saving(false), { variant: "secondary", size: "small" }) : null,
-    c.listenOnly ? null : button("Type", () => talked?.tell?.open(), { variant: "quiet", size: "small", className: "tr-typing", title: "Type something for them to read" }),
-    c.listenOnly ? null : button("Turn", () => act({ do: "set", beside: !c.beside }), { variant: "quiet", size: "small", className: "tr-turn", title: c.beside ? "Turn the top half to the person opposite" : "Turn the top half to you" }),
-    seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
+    alone() ? null : button("Type", () => talked?.tell?.open(), { variant: seen.with ? "primary" : "quiet", size: "small", className: "tr-typing", title: "Type something for them to read" }),
+    alone() ? null : button("Turn", () => act({ do: "set", beside: !c.beside }), { variant: "quiet", size: "small", className: "tr-turn", title: c.beside ? "Turn the top half to the person opposite" : "Turn the top half to you" }),
+    seen.voice.can && !seen.with ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
     seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
     seen.running ? null : button("Close", () => (seen.unsaved ? saving(true) : act({ do: "clear" })), { variant: "quiet", size: "small" }));
   return [
@@ -433,15 +456,15 @@ function cool() {
 
 function draw() {
   if (!page || !seen) return;
-  const talking = seen.running || lines.size > 0;
+  const talking = seen.running || lines.size > 0 || !!seen.with;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.unsaved, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.battery, seen.noisy, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.unsaved, seen.with, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.battery, seen.noisy, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
   const able = seen.models.ready && seen.models.enoughMemory;
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
-  if (!talking) telling = "";
+  if (!talking) telling = {};
   if (!talking || talked?.id !== seen.talk) talked = null;
   // read while the languages are chosen: Start then waits for less, or nothing
   if (able && !warm && !phrases && !warms) warms = setTimeout(() => { warms = 0; warm = true; ask({ do: "warm" }).catch(() => {}); }, 1000); // Start says what is wrong
@@ -499,7 +522,7 @@ const translate = {
     cool();
     // the words stay in the app, not in the page
     seen = null;
-    telling = "";
+    telling = {};
     lines = new Map();
     opened = new Set();
   },

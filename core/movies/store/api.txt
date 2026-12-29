@@ -38,6 +38,8 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: impl Adder
 crate: impl Adder :: pub fn send(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: &Adding) -> Result<Sent, String>
 crate: impl Default for Prefs
+crate: impl Fetched
+crate: impl Fetched :: pub fn without(&mut self, hidden: &std::collections::BTreeSet<String>)
 crate: impl Movies
 crate: impl Movies :: pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String>
 crate: impl Movies :: pub fn adder(&self) -> Adder
@@ -61,7 +63,10 @@ crate: impl Movies :: pub fn due(&self, now: i64) -> Vec<&Title>
 crate: impl Movies :: pub fn enter(&mut self, b: &dyn Blobs, sent: Sent, a: Adding, now: i64) -> Result<Option<Added>, String>
 crate: impl Movies :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
 crate: impl Movies :: pub fn fetch_art(&self, b: &dyn Blobs)
+crate: impl Movies :: pub fn file_of(&self, video: &str) -> Option<(String, String)>
 crate: impl Movies :: pub fn flush_kept(&self)
+crate: impl Movies :: pub fn gone(&self) -> &[String]
+crate: impl Movies :: pub fn gone_said(&mut self) -> Result<(), String>
 crate: impl Movies :: pub fn keep_art(&self, name: &str, bytes: Vec<u8>) -> Arc<Vec<u8>>
 crate: impl Movies :: pub fn keep_head(&self, r: &Opening, bytes: Vec<u8>) -> Arc<Vec<u8>>
 crate: impl Movies :: pub fn library(&self) -> &Library
@@ -82,6 +87,7 @@ crate: impl Movies :: pub fn record_of(&self, title: &str) -> Result<(progress::
 crate: impl Movies :: pub fn records(&self) -> &Records
 crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
 crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
+crate: impl Movies :: pub fn say_gone(&mut self, names: Vec<String>) -> Result<(), String>
 crate: impl Movies :: pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String>
 crate: impl Movies :: pub fn sent(&mut self, title: &str, r: &Record) -> Result<(), String>
 crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>
@@ -90,6 +96,7 @@ crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Resu
 crate: impl Movies :: pub fn set_probed(&mut self, b: &dyn Blobs, found: Vec<(String, commonty_movies_core::probe::Probe)>) -> Result<(), String>
 crate: impl Movies :: pub fn set_recent(&self, bytes: u64)
 crate: impl Movies :: pub fn set_safe(&self, safe: cache::Safe)
+crate: impl Movies :: pub fn set_still(&mut self, b: &dyn Blobs, id: &str, still: &str) -> Result<(), String>
 crate: impl Movies :: pub fn set_words(&mut self, b: &dyn Blobs, id: &str, words: Words) -> Result<(), String>
 crate: impl Movies :: pub fn settle(&self)
 crate: impl Movies :: pub fn snapshot(&self) -> Snapshot
@@ -98,6 +105,7 @@ crate: impl Movies :: pub fn store_record_as(mine: &Mine, name: &progress::Perso
 crate: impl Movies :: pub fn stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String>
 crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String>
+crate: impl Movies :: pub fn together(&mut self, b: &dyn Blobs, videos: &[String], name: &str) -> Result<String, String>
 crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn trash_days(&self) -> u32
 crate: impl Movies :: pub fn unread(&self) -> usize
@@ -123,6 +131,7 @@ crate: pub fn add(lib: &std::sync::RwLock<Movies>, b: &dyn Blobs, open: &dyn Fn(
 crate: pub fn art_name(name: &str) -> String
 crate: pub fn is_wordless(v: &Video) -> bool
 crate: pub fn read_words(b: &dyn Blobs, v: &Wordless) -> Option<Words>
+crate: pub mod outlived
 crate: pub mod tv
 crate: pub struct Adder
 crate: pub struct Fetched
@@ -151,12 +160,17 @@ crate::here: impl Movies :: pub fn files_of(&self, what: &Kept) -> Option<Vec<St
 crate::here: impl Movies :: pub fn kept_videos(&self, what: &Kept) -> Option<Vec<&Video>>
 crate::here: impl Movies :: pub fn stored_video(&self, video: &str) -> Option<String>
 crate::here: impl Movies :: pub fn taken_over(&self) -> Vec<(String, Kept, String)>
+crate::outlived: #[derive(Debug, Default, PartialEq, Eq)] pub struct Settled
+crate::outlived: #[derive(Debug, Default, PartialEq, Eq)] pub struct Settled :: pub gone: Vec<String>
+crate::outlived: #[derive(Debug, Default, PartialEq, Eq)] pub struct Settled :: pub hidden: BTreeSet<String>
+crate::outlived: pub fn settle(b: &dyn Blobs, known: &dyn Fn(&str) -> Option<(String, String)>) -> Result<Settled, String>
 crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
 crate::record: impl Fresh for std::collections::BTreeMap<String, i64>
 crate::record: pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str, mut change: impl FnMut(&mut T)) -> Result<T, String>
 crate::record: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::record: pub fn join_progress(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::record: pub fn there(b: &dyn Blobs, name: &str) -> Result<bool, String>
 crate::record: pub trait Fresh: Sized
 crate::record: pub trait Fresh: Sized :: fn fresh() -> Option<Self>
 crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf

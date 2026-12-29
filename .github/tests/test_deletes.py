@@ -75,6 +75,11 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/held.rs": {
+        "this storage had it and a box has it since, or it was deleted there; with the disk nearly full, storage alone has it": "let_stored_go",
+        "the person deletes it: the second copy storage has goes too": "held_let_go",
+        "the person let it go while it went from here into storage: its kept file is missing from a folder that reads, with the app still unlocked": "give_once",
+    },
     "app/device/src/on_tv.rs": {
         "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
         "a copy of a picture the TV's list no longer names": "keep_only",
@@ -132,6 +137,8 @@ MAY = {
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
+    # copies of the person's own files, which stay where they were picked
+    "app/music/src/music_family.rs": {"this device's copy of a song added to a family: written into the shared content just before; or the family's record, just read, no longer lets the person write there, and they are told; or the add did not go through": "let_go"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",
@@ -279,6 +286,9 @@ MAY = {
     "core/movies/store/src/lib.rs": {
         "its days in Trash, on a library read just now": "purge",
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
+    },
+    "core/movies/store/src/outlived.rs": {
+        "a record another device had deleted, seen in a view of storage at most a day old: out of its Trash and changed since by the app alone, or its film's file known to be deleted too; a file only not listed, or a record not read, keeps it": "settle",
     },
     "core/music/store/src/lib.rs": {
         ASKED: "clear_history",

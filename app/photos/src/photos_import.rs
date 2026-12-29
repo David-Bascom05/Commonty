@@ -146,6 +146,8 @@ impl PhotosImportExt for Device {
             "running": p.running, "total": p.total, "done": p.done, "failed": p.failed.len(), "failures": p.failed.iter().take(20).collect::<Vec<_>>(), "stage": p.stage,
             // what an import has still to bring in, by itself later
             "waiting": if p.running { p.waiting } else { self.photos_pending() },
+            // photos the person adds, not kept here meanwhile: the disk is too full
+            "noRoom": self.saves("photos").waits_for_room(),
         })
     }
 
@@ -235,7 +237,7 @@ impl PhotosImportExt for Device {
         } else {
             Bring::Whole(Upload { bytes: std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?, ..up })
         };
-        match self.photos_bring(vec![one])?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+        match self.photos_bring(vec![one], false)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
 
     fn pending_read(&self) -> Result<Vec<Pending>, String> {
@@ -336,7 +338,7 @@ impl PhotosImportExt for Device {
             let (which, files): (Vec<usize>, Vec<Bring>) = batch.into_iter().unzip();
             let n = which.len();
             let before = self.refused_for_room();
-            match self.photos_bring(files) {
+            match self.photos_bring(files, false) {
                 Ok((added, away)) => {
                     boxes_away |= away;
                     for (i, (a, hash, no_room)) in which.into_iter().zip(added) {

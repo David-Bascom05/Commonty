@@ -172,6 +172,7 @@ crate: pub fn open_change() -> serde_json::Value
 crate: pub mod mine
 crate: pub struct Added
 crate: pub struct Adder
+crate: pub struct Adder :: pub loud: Option<Loud>
 crate: pub struct Before(Local)
 crate: pub struct Fetched
 crate: pub struct LostFile

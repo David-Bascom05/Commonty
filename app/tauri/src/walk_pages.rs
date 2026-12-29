@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+// a made-up account's key, as long as a real one, and whose it is
+fn key_of(name: &str) -> String { format!("{:0<64}", hex::encode(name)) }
+fn named(key: &str) -> Option<String> { ["lingyun", "ravi"].into_iter().find(|n| key_of(n) == key).map(String::from) }
+
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static HERE: AtomicBool = AtomicBool::new(false);
@@ -235,7 +239,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         "people" | "share" | "unshare" => {
             let page = id(&json!({ "id": action["page"] }));
             let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
-            let name = action["name"].as_str().or(action["person"].as_str()).unwrap_or_default().to_string();
+            let name = action["name"].as_str().map(String::from).or(action["person"].as_str().and_then(named)).unwrap_or_default();
             let mut l = with.take().filter(|w| w.0 == page).map(|w| w.1).unwrap_or_default();
             if action["do"] != "people" {
                 if action["do"] == "share" && !["lingyun", "ravi"].contains(&name.as_str()) { *with = Some((page, l)); return Err(format!("Nobody here is called {name}")); }
@@ -246,7 +250,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
                 }
             }
             let mut all = vec![json!({ "key": "david", "name": "david", "me": true, "rung": "owner" })];
-            all.extend(l.iter().map(|(n, r)| json!({ "key": n, "name": n, "me": false, "rung": r })));
+            all.extend(l.iter().map(|(n, r)| json!({ "key": key_of(n), "name": n, "me": false, "rung": r })));
             *with = Some((page, l));
             return Ok(json!({ "people": all, "manage": true }));
         }

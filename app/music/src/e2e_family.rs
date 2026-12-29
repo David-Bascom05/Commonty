@@ -123,9 +123,7 @@ fn two() -> Two {
     let home = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     org(json!({ "do": "add", "id": home, "username": "ravi", "role": "member", "pin": PIN }));
     // he says yes to it, and her app takes him in
-    let his = |v: Value| ravi.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
-    let shown = his(json!({ "do": "spaces" }))["invited"][0]["shown"].clone();
-    his(json!({ "do": "answer", "id": home, "shown": shown, "yes": true }));
+    commonty_app_org::testing::agree(&ravi, home.as_str());
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     assert_eq!(org(json!({ "do": "read", "id": home }))["people"].as_array().unwrap().len(), 2);
 

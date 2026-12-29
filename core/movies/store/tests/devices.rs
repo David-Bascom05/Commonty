@@ -39,12 +39,21 @@ impl Blobs for Device {
     fn age(&self) -> Option<i64> {
         Some(0)
     }
+    fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String> {
+        Ok(merged::outlived(&self.client(), prefix))
+    }
+    fn stands(&self, n: &str) -> Result<bool, String> {
+        merged::stands(&mut self.client(), n).map(|()| true).map_err(|e| e.to_string())
+    }
+    fn deleted(&self, prefix: &str) -> Result<Vec<String>, String> {
+        Ok(self.client().deleted_under(prefix).into_iter().collect())
+    }
     fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         let mut c = self.client();
         c.clock = c.clock.map(|t| t + 1);
         merged::update(&mut c, n, join, change)
     }
-    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], _person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let mut c = self.client();
         c.clock = c.clock.map(|t| t + 1);
         merged::change_on(&mut c, n, join, seen.and_then(merged::of_stamp), before, mine).map(|(id, now)| (Some(merged::stamp(id)), now))
@@ -434,5 +443,133 @@ fn a_field_of_a_later_version_is_kept_by_a_change() {
     for name in &names {
         let r = read(&w.devices[1].0, name);
         assert_eq!((r["later"]["set"][1].as_i64(), r["trashed"].as_i64()), (Some(2), Some(200)), "{name}");
+    }
+}
+
+// Deleted for good on one device while the other, apart, changed it: a change a
+// person made brings the film back, whole, while its file is there; what the
+// app wrote by itself does not. Whoever syncs first, both devices end alike,
+// it is said once and where the change was made, and nothing moves after
+#[test]
+fn a_film_deleted_elsewhere_comes_back_for_a_persons_change_alone() {
+    type Act = fn(&mut Movies, &Device, &str, &str);
+    let acts: [(&str, bool, Act); 7] = [
+        ("renamed", true, |m, b, t, _| m.change_title(b, t, |t| t.name = "Another".into()).unwrap()),
+        ("no match", true, |m, b, t, _| m.change_title(b, t, |t| t.unmatched = true).unwrap()),
+        ("out of Trash", true, |m, b, t, _| m.restore(b, t).unwrap()),
+        ("a still", false, |m, b, t, _| m.set_still(b, t, "still").unwrap()),
+        ("tracks", false, |m, b, _, v| m.set_probed(b, vec![(v.into(), commonty_movies_core::probe::Probe { duration_ms: 9, ..Default::default() })]).unwrap()),
+        ("a place", false, |m, b, _, v| m.set_place(&commonty_movies_store::Mine(b), v, commonty_movies_core::progress::Place::new(60, Some(100), 300, "d1"), true).unwrap()),
+        ("a still, then renamed", true, |m, b, t, _| { m.set_still(b, t, "still").unwrap(); m.change_title(b, t, |t| t.name = "Another".into()).unwrap() }),
+    ];
+    let out = 200 + 30 * DAY;
+    for (what, persons, act) in acts {
+        for (first, file) in [(0, true), (1, true), (0, false), (1, false)] {
+            let case = format!("{what}, device {first} first, its file there: {file}");
+            let mut w = world();
+            let (t, v) = (w.title.clone(), w.video.clone());
+            w.look(1);
+            let (b, m) = &mut w.devices[0];
+            m.trash(b, &t, 200).unwrap();
+            if what == "out of Trash" { w.sync(); w.look(1); }
+            let (b, m) = &mut w.devices[0];
+            m.purge(b, out).unwrap();
+            if !file { m.purge(b, out + 8 * DAY).unwrap(); }
+            let (b, m) = &mut w.devices[1];
+            act(m, b, &t, &v);
+            let name = m.library().titles[&t].name.clone();
+            for d in [first, 1 - first, first] { w.devices[d].0.client().sync().unwrap(); }
+            let back = persons && file;
+            for round in 0..3 {
+                for d in [first, 1 - first] {
+                    let lib = w.look(d);
+                    let there = (lib.titles.contains_key(&t), lib.videos.contains_key(&v));
+                    // what the deleting device has of it waits for the other to look
+                    if round > 0 || !back { assert_eq!(there, (back, back), "{case}, round {round}, device {d}"); }
+                    if back && round > 0 { assert!(lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none() && lib.titles[&t].name == name, "{case}"); }
+                }
+                w.sync();
+            }
+            assert_eq!(w.devices[0].1.gone(), [""; 0], "{case}");
+            let said: &[&str] = if persons && !file { &[&name] } else { &[] };
+            assert_eq!(w.devices[1].1.gone(), said, "{case}");
+            w.devices[1].1.gone_said().unwrap();
+            for (d, _) in &w.devices {
+                assert!(d.outlived("movies/").unwrap().is_empty(), "{case}: settled");
+                assert!(d.client().list().iter().all(|l| !l.conflict), "{case}: no copy left");
+            }
+            // its file is not freed any more, or goes with it
+            for d in [0, 1, 0] {
+                let (b, m) = &mut w.devices[d];
+                m.purge(b, out + 9 * DAY).unwrap();
+                m.purge(b, out + 20 * DAY).unwrap();
+                w.sync();
+            }
+            assert_eq!(w.originals(), usize::from(back), "{case}");
+            assert_eq!(w.look(1).videos.contains_key(&v), back, "{case}");
+            assert!(w.devices[1].1.gone().is_empty(), "{case}: said once");
+        }
+    }
+}
+
+// Its file neither listed nor known to be deleted, or a view of storage that is
+// old: the entry stays as it is, nothing is said, and it is settled once that
+// is known
+#[test]
+fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
+    struct Partly<'a>(&'a Device, bool);
+    impl Blobs for Partly<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { panic!("written on half a view") }
+        fn delete(&self, n: &str) -> Result<(), String> { panic!("deleted on half a view: {n}") }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { if p == "movies/o/" { Ok(vec![]) } else { self.0.list(p) } }
+        fn age(&self) -> Option<i64> { if self.1 { None } else { Some(0) } }
+        fn outlived(&self, p: &str) -> Result<Vec<merged::Outlived>, String> { self.0.outlived(p) }
+        fn stands(&self, n: &str) -> Result<bool, String> { panic!("settled on half a view: {n}") }
+        fn deleted(&self, p: &str) -> Result<Vec<String>, String> { if p == "movies/o/" { Ok(vec![]) } else { self.0.deleted(p) } }
+    }
+    let mut w = world();
+    let t = w.title.clone();
+    w.look(1);
+    let (b, m) = &mut w.devices[0];
+    m.trash(b, &t, 200).unwrap();
+    m.purge(b, 200 + 30 * DAY).unwrap();
+    let (b, m) = &mut w.devices[1];
+    m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+    w.sync();
+    let b = &w.devices[1].0;
+    assert_eq!(b.outlived("movies/").unwrap().len(), 1);
+    for old in [false, true] {
+        assert_eq!(commonty_movies_store::outlived::settle(&Partly(b, old), &|_| None).unwrap(), Default::default(), "old {old}");
+    }
+    assert_eq!(b.outlived("movies/").unwrap().len(), 1);
+    let lib = w.look(1);
+    assert!(lib.titles[&t].name == "Another" && lib.videos.len() == 1, "once all of it is read");
+
+    // a title and its video stay together: the person changed one, the app the other
+    for of_the_video in [false, true] {
+        let mut w = world();
+        let (t, v) = (w.title.clone(), w.video.clone());
+        w.look(1);
+        let (b, m) = &mut w.devices[0];
+        m.trash(b, &t, 200).unwrap();
+        m.purge(b, 200 + 30 * DAY).unwrap();
+        let (b, m) = &mut w.devices[1];
+        if of_the_video {
+            m.set_still(b, &t, "still").unwrap();
+            let name = format!("movies/v/{v}");
+            let mut r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+            r["episode"] = 5.into();
+            b.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+        } else {
+            m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+            m.set_probed(b, vec![(v.clone(), commonty_movies_core::probe::Probe { duration_ms: 9, ..Default::default() })]).unwrap();
+        }
+        w.sync();
+        let b = &w.devices[1].0;
+        assert_eq!(b.outlived("movies/").unwrap().len(), 2);
+        assert_eq!(commonty_movies_store::outlived::settle(&Partly(b, false), &|_| None).unwrap(), Default::default(), "the video changed: {of_the_video}");
+        let lib = w.look(1);
+        assert!(lib.titles.contains_key(&t) && lib.videos.contains_key(&v), "once all of it is read, the video changed: {of_the_video}");
     }
 }

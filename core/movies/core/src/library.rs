@@ -46,6 +46,10 @@ pub struct Video {
     pub parsed: Parsed,
     /// the title it belongs to
     pub title: String,
+    /// the show it came in as, where it was put together with others since:
+    /// what a device keeps by that show's id is still this episode
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,6 +201,19 @@ impl Library {
             .find(|t| kind == Kind::Show || t.year.is_none() || parsed.year.is_none() || t.year == parsed.year)
     }
 
+    /// The episodes that each came in as a show of its own, this one's first, as
+    /// their names say no show: none where this is a show with a name.
+    pub fn apart(&self, show: &str) -> Vec<&Video> {
+        let mut out: Vec<&Video> = Vec::new();
+        for t in self.titles().filter(|t| t.kind == Kind::Show) {
+            let eps = self.episodes(&t.id);
+            if !eps.is_empty() && eps.iter().all(|v| name::is_mark(&v.parsed.title)) { out.extend(eps); }
+        }
+        if !out.iter().any(|v| v.title == show) { return vec![]; }
+        out.sort_by(|a, b| (a.title != show).cmp(&(b.title != show)).then(a.season.cmp(&b.season)).then(a.episode.cmp(&b.episode)).then(a.added.cmp(&b.added)).then(a.id.cmp(&b.id)));
+        out
+    }
+
     /// Trash: a title and its files, or one file.
     pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String> {
         self.titles.get_mut(id).ok_or("no such title")?.trashed = Some(now);
@@ -303,7 +320,7 @@ pub fn plan(files: &[Incoming], forced_show: bool) -> Vec<Planned> {
         let dirs: Vec<&str> = f.folders.iter().map(String::as_str).collect();
         let mut p = name::parse_in(&dirs, &f.name);
         if forced_show && !p.is_episode() {
-            if let Some(show) = dirs.iter().rev().find(|d| name::season_folder(d).is_none()) { p.title = name::parse(show).title; }
+            if let Some(show) = name::show_folder(&dirs) { p.title = show.title; }
             p.season.get_or_insert(1);
         }
         let kind = if p.is_episode() { Kind::Show } else { Kind::Film };

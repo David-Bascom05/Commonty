@@ -10,7 +10,8 @@ import { loadSpaces, pickSpace, spaceList } from "../../space.js";
 import { givenOf } from "./project.js";
 import { APPS, ai, ask } from "./state.js";
 
-const spaces = () => spaceList().filter((s) => s.id && s.sections.includes("files"));
+// those that take files from this person (`adds`)
+const spaces = () => spaceList().filter((s) => s.id && s.adds && s.sections.includes("files"));
 export const canShare = () => spaces().length > 0;
 
 const some = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
