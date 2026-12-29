@@ -15,10 +15,10 @@ crate: pub mod rights
 crate: pub mod source
 crate: pub mod tags
 crate: pub mod text
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Owner
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Read
-crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Write
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Read
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Rung :: Write
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub guests: BTreeSet<String>
 crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub rungs: BTreeMap<String, Rung>
@@ -52,6 +52,9 @@ crate::archive: pub fn read_item(answer: &str) -> Result<(Item, Vec<File>), Stri
 crate::archive: pub fn read_search(answer: &str) -> Result<Vec<Item>, String>
 crate::archive: pub fn search_url(words: &str) -> String
 crate::archive: pub fn seconds(v: &Value) -> Option<u64>
+crate::entry: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Loud
+crate::entry: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Loud :: pub gain: i32
+crate::entry: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Loud :: pub peak: u32
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub id: String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub space: String
@@ -67,6 +70,7 @@ crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub edited: Tags
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub id: String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub length_ms: Option<u64>
+crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub loud: Option<Loud>
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub lyrics: bool
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub original: String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub padding: u32
@@ -77,6 +81,7 @@ crate::entry: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::entry: impl Track
 crate::entry: impl Track :: pub fn from_read(id: &str, original: &str, size: u64, r: &Read, added: i64) -> Track
 crate::entry: impl Track :: pub fn length_s(&self) -> u32
+crate::entry: impl Track :: pub fn level(&self) -> Tags
 crate::entry: impl Track :: pub fn tags(&self) -> Tags
 crate::entry: impl Track :: pub fn title(&self) -> Option<String>
 crate::entry: impl Track :: pub fn wants_small(&self) -> bool
@@ -287,16 +292,16 @@ crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub t
 crate::radio: pub const MOST_STATIONS: usize
 crate::radio: pub fn search_url(server: &str, name: &str, tag: Option<&str>, limit: usize) -> String
 crate::radio: pub fn take_stations(answer: &Value) -> Vec<Station>
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Admin
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Guest
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Member
-crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Add
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Edit
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Restore
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Trash
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Admin
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Guest
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Member
+crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Owner
 crate::rights: #[derive(Clone, Debug)] pub struct Standing
 crate::rights: #[derive(Clone, Debug)] pub struct Standing :: pub rights: Rights
 crate::rights: #[derive(Clone, Debug)] pub struct Standing :: pub role: Option<Role>

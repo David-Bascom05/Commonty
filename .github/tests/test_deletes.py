@@ -139,6 +139,8 @@ MAY = {
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
+    # copies of the person's own files, which stay where they were picked
+    "app/music/src/music_family.rs": {"this device's copy of a song added to a family: written into the shared content just before; or the family's record, just read, no longer lets the person write there, and they are told; or the add did not go through": "let_go"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",

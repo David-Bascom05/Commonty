@@ -371,6 +371,45 @@ fn replaygain_by_track_and_album_without_clipping() {
     assert!((peak(&got) - 0.5 * 0.501).abs() < 0.003, "peak {}", peak(&got));
 }
 
+// Songs whose files do not say how loud they are, one ten times as strong as the other, are heard alike
+#[test]
+fn songs_without_tags_are_measured_and_come_out_alike() {
+    use commonty_music_play::loudness::{measure, Meter};
+    // the standard's own check: 997 Hz in both channels at -23 dB of full scale is -23 LUFS, at every rate
+    for rate in [44_100, 48_000, 96_000] {
+        let level = 10f32.powf(-23.0 / 20.0);
+        let mut m = Meter::new(rate, 2);
+        for i in 0..rate * 5 { let s = level * (f64::from(i) * 997.0 * std::f64::consts::TAU / f64::from(rate)).sin() as f32; m.add(&[s, s]); }
+        let before = m.loudness().unwrap();
+        assert!((before + 23.0).abs() < 0.1, "{rate}: {before}");
+        // silence after it does not make it a quiet song
+        m.add(&vec![0.0; rate as usize * 20]);
+        assert!((m.loudness().unwrap() - before).abs() < 0.3);
+    }
+    assert!(Meter::new(R, 2).loud().is_none(), "nothing to go by");
+
+    let heard = |strength: f64| {
+        let bytes = wav(R, 2, &tone(R, 2, 88_200, 440.0, strength));
+        let mut e = entry("a", &bytes);
+        assert!(e.read.rg_track_gain.is_none());
+        e.loud = measure(&e, std::sync::Arc::new(bytes.clone())).unwrap();
+        let mut lib = Lib::default();
+        let r = lib.add_entry(e, bytes, None);
+        let (p, clock) = player(R, 2);
+        p.set_queue(LockedQueue::build(&lib, &[r]).unwrap(), 0).unwrap();
+        peak(&clock.take(22_050))
+    };
+    let (quiet, loud) = (heard(0.06), heard(0.6));
+    assert!((quiet / loud - 1.0).abs() < 0.02, "{quiet} and {loud}");
+
+    // what the file says goes before what was measured
+    let mut e = entry("a", &wav(R, 2, &tone(R, 2, 4410, 440.0, 0.5)));
+    e.loud = Some(commonty_music_core::entry::Loud { gain: -100, peak: 1 });
+    assert_eq!(e.level().rg_track_gain, Some(-100));
+    e.read.rg_track_gain = Some(-600);
+    assert_eq!((e.level().rg_track_gain, e.level().rg_track_peak), (Some(-600), None));
+}
+
 #[test]
 fn metered_network_plays_the_small_copy_unless_asked_t18() {
     let original = wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.4));
