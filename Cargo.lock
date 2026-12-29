@@ -1596,10 +1596,12 @@ dependencies = [
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
+ "commonty-shapes",
  "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-words",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1676,6 +1678,18 @@ dependencies = [
  "sha2 0.10.9",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-backup"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
+ "commonty-storage",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1765,6 +1779,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1774,8 +1789,11 @@ dependencies = [
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-power",
  "commonty-storage",
+ "commonty-words",
  "fuser",
+ "hex",
  "libc",
  "serde_json",
  "tempfile",
@@ -1895,7 +1913,6 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
- "zstd",
 ]
 
 [[package]]
@@ -1973,7 +1990,9 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-network",
  "commonty-storage",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -2120,6 +2139,20 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-backup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "getrandom 0.2.17",
+ "libc",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -3080,6 +3113,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records-rules",
+ "commonty-storage",
+]
+
+[[package]]
+name = "commonty-records-rules"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-records-sim"
+version = "0.1.0"
+dependencies = [
+ "commonty-records",
+]
+
+[[package]]
+name = "commonty-records-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
@@ -3167,6 +3232,8 @@ dependencies = [
  "commonty-feed",
  "commonty-network",
  "commonty-people",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",
@@ -3245,6 +3312,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-words"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "flate2",
+ "quick-xml",
 ]
 
 [[package]]

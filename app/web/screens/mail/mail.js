@@ -6,12 +6,11 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
-import { mountPdf } from "../../shared/pdf/pdf.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
-import { pieces } from "../../shared/preview/pieces.js";
-import { kindOf, preview } from "../../shared/preview/preview.js";
+import { barButton, fileViewer } from "../../shared/file/file.js";
+import { kindOf } from "../../shared/file/kinds.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -26,11 +25,13 @@ function park() {
 const view = { folder: "inbox", show: "all", to: null, label: null, pane: null, labels: new Set() };
 let screen = null;
 // the attachment shown over the mail, from the press on View: one at a time
-let pdf = null;
-function shutPdf() {
-  pdf?.shown?.close();
-  pdf?.over?.remove();
-  pdf = null;
+let over = null;
+function shutFile() {
+  const was = over;
+  over = null;
+  was?.v.stop();
+  was?.node.remove();
+  if (was?.from?.isConnected) was.from.focus({ preventScroll: true });
 }
 
 // index.rs, ARCHIVED: with the space it is no label a person can type
@@ -155,7 +156,7 @@ export const mail = {
   // the lock button: what was discarded goes before the app locks
   flush: () => Promise.all([writing?.atOnce(), discardNow()]),
   leave() {
-    shutPdf();
+    shutFile();
     document.removeEventListener("keydown", onKey);
     leaveWriting();
     // the frame goes back where it waits, emptied
@@ -164,7 +165,7 @@ export const mail = {
     screen = null;
   },
   back() {
-    if (pdf?.shown) { shutPdf(); return true; }
+    if (over) { shutFile(); return true; }
     if (!screen?.root.classList.contains("reading")) return false;
     closeMessage();
     return true;
@@ -459,7 +460,7 @@ function drawDrafts() {
 }
 
 async function open(id) {
-  shutPdf();
+  shutFile();
   screen.open = id;
   markOpen();
   let m;
@@ -596,52 +597,74 @@ function textOf(m) {
 // a message's text as an answer quotes it
 const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
 
-// a PDF that came with a message, over the mail
-async function openPdf(id, a) {
-  if (pdf) return;
-  const mine = pdf = {};
-  try {
-    const session = await invoke("open_mail_pdf", { id, index: a.index });
-    // the mail was left while it was opened: nothing is to hold it
-    if (pdf !== mine) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
-    const over = mine.over = el("div", { className: "pdf-over" });
-    screen.root.append(over);
-    let base; try { base = window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { base = "pdf://localhost/"; }
-    mine.shown = mountPdf(over, {
-      session, title: a.name, onClose: shutPdf,
-      call: (action) => invoke("pdf", { action }),
-      tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}`,
-    });
-  } catch (err) { if (pdf === mine) shutPdf(); fail(err); }
+// where the bytes of a message's file answer, for this sitting (app/tauri/src/opened.rs)
+function address(m, a, kind = "ev") {
+  let base; try { base = window.__TAURI__.core.convertFileSrc("", "photo"); } catch { base = "photo://localhost/"; }
+  return `${base}${m.token}/${kind}/mail/${Array.from(new TextEncoder().encode(`${m.entry.id} ${a.index}`), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-// a message's files. One with a viewer (shared/preview) is looked at below
-// them, one at a time; a PDF opens over the mail
-function filesOf(m) {
-  const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
-  const place = el("div", { className: "looked" });
-  const seen = m.attachments.filter((a) => !["unshown", null].includes(kindOf(a.name)));
-  const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "tiny", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
-  function show() {
-    for (const [a, b] of buttons) b.label = a.index === m.looked ? "Hide" : "View";
-    // drawn again: what was looked at stays
-    const now = seen.find((a) => a.index === m.looked);
-    place.replaceChildren(...(now ? [viewer(now)] : []));
-    place.hidden = !now;
-  }
+// what can be had of a message's file (shared/file/file.js)
+function had(m, a) {
+  const id = m.entry.id, index = a.index;
+  return {
+    name: a.name, size: a.size, id: `mail ${id} ${index}`, save: () => saveFile(m, a),
+    text: async () => {
+      const v = await mailDo({ do: "look", id, index });
+      if (v.text === null) throw new Error("not text");
+      return v.text;
+    },
+    url: () => address(m, a), shapes: () => address(m, a, "es"),
+    // one that names others: those that came with it, never the person's own
+    beside: (path) => { const o = m.attachments.find((x) => x.name === path); return o ? address(m, o) : null; },
+    pdf: async (room) => {
+      const session = await invoke("open_mail_pdf", { id, index, room });
+      let base; try { base = window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { base = "pdf://localhost/"; }
+      return { session, call: (action) => invoke("pdf", { action }), begunUrl: `${base}${session}/begun`, tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}` };
+    },
+  };
+}
+
+async function saveFile(m, a) {
+  try {
+    const done = await mailDo({ do: "save", id: m.entry.id, index: a.index });
+    if (done?.ok) toast(`Saved ${a.name}`);
+  } catch (err) { fail(err); }
+}
+
+// a message's files are looked at over the mail, in the one viewer every app
+// opens a file in; the others with a viewer are a key away
+const viewed = (a) => !["other", "mail"].includes(kindOf(a.name)) && !/\.heic$/i.test(a.name); // (a HEIC is drawn by nothing here)
+function look(m, a) {
+  if (over) return;
+  const all = m.attachments.filter(viewed), from = document.activeElement;
+  let at = all.indexOf(a);
+  const step = (d) => { if (all[at + d]) { at += d; show(); } };
+  const prev = barButton("Previous", "back", () => step(-1)), next = barButton("Next", "back", () => step(1));
+  prev.classList.add("prev"); next.classList.add("next");
+  const v = fileViewer({ back: shutFile, before: all.length > 1 ? [prev, next] : [] });
+  const show = () => {
+    prev.disabled = at === 0; next.disabled = at === all.length - 1;
+    v.show({ ...had(m, all[at]), note: all.length > 1 ? `${at + 1} of ${all.length}` : "" });
+  };
+  const key = (e) => {
+    // a key of the viewer's own is no step to the next file
+    if (v.takes(e)) return;
+    if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1);
+  };
+  over = { v, node: el("div", { className: "file-over", onkeydown: key }, v.node), from };
+  screen.root.append(over.node);
   show();
+  v.stage.focus();
+}
+
+function filesOf(m) {
   return el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
     icon("clip"),
     // the real extension on its own: a name cannot hide it
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
-    buttons.get(a) ?? ((a.ext || "").toLowerCase() === "pdf" ? el("c-button", { size: "tiny", variant: "secondary", label: "View", onclick: () => openPdf(m.entry.id, a) }) : null),
-    btn("Save", async () => {
-      try {
-        const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });
-        if (done?.ok) toast(`Saved ${a.name}`);
-      } catch (err) { fail(err); }
-    }))), place);
+    viewed(a) ? btn("View", () => look(m, a)) : null,
+    btn("Save", () => saveFile(m, a)))));
 }
 
 // the messages before the open one: of a long conversation the first and the
@@ -973,9 +996,9 @@ function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
   if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
-  // a PDF covers the mail: nothing behind it is acted on
-  if (pdf?.over) {
-    if (ev.key === "Escape") { ev.preventDefault(); shutPdf(); }
+  // a file covers the mail: nothing behind it is acted on
+  if (over) {
+    if (ev.key === "Escape") { ev.preventDefault(); shutFile(); }
     return;
   }
   const press = (b) => () => { if (!b.disabled) b.click(); };
