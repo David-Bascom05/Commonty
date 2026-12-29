@@ -11,9 +11,13 @@ crate: pub mod shown
 crate::asked: #[cfg(not(target_os = "linux"))] pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>, _: Servers) -> axum::Router
 crate::asked: #[cfg(target_os = "linux")] pub use on_linux::router
 crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub each_mib: u64
 crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub most: usize
 crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub places: Vec<PathBuf>
+crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub share: u64
 crate::asked: #[derive(Clone, Debug, Deserialize)] pub struct Servers :: pub within: PathBuf
+crate::asked: impl Servers
+crate::asked: impl Servers :: pub fn at_once(&self, total: u64) -> (usize, usize)
 crate::asked::on_linux: pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>, c: Servers) -> axum::Router
 crate::awake: #[derive(Clone)] pub struct Awake
 crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits

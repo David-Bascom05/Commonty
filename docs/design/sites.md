@@ -123,7 +123,11 @@ say so. The others need nothing.
 
 - **Awake only when asked** (`core/sites/box/src/awake.rs`): the first request starts a deployment's server and waits for
   it, one start however many ask. After 10 minutes with no request and none open
-  it is stopped. At most 16 on a box and 4 of one site's, its previews with them:
+  it is stopped. As many run at once as may all take their most within the
+  servers' share of the box's memory: 2 on a box with 8 GB, 5 with 16, 10 with 32,
+  never more than 16, and none with 2. Past that share the kernel would end one,
+  whoever's it is. At most 4 are one site's, its previews with them, and one fewer
+  than the box runs where that is less, so that another site has room:
   where all are taken the one unused longest makes room, a site's own first, and
   with none unused the visitor waits. One that fails to start, or broke, is not
   started again for 10 seconds. A deployment that is shown no more has a minute
@@ -156,7 +160,7 @@ say so. The others need nothing.
 
 - **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
   program when the sites program, and nobody else, connects to a free place's
-  socket. There are 32 places, for 16 servers and those that are ending, and
+  socket. There are 32 places, for at most 16 servers and those that are ending, and
   each runs as a user of its own, made while it runs, without a
   capability, a network or a device but `/dev/kvm`. A server has one processor
   and 512 MB; the program that holds its VM is stopped past 256 MB more. All
