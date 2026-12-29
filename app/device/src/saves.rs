@@ -3840,7 +3840,10 @@ mod tests {
     // Saved again and again while the folder is tidied: each save is in its file
     #[test]
     fn tidying_leaves_a_name_alone_while_it_is_being_saved() {
+        #[cfg(unix)]
         let tmp = crate::testing::in_memory();
+        #[cfg(not(unix))]
+        let tmp = tempfile::tempdir().unwrap();
         let (a, _) = Client::init(tmp.path(), "laptop").unwrap();
         let (f, file) = (at(&a), file_of(N));
         let (gen, sealed) = f.seal(N, 0, None, b"").unwrap();
