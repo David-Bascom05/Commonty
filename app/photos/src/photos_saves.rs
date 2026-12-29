@@ -124,10 +124,11 @@ pub(crate) fn list(d: &Device, prefix: &str, mut listed: Vec<(String, String)>) 
     let s = d.saves("photos");
     for w in s.waiting() {
         let Some(name) = w.name.filter(|n| n.starts_with(prefix)) else { continue };
-        // a stamp of its own while it waits: storage's says nothing of it
+        // a stamp of its own while it waits, with storage's: another device's
+        // change can arrive meanwhile, and is read then
         let stamp = format!("saved {}", w.at);
         match listed.iter_mut().find(|(n, _)| *n == name) {
-            Some(there) => there.1 = stamp,
+            Some(there) => there.1 = format!("{stamp} on {}", there.1),
             None => listed.push((name, stamp)),
         }
     }
