@@ -70,7 +70,8 @@ opened on any router.
   not told, and the invite list is as it was.
 - Invitations from people who aren't friends (people.md) are asked about first:
   the server stands under Invitations in Games, with its name and whose it is,
-  until the person presses Join (`app/device/src/privnet.rs`, `LetIn`). A yes counts on all the person's
+  until the person presses Join (`app/device/src/privnet.rs`, `LetIn`), and Home
+  says that it waits (`tests/window/states/home.mjs`). A yes counts on all the person's
   devices, and for that server until its owner is blocked: unblocked, they are
   asked about anew. Lending a server memory is a yes. A guest said yes by
   opening the link. Nobody is asked about their own servers, nor about those of
