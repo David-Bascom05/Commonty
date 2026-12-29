@@ -161,13 +161,14 @@ impl Files for Own<'_> {
     }
 
     fn list(&self, prefix: &str) -> Listed {
+        // what the boxes do not have yet, first: one that goes into storage meanwhile is then seen there
+        let (waiting, seen) = self.saves.waiting_seen();
         let stored = self
             .device
             .with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with(prefix) && !l.conflict).map(|l| l.path.clone()).collect::<Vec<_>>()));
-        let mut whole = stored.is_ok();
+        let mut whole = seen && stored.is_ok();
         let mut names = stored.unwrap_or_default();
-        // what the boxes do not have yet
-        for w in self.saves.waiting() {
+        for w in waiting {
             match w.name {
                 Some(n) if n.starts_with(prefix) => names.push(n),
                 Some(_) => {}

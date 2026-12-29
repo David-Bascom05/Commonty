@@ -325,6 +325,23 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     assert!(text.contains("ask Sam") && text.contains("Good morning."), "{text}");
 }
 
+// A save beside them does not open, whose ever it is: the dictations go all the same, and it is not said that this was all
+#[test]
+fn a_history_is_not_said_to_be_cleared_while_something_here_does_not_open() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    keep_everything(&d);
+    let damaged = d.storage_dir().join("saves").join("ab".repeat(16));
+    std::fs::write(&damaged, b"damaged").unwrap();
+    assert_eq!(ask(&d, json!({ "do": "clearHistory" })), Err(commonty_voice::api::LEFT.to_string()));
+    assert!(Own::new(&d).list(commonty_voice::api::HISTORY).names.is_empty(), "what can be named is gone");
+    assert!(ask(&d, json!({ "do": "state" })).is_ok(), "the settings are another matter");
+    std::fs::rename(&damaged, tmp.path().join("gone")).unwrap();
+    ask(&d, json!({ "do": "clearHistory" })).unwrap();
+}
+
 // The text waits for the shortcut's keys: locked, locked and unlocked, or turned off by then, it is neither typed nor pasted
 #[test]
 fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {

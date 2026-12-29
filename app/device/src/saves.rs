@@ -320,7 +320,7 @@ impl Folder {
 
     fn heads<T>(&self, f: impl FnOnce(&HashMap<String, Kept>) -> T) -> T {
         let mut heads = guard(&self.heads);
-        f(heads.get_or_insert_with(|| self.all().into_iter().map(|(file, k)| (file, Kept { sealed: vec![], ..k })).collect()))
+        f(heads.get_or_insert_with(|| self.all().0.into_iter().map(|(file, k)| (file, Kept { sealed: vec![], ..k })).collect()))
     }
 
     // when a text is saved: now, and never what another text had
@@ -358,26 +358,37 @@ impl Folder {
     }
 
     // each file and what it holds; one that cannot be read is said and left
-    fn all(&self) -> Vec<(String, Kept)> {
+    // and whether that is every one there is
+    fn all(&self) -> (Vec<(String, Kept)>, bool) {
         let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
             Ok(rd) => rd,
             Err(e) => {
                 // none yet, or what waits cannot be listed now
-                if e.kind() != std::io::ErrorKind::NotFound {
+                let none = e.kind() == std::io::ErrorKind::NotFound;
+                if !none {
                     eprintln!("the saves waiting cannot be listed: {e}");
                 }
-                return vec![];
+                return (vec![], none);
             }
         };
+        let mut whole = true;
         let mut out: Vec<(String, Kept)> = rd
-            .flatten()
+            .filter_map(|e| e.inspect_err(|_| whole = false).ok())
+            .collect::<Vec<_>>()
+            .into_iter()
             // one set aside as damaged is kept, and no save any more
             .filter(|e| !e.file_name().to_string_lossy().contains(".unreadable-"))
             .filter_map(|e| {
                 let file = format!("{FOLDER}/{}", e.file_name().to_str()?);
-                match std::fs::read(e.path()).map_err(Error::from).and_then(|b| Kept::decode(&b)) {
+                let read = std::fs::read(e.path());
+                // let go of since it was listed
+                if read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                    return None;
+                }
+                match read.map_err(Error::from).and_then(|b| Kept::decode(&b)) {
                     Ok(k) => Some((file, k)),
                     Err(why) => {
+                        whole = false;
                         eprintln!("a save that cannot be read, left where it is ({file}): {why}");
                         None
                     }
@@ -385,7 +396,7 @@ impl Folder {
             })
             .collect();
         out.sort_by_key(|(_, k)| k.at);
-        out
+        (out, whole)
     }
 
     /// Every save here that does not open (damaged, not merely unreadable
@@ -638,11 +649,18 @@ impl Folder {
 
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
-        self.all()
+        self.waiting_seen(ring).0
+    }
+
+    /// The same, and whether every save here could be looked at
+    pub fn waiting_seen(&self, ring: Option<&Ring>) -> (Vec<Waiting>, bool) {
+        let (all, whole) = self.all();
+        let waiting = all
             .into_iter()
             .filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Sent))
             .map(|(_, k)| Waiting { name: ring.and_then(|r| k.open(r).ok()).map(|t| t.0), at: k.at / 1000, bytes: k.size, app: k.app })
-            .collect()
+            .collect();
+        (waiting, whole)
     }
 
     /// The newest text of `name`, and what else there is of it
@@ -883,7 +901,15 @@ impl Saves {
     }
 
     pub fn waiting(&self) -> Vec<Waiting> {
-        self.device.saves_waiting().into_iter().filter(|w| w.app == self.app).collect()
+        self.waiting_seen().0
+    }
+
+    /// The same, and whether every save on this device could be looked at: one that cannot may be this app's
+    pub fn waiting_seen(&self) -> (Vec<Waiting>, bool) {
+        let copy = self.device.read_copy().ok();
+        let (mut all, whole) = self.folder().waiting_seen(copy.as_ref().map(|c| c.ring()));
+        all.retain(|w| w.app == self.app);
+        (all, whole)
     }
 }
 
@@ -966,7 +992,7 @@ mod tests {
         assert_eq!((w.len(), w[0].app.as_str(), w[0].name.clone(), w[0].bytes), (1, "mail", None, 8));
         assert_eq!(at(&a).waiting(Some(a.ring()))[0].name.as_deref(), Some(N));
         // nothing of it is on the disk in the clear
-        for (file, _) in at(&a).all() {
+        for (file, _) in at(&a).all().0 {
             let raw = std::fs::read(a.dir().join(file)).unwrap();
             assert!(!raw.windows(8).any(|w| w == b"Dear Ann" || w == b"/drafts/"));
         }
@@ -1055,6 +1081,31 @@ mod tests {
             a.sync().unwrap();
             assert_eq!((written(&a), written(&b)), (vec![stays.to_string(), "from a".into()], vec![stays.to_string(), "from a".into()]), "round {round}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_all_be_looked_at_is_not_taken_for_all_there_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.waiting_seen(Some(a.ring())), (vec![], true), "no folder yet");
+        save(&a, "one", None).unwrap();
+        let seen = || { let (w, whole) = f.waiting_seen(Some(a.ring())); (w.len(), whole) };
+        assert_eq!(seen(), (1, true));
+        let folder = a.dir().join(FOLDER);
+        // nor is one set aside a save
+        std::fs::write(folder.join(format!("{}.unreadable-1", "ab".repeat(16))), b"damaged").unwrap();
+        assert_eq!(seen(), (1, true));
+        let damaged = folder.join("ab".repeat(16));
+        std::fs::write(&damaged, b"damaged").unwrap();
+        assert_eq!(seen(), (1, false));
+        std::fs::remove_file(&damaged).unwrap();
+        std::fs::create_dir(&damaged).unwrap();
+        assert_eq!(seen(), (1, false), "it cannot be read");
+        std::fs::remove_dir(&damaged).unwrap();
+        std::fs::rename(&folder, tmp.path().join("away")).unwrap();
+        std::fs::write(&folder, b"no folder").unwrap();
+        assert_eq!(seen(), (0, false), "it cannot be listed");
     }
 
     // Both let go before storage hears of either: both go, and the third stays

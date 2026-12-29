@@ -63,10 +63,9 @@ fn read<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T>,
 fn chosen<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T>, String> {
     match files.get(path)? {
         Some(b) => serde_json::from_slice(&b).map(Some).map_err(|_| UNCLEAR.into()),
-        None => match files.list(path) {
-            Listed { names, whole: true } if !names.iter().any(|p| p == path) => Ok(None),
-            _ => Err(UNCLEAR.into()),
-        },
+        None if files.list(path).names.iter().any(|p| p == path) => Err(UNCLEAR.into()),
+        // (a list that is not whole is no matter: `get` looks for this very name)
+        None => Ok(None),
     }
 }
 
@@ -162,7 +161,19 @@ impl Api<'_> {
         if keep == Retention::Forever {
             return true;
         }
-        self.remove_where(|path| Ok(read::<Record>(self.files, path)?.is_some_and(|r| r.expired(self.now, keep)))).1
+        self.remove_where(|path| match self.files.get(path)? {
+            Some(b) => self.due(&b, keep),
+            None => Ok(false),
+        })
+        .1
+    }
+
+    // one whose words make no sense does not say when it was: an error, but where none is kept
+    fn due(&self, bytes: &[u8], keep: Retention) -> Result<bool, String> {
+        if keep == Retention::Off {
+            return Ok(true);
+        }
+        serde_json::from_slice::<Record>(bytes).map(|r| r.expired(self.now, keep)).map_err(|e| e.to_string())
     }
 
     // deletes every dictation that can be named and is meant; how many, and whether that was all of them
@@ -532,6 +543,20 @@ pub mod tests {
             let m = kept(unread);
             let one = |id: &str| api(&m, day).run(&json!({ "do": "deleteHistory", "id": id }));
             assert!(one("r1").is_ok() && one("r9").is_err() == unread.is_empty() && one("r2").is_err() != unread.is_empty() && m.list(HISTORY).names.len() == if unread.is_empty() { 1 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn a_dictation_that_makes_no_sense_is_told_of_and_goes_where_none_is_kept() {
+        let day = 86_400;
+        let m = Mem::default();
+        let torn = record("r2", day).path();
+        api(&m, day).keep_dictation(&record("r1", day)).unwrap();
+        m.put(&torn, b"{ torn").unwrap();
+        for (keeps, left) in [("day", vec![torn.clone()]), ("off", vec![])] {
+            m.put(&format!("{DIR}/account"), format!(r#"{{"history":"{keeps}"}}"#).as_bytes()).unwrap();
+            assert_eq!(api(&m, 3 * day).expire(), left.is_empty(), "{keeps}");
+            assert_eq!(m.list(HISTORY).names, left, "{keeps}");
         }
     }
 
