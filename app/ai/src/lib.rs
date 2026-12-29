@@ -45,7 +45,7 @@ mod keys;
 mod local;
 pub mod memory;
 pub mod projects;
-mod share;
+pub mod share;
 pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
 

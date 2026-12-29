@@ -1654,6 +1654,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-ai",
  "commonty-ai-device",
  "commonty-ai-runtime",

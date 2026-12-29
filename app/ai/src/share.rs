@@ -6,6 +6,7 @@ use commonty_ai::chat::{id_ok, meta_path, title_of, Meta};
 use commonty_ai::provenance::hash;
 use commonty_ai::share::{text, Copy, Holds};
 use commonty_app_device::device::Device;
+use commonty_accounts_worker::content::Namespace;
 use serde_json::{json, Value};
 
 const AGAIN: &str = "The chat, the space or who can read it has changed meanwhile. Look at it again";
@@ -19,6 +20,8 @@ struct Now {
     /// "new", "update"; "changed", "gone": somebody else had the copy, so a new one is made
     state: &'static str,
     last: Option<Copy>,
+    /// where the copy is, of an "update"
+    at: Option<Namespace>,
 }
 
 fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, String> {
@@ -40,19 +43,20 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
     let mut there: Vec<_> = d.space_things(space)?.into_iter().filter(|t| t.unsent).collect();
     there.extend(d.shared_things(space)?);
     let last = meta.shared.into_iter().find(|s| s.space == space);
-    let state = match &last {
-        None => "new",
+    let (state, at) = match &last {
+        None => ("new", None),
         Some(l) => match there.iter().find(|t| t.name == l.name) {
-            None => "gone",
+            None => ("gone", None),
             // not known to be the one put there: never taken for it
             Some(t) => {
                 let thing = t.namespace.as_ref().filter(|_| !t.unsent).ok_or(UNREAD)?;
                 let at = d.shared_namespaces(space, commonty_accounts_core::access::Service::Files)?.into_iter().find(|n| n.thing == *thing).ok_or(UNREAD)?;
-                let bytes = d.with_shared(at, false, |c| c.get(&l.name)).map_err(|e| {
+                let bytes = d.with_shared(at.clone(), false, |c| c.get(&l.name)).map_err(|e| {
                     eprintln!("a shared chat's copy: {e}");
                     UNREAD
                 })?;
-                if hash(&bytes) == l.sum { "update" } else { "changed" }
+                // (what goes now is there already where only the answer to its save was lost)
+                if hash(&bytes) == l.sum || bytes == text.as_bytes() { ("update", Some(at)) } else { ("changed", None) }
             }
         },
     };
@@ -63,7 +67,28 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
             files::free(&format!("{title}.md"), |n| had.contains(&n.to_lowercase()))
         }
     };
-    Ok(Now { text, holds, name, state, last })
+    Ok(Now { text, holds, name, state, last, at })
+}
+
+/// The new words on the copy `last`, only while it is still what was put there: read and written in one step, so
+/// that what somebody saves meanwhile is never written over
+pub fn over(d: &Device, at: &Namespace, last: &Copy, text: &str) -> Result<(), String> {
+    d.with_shared(at.clone(), true, |c| {
+        let there = c.get(&last.name)?;
+        if hash(&there) != last.sum && there != text.as_bytes() {
+            return Err(AGAIN.into());
+        }
+        c.put(&last.name, text.as_bytes(), now())?;
+        // refused if anything there moved since it was read
+        c.commit().map(drop)
+    })
+    .map_err(|e| {
+        if e == AGAIN {
+            return e;
+        }
+        eprintln!("a shared chat's copy, not updated: {e}");
+        UNREAD.into()
+    })
 }
 
 /// `shareSee`: who could read the copy and what is in it, with `seen`, which
@@ -86,7 +111,10 @@ pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String> {
     if n.state != "update" && d.shared_things(space)?.iter().any(|t| t.name.eq_ignore_ascii_case(&n.name)) {
         return Err(AGAIN.into());
     }
-    d.shared_save_file(space, &n.name, n.text.as_bytes())?;
+    match (&n.at, &n.last) {
+        (Some(at), Some(last)) => over(d, at, last, &n.text)?,
+        _ => d.shared_save_file(space, &n.name, n.text.as_bytes())?,
+    }
     let copy = Copy { space: space.into(), name: n.name.clone(), sum: hash(n.text.as_bytes()), size: n.text.len() as u64, at: now() };
     change(d, &meta_path(chat).ok_or("which chat")?, Meta::parse, |a, b| Meta::merge(&a, &b), serde_json::to_vec, |m| {
         m.shared.retain(|s| s.space != copy.space);

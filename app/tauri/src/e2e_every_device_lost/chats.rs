@@ -82,8 +82,13 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     assert_eq!(files(&ben).len(), 2);
     until("it is not known to be sent", || see().is_ok_and(|s| s["state"] == "update" && s["same"] == true));
 
-    // ben changed it: his stays, and the next is a copy of its own
+    // ben changed it: his stays, also between ann's look at it and her save, and the next is a copy of its own
+    let last: commonty_ai::share::Copy = serde_json::from_value(ai(&ann, json!({ "do": "open", "chat": c })).unwrap()["meta"]["shared"][0].clone()).unwrap();
+    let place = commonty_accounts_worker::content::Namespace { record: space.clone(), service: "files".into(), thing: files(&ann).into_iter().find(|f| f.name == copy).unwrap().namespace.unwrap() };
     ben.shared_save_file(&space, copy, b"ben's words").unwrap();
+    until("ben's words were not kept", || read(&ben, copy).as_deref() == Some("ben's words"));
+    assert!(commonty_app_ai::share::over(&ann, &place, &last, "ann's newer words").is_err_and(|e| e.ends_with("Look at it again")));
+    assert_eq!(read(&ben, copy).as_deref(), Some("ben's words"));
     until("ann never saw ben's", || see().is_ok_and(|s| s["state"] == "changed"));
     // named by hand: that name, whatever the first question is
     assert!(ai(&ann, json!({ "do": "rename", "chat": c, "title": " " })).is_err());
