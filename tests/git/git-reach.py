@@ -32,7 +32,7 @@ with subtest("what a device pushes into the box's store is cloned from it"):
     url = "http://127.0.0.1:7490/ann/demo.git"
     box.sleep(5)
     box.fail(f"git clone -q {url} /tmp/early")
-    box.succeed(f"{env} commonty-cli git public demo --yes")
+    box.succeed(f"{env} commonty-cli git public demo")
     box.wait_until_succeeds("curl -sf http://127.0.0.1:7490/api/v1/repos/ann/demo", timeout=120)
     # by the site's name, as everybody does: the large file's link says it too
     box.wait_for_open_port(443)

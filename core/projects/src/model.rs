@@ -258,6 +258,8 @@ pub struct Issue {
     pub snoozed: Option<Date>,
     pub archived: Option<String>,
     pub deleted: bool,
+    /// the team it moved to and the issue it is there
+    pub moved: Option<(String, String)>,
     pub decline_reason: Option<String>,
     pub template: Option<String>,
     /// last change to any of its fields (writer's clock)
@@ -362,6 +364,8 @@ pub struct Update {
     pub text: String,
     pub by: String,
     pub at: i64,
+    pub edited: bool,
+    pub reactions: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +381,7 @@ pub struct Cycle {
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
     pub id: String,
+    /// what it is about: an issue, or for an answer to one a project update
     pub issue: String,
     pub text: String,
     pub by: String,
@@ -387,6 +392,35 @@ pub struct Comment {
     pub to: Option<String>,
     /// each emoji and who gave it, by their accounts
     pub reactions: Vec<(String, Vec<String>)>,
+    /// written by somebody else, and copied by `by` with its issue: on their
+    /// word alone
+    pub copied: Option<Copied>,
+}
+
+/// Who wrote a comment that was copied: their account and their name then
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    pub by: String,
+    pub name: String,
+    /// the team they wrote it in
+    #[serde(default)]
+    pub team: String,
+}
+
+impl Copied {
+    fn head(&self) -> String {
+        format!("Copied, written by {}:\n\n", self.name)
+    }
+
+    /// The text of the copy, which says whose it is in every app
+    pub fn text(&self, words: &str) -> String {
+        self.head() + words
+    }
+
+    /// What they wrote, of a copy's text: None when it does not say it is theirs
+    pub fn words<'a>(&self, text: &'a str) -> Option<&'a str> {
+        text.strip_prefix(&self.head())
+    }
 }
 
 /// A view shared with the team: a filter, a grouping, an order and a layout
@@ -435,6 +469,50 @@ pub struct IssueTemplate {
     pub milestone: Option<String>,
     pub estimate: Option<u32>,
     pub labels: Vec<String>,
+}
+
+/// What a new project can start from: one as it stood when it was saved, by
+/// name for the team. Its days are counted from its first. Kept beside the
+/// views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectTemplate {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub summary: String,
+    pub description: String,
+    pub members: Vec<String>,
+    /// how many days after its start it is to be done
+    pub target: Option<i32>,
+    pub milestones: Vec<PlannedMilestone>,
+    pub issues: Vec<PlannedIssue>,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlannedMilestone {
+    pub name: String,
+    pub day: Option<i32>,
+}
+
+/// An issue of a template. Its milestone and the issue it is under are said by
+/// their place in the template's lists
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlannedIssue {
+    pub title: String,
+    pub description: String,
+    pub priority: u8,
+    pub estimate: Option<u32>,
+    pub labels: Vec<String>,
+    pub assignee: Option<String>,
+    pub due: Option<i32>,
+    pub milestone: Option<usize>,
+    pub under: Option<usize>,
 }
 
 /// How often a recurring issue comes (docs/design/projects.md, Rules on a

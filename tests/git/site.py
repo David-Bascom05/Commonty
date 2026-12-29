@@ -203,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send(200, json.dumps(found).encode(), "application/json")
             return
-        if url.path == "/asset/box.img":
+        if url.path == "/david/commonty/releases/download/v1.0/box.img":
             self.send(200, b"the image", "application/octet-stream")
             return
         if url.path.startswith("/_/"):
