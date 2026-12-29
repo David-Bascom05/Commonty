@@ -299,7 +299,7 @@ WRITES = {
     "app/translate/src/mic.rs": (1, 0, "no: the phone test's made-up model"),
     "core/voice/src/models.rs": (1, 0, "yes: which of two models hears, on this device alone; chosen again if lost"),
     "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
-    "app/tauri/src/pdf.rs": (0, 9, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, some pages, smaller, locked, a page as a picture), its attachments and an album: made from it, or from the pictures, again"),
+    "app/tauri/src/pdf.rs": (0, 10, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, numbered, some pages, smaller, locked, a page as a picture), its attachments and an album: made from it, or from the pictures, again"),
     "app/tauri/src/backups.rs": (0, 9, "no: which folders and how often, refused and told when storage does not take it; a backup deleted or brought back is asked for by the person and answered; the rest reads"),
     "app/backup/src/folders.rs": (2, 0, "no: files opened to be read"),
     "core/backup/src/bytes.rs": (1, 0, "no: a disk opened to be read"),

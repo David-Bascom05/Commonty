@@ -409,14 +409,14 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "people", "share", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
+            "open", "read", "behind", "people", "share", "share_ready", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines", "put_template",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
             "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
@@ -438,8 +438,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
-            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen",
+            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "project", "projectSet", "projectFile", "projectFileOff", "projectDelete",
             "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
         ("apps", &["read", "set", "order", "stop"]),
@@ -472,7 +473,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),

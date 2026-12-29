@@ -178,6 +178,24 @@ def main():
     time.sleep(0.5)
     check(going and still and near(typed, "05-1") and read("/tmp/field")[was:] == typed, f"held while it was said, and still held when the text came: {typed!r}")
 
+    # the next one begun at once, while the text of the last is still written: both stand there, whole and in their order
+    was, said = len(read("/tmp/field")), d.now["status"]["said"]
+    me.tap(F9)
+    d.until("the recording", lambda s: not s["level"], 8)
+    speak("05-0")
+    me.tap(F9)
+    time.sleep(0.4)
+    early = d.now["status"]["said"] == said
+    me.tap(F9)
+    speak("05-1")
+    me.tap(F9)
+    d.until("both in the history", lambda s: s["status"]["said"] == said + 2)
+    time.sleep(1.5)
+    typed = read("/tmp/field")[was:]
+    half = len(words(read("/root/sp/05-0.txt")))
+    one, two = words(typed)[:half], words(typed)[half:]
+    check(early and near(" ".join(one), "05-0") and near(" ".join(two), "05-1"), f"said while the last was still written: {typed!r}")
+
     # a terminal: nothing runs
     subprocess.Popen(["gnome-terminal", "--", "sh", "-c", "cat >> /tmp/term"])
     time.sleep(3)

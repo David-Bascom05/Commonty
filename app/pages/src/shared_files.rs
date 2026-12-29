@@ -14,7 +14,7 @@ const WANTED: &str = "wanted";
 const PICTURES_MOST: u64 = 40 << 20;
 
 pub(super) fn wanted(dir: &Path, key: &dyn DeviceKey) -> Result<BTreeSet<String>, String> {
-    Ok(read_sealed(&dir.join(WANTED), key)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    Ok(read_or_aside(dir, WANTED, key)?.0.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
 }
 
 /// The page files a change from the window names

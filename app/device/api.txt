@@ -157,6 +157,7 @@ crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
 crate::android: pub fn translate_tell(to: &Arc<dyn Told>)
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn voice_hush()
+crate::android: pub fn voice_pace(id: u64, speed: u32)
 crate::android: pub fn voice_say(utterance: &Value) -> Result<(), String>
 crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>
@@ -595,6 +596,10 @@ crate::here: impl Device :: pub fn here_soon(&self)
 crate::here: impl OfSitting for Now
 crate::here: pub const APP: &str
 crate::here: pub fn leave_free(total: u64) -> u64
+crate::hooks: #[derive(Clone, Copy, Debug)] pub struct Said<'a>
+crate::hooks: #[derive(Clone, Copy, Debug)] pub struct Said<'a> :: pub id: &'a str
+crate::hooks: #[derive(Clone, Copy, Debug)] pub struct Said<'a> :: pub text: &'a str
+crate::hooks: #[derive(Clone, Copy, Debug)] pub struct Said<'a> :: pub title: &'a str
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub key: [u8; 32]
@@ -631,6 +636,7 @@ crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn switched(device: &Device, apps: &[String])
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(device: &Device)
+crate::hooks: pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String>
 crate::hooks: pub fn tv_folders(app: &str) -> Result<&'static[&'static str], String>
 crate::hooks: pub fn tv_left(device: &Device, app: &str, record: &Record) -> Result<(), String>
 crate::hooks: pub fn tv_part(device: &Device, app: &str, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String>
@@ -655,6 +661,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device,
 crate::hooks: pub trait Service: Sync + Send :: fn switched(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _device: &Device)
+crate::hooks: pub trait Service: Sync + Send :: fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String>
 crate::hooks: pub trait Service: Sync + Send :: fn tv_folders(&self) -> &'static[&'static str]
 crate::hooks: pub trait Service: Sync + Send :: fn tv_left(&self, _device: &Device, _record: &Record) -> Result<(), String>
 crate::hooks: pub trait Service: Sync + Send :: fn tv_part(&self, _device: &Device, _given: &serde_json::Value, _giving: &mut Giving) -> Result<TvPart, String>

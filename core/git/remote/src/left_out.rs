@@ -446,7 +446,7 @@ pub(crate) fn only_in_the_clear(c: &mut dyn Storage, repo: &str, without: &BTree
         };
         if opens(&signers) {
             out.comments.push((name, b));
-        } else if header.author.is_some_and(|a| a != owner) || known.as_ref().is_some_and(&opens) {
+        } else if header.author.is_some_and(|a| a != owner) || known.as_ref().is_some_and(opens) {
             out.only.push("comments".into());
         }
     }
