@@ -1369,6 +1369,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitEarlier"].as_str() {
+            walk_git()?.earlier(repo)?;
+        }
         if let Some(repo) = value["gitTaller"].as_str() {
             walk_git()?.push_taller(repo, "taller")?;
             commonty_git::app::tell_moved(repo);
@@ -2852,7 +2855,11 @@ fn desktop() -> Vec<Step> {
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
-        s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
+        // another repository of the name, of a device that left: asked about both
+        s("GitDeleteBothAsk", "__w.world({ gitEarlier: 'garden' }).then(() => { __w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever'); })", "=document.querySelector('.c-popup h2')?.textContent === 'Delete both repositories named garden?' && document.querySelector('.c-popup').textContent.includes('Nothing is deleted yet')"),
+        s("GitDeleteBothNot", "__w.click('.c-popup button', 'Cancel')", "=!document.querySelector('.c-popup') && document.querySelector('.danger-zone') !== null"),
+        s("GitDeleteBothAgain", "__w.click('.confirm button', 'Delete forever')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete both repositories named garden?'"),
+        s("GitDeleted", "__w.click('.c-popup button', 'Delete both')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         // A repository opened cold, as after a restart (nothing of Git's kept
         // in the page or in memory) while Git's home takes its fresh look:
         // its real files within 100 ms, one opened before and ones never

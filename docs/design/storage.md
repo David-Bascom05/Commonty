@@ -727,7 +727,10 @@ person turned down when asked is no longer shown.
 **A name made again.** Where a repository of the same name was made after the
 device left, and shares no id with the earlier one, the line does not name the
 earlier one's records: neither covers the other. The earlier one stays stored,
-and Git's front page says so. In doubt they are taken as two.
+and Git's front page says so. In doubt they are taken as two. Each device's
+settings are compared by themselves, by their id, or without one by their
+number and date: that one device's are of the repository there now says nothing
+of another's. Settings lying in another repository's folder count for nothing.
 
 **Nothing is freed for not counting.** That a record does not count is no
 reason to delete, purge or write over anything. A cleaning, a move, a rename or

@@ -74,6 +74,18 @@ const TESTS = {
     await press("Delete both", popup());
     must(p.asked("remove").at(-1)[2] === true && p.went.length === 1, "not deleted after yes");
   },
+  async "deleting says where it cannot be told what else is there"() {
+    const p = await page("danger", { remove: (_, both) => { if (!both) throw new Error("it cannot be told whether an earlier repository of this name is still stored: some of its settings cannot be read now. It would be deleted too: nothing was deleted"); return {}; } });
+    await press("Delete this repository").catch(() => press("Delete"));
+    type_("Type ann/garden", "ann/garden");
+    await settle();
+    [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length && b.textContent.trim() === "Delete" && !b.disabled).at(-1).click();
+    await settle();
+    const popup = document.querySelector(".c-popup");
+    must(popup?.textContent.includes("cannot be told") && !popup.textContent.includes("both"), `asks: ${popup?.textContent}`);
+    await press("Delete all of it", popup);
+    must(p.asked("remove").at(-1)[2] === true && p.went.length === 1, "not deleted after yes");
+  },
   async "making it private needs no question and says what stays"() {
     const p = await page("access", { repo: { public: true } });
     await press("Make private");

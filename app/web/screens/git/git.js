@@ -366,8 +366,20 @@ async function withStars(host, list) {
 // What a device taken off the account had signed and one home alone has: only
 // the person knows whether it is theirs (docs/design/storage.md)
 function leftBehind(host, section) {
-  host.data.left().then(({ asks, earlier }) => {
+  host.data.left().then(({ asks, earlier, deleted = [] }) => {
     if (!section.isConnected) return;
+    // the newer one was deleted while the box that has this one was away
+    earlier = earlier?.filter((n) => !deleted.includes(n));
+    for (const n of deleted) {
+      const go = el("c-button", { variant: "danger", label: "Delete it too", onclick: () => confirmPopup({ title: `Delete the earlier ${n} too?`, yes: "Delete", safe: true,
+        text: "It is removed from every box, with its history. This cannot be undone.",
+        onyes: async () => { try { await host.data.remove(n, true); card.remove(); host.toast(`Deleted the earlier ${n}`); } catch (e) { host.fail(e); } } }) });
+      const card = el("section", { className: "card left-behind" },
+        el("h2", { text: "From a device you removed" }),
+        el("p", { text: `You deleted ${n}. An earlier repository of the same name is still on a box that was away then.` }),
+        el("div", { className: "with" }, go));
+      section.children[0].after(card);
+    }
     // its name went to another one since: stored, and not joined with it
     if (earlier?.length) {
       section.children[0].after(el("section", { className: "card left-behind" },
@@ -1909,8 +1921,9 @@ function danger(p, host, repo) {
     catch (e) {
       gone.disabled = false;
       if (!both && String(e).includes("an earlier repository of this name")) {
-        confirmPopup({ title: `Delete both repositories named ${p.repo}?`, yes: "Delete both", safe: true, onyes: () => removes(true),
-          text: "An earlier repository with the same name is still stored, made by a device you removed. They are stored together: deleting this one deletes the earlier one too. Nothing is deleted yet." });
+        const unsure = String(e).includes("cannot be told");
+        confirmPopup({ title: unsure ? `Delete everything named ${p.repo}?` : `Delete both repositories named ${p.repo}?`, yes: unsure ? "Delete all of it" : "Delete both", safe: true, onyes: () => removes(true),
+          text: unsure ? "Some of what is stored under this name cannot be read now, so it cannot be told whether an earlier repository of the same name is there too. It would be deleted with this one. Nothing is deleted yet." : "An earlier repository with the same name is still stored, made by a device you removed. They are stored together: deleting this one deletes the earlier one too. Nothing is deleted yet." });
       } else host.fail(e);
     }
   };

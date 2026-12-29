@@ -22,6 +22,8 @@ struct Look {
     asks: Vec<Judged>,
     // repositories whose name another one has now (left_out.rs)
     earlier: BTreeSet<String>,
+    // those of them whose newer one was deleted
+    deleted: BTreeSet<String>,
 }
 impl OfSitting for Look {
     const APP: &'static str = "git";
@@ -55,9 +57,10 @@ fn looked(device: &Device) -> Result<(), String> {
     let judged = commonty_git::left_out::judge(&*c, &waiting, &|id| had.contains(&hex::encode(id)));
     device.with_client_mut(|c| commonty_git::left_out::write_down(c, &judged))?;
     let earlier: BTreeSet<String> = judged.iter().flat_map(|j| j.earlier.iter().cloned()).collect();
+    let deleted: BTreeSet<String> = commonty_git::repo::being_removed(&*c).intersection(&earlier).cloned().collect();
     let asks: Vec<Judged> = judged.into_iter().filter(|j| !j.ask.is_empty()).collect();
     let any = !asks.is_empty() || !earlier.is_empty();
-    sitting.memory(|l: &mut Look| (l.asks, l.earlier) = (asks, earlier));
+    sitting.memory(|l: &mut Look| (l.asks, l.earlier, l.deleted) = (asks, earlier, deleted));
     if any {
         device.tell_page("git");
     }
@@ -71,8 +74,13 @@ pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String> {
     let Some(keep) = keep else {
         let mut what = sitting.memory(|l: &mut Look| l.asks.iter().flat_map(|j| j.ask.values().cloned()).collect::<Vec<_>>()).ok_or("locked")?;
         what.sort();
-        let earlier = sitting.memory(|l: &mut Look| l.earlier.clone()).ok_or("locked")?;
-        return Ok(json!({ "asks": what, "earlier": earlier }));
+        let (earlier, mut deleted) = sitting.memory(|l: &mut Look| (l.earlier.clone(), l.deleted.clone())).ok_or("locked")?;
+        if !deleted.is_empty() {
+            // done since, by the person or another device
+            let still = commonty_git::repo::being_removed(&*device.read_copy()?);
+            deleted.retain(|n| still.contains(n));
+        }
+        return Ok(json!({ "asks": what, "earlier": earlier, "deleted": deleted }));
     };
     let asks = sitting.memory(|l: &mut Look| std::mem::take(&mut l.asks)).ok_or("locked")?;
     let done = device.with_client_mut(|c| {

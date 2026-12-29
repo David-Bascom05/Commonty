@@ -89,7 +89,9 @@ leave the boxes once the encrypted copy is safe.
   run, or a repository of another id. Of one number, two records are the same
   only where they say the same. A record of a later version, or one nobody can
   read, keeps the copy, unless the person went private without it; a comment
-  that counts is taken along first. A box that does not say all it holds is
+  that counts is taken along first. Build caches, pinned actions and check
+  results keep nothing back: a check result only the public copy has is
+  cleared with it. A box that does not say all it holds is
   left as it is until it does.
 - What the person takes back or says otherwise meanwhile is dropped before
   anything else is done, also before the request waits for the storage: what
@@ -136,9 +138,13 @@ leave the boxes once the encrypted copy is safe.
 
 Where an earlier repository of the same name is stored too, made by a device
 that has left the account (storage.md, A name made again), the app names it and
-asks before it deletes both; without a yes nothing is deleted. A box that was
-away and holds only the earlier one does not remove it. Renaming is refused
-while there is one: both are under the name.
+asks before it deletes both; without a yes nothing is deleted. The same where
+it cannot be told, as some settings listed cannot be read here or are of a
+later version. A box that was away and holds only the earlier one, or settings
+it does not give back, removes nothing; Git's front page names the earlier one
+and offers to delete it too. The yes is noted on the device it was given on,
+which has a box that is away remove both once it is back. Renaming is refused
+while there are two: both are under the name.
 
 - The order is written in storage, so every device of the owner has it,
   before anything is removed, and said by names alone, so it counts where no

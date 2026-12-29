@@ -439,7 +439,7 @@ pub(crate) fn only_in_the_clear(c: &mut dyn Storage, repo: &str, without: &BTree
     for (name, b) in public.talk.into_iter().filter(|(n, _)| !private.talk.contains_key(n)) {
         let opens = |s: &Signers| rid.is_some_and(|rid| crate::talk::open(&b, &rid, &owner, &|_| s.clone()).is_ok());
         let Some((header, _, _)) = commonty_git_core::collab::split_batch(&b) else {
-            if b.first().is_some_and(|v| *v == commonty_git_core::collab::VERSION + 1) && !without.contains(&name) {
+            if b.first().is_some_and(|v| *v > commonty_git_core::collab::VERSION) && !without.contains(&name) {
                 out.only.push("comments of a later version".into());
             }
             continue;
@@ -468,36 +468,38 @@ fn all(a: &mut dyn Area, dir: &str, unread: &mut BTreeSet<String>) -> Vec<(Strin
     out
 }
 
-/// Whether another repository of this name is stored beside the one that has
-/// it now, made by a device that has left the account. In doubt it is
-pub(crate) fn an_earlier_one(c: &mut dyn Storage, repo: &str) -> bool {
+/// Whether another repository of this name, made by a device that has left the
+/// account, is stored beside the one that has it now
+pub(crate) fn an_earlier_one(c: &mut dyn Storage, repo: &str) -> Which {
     let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
-    let Some(known) = known else { return false };
+    let Some(known) = known else { return Which::One };
     let mut metas = Metas::default();
     for public in [false, true] {
         let mut unread = BTreeSet::new();
         for (_, b) in all(area(c, repo, public).as_mut(), "meta", &mut unread) {
-            metas.note(&owner, &b, &signers, &|k| known.accepts(k));
+            metas.note(&owner, repo, &b, &signers, &|k| known.accepts(k));
         }
         metas.unread |= !unread.is_empty();
     }
-    metas.which() == Which::Another
+    metas.which()
 }
 
 /// The same of one box's own files, `names`, before they are removed with a
 /// deleted repository, whose own settings may be on no box any more: what a
-/// device that left made and nothing that counts is of the same is not removed
+/// device that left made and nothing that counts is of the same is not
+/// removed, nor anything while some settings cannot be read
 pub(crate) fn earlier_here(c: &dyn Storage, store: &dyn commonty_storage::boxes::PieceStore, names: &[String]) -> bool {
     let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
     let Some(known) = known else { return false };
     let mut metas = Metas::default();
     for n in names {
-        let Some((_, "meta", id)) = in_the_clear(n) else { continue };
-        if let Some(b) = store.get(n).ok().filter(|b| id_of(b) == id) {
-            metas.note(&owner, &b, &signers, &|k| known.accepts(k));
+        let Some((repo, "meta", id)) = in_the_clear(n) else { continue };
+        match store.get(n).ok().filter(|b| id_of(b) == id) {
+            Some(b) => metas.note(&owner, repo, &b, &signers, &|k| known.accepts(k)),
+            None => metas.unread = true,
         }
     }
-    !metas.theirs.is_empty() && (metas.now.is_empty() || metas.which() == Which::Another)
+    metas.now.is_empty() && !metas.theirs.is_empty() || metas.which() != Which::One
 }
 
 /// One name's own records: of devices that left, those that count, and whether
@@ -509,47 +511,74 @@ struct Metas {
     unread: bool,
 }
 
-#[derive(PartialEq)]
-enum Which {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Which {
     One,
     Another,
-    // what cannot be read may say either: nothing is joined
+    // what cannot be read may say either: nothing is joined or deleted
     Open,
 }
 
 impl Metas {
-    // one its signer did not sign says nothing
-    fn note(&mut self, owner: &Key, b: &[u8], now: &Signers, left: &dyn Fn(&Key) -> bool) {
+    // one its signer did not sign, or of another repository than the folder's,
+    // says nothing
+    fn note(&mut self, owner: &Key, folder: &str, b: &[u8], now: &Signers, left: &dyn Fn(&Key) -> bool) {
         match Meta::decode(b) {
             None => self.unread |= later(b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"]),
-            Some(m) if m.valid(owner, &m.repo, now) => self.now.push(m),
-            Some(m) if left(&m.signer) && m.valid(owner, &m.repo, &Signers { owner: *owner, root: None, devices: vec![m.signer], left: Default::default() }) => self.theirs.push(m),
+            Some(m) if m.valid(owner, folder, now) => self.now.push(m),
+            Some(m) if left(&m.signer) && m.valid(owner, folder, &Signers { owner: *owner, root: None, devices: vec![m.signer], left: Default::default() }) => self.theirs.push(m),
             Some(_) => {}
         }
     }
 
-    fn which(&self) -> Which {
-        if self.theirs.iter().any(|m| m.rid.is_some() && self.now.iter().any(|n| n.rid == m.rid)) {
-            return Which::One;
+    /// Those of devices that left that are of another repository than the one
+    /// that has the name now. Each is looked at by itself: by its id, and one
+    /// without an id by its number, those first whose device has one that is
+    /// of it. In doubt it is another's
+    fn others(&self) -> Vec<&Meta> {
+        let mut of: Vec<&Meta> = self.now.iter().collect();
+        if of.is_empty() {
+            // of those that left, the one made last
+            of.extend(self.theirs.iter().max_by_key(|m| (m.time, m.seq)));
         }
-        if another(&self.theirs, &self.now) {
+        let mut rest: Vec<&Meta> = self.theirs.iter().filter(|t| !of.iter().any(|m| std::ptr::eq(*m, *t))).collect();
+        let by_id = |t: &Meta, of: &[&Meta]| t.rid.is_some() && of.iter().any(|m| m.rid == t.rid);
+        while let Some(i) = rest.iter().position(|t| by_id(t, &of))
+            .or_else(|| rest.iter().position(|t| of.iter().any(|m| m.signer == t.signer) && !apart(t, &of)))
+            .or_else(|| rest.iter().position(|t| !apart(t, &of)))
+        {
+            of.push(rest.remove(i));
+        }
+        rest
+    }
+
+    fn which(&self) -> Which {
+        if !self.others().is_empty() {
             return Which::Another;
         }
         if self.unread { Which::Open } else { Which::One }
     }
+
+    /// The same of what one device that left made in the folder, which its own
+    /// settings decide. One that has none there may have pushed to either
+    fn which_of(&self, device: &Key) -> Which {
+        let others = self.others();
+        let mut its = self.theirs.iter().filter(|m| m.signer == *device).peekable();
+        if its.peek().is_none() || others.iter().any(|m| m.signer == *device) {
+            return self.which();
+        }
+        // known by its id, whatever else is listed
+        if self.unread && !its.any(|m| m.rid.is_some() && self.now.iter().any(|n| n.rid == m.rid)) { Which::Open } else { Which::One }
+    }
 }
 
-/// Whether what a device that left calls by this name is another repository
-/// than the one that has it now (made again after the device was taken off).
-/// In doubt it is: then nothing is joined
-fn another(theirs: &[Meta], now: &[Meta]) -> bool {
-    let shared = |m: &Meta| m.rid.is_some() && now.iter().any(|n| n.rid == m.rid);
-    if theirs.is_empty() || now.is_empty() || theirs.iter().any(shared) {
-        return false;
-    }
-    let both = theirs.iter().any(|m| m.rid.is_some()) && now.iter().any(|m| m.rid.is_some());
-    // one repository's records are numbered on, each later than the last
-    both || theirs.iter().any(|t| now.iter().any(|n| n.seq == t.seq || n.seq < t.seq && n.time > t.time))
+// Whether settings are no part of the row `of`: another id, or, as one
+// repository's are numbered on, each later than the last, its number twice or
+// out of order
+fn apart(t: &Meta, of: &[&Meta]) -> bool {
+    let says = |m: &Meta| Meta { signer: [0; 32], sig: [0; 64], ..m.clone() }.encode();
+    (t.rid.is_some() && of.iter().any(|m| m.rid.is_some() && m.rid != t.rid))
+        || of.iter().any(|n| n.seq == t.seq && says(n) != says(t) || n.seq < t.seq && n.time > t.time)
 }
 
 // of the kind `kind`, in a form that is none of those this version writes
@@ -652,7 +681,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     let owner = c.owner();
     let mut note = |dir: &str, repo: &str, b: &[u8], home: Option<&BTreeSet<String>>| {
         if dir == "meta" {
-            metas.entry(repo.to_string()).or_default().note(&owner, b, &said, &|k| waiting.iter().any(|w| w.device == *k));
+            metas.entry(repo.to_string()).or_default().note(&owner, repo, b, &said, &|k| waiting.iter().any(|w| w.device == *k));
         }
         for (w, all) in waiting.iter().zip(&mut found) {
             if signer_named(dir, &w.device, b) {
@@ -718,15 +747,16 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
     for r in unread {
         metas.entry(r).or_default().unread = true;
     }
-    let which: BTreeMap<String, Which> = metas.into_iter().map(|(r, m)| (r, m.which())).collect();
-    whole &= which.values().all(|w| *w != Which::Open);
+    whole &= metas.values().all(|m| !m.unread);
+    // a box that was away has what it had of a deleted repository's name
+    let deleted = crate::repo::being_removed(c);
     waiting.iter().zip(found).map(|(w, all)| {
         let mut j = Judged { waited: w.clone(), stay: BTreeSet::new(), ask: BTreeMap::new(), earlier: BTreeSet::new(), whole };
         for (id, f) in all {
-            let of = which.get(&f.repo).filter(|_| !said.left.has(&w.device, &id));
-            if of == Some(&Which::Another) {
+            let of = metas.get(&f.repo).filter(|_| !said.left.has(&w.device, &id)).map(|m| if deleted.contains(&f.repo) { Which::Another } else { m.which_of(&w.device) });
+            if of == Some(Which::Another) {
                 j.earlier.insert(f.repo);
-            } else if of == Some(&Which::Open) {
+            } else if of == Some(Which::Open) {
                 // looked at again
             } else if f.ours || said.left.has(&w.device, &id) || w.named.contains(&id) || f.homes.len() > 1 || had(&id) {
                 j.stay.insert(id);

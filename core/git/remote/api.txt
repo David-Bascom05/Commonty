@@ -927,8 +927,10 @@ crate::repo: pub const EARLIER: &str
 crate::repo: pub const EVERY_BOX: &str
 crate::repo: pub const MOST_FILE: u64
 crate::repo: pub const REPAIR_BYTES: u64
+crate::repo: pub const UNSURE: &str
 crate::repo: pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -> Box<dyn Area + 'a>
 crate::repo: pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool
+crate::repo: pub fn being_removed(c: &dyn Storage) -> BTreeSet<String>
 crate::repo: pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String>
 crate::repo: pub fn create(c: &mut dyn Storage, repo: &str, username: &str, description: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn create_fork(c: &mut dyn Storage, repo: &str, username: &str, description: &str, default_branch: &str, from: crate::record::ForkOf, fresh: &Fresh) -> Result<Meta, String>

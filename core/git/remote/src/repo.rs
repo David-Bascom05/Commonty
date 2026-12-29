@@ -1,6 +1,7 @@
 // One repository of the owner's, on this device: where it lives (storage, or
 // published on the boxes), its records checked and folded, and a push.
 
+use crate::left_out::Which;
 use crate::area::{Area, Private, Public};
 use crate::gitcli::Git;
 use crate::record::{hex, id_of, newest_meta, unhex32, Key, Meta, TipRecord};
@@ -1443,6 +1444,9 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
         drop(p);
         let without = pending(c, repo).filter(|p| p.seq == m.seq).map(|p| p.without).unwrap_or_default();
         let Some(heard) = may_clear(c, repo, &without) else { return Ok(()) };
+        if heard.is_empty() {
+            return Ok(());
+        }
         let base = Public::of(c, repo).base().to_string();
         p = Public::at(heard.iter().filter_map(|b| c.store(*b).cloned()).collect(), &base);
         p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
@@ -2069,6 +2073,12 @@ pub(crate) fn not_removed(c: &dyn Storage, repo: &str) -> BTreeSet<u64> {
     c.boxes().iter().map(|b| b.place).filter(|p| !marks.contains(&format!("done-{seq}-{p:016x}"))).collect()
 }
 
+/// The names whose delete some box has not taken yet
+pub fn being_removed(c: &dyn Storage) -> BTreeSet<String> {
+    let keys: BTreeSet<String> = c.list().into_iter().filter_map(|l| Some(l.path.strip_prefix(DELETED)?.split_once('/')?.0.to_string())).collect();
+    keys.into_iter().filter(|k| !not_removed(c, k).is_empty()).collect()
+}
+
 /// Every delete not yet finished, taken further on the boxes that answer now;
 /// how many boxes still have not removed it, by repository
 pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
@@ -2216,16 +2226,28 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
 /// asks about both where it reads this
 pub const EARLIER: &str = "an earlier repository of this name is still stored, made by a device you removed";
 
-/// `both`: the person said the earlier one of this name goes too
+/// Said where that cannot be told
+pub const UNSURE: &str = "it cannot be told whether an earlier repository of this name is still stored: some of its settings cannot be read now";
+
+/// `both`: the person said the earlier one of this name goes too, also where
+/// the newer one is deleted and a box still has the earlier one
 pub fn delete_with(c: &mut dyn Storage, repo: &str, both: bool) -> Result<Deleted, String> {
     if let Some(result) = c.delete_repository(repo) { return result.map(|()| Deleted { waiting: 0, finished: true }); }
-    if !both && crate::left_out::an_earlier_one(c, repo) {
-        return Err(format!("{EARLIER}. It would be deleted too: nothing was deleted"));
+    if !both {
+        match crate::left_out::an_earlier_one(c, repo) {
+            Which::One => {}
+            Which::Another => return Err(format!("{EARLIER}. It would be deleted too: nothing was deleted")),
+            Which::Open => return Err(format!("{UNSURE}. It would be deleted too: nothing was deleted")),
+        }
     }
     if both {
         // for a box that is away now (`remove_from`)
         let at = both_at(c, &commonty_git_core::name::repo_key(repo));
         std::fs::create_dir_all(at.parent().unwrap()).and_then(|()| std::fs::write(&at, b"")).map_err(|e| e.to_string())?;
+        let key = commonty_git_core::name::repo_key(repo);
+        if locate(c, repo).0.is_none() && being_removed(c).contains(&key) {
+            return Ok(Deleted { waiting: finish_delete(c, &key)?, finished: true });
+        }
     }
     delete_now(c, repo)
 }
@@ -2301,8 +2323,10 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
-    if crate::left_out::an_earlier_one(c, repo) {
-        return Err(format!("{EARLIER}, and both are kept under it: nothing was changed"));
+    match crate::left_out::an_earlier_one(c, repo) {
+        Which::Another => return Err(format!("{EARLIER}, and both are kept under it: nothing was changed")),
+        Which::Open if !lose_missing => return Err(format!("{UNSURE}, and nothing was changed. Try again when every box is back, {}", crate::talk::WITHOUT)),
+        _ => {}
     }
     if crate::rulesets::needs_others(c, repo) {
         return Err(crate::rulesets::NAME_STAYS.into());
