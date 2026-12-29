@@ -72,7 +72,7 @@ impl Movies {
     /// Whether `video`'s pictures are all here, the seconds between two, and how many are
     pub fn bar_state(&self, video: &str) -> (bool, u32, usize) { self.bar_bytes(video).and_then(|b| head(&b)).unwrap_or_default() }
     /// Its picture `n`
-    pub fn bar_picture(&self, video: &str, n: usize) -> Option<Vec<u8>> { picture(&*self.bar_bytes(video)?, n).map(<[u8]>::to_vec) }
+    pub fn bar_picture(&self, video: &str, n: usize) -> Option<Vec<u8>> { picture(&self.bar_bytes(video)?, n).map(<[u8]>::to_vec) }
     /// All of them, to go on from
     pub fn bar(&self, video: &str) -> Bar { self.bar_bytes(video).and_then(|b| Bar::read(&b)).unwrap_or_default() }
 
