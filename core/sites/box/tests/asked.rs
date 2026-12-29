@@ -80,7 +80,7 @@ impl World {
         });
         let store: Arc<dyn PieceStore> = Arc::new(DirStore::create(&at("data")).unwrap());
         let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![], None));
-        let servers = Servers { places: vec![at("1.sock")], within: at("vms"), most: 2 };
+        let servers = Servers { places: vec![at("1.sock")], within: at("vms"), most: 2, each_mib: 1, share: 25 };
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let front = l.local_addr().unwrap();
         let app = router(shown.sites.clone(), shown.clone(), servers);

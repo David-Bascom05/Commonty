@@ -52,6 +52,10 @@ let
     done
     exit 0
   '';
+  # the most one may take: the VM's memory and what the hypervisor needs beside it
+  eachMiB = cfg.memoryMiB + 256;
+  # what all may take together, in hundredths of the box's memory
+  share = 25;
   numbers = map toString (lib.range 1 (2 * cfg.atOnce));
   eachPlace =
     make: lib.listToAttrs (map (n: lib.nameValuePair "commonty-site-server-${n}" (make n)) numbers);
@@ -78,6 +82,8 @@ in
         places = map (n: "${cfg.places}/${n}.sock") numbers;
         inherit within;
         most = cfg.atOnce;
+        each_mib = eachMiB;
+        inherit share;
       };
       readOnly = true;
       description = "What the sites program is told of them (core/sites/box/src/asked.rs).";
@@ -85,7 +91,7 @@ in
     atOnce = lib.mkOption {
       type = lib.types.ints.positive;
       default = 16;
-      description = "The most that run at once.";
+      description = "The most that run at once; fewer where the box's memory holds fewer (core/sites/box/src/asked.rs).";
     };
     cpus = lib.mkOption {
       type = lib.types.ints.positive;
@@ -129,7 +135,7 @@ in
     systemd.slices.commonty-siteservers = {
       description = "The servers of members' sites";
       sliceConfig = {
-        MemoryMax = "25%";
+        MemoryMax = "${toString share}%";
         MemorySwapMax = 0;
         TasksMax = 64 * cfg.atOnce;
         CPUWeight = 20;
@@ -176,8 +182,7 @@ in
           "-/etc/ssh"
         ];
         ProtectHome = true;
-        # the VM's memory and what the hypervisor needs beside it
-        MemoryMax = "${toString (cfg.memoryMiB + 256)}M";
+        MemoryMax = "${toString eachMiB}M";
         MemorySwapMax = 0;
         CPUQuota = "${toString (cfg.cpus * 100)}%";
         # a box's storage and its owner's work come first
