@@ -1,15 +1,16 @@
 //! What came for the person, told outside the app (docs/design/projects.md,
 //! Notifications; docs/design/notifications.md): what the inbox's own choices
 //! send as a pop-up, and what is due today
-use crate::together::{self, Known};
+use crate::together::{self, Known, Untold};
 use crate::{now, with, Open, APP};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::Sitting;
+use commonty_projects::Workspace;
 use commonty_projects::date::Date;
 use commonty_projects::notify::Say;
 use commonty_shared_notify::Note;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 /// The issues told of as due today, by this device only
@@ -48,31 +49,37 @@ pub fn news(sitting: &Sitting) {
     }
 }
 
-/// Says which teams were shared with the person since the last time, each
-/// once: a press opens the team. A guest's on a project of it are not told
+/// Says what was shared with the person since the last time, each once: a
+/// press opens the team, or the project they are a guest on
 pub fn shared(sitting: &Sitting, who: &str) -> Result<(), String> {
     let device = sitting.device();
     let new = Known::read(device).untold();
     if new.is_empty() {
         return Ok(());
     }
-    let said = with(device, who, |w| {
-        let one = |(team, me): &(String, String)| {
-            let e = w.teams.iter().find(|e| &e.team.id == team)?;
-            // who put it there wrote the first of it
-            let by = &e.team.changes().iter().min_by_key(|c| c.stamp)?.author;
-            let place = json!({ "place": { "kind": "list", "team": team, "scope": "" } });
-            let name = e.team.access().people().into_iter().find(|p| &p.account == by).map_or_else(|| "Someone".into(), |p| p.name);
-            let title = format!("{name} shared {} with you", e.team.settings().name);
-            // one's own, from another of one's devices, is no news
-            Some((team.clone(), (by != me).then(|| Note { app: APP, kind: "shared", id: team.clone(), title, text: String::new(), place })))
-        };
-        new.iter().filter_map(one).collect::<Vec<_>>()
-    })?;
-    let (teams, notes): (Vec<String>, Vec<Option<Note>>) = said.into_iter().unzip();
-    together::told(device, &teams)?;
-    device.say(notes.into_iter().flatten().collect());
+    // (what is not read yet is told of in a later round)
+    let said: Vec<_> = with(device, who, |w| new.iter().filter_map(|u| Some((u, word(w, u)?))).collect())?;
+    let told: Vec<&Untold> = said.iter().map(|s| s.0).collect();
+    together::told(device, &told)?;
+    device.say(said.into_iter().filter_map(|s| s.1).collect());
     Ok(())
+}
+
+// None: not read yet. Some(None): one's own, from another of one's devices
+fn word(w: &Workspace, u: &Untold) -> Option<Option<Note>> {
+    let team = &w.teams.iter().find(|e| e.team.id == u.team)?.team;
+    let note = |by: Option<String>, name: &str, id: &str, place: Value| {
+        let title = format!("{} shared {name} with you", by.as_deref().unwrap_or("Someone"));
+        Note { app: APP, kind: "shared", id: id.into(), title, text: String::new(), place: json!({ "place": place }) }
+    };
+    if let Some(id) = &u.project {
+        let name = team.projects().iter().find(|p| &p.id == id)?.name.clone();
+        return Some(Some(note(u.by.clone(), &name, id, json!({ "kind": "project", "team": u.team, "project": id }))));
+    }
+    // who put it there wrote the first of it
+    let by = &team.changes().iter().min_by_key(|c| c.stamp)?.author;
+    let person = team.access().people().into_iter().find(|p| &p.account == by).map(|p| p.name);
+    Some((by != &u.me).then(|| note(person, &team.settings().name, &u.team, json!({ "kind": "list", "team": u.team, "scope": "" }))))
 }
 
 fn first_time(device: &Device, day: Date, due: Vec<(String, Say)>) -> Vec<Say> {

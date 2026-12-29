@@ -65,7 +65,7 @@ crate::together: impl Known :: pub fn judged(&self, name: &Name, changes: Vec<Ch
 crate::together: impl Known :: pub fn read(device: &Device) -> Known
 crate::together: impl Known :: pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)>
 crate::together: impl Known :: pub fn theirs(&self) -> impl Iterator<Item = (Name, &Theirs)>
-crate::together: impl Known :: pub fn untold(&self) -> Vec<(String, String)>
+crate::together: impl Known :: pub fn untold(&self) -> Vec<Untold>
 crate::together: impl Seat
 crate::together: impl Seats
 crate::together: impl Seats :: pub fn put(&self, known: &Known, team: &str)
@@ -77,11 +77,16 @@ crate::together: pub fn made(device: &Device, team: &str, seats: &Seats) -> Resu
 crate::together: pub fn ours(ns: &Namespace) -> bool
 crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String>
 crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
-crate::together: pub fn told(device: &Device, teams: &[String]) -> Result<(), String>
+crate::together: pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String>
 crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
 crate::together: pub mod given
 crate::together: pub mod pictures
 crate::together: pub struct Seats(Mutex<Shared>)
+crate::together: pub struct Untold
+crate::together: pub struct Untold :: pub by: Option<String>
+crate::together: pub struct Untold :: pub me: String
+crate::together: pub struct Untold :: pub project: Option<String>
+crate::together: pub struct Untold :: pub team: String
 crate::together::given: impl Given
 crate::together::given: impl Seat
 crate::together::given: impl Shared

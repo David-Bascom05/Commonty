@@ -190,7 +190,7 @@ async function newcomer(p, width) {
     window.__bare = false; await forget(); await go({ kind: "mine" });
     no("the first team is offered " + Math.round(b("New team").getBoundingClientRect().top) + " px down", b("New team").getBoundingClientRect().top < innerHeight / 2);
     await go({ kind: "settings", team: undefined }); no("one's own settings wait for a team", $(".pj-main").innerText.includes("On this device"));
-    no("no switch for a team shared with them", $(".pj-main").innerText.includes("A team shared with me"));
+    no("no switch for what is shared with them", $(".pj-main").innerText.includes("Shared with me"));
     window.__bare = true; await forget(); await go({ kind: "projects" });
     b("New project", $(".pj-projects"))?.click(); await wait(100); no("no first project offered in the empty list", $(".pj-in-title")?.placeholder === "Project name"); $(".c-popup-x")?.click(); await wait(60);
     // somebody who just joined: nothing is theirs yet, and the team's issues are a press away

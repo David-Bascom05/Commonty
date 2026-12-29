@@ -264,12 +264,19 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     let before = ask(&p.ann, json!({ "do": "guests", "project": gate }));
     assert_eq!((&before["guests"], &before["at"], &before["can"]), (&json!([]), &json!(null), &json!(true)));
     let at = ask(&p.ann, json!({ "do": "guests", "project": gate, "make": true }))["at"].clone();
+    // he has looked before, as after any sync
+    round(&p.ravi);
+    let (to_ann, to_ravi) = (board(&p.ann), board(&p.ravi));
     org(&p.ann, json!({ "do": "add", "id": p.family, "username": "ravi", "rung": "write", "at": at, "pin": PIN }));
     round(&p.ann);
     let guests = ask(&p.ann, json!({ "do": "guests", "project": gate }))["guests"].clone();
     assert_eq!(guests[0]["name"], "ravi", "{guests}");
 
     round(&p.ravi);
+    let told = to_ravi.recv_timeout(std::time::Duration::from_secs(20)).expect("nobody told him of the project");
+    assert_eq!(told.title, "ann shared Gate with you");
+    assert!(p.ravi.notes.get().unwrap().press(&told.key));
+    assert_eq!(p.ravi.notes.get().unwrap().take_pressed(), Some(json!({ "app": "projects", "place": { "place": { "kind": "project", "team": team, "project": gate } } })));
     assert_eq!(teams(&p.ravi).iter().map(|t| t["name"].clone()).collect::<Vec<_>>(), [json!("House")]);
     assert_eq!(issue(&p.ravi, &hinge)["title"], "Oil the hinge");
     // nothing of the rest is on his device, opened or not
@@ -304,6 +311,10 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     round(&p.ravi);
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
     assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
+
+    // once, and never to who gave it
+    assert_eq!(to_ann.try_recv().ok(), None);
+    assert!(!to_ravi.try_iter().any(|n| n.title.contains("shared")));
 
     // taken out again: what comes after does not reach him
     let key = guests[0]["key"].clone();

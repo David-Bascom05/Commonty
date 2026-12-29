@@ -190,10 +190,12 @@ impl Known {
         self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.seated())))))
     }
 
-    /// The teams shared with this person and not told of yet: each with the
-    /// person's own account's key
-    pub fn untold(&self) -> Vec<(String, String)> {
-        self.0.iter().filter(|(_, s)| s.untold && s.whole).map(|(t, s)| (t.clone(), s.me.clone())).collect()
+    /// What was shared with this person and not told of yet
+    pub fn untold(&self) -> Vec<Untold> {
+        let one = |t: &String, s: &Shared, project, by| Untold { team: t.clone(), me: s.me.clone(), project, by };
+        let teams = self.0.iter().filter(|(_, s)| s.untold && s.whole).map(|(t, s)| one(t, s, None, None));
+        let given = self.0.iter().flat_map(|(t, s)| s.projects.iter().filter(|(_, g)| g.untold).map(move |(p, g)| one(t, s, Some(p.clone()), g.giver().map(|p| p.name.clone()))));
+        teams.chain(given).collect()
     }
 
     /// The others' files
@@ -337,10 +339,26 @@ pub fn carry(s: &Sitting) -> Result<bool, String> {
     out.map(|_| came)
 }
 
-/// `teams` are told of
-pub fn told(device: &Device, teams: &[String]) -> Result<(), String> {
+/// A team shared with the person, or a project of it they are a guest on
+pub struct Untold {
+    pub team: String,
+    pub project: Option<String>,
+    /// the person's own account's key
+    pub me: String,
+    /// who gave the project
+    pub by: Option<String>,
+}
+
+/// `all` are told of
+pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String> {
     let mut known = Known::read(device);
-    teams.iter().for_each(|t| if let Some(s) = known.0.get_mut(t) { s.untold = false });
+    for u in all {
+        let Some(s) = known.0.get_mut(&u.team) else { continue };
+        match &u.project {
+            None => s.untold = false,
+            Some(p) => if let Some(g) = s.projects.get_mut(p) { g.untold = false },
+        }
+    }
     known.keep(device)
 }
 
@@ -409,7 +427,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine, first: bool) -> Result<bo
     for project in &projects {
         let mut last = Ok(false);
         for _ in 0..TURNS {
-            last = given::round(sitting, record, project, &mut known, false);
+            last = given::round(sitting, record, project, &mut known, false, !first);
             if last.is_ok() {
                 break;
             }
