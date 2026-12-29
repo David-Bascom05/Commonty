@@ -8,11 +8,17 @@ use commonty_voice::settings::Account;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 
-/// Waits for the app's answer whether the field that had the keyboard is for a password
-pub(crate) type Asked = Box<dyn FnOnce() -> bool + Send>;
+/// Waits for the app's answer whether the field that had the keyboard is for a password; None: it gave none
+pub(crate) type Asked = Box<dyn FnOnce() -> Option<bool> + Send>;
 
 /// What is told of a text that was said into a password field and not typed
 pub(crate) const SECRET: &str = "What you said into a password field was not typed to its end, and it is kept nowhere: say it again";
+
+/// The same where the app took no text and did not say what its field is for
+pub(crate) const UNSURE: &str = "That app did not take what you said to its end, and did not say whether that is a password field, so it is kept nowhere: say it again";
+
+/// What is told of a recording that ended because a password field got the keyboard
+pub(crate) const GUARDED: &str = "Dictation stopped: a password field has the keyboard, so nothing is typed, and what you said is kept nowhere";
 
 /// What a system supplies.
 pub(crate) trait Platform {
@@ -28,6 +34,11 @@ pub(crate) trait Platform {
     }
     /// Asks whether the field with the keyboard is for a password; None where the system does not say
     fn secret(&mut self) -> Option<Asked> {
+        None
+    }
+    /// Says at once whether a password field has the keyboard now, so that it can be asked all the time while a recording goes on; None
+    /// where a system has no such thing
+    fn guard(&self) -> Option<fn() -> bool> {
         None
     }
     /// A system that cannot say which app has the keyboard: what is said is typed as heard,
@@ -125,7 +136,7 @@ impl Queue {
                 #[cfg(target_os = "linux")]
                 Work::Over => {}
                 Work::Said(said, spoken) => {
-                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken), secret: false });
+                    said.deliver(&mut Hosted { sitting, id: &self.id, platform, typist: None, spoken: Some(*spoken), secret: false, later: None });
                     self.left.fetch_sub(1, Ordering::SeqCst);
                 }
             }
@@ -148,6 +159,14 @@ pub(crate) struct Hosted<'a, P: Platform> {
     pub spoken: Option<Spoken>,
     /// what is being typed was said into a password field: it is kept nowhere
     pub secret: bool,
+    /// what is kept of it unless the app refuses the text
+    pub later: Option<Later>,
+}
+
+impl<P: Platform> Drop for Hosted<'_, P> {
+    fn drop(&mut self) {
+        self.keep_later();
+    }
 }
 
 impl<P: Platform> Hosted<'_, P> {
@@ -159,6 +178,12 @@ impl<P: Platform> Hosted<'_, P> {
 }
 
 impl<P: Platform> Hosted<'_, P> {
+    fn keep_later(&mut self) {
+        if let Some(l) = self.later.take() {
+            self.with_api(|a| keep_now(self.sitting.device(), a, self.id, l));
+        }
+    }
+
     fn still(&self) -> Result<(), String> {
         if working(self.sitting) { Ok(()) } else { Err("Commonty was locked, or Dictation turned off, so nothing was typed: what you said is in your history".into()) }
     }
@@ -183,6 +208,9 @@ impl<P: Platform> Host for Hosted<'_, P> {
             return Err(why);
         }
         let run = self.with_api(|a| begin_recording(self.sitting.device(), a, Kind::Dictation, microphone))?;
+        if let Some(now) = self.platform.guard() {
+            let _ = self.sitting.memory(|l: &mut Live| l.guard = Some((run, now)));
+        }
         // the microphone does not wait for the answer
         if let Some(asked) = self.platform.secret() {
             let _ = self.sitting.memory(|l: &mut Live| l.secret = Some((run, asked)));
@@ -200,14 +228,19 @@ impl<P: Platform> Host for Hosted<'_, P> {
         let ended = self.spoken.take();
         // and where it is about to be typed
         let here = self.platform.secret();
-        let done = self.with_api(|a| {
+        let (done, later) = self.with_api(|a| {
             let mut spoken = ended.map_or_else(|| end_recording(self.sitting.device(), a, self.id, as_heard, Take::Run(run)), Ok)?;
             spoken.secret.extend(here);
+            spoken.to_type = true;
             work_out(self.sitting.device(), a, self.id, app, spoken)
         })?;
         self.secret = done["secret"] == true;
+        self.later = later;
         // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
-        self.still().map_err(|e| if self.secret { SECRET.into() } else { e })?;
+        if let Err(e) = self.still() {
+            self.keep_later();
+            return Err(if self.secret { SECRET.into() } else { e });
+        }
         Ok(done["text"].as_str().unwrap_or("").to_string())
     }
 
@@ -238,7 +271,10 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
         self.still().map_err(TypeError::Refused)?;
-        self.platform.type_text(text, mode)
+        self.platform.type_text(text, mode).map_err(|e| match e {
+            TypeError::Refused(_) if self.later.take().is_some() => TypeError::Refused(UNSURE.into()),
+            e => e,
+        })
     }
 
     fn paste_text(&mut self, text: &str) -> Result<(), String> {

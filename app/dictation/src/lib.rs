@@ -116,6 +116,9 @@ struct Live {
     /// the shortcut's last recording, and the answer whether it was begun in a password field
     #[cfg(not(target_os = "android"))]
     secret: Option<(u64, host::Asked)>,
+    /// that recording, and what says at once whether a password field has the keyboard now, where a system has that
+    #[cfg(not(target_os = "android"))]
+    guard: Option<(u64, fn() -> bool)>,
     /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
     asks: Option<u64>,
     /// the corrections (heard, written) the person does not want as a rule: not asked about again in this sitting
@@ -681,6 +684,11 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
             match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
                 Some(r) if left_alone(sitting, run) || (r.is_full(run) && (is_talk(sitting, run) || is_command(sitting, run))) => return r.cancel_run(run),
+                #[cfg(not(target_os = "android"))]
+                Some(r) if guarded(sitting, Some(run)) => {
+                    r.cancel_run(run);
+                    return notice(sitting.device(), host::GUARDED.into());
+                }
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
                 Some(r) if r.goes_on(run) => {}
                 _ => return,
@@ -873,12 +881,23 @@ struct Spoken {
     whole: bool,
     talk: bool,
     /// whether it was said into a password field: one yes is enough, and then nothing of it is kept
-    secret: Vec<Box<dyn FnOnce() -> bool + Send>>,
+    secret: Vec<Box<dyn FnOnce() -> Option<bool> + Send>>,
+    /// it is typed where the keyboard is: what is kept where no field answered then waits for how that goes (`Later`)
+    to_type: bool,
+}
+
+/// What is to be kept of a dictation, once it is known how its typing went: no field said whether it was for a password
+struct Later(commonty_voice::history::Record, Option<commonty_voice::dictate::Tidy>);
+
+/// Whether the recording `run`, begun by the shortcut, has a password field before it now
+#[cfg(not(target_os = "android"))]
+fn guarded(sitting: &Sitting, run: Option<u64>) -> bool {
+    sitting.memory(|l: &mut Live| l.guard).flatten().is_some_and(|(of, now)| Some(of) == run && now())
 }
 
 fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, take: Take) -> Result<Value, String> {
     let spoken = end_recording(device, api, id, as_heard, take)?;
-    work_out(device, api, id, app, spoken)
+    work_out(device, api, id, app, spoken).map(|done| done.0)
 }
 
 /// Closes the microphone, and nothing that takes long.
@@ -905,7 +924,12 @@ fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Tak
             Take::Run(run) => Some(run),
             _ => None,
         };
-        s.memory(|l: &mut Live| l.secret.take_if(|x| Some(x.0) == run).map(|x| x.1)).flatten().into_iter().collect()
+        let mut asked: Vec<host::Asked> = s.memory(|l: &mut Live| l.secret.take_if(|x| Some(x.0) == run).map(|x| x.1)).flatten().into_iter().collect();
+        // since it was looked last
+        if guarded(&s, run) {
+            asked.push(Box::new(|| Some(true)));
+        }
+        asked
     };
     let (ended, before) = match take {
         Take::Any => (rec.end()?, None),
@@ -927,19 +951,50 @@ fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Tak
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
-    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk, secret })
+    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk, secret, to_type: false })
 }
 
-/// Recognises it, and keeps the text.
-fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<Value, String> {
-    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret } = spoken;
+/// Keeps it in the history; whether it is there.
+fn keep_now(device: &Device, api: &Api, id: &str, Later(r, tidy): Later) -> bool {
+    // the words go where they were meant all the same
+    let kept = keep(device, api, &r).unwrap_or_else(|e| {
+        notice(device, format!("What you said was not kept in your history: {e}."));
+        false
+    });
+    // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
+    // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
+    if let (Some(t), true, Ok(rec)) = (tidy, kept, recorder(device)) {
+        let dir = models_dir(device);
+        let id = id.to_string();
+        device.behind(APP, move |sitting| {
+            let Some(cleaned) = rec.tidy(&dir, &t) else { return };
+            if !working(sitting) {
+                return;
+            }
+            let device = sitting.device();
+            let own = Own::new(device);
+            let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
+            // not if the person deleted it meanwhile
+            if api.keep_tidied(&r, cleaned) == Ok(true) {
+                said(device);
+            }
+        });
+    }
+    kept
+}
+
+/// Recognises it, and keeps the text, or returns it to be kept `Later`.
+fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<(Value, Option<Later>), String> {
+    let Spoken { recorder: rec, ended, with: (account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret, to_type } = spoken;
     let rec = rec.upgrade().ok_or("locked")?;
     let s = sitting(device)?;
     let own = Own::new(device);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
     let dir = models_dir(device);
     let done = rec.work_out(ended, &dir, &ctx);
-    let secret = secret.into_iter().any(|answer| answer());
+    let said: Vec<Option<bool>> = secret.into_iter().map(|answer| answer()).collect();
+    let secret = said.contains(&Some(true));
+    let unsure = to_type && !secret && said.contains(&None);
     if secret {
         rec.forget_kept(&record);
     }
@@ -959,37 +1014,16 @@ fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spo
         }
     };
     match done {
-        Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
+        Finished::Dictation(d) if talk => Ok((json!({ "text": d.outcome.text }), None)),
         Finished::Dictation(d) => {
-            let kept = match d.record.as_ref().filter(|_| !secret) {
-                // the words go where they were meant all the same
-                Some(r) => keep(device, api, r).unwrap_or_else(|e| {
-                    notice(device, format!("What you said was not kept in your history: {e}."));
-                    false
-                }),
-                None => false,
+            let commonty_voice::dictate::Dictated { outcome, record, lang, tidy } = *d;
+            let later = record.filter(|_| !secret).map(|r| Later(r, tidy));
+            let (kept, later) = match later {
+                Some(l) if unsure => (false, Some(l)),
+                Some(l) => (keep_now(device, api, id, l), None),
+                None => (false, None),
             };
-            // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
-            // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
-            if let (Some(t), Some(r)) = (d.tidy.clone(), d.record.clone().filter(|_| kept)) {
-                let rec = recorder(device)?;
-                let dir = models_dir(device);
-                let id = id.to_string();
-                device.behind(APP, move |sitting| {
-                    let Some(cleaned) = rec.tidy(&dir, &t) else { return };
-                    if !working(sitting) {
-                        return;
-                    }
-                    let device = sitting.device();
-                    let own = Own::new(device);
-                    let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
-                    // not if the person deleted it meanwhile
-                    if api.keep_tidied(&r, cleaned) == Ok(true) {
-                        said(device);
-                    }
-                });
-            }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": kept, "secret": secret }))
+            Ok((json!({ "text": outcome.text, "raw": outcome.raw, "lang": lang, "kept": kept, "secret": secret }), later))
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
@@ -999,7 +1033,7 @@ fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spo
             if whole {
                 let _ = own.remove(&live_path(&record));
             }
-            Ok(json!({ "text": e.text, "entry": e.id }))
+            Ok((json!({ "text": e.text, "entry": e.id }), None))
         }
     }
 }

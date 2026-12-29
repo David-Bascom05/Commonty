@@ -4,7 +4,7 @@
 //! prompt) and hands its press and release to the dictator. Text is typed as
 //! posted key events carrying its Unicode (Accessibility), refused while a password
 //! field has the keyboard; where an app drops them the clipboard and Command+V are used.
-use super::host::{Hosted, Platform, Typist};
+use super::host::{Asked, Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
@@ -26,6 +26,15 @@ impl Platform for Mac<'_> {
 
     fn refuses(&mut self) -> Option<String> {
         secure_input().then(|| format!("Nothing was recorded: {}", MError::SecureInput))
+    }
+
+    fn guard(&self) -> Option<fn() -> bool> {
+        Some(secure_input)
+    }
+
+    // (asked once the words are there: it answers at once)
+    fn secret(&mut self) -> Option<Asked> {
+        Some(Box::new(|| Some(secure_input())))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -79,7 +88,7 @@ pub(crate) fn run(sitting: &Sitting) {
                 MEdge::Down => Edge::Down,
                 MEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));

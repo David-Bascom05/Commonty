@@ -26,12 +26,12 @@ pub fn takes_text() -> bool {
     .unwrap_or(false)
 }
 
-/// Asks whether the field with the keyboard says that it is for a password, and returns at once with what waits for the answer: one
-/// that gives none is not known for one.
-pub fn secret() -> impl FnOnce() -> bool + Send + 'static {
+/// Asks whether the field with the keyboard says that it is for a password, and returns at once with what waits for the answer. None:
+/// it gave none, as in a window that is run as administrator.
+pub fn secret() -> impl FnOnce() -> Option<bool> + Send + 'static {
     // SAFETY: as above.
     let answer = asking(|| unsafe { field()?.CurrentIsPassword().map(|p| p.as_bool()).map_err(failed) });
-    move || matches!(answer.join(), Ok(Ok(true)))
+    move || answer.join().ok()?.ok()
 }
 
 /// On a thread of its own: how a thread uses COM is set once, and the caller's may be set otherwise
