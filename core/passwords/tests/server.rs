@@ -2075,6 +2075,33 @@ fn shared_folders_from_the_screen() {
     assert_eq!(api.screen(&json!({ "do": "items" })).unwrap()["shared"][0]["unread"], 2);
 }
 
+// what was typed in a shared folder and not saved: into that folder, or it stays unfinished
+#[test]
+fn unfinished_in_a_shared_folder() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let dir = tempfile::tempdir().unwrap();
+    let (fam, team) = ("11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8bbb-222222222222");
+    let old = api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "Hulu", "login": { "password": "h" } } })).unwrap();
+    let mut changed = old.clone();
+    changed["login"]["password"] = "typed".into();
+    changed["_shared"] = json!({ "folder": fam });
+    let keep = |name: &str, item: &Value| api.draft(dir.path(), &json!({ "do": "draftKeep", "name": name, "item": item })).unwrap();
+    keep("a", &changed);
+    keep("b", &json!({ "type": 1, "name": "New there", "login": {}, "_shared": { "folder": fam } }));
+    keep("c", &json!({ "type": 1, "name": "View only", "login": {}, "_shared": { "folder": team } }));
+    assert_eq!(api.save_unfinished(dir.path()).unwrap(), 1, "the folder one may only view");
+    let left = api.draft(dir.path(), &json!({ "do": "draftRead" })).unwrap();
+    assert_eq!(left["drafts"][0]["item"]["name"], "View only");
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let there = list["shared"][0]["items"].as_array().unwrap();
+    assert!(there.iter().any(|r| r["id"] == old["id"] && r["login"]["password"] == "typed" && r["_shared"].is_null()));
+    assert!(there.iter().any(|r| r["name"] == "New there"));
+    assert!(list["items"].as_array().unwrap().is_empty(), "none among the person's own");
+}
+
 // Other people choose the ids in their folders: an app's change of the member's own entry
 // never lands in a folder, and one id in two folders is changed in neither
 #[test]
