@@ -161,7 +161,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     },
     // a file that is not to be had now is said on its card
     async look(page, body) {
-      at = () => { if (body.isConnected) this.look(page, body); };
+      at = () => { this.tries = 0; if (body.isConnected) this.look(page, body); };
       const turn = this.turn = (this.turn ?? 0) + 1;
       if (!body.querySelector("[data-own], [data-photo], .filecard, .photocard")) { body.parentElement?.querySelector(":scope > .punseen")?.remove(); return; }
       const r = await ask({ do: "files", page }).catch(() => null); // the cards stay as they are: opening one says what is wrong
@@ -175,7 +175,11 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
         for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) under(card, f.name);
       }
       // (gone once it was sent)
-      if (says.length || r?.files.some((f) => f.why || f.goes)) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
+      // (or named by a line that is not saved yet; one of another page's never is, so not for long)
+      const known = new Set(r?.files.map((f) => f.name)), other = r && [...body.querySelectorAll("[data-own]")].some((c) => !known.has(c.dataset.own));
+      this.tries = other ? (this.tries ?? 0) + 1 : 0;
+      const unsaved = other && this.tries < 10;
+      if (says.length || unsaved || r?.files.some((f) => f.why || f.goes)) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, unsaved ? 1000 : 5000); }
       for (const f of r?.files ?? []) {
         const why = said(f);
         if (!why) continue;
