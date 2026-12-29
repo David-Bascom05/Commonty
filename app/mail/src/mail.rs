@@ -31,6 +31,7 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
+use crate::groups::{self, Groups, GROUPS};
 use crate::labels::{self, Labels, LABELS};
 use crate::later::{self, Later, LATER};
 use crate::signature::{self, Signature, SIGNATURE};
@@ -882,7 +883,7 @@ impl MailExt for Device {
                     false
                 });
                 let looks = records::settled::<Labels>(self, LABELS);
-                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Later>(self, LATER);
+                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Groups>(self, GROUPS) | records::settled::<Later>(self, LATER);
                 let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
@@ -988,6 +989,15 @@ impl MailExt for Device {
             }
             Mail::SignatureDrop { text } => {
                 signature::drop_copy(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::Groups => json!(groups::all(self)),
+            Mail::GroupSave { id, name, people } => {
+                groups::save(self, id.as_deref(), name, people)?;
+                json!({ "ok": true })
+            }
+            Mail::GroupDelete { id } => {
+                groups::let_go(self, id)?;
                 json!({ "ok": true })
             }
             Mail::LabelColour { label, colour } => {

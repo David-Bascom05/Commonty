@@ -16,6 +16,7 @@ mod opened;
 mod outside;
 mod pictures;
 mod folders;
+mod groups;
 mod labels;
 mod later;
 mod rules;

@@ -958,6 +958,7 @@ crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
 crate::reads: pub const MAIL_FOLDERS: &str
+crate::reads: pub const MAIL_GROUPS: &str
 crate::reads: pub const MAIL_INDEX: &str
 crate::reads: pub const MAIL_LABELS: &str
 crate::reads: pub const MAIL_LATER: &str

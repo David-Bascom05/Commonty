@@ -666,6 +666,11 @@ pub enum Mail {
     SignatureSave { text: String },
     /// one of its copies let go
     SignatureDrop { text: String },
+    /// the person's groups of people, by name (`MailGroup`)
+    Groups,
+    /// a new one, or `id` changed
+    GroupSave { id: Option<String>, name: String, people: Vec<String> },
+    GroupDelete { id: String },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -981,6 +986,14 @@ pub struct OutsideMail {
 pub struct MailSnooze {
     pub ids: Vec<String>,
     pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailGroup {
+    pub id: String,
+    pub name: String,
+    /// as To has them
+    pub people: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

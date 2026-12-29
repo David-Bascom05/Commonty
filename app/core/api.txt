@@ -222,6 +222,9 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: FolderRemove { folder: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: FolderRename { folder: String, name: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Forward { id: String }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: GroupDelete { id: String }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: GroupSave { id: Option<String>, name: String, people: Vec<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Groups
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { ids: Vec<String>, label: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelColour { label: String, colour: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelPut { label: String, before: Option<String> }
@@ -383,6 +386,10 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailFolder
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailFolder :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailFolder :: pub unread: usize
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub id: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub name: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailGroup :: pub people: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub addresses: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub colours: BTreeMap<String, String>
