@@ -330,6 +330,8 @@ mod tests {
         a.push(&mut ma).unwrap();
         b.pull(&mb).unwrap();
         let mut both = |a: &mut Pages, b: &mut Pages| { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        // (two of one device within a millisecond stand one apart: what is written now comes after both)
+        std::thread::sleep(std::time::Duration::from_millis(5));
         a.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from a" })).unwrap();
         b.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from b" })).unwrap();
         both(&mut a, &mut b);
