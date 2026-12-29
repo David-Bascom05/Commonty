@@ -7554,6 +7554,10 @@ rec {
         libName = "commonty_app_files";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
             target = { target, features }: ("linux" == target."os" or null);
