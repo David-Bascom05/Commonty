@@ -611,7 +611,7 @@ fn fill_released(d: &Device, at: &Path) {
         use sha2::Digest as _;
         let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
         std::fs::write(&file, bytes).unwrap();
-        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64, draft: false }, Some(&file));
         ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
     };
     up("aerial.tif", &noise(5_000_000));
