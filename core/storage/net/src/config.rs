@@ -158,6 +158,10 @@ pub struct BoxConfig {
     pub home_devices: Option<PathBuf>,
     #[serde(default)]
     pub home_owner: Option<PathBuf>,
+    // the box's AI service (os/services/ai): with it, the devices of the
+    // box's owner, and no one else's, are answered by its model (ai.rs)
+    #[serde(default)]
+    pub ai: Option<crate::ai::Paths>,
     // copies across homes (copies.rs): the fleet services this box can run,
     // its room, its front door. None: it places and holds no copies
     #[serde(default)]

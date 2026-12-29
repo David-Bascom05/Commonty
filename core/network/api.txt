@@ -158,6 +158,9 @@ crate::homelan: pub fn read_about(xml: &str) -> About
 crate::homelan: pub fn read_mdns(b: &[u8], said: &mut Said) -> Option<()>
 crate::homelan: pub struct Home
 crate::homelan: pub use crate::home::Found
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a>
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a> :: Org(&'a Org)
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a> :: Thing(&'a crate::records::Hosted)
 crate::kept: #[derive(Clone, Debug)] pub struct Signers
 crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub admins: Vec<String>
 crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub controller: Key
@@ -216,6 +219,7 @@ crate::kept: impl Keeper :: pub fn home_lists(&self) -> Vec<(Key, crate::home::L
 crate::kept: impl Keeper :: pub fn home_mark(&self, on: &NodeKey) -> u64
 crate::kept: impl Keeper :: pub fn homes_for(&self, whose: crate::home::For)
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
+crate::kept: impl Keeper :: pub fn join_only(&self, joins: Joins)
 crate::kept: impl Keeper :: pub fn knows_net_keys(&self, account: &Key, device: &Key) -> bool
 crate::kept: impl Keeper :: pub fn lists(&self, account: &Key, device: &Key) -> bool
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
@@ -227,6 +231,7 @@ crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) 
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn open_whole(signers: Signers, file: PathBuf, at: u64) -> std::io::Result<Keeper>
 crate::kept: impl Keeper :: pub fn right_the_clock(&self, account: &Key, device: &Key, now: u64) -> bool
+crate::kept: impl Keeper :: pub fn rule_changed(&self)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
 crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
@@ -262,6 +267,7 @@ crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
+crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Facts, Joining) -> bool + Send + Sync>
 crate::kept: pub type Sender = Key
 crate::locked: pub mod mine
 crate::locked: pub mod service
@@ -288,7 +294,7 @@ crate::locked::mine: impl Signed
 crate::locked::mine: impl Signed :: pub fn after(&self, which: Which, number: u64, now: u64) -> Signed
 crate::locked::mine: pub const KEY_FOR: u64
 crate::locked::mine: pub fn accepted<'a>(back: impl IntoIterator<Item = &'a NetKey>, account: &Key, device: &Key, now: u64) -> u64
-crate::locked::mine: pub fn boxes(mut facts: Facts, account: &Key, device: &Key) -> Option<Vec<NodeKey>>
+crate::locked::mine: pub fn boxes(mut facts: Facts, joined: &[Network], account: &Key, device: &Key) -> Option<Vec<NodeKey>>
 crate::locked::mine: pub fn due(last: &Signed, want_key: bool, unlocked: bool, now: u64) -> Option<Which>
 crate::locked::mine: pub fn number(last: &Signed, accepted: u64, now: u64) -> u64
 crate::locked::mine: pub fn phase(on: bool, others: &Others, over: bool) -> Phase
@@ -366,8 +372,10 @@ crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub owner: Key
 crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub thing: String
 crate::records: #[derive(Clone, Debug)] pub struct Org
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub access: Access
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub founder: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub key: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub name: String
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub record: Key
 crate::records: #[derive(Clone, Debug)] pub struct Person
 crate::records: #[derive(Clone, Debug)] pub struct Person :: pub account: Key
 crate::records: #[derive(Clone, Debug)] pub struct Person :: pub devices: Vec<(String, NodeKey)>

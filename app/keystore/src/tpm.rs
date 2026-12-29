@@ -242,6 +242,15 @@ impl KeyStore for TpmStore {
         };
         long::open(name, &bytes, |b| self.unseal(name, b, pin)).map(Some)
     }
+
+    fn delete_key(&self, name: &str) -> Result<()> {
+        check_name(name)?;
+        crate::remove_private(&self.path(name))
+    }
+
+    fn tidy(&self) -> Result<()> {
+        crate::tidy_private(&self.dir)
+    }
 }
 
 /// Keys sealed without a PIN, to this TPM and to the state of secure boot as

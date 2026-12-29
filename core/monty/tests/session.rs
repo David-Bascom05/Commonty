@@ -1,3 +1,4 @@
+use serde_json::json;
 mod common;
 use common::*;
 use commonty_monty::actions::*;
@@ -31,7 +32,7 @@ impl Rules for DenyAll {
 }
 
 fn env<'a>(b: &'a dyn Generate, reg: &'a Registry, st: &'a AppState, sl: &'a [ItemRef], rules: &'a dyn Rules, s: &'a Settings, now: u64) -> Env<'a> {
-    Env { backend: b, route: Route::Device, settings: s, registry: reg, state: st, shortlist: sl, rules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now, seed: 7, today: 10, roll: 1 }
+    Env { backend: b, route: Route::Device, settings: s, registry: reg, guides: &[], state: st, shortlist: sl, rules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now, seed: 7, today: 10, roll: 1 }
 }
 
 fn gen(text: String) -> Result<Generation, GenerateError> {
@@ -58,7 +59,7 @@ fn a_decided_do_asks_then_only_the_card_runs_it() {
     let rules = DenyAll;
     let mut sess = Session::new("c1", "files", "files.home", 0);
     // denied by the rules: refused, nothing runs
-    let ev = sess.send("move it", &env(&b, &reg, &st, &sl, &rules, &s, 1));
+    let ev = sess.send("move it", &env(&b, &reg, &st, &sl, &rules, &s, 1), &mut |_| true);
     assert!(ev.iter().any(|e| matches!(e, Event::Text(t) if t.contains("rules"))));
     assert!(!ev.iter().any(|e| matches!(e, Event::Execute { .. })));
 }
@@ -87,11 +88,11 @@ fn unmatched_changes_ask_and_typed_yes_approves_nothing() {
     let s = Settings::default();
     let mut sess = Session::new("c1", "files", "files.home", 0);
     let rules = Mode0;
-    let ev = sess.send("move invoice to taxes", &env(&b, &reg, &st, &sl, &rules, &s, 1));
+    let ev = sess.send("move invoice to taxes", &env(&b, &reg, &st, &sl, &rules, &s, 1), &mut |_| true);
     let ask = ev.iter().find_map(|e| if let Event::Ask { ask_id, text, .. } = e { Some((*ask_id, text.clone())) } else { None }).expect("an ask card");
     assert!(ask.1.contains("Taxes 2026"));
     // typing "yes" is a message like any other: no Execute
-    let ev = sess.send("yes", &env(&b, &reg, &st, &sl, &rules, &s, 2));
+    let ev = sess.send("yes", &env(&b, &reg, &st, &sl, &rules, &s, 2), &mut |_| true);
     assert!(!ev.iter().any(|e| matches!(e, Event::Execute { .. })));
     assert_eq!(sess.asks.open_count(), 1);
     // the card's own button does
@@ -118,9 +119,9 @@ fn a_routine_is_interrupted_by_a_message_and_offered_back() {
         },
     );
     let rules = AllowAll;
-    let ev = sess.send("tour", &env(&b, &reg, &st, &[], &rules, &s, 1));
+    let ev = sess.send("tour", &env(&b, &reg, &st, &[], &rules, &s, 1), &mut |_| true);
     assert!(ev.contains(&Event::Text("Welcome".into())));
-    let ev = sess.send("what time is it", &env(&b, &reg, &st, &[], &rules, &s, 2));
+    let ev = sess.send("what time is it", &env(&b, &reg, &st, &[], &rules, &s, 2), &mut |_| true);
     assert!(ev.contains(&Event::Text("It is 3 pm.".into())));
     let resume = ev.iter().find_map(|e| if let Event::Buttons(b) = e { Some(b.clone()) } else { None }).expect("resume offer");
     assert_eq!(resume[0].1, "Resume");
@@ -147,7 +148,7 @@ fn pressing_the_other_button_is_saved_as_a_correction() {
     let s = Settings::default();
     let rules = AllowAll;
     let mut sess = Session::new("c1", "files", "files.home", 0);
-    let ev = sess.send("who has taxes shared", &env(&b, &reg, &st, &sl, &rules, &s, 1));
+    let ev = sess.send("who has taxes shared", &env(&b, &reg, &st, &sl, &rules, &s, 1), &mut |_| true);
     let bs = ev.iter().find_map(|e| if let Event::Buttons(b) = e { Some(b.clone()) } else { None }).unwrap();
     assert_eq!(bs.len(), 2);
     assert!(!ev.iter().any(|e| matches!(e, Event::Go { .. })), "nothing opened yet");
@@ -164,7 +165,7 @@ fn no_model_offers_the_lists_and_every_monty_line_answers_something() {
     let s = Settings::default();
     let rules = AllowAll;
     let mut sess = Session::new("c1", "files", "files.home", 0);
-    let ev = sess.send("hi", &env(&b, &reg, &st, &[], &rules, &s, 1));
+    let ev = sess.send("hi", &env(&b, &reg, &st, &[], &rules, &s, 1), &mut |_| true);
     assert!(ev.contains(&Event::NoModel));
     assert!(sess.chat.msgs.iter().filter(|m| !m.from_member).all(|m| m.answers.is_some()));
 }
@@ -178,14 +179,15 @@ fn voice_goes_through_the_same_send() {
     let s = Settings::default();
     let rules = AllowAll;
     let mut sess = Session::new("c1", "files", "files.home", 0);
-    let ev = sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1));
+    let ev = sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1), &mut |_| true);
     assert!(ev.contains(&Event::Text("Python, naturally.".into())));
 }
 
 #[test]
 fn events_are_plain_typed_records() {
-    let j = Event::Ask { ask_id: 3, text: "<b>x</b>".into(), offers_always: false }.to_json();
+    let j = Event::Ask { ask_id: 3, text: "<b>x</b>".into(), offers_always: false, action: "a.b".into(), args: vec![("title".into(), Value::Str("t".into()))] }.to_json();
     assert_eq!(j["t"], "ask");
+    assert_eq!((&j["action"], &j["args"]["title"]), (&json!("a.b"), &json!("t")));
     assert_eq!(j["text"], "<b>x</b>", "data, drawn as text by the window");
     // an Execute never carries the arguments to the window
     let j = Event::Execute { action: "files.move".into(), args: vec![("x".into(), Value::Int(1))] }.to_json();
@@ -200,7 +202,7 @@ fn finishing_a_chat_runs_the_pass_over_the_members_words() {
     let s = Settings::default();
     let rules = AllowAll;
     let mut sess = Session::new("c1", "files", "files.home", 0);
-    sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1));
+    sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1), &mut |_| true);
     let b2 = Scripted::text(r#"["Asks about languages"]"#);
     assert_eq!(sess.finish(&b2, 9), 1);
     let p = &b2.seen.borrow()[0].prompt;

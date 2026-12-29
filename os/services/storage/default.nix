@@ -88,6 +88,7 @@ let
     compute_game = cfg.computeGame;
     home_devices = if cfg.homeDevices then homeSocket else null;
     home_owner = if cfg.homeDevices then "/run/commonty-control/owner.json" else null;
+    ai = cfg.ai;
     inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
@@ -460,6 +461,11 @@ in
       default = cfg.transport;
       defaultText = lib.literalExpression "config.commonty.storage.transport";
       description = "Let this box's owner look at the home it stands in from their devices and switch devices there on for their private network (docs/design/compute.md, Devices at home). Nothing there is looked at or reached until they do.";
+    };
+    ai = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
+      default = null;
+      description = "The AI service's two sockets, the file that says whose the box is, and the mark that they turned AI on (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
     };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
