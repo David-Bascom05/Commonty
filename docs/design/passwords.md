@@ -559,7 +559,9 @@ not built; it stays switched off until a second reader has read the design.
 
 1. **In the copy**: a second, sealed copy of the person's own entries, without
    Trash. Passkeys, attachments, older passwords and what lies in shared
-   folders are not in it; the copy says where an entry has one.
+   folders are not in it; the copy says where an entry has one. When a contact
+   is named the page says: "Sites you only open with a passkey stay closed to
+   them."
 2. **Where it is**: in a space of its own beside the person's storage, with a
    key of its own that opens nothing else. Only the person's devices are in
    it. It exists only while somebody is named.
