@@ -690,7 +690,9 @@ async fn a_box_that_got_a_record_too_early_asks_for_everything_again() {
 }
 
 /// UDP between a device and a box, which can be made to drop every packet:
-/// a cable out or a box without power, nothing refused or closed
+/// a cable out or a box without power, nothing refused or closed. The device
+/// must have no other way to the box: a box tells each device its addresses,
+/// and one that is faster than this by 5 ms takes its place
 struct Wire {
     at: std::net::SocketAddr,
     cut: Arc<std::sync::atomic::AtomicBool>,
@@ -701,7 +703,7 @@ struct Wire {
 async fn wire_to(to: std::net::SocketAddr) -> Wire {
     use std::sync::atomic::Ordering;
     let near = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    let far = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let far = Arc::new(tokio::net::UdpSocket::bind(if to.is_ipv6() { "[::1]:0" } else { "127.0.0.1:0" }).await.unwrap());
     let at = near.local_addr().unwrap();
     let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let from: Arc<Mutex<Option<std::net::SocketAddr>>> = Arc::default();
@@ -747,10 +749,11 @@ async fn a_box_that_goes_silent_is_left_for_another_within_seconds() {
     let mine = space(1);
     rules.allow(&alice, &mine);
     let mut boxes = Vec::new();
-    for k in [&k1, &k2] {
+    // the phone has IPv4 only, so the first box is reached by the wire alone
+    for (k, bind) in [(&k1, "[::1]:0"), (&k2, "127.0.0.1:0")] {
         let mut c = Config::new(k.to_bytes(), roster.clone());
         c.alpns = vec![ALPN.to_vec()];
-        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        c.bind = vec![bind.parse().unwrap()];
         let t = IrohTransport::bind(c).await.unwrap();
         let hub = Hub::new(nk(k), rules.clone(), None, None);
         let (h, t2) = (hub.clone(), t.clone());
@@ -785,7 +788,7 @@ async fn a_box_that_goes_silent_is_left_for_another_within_seconds() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     wire.lose.store(1, std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_secs(14)).await;
-    assert_eq!(wire.lose.load(std::sync::atomic::Ordering::SeqCst), 0, "one was lost");
+    assert_eq!(wire.lose.load(std::sync::atomic::Ordering::SeqCst), 0, "none of the box's datagrams came by the wire");
     while let Ok((_, e)) = r.try_recv() {
         assert_ne!(e, Event::Lost, "left a box that was only quiet");
     }

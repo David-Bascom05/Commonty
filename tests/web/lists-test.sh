@@ -33,7 +33,7 @@ for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
     now=$(grep -c '"AT ' chromium.log || true)
     [ "$now" = "$said" ] || { said=$now; since=$SECONDS; }
     if [ $((SECONDS - since)) -ge "${QUIET:-180}" ] || ! kill -0 $browser 2>/dev/null; then
-      { tail -30 chromium.log; echo "no results from the page (${run%:*}, $size); it was last at: $(grep -o '"AT [^"]*' chromium.log | tail -1)"; } >&2
+      { grep -E 'CONSOLE|Uncaught' chromium.log | tail -20; tail -30 chromium.log; echo "no results from the page (${run%:*}, $size); it was last at: $(grep -o '"AT [^"]*' chromium.log | tail -1)"; } >&2
       exit 1
     fi
     sleep 0.1

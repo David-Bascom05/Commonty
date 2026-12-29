@@ -76,10 +76,19 @@ impl Backend for StandIn {
                 copy = Some(what.word().1);
                 json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
             }
+            Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+            Request::PasswordsCopyField { origin, id, at } => {
+                copy = Some("value");
+                json!({ "do": "field", "origin": origin, "id": id, "at": at })
+            }
             // nothing of the vault, and nothing to ask
-            Request::PasswordsMake { length, symbols, digits } => {
-                println!("make {length} {symbols} {digits}");
-                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
+            Request::PasswordsMake { length, symbols, digits, words } => {
+                println!("make {length} {symbols} {digits} {}", words.unwrap_or(0));
+                let password = match words {
+                    Some(n) => commonty_passwords::made::words(n as usize, digits),
+                    None => commonty_passwords::made::password(length as usize, digits, symbols),
+                };
+                return Ok(Reply::Json(json!({ "password": password, "words": true })));
             }
             Request::PasswordsUsed { password, copy } => {
                 println!("used {password}");
@@ -136,6 +145,14 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
+            Some(what @ ("more" | "field")) => {
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => fit::more(r, &page)?,
+                    _ => fit::own_field(r, &page, a["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                asked.login(now, id).map_or_else(rush::say, |()| Ok(v))
+            }
             Some(what @ ("fill" | "code")) => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let sure = a["near"] == true;
@@ -277,8 +294,11 @@ fn main() -> io::Result<()> {
     // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
     let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
     ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    ana["notes"] = "Card at the desk\n<b>second floor</b>".into();
+    ana["fields"] = json!([{ "name": "Member", "value": "L-2041", "type": 0 }, { "name": "Desk PIN", "value": "made-up-desk", "type": 1 }, { "name": "Empty", "value": "", "type": 0 }]);
     let mut safe = login("safe", "Safe", "sam", "https://safe.test");
     safe["reprompt"] = 1.into();
+    safe["notes"] = "made-up-note".into();
     safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let mut slow = login("slow", "Slow", "sol", "https://slow.test/slow");
     slow["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();

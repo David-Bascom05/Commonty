@@ -142,6 +142,9 @@ pub(crate) struct Places {
     fetched: BTreeMap<String, bool>,
     // held while the pictures of a page are read
     looking: Arc<std::sync::Mutex<()>>,
+    // held while what is kept here is read: two at once, and one would find gone what the
+    // other set aside, and say nothing of it
+    loading: Arc<std::sync::Mutex<()>>,
     #[cfg(all(test, unix))]
     out_of_reach: bool,
 }
@@ -315,7 +318,11 @@ fn keep_place(dir: &Path, seal: &Key, ns: &Namespace, has: &Standing) -> Result<
 
 // what this device kept of the spaces' pages, once a sitting
 fn load(d: &Device, s: &Sitting) -> Result<(), String> {
-    if s.memory(|p: &mut Places| p.loaded).ok_or("locked")? { return Ok(()); }
+    let loaded = || s.memory(|p: &mut Places| p.loaded).ok_or("locked");
+    if loaded()? { return Ok(()); }
+    let line = s.memory(|p: &mut Places| p.loading.clone()).ok_or("locked")?;
+    let _one = line.lock().unwrap_or_else(|e| e.into_inner());
+    if loaded()? { return Ok(()); }
     let mut found = Vec::new();
     let mut other = BTreeSet::new();
     let mut said = None;
@@ -344,7 +351,6 @@ fn load(d: &Device, s: &Sitting) -> Result<(), String> {
         }
     }
     s.memory(|p: &mut Places| {
-        if p.loaded { return; }
         p.loaded = true;
         p.other = other;
         p.said = said;
