@@ -1783,13 +1783,28 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 let ops = self.ops(&self.log, n, h);
                 let start = end;
                 end += ops.len() as u32;
+                let mut last = there.range(start..end).next_back().map_or(end, |(i, _)| i + 1);
+                // a count is in the later one of this log that shows in its place
+                let cells = now.cells();
+                let within = |o: &Op| {
+                    let key = Key { table: o.table.as_str().into(), record: o.record, field: o.field.as_str().into(), member: o.member.clone(), kind: o.kind };
+                    o.kind == Kind::Counter && cells.get(&key).is_some_and(|v| v.iter().any(|v| v.at.log == self.log && v.time >= o.time))
+                };
+                while last < end && within(&ops[(last - start) as usize]) {
+                    last += 1;
+                }
                 let mut shown = there.range(start..end).map(|(i, (key, v))| {
                     let o = &ops[(i - start) as usize];
                     o.table == *key.table && o.record == key.record && o.field == *key.field && o.member == key.member && o.kind == key.kind && o.time == v.time && o.value.as_ref() == Some(&v.bytes)
                 });
                 match shown.next() {
                     None => {}
-                    Some(first) if first && shown.all(|same| same) => (along.from, along.to) = (n + 1, (from, end)),
+                    // what comes after the last that shows may have been joined
+                    // to it here alone
+                    Some(first) if first && shown.all(|same| same) => {
+                        (along.from, along.skip) = if last == end { (n + 1, 0) } else { (n, (last - start) as usize) };
+                        along.to = (from, last);
+                    }
                     Some(_) => break,
                 }
             }

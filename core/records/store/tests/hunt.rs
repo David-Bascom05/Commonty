@@ -7222,3 +7222,69 @@ fn two_settled_states_become_one_as_the_keys_come() {
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
     assert_eq!(beside, 0, "they stand on states apart");
 }
+
+/// A folder is put back from a copy made before its first sync, and a note is
+/// written on it. The one before went up meanwhile, was settled and went off the
+/// box, and the folder cannot read that yet: it sends both joined under the same
+/// number. That the first counts tells nothing of the other
+#[test]
+fn a_note_joined_to_one_that_counts_already_is_not_taken_for_it() {
+    let mut wrong = Vec::new();
+    // by the ids drawn the one or the other comes first
+    for way in 0..12 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        add(&mut a, "of the copy");
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        // who joins first has seen nothing of the other
+        sync(&mut b, &boxes, days(0));
+        sync(&mut a, &boxes, days(0));
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(0));
+            sync(&mut c, &boxes, days(0));
+        }
+        drop((a, b, c));
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        // they close the silent one's log and settle, and what is settled goes
+        // off the box
+        sync(&mut b, &boxes, days(200));
+        sync(&mut c, &boxes, days(200));
+        for n in 0..if on(0) { 4 } else { 3 } {
+            add(&mut b, &format!("of b {n}"));
+            let _ = b.checkpoint(&boxes);
+            let _ = c.checkpoint(&boxes);
+        }
+        for more in 0..3 {
+            sync(&mut b, &boxes, days(220 + 20 * more));
+            sync(&mut c, &boxes, days(220 + 20 * more));
+        }
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "written since");
+        let _ = a.syncer().unwrap().sync_at(&boxes, days(270));
+        if on(1) {
+            add(&mut a, "and one more");
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..4 {
+            sync(&mut a, &boxes, days(270));
+            sync(&mut b, &boxes, days(270));
+        }
+        for text in ["of the copy", "written since", "and one more"] {
+            let asked = a.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
+            if (text != "and one more" || on(1)) && !(db_has(&a, text) && db_has(&b, text)) && !asked {
+                wrong.push(format!("way {way:06b}: \"{text}\" shows to a {}, to b {}", db_has(&a, text), db_has(&b, text)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
