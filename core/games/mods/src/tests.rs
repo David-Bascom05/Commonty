@@ -164,3 +164,18 @@ fn a_sha256_is_checked_too() {
     let file = File { project: "p".into(), name: "n".into(), version: "1".into(), file_name: "p.zip".into(), url: "https://api.ficsit.app/v1/version/x/LinuxServer/download".into(), sha512: None, sha256: Some(good) };
     assert_eq!((check(&file, b"a mod"), check(&file, b"another")), (Ok(()), Err(Error::HashMismatch)));
 }
+
+#[test]
+fn a_profile_names_each_package_and_version() {
+    assert_eq!(thunderstore::named("ValheimModding-Jotunn-2.20.1"), Some(("ValheimModding/Jotunn".into(), [2, 20, 1])));
+    for no in ["Jotunn.dll", "Jotunn", "A-B", "A-B-1.2", "A-B-1.2.3.4", "A-B-1.2.x", "A-B-C-1.2.3", "-B-1.2.3", "A-B\nC-1.2.3"] {
+        assert_eq!(thunderstore::named(no), None, "{no}");
+    }
+    // a server's name can't add a line of its own
+    let p = thunderstore::profile("a\"\nmods: x", &[("A/B".into(), [1, 2, 3])]);
+    assert_eq!(p, "profileName: \"a\\\"\\nmods: x\"\nmods:\n  - name: A-B\n    version:\n      major: 1\n      minor: 2\n      patch: 3\n    enabled: true\n");
+    assert_eq!(thunderstore::code(br#"{"key":"0190a1b2-0000-7000-8000-000000000001"}"#).unwrap(), "0190a1b2-0000-7000-8000-000000000001");
+    for bad in ["{}", "<html>", r#"{"key":"a b<c>d e f"}"#] {
+        assert!(thunderstore::code(bad.as_bytes()).is_err(), "{bad}");
+    }
+}

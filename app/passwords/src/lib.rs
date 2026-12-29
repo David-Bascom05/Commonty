@@ -4,6 +4,7 @@
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod passwords;
+mod passwords_here;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -27,6 +28,9 @@ impl Service for Passwords {
     }
     fn revoked(&self) {
         passwords::left();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        passwords_here::kept_files(device, id)
     }
     // after a sync: the files of attachments no entry names any more
     fn client_synced(&self, device: &Device, _: &Client) {
