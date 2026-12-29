@@ -167,6 +167,6 @@ fn what_a_batch_that_counts_no_more_wrote_is_among_what_changed() {
     let before = b.applied().clone();
     give(&counts, &mut b);
     assert!(b.cells().record("t", &[3; 16]).is_empty());
-    let changed = b.changed_since(&before).unwrap();
+    let changed = b.changed_since(&before, b.settled_id()).unwrap();
     assert_eq!(changed, (1..4).map(|r| ("t".to_string(), [r; 16])).collect());
 }

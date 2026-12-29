@@ -525,8 +525,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The records written by the batches applied since `before` (the applied
     /// count of each log then). None when that cannot say what changed: a
-    /// batch of them is under a checkpoint now.
-    pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+    /// batch of them is under a checkpoint now. `base`: what was settled then
+    /// ([`Replica::settled_id`])
+    pub fn changed_since(&self, before: &Frontier, base: Option<Hash>) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+        let then = base;
         let mut out = self.again.clone();
         let logs: BTreeSet<&LogId> = self.fold.applied.keys().chain(before.keys()).collect();
         for log in logs {
@@ -545,7 +547,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 n => self.chosen(log, n - 1).is_some_and(|h| h.hash == was.last),
             };
             if !stands {
-                if was.count <= base.count {
+                // under another checkpoint, what was changed may be under it
+                if was.count <= base.count || self.base.id != then {
                     return None;
                 }
                 // all it holds: what stood there is among it
@@ -607,6 +610,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// The settled checkpoint held, if any
     pub fn settled(&self) -> Option<&Checkpoint> {
         self.base.id.map(|_| &self.base.checkpoint)
+    }
+
+    pub fn settled_id(&self) -> Option<Hash> {
+        self.base.id
     }
 
     /// The batches held above the settled checkpoint, for sending on

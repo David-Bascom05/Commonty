@@ -108,6 +108,13 @@ impl Keys {
         Some(envelope::write(name, generation, self.device.as_ref(), &sealed))
     }
 
+    /// Who signed what was kept as `name`, where it is under keys that are yet
+    /// to come
+    pub fn sealed_ahead(&self, name: &str, bytes: &[u8]) -> Option<[u8; 32]> {
+        let e = envelope::read(name, bytes)?;
+        self.ring.gen(e.generation).is_err().then_some(e.signer)
+    }
+
     /// What was kept as `name`, and who signed it
     pub fn open_as(&self, name: &str, bytes: &[u8]) -> Option<(Vec<u8>, [u8; 32])> {
         let e = envelope::read(name, bytes)?;

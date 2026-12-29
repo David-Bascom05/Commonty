@@ -1627,7 +1627,13 @@ impl Syncing<'_> {
     fn fetch_from(&mut self, b: &dyn PieceStore, mut settled: Vec<(u64, LogId, String)>, held: &mut BTreeSet<String>, there: &mut There) -> Result<(), Error> {
         // of those the list contradicts all, the others only as far as the last
         while let Some((_, log, name)) = settled.pop() {
-            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            let Some(bytes) = self.away(|| get(b, &name))? else { continue };
+            // what an earlier self of this folder counted may be under one that
+            // cannot be read yet: the person says
+            if self.keys.sealed_ahead(&name, &bytes).is_some_and(|signer| self.chain.signers.get(&log) == Some(&signer)) {
+                self.keep_local("uncounted", &[1])?;
+            }
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { continue };
             if self.chain.signers.get(&log) != Some(&signer) {
                 continue;
             }

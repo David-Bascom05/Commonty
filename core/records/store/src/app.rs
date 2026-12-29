@@ -271,13 +271,14 @@ impl Drop for Db {
 /// How far the read copy has followed the store
 struct Mark {
     applied: Frontier,
+    settled: Option<commonty_records::Hash>,
     version: u64,
     log: LogId,
 }
 
 impl Mark {
     fn of(store: &Store, log: LogId) -> Mark {
-        Mark { applied: store.replica.applied().clone(), version: store.replica.access().version, log }
+        Mark { applied: store.replica.applied().clone(), settled: store.replica.settled_id(), version: store.replica.access().version, log }
     }
 }
 
@@ -456,7 +457,7 @@ impl Db {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         // a device that joined again writes under its new log
         let log = store.log();
-        let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied));
+        let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled));
         let missed = std::mem::take(&mut self.missed);
         let touched = touched.map(|mut t| {
             t.extend(missed);
