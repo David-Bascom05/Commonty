@@ -71,9 +71,22 @@ pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10)
 
 // what the uploader last saw, for the status (which never waits)
 
+/// Where setting this device up again is (account.rs, sign_in_again)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Again {
+    #[default]
+    No,
+    Tried,
+    /// unlocked as before since: it does not go on
+    GivenUp,
+    /// its storage is open, or takes the old one's place
+    TakesOver,
+}
+
 pub struct Inner {
     pub lock: Lock,
     pub client: Option<Client>,
+    pub(crate) again: Again,
     settings: Settings,
     // when the client last synced, and the network it was on then; 0 for a
     // sync that is due
@@ -334,6 +347,8 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    /// held by each call of such a sign-in: one at a time
+    pub(crate) setting_up: Mutex<()>,
     /// how long signing in waits for an answer, in milliseconds
     pub(crate) sign_in_wait: std::sync::atomic::AtomicU64,
     /// the last unlock found the device's key gone
@@ -629,6 +644,10 @@ impl Device {
         passkey: Option<Box<dyn Authenticator>>,
     ) -> Device {
         move_storage(dir);
+        // setting the device up again, cut short: the part that needs no key
+        if let Err(e) = crate::again::place(dir).and_then(|()| crate::again::carry(dir)) {
+            eprintln!("setting this device up again goes on at the next unlock: {e}");
+        }
         // the ones before stand in for damaged ones; ones that cannot be
         // read now are not written over (`keep_settings`)
         let settings = commonty_storage::kept::read_or_last(&dir.join(SETTINGS), Settings::read);
@@ -645,6 +664,7 @@ impl Device {
             inner: Mutex::new(Inner {
                 lock: Lock::new(settings.idle_minutes),
                 client: None,
+                again: Again::No,
                 settings,
                 synced: 0,
                 heard: 0,
@@ -713,6 +733,7 @@ impl Device {
             telling: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            setting_up: Default::default(),
             sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
             #[cfg(test)]
@@ -786,6 +807,7 @@ impl Device {
         let crash_waiting = crate::crash::waiting(&settings);
         let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
+        let here_alone = if unlocked { Some([0; 2]) } else { commonty_storage::unsent::files_alone(&self.storage_dir()) };
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -816,6 +838,8 @@ impl Device {
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
             protects: commonty_storage::protection::ON,
+            files_alone: here_alone.map(|n| n[0]),
+            apps_alone: here_alone.map(|n| n[1]),
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
@@ -895,18 +919,24 @@ impl Device {
             return Err("this device is not set up".into());
         }
         let pin = pin.filter(|p| !p.is_empty());
-        // unlocking as before gives up setting the device up again
-        self.again.store(false, std::sync::atomic::Ordering::SeqCst);
         let began = std::time::Instant::now();
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
-        let key = HeldKey::load(self.store.as_ref(), pin).inspect_err(|e| {
+        let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
             self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
         })?;
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(pin) = pin.filter(|_| self.store.needs_pin()) {
+            // tried again at the next unlock; not while a sign-in is using them
+            if let Some(_up) = self.not_setting_up() {
+                if let Err(e) = crate::devkey::one_pin(self.store.as_ref(), &self.dir, pin) {
+                    eprintln!("the keys under another PIN are not all gone yet: {e}");
+                }
+            }
+        }
         crate::hooks::ended_said(&self.dir);
         // open already (an unlock asked for twice): the client there stays
         {
@@ -918,6 +948,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.set_carried(crate::saves::folder(&self.storage_dir()).carried());
         client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
@@ -928,9 +959,20 @@ impl Device {
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
+        if inner.again == Again::TakesOver {
+            return Err("This device is being set up again. Try once more in a moment".into());
+        }
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
             return Err("locked again while unlocking".into());
+        }
+        // unlocking as before gives up setting the device up again
+        if inner.again == Again::Tried {
+            inner.again = Again::GivenUp;
+            // else the call that runs now ends it
+            if self.setting_up.try_lock().is_ok() {
+                self.again_ended(&mut inner);
+            }
         }
         let mut client = client;
         // a sync never holds the client long for uploads: the uploader
@@ -992,6 +1034,9 @@ impl Device {
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
             if content {
+                if let Err(e) = crate::again::give(&self.dir, client) {
+                    eprintln!("{e}");
+                }
                 if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
@@ -1930,7 +1975,17 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
+        let _up = self.not_setting_up().ok_or("This device is being set up again. Try once more in a moment")?;
+        crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
+    }
+
+    // None while a sign-in sets this device up again; none begins while it is held
+    fn not_setting_up(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        match self.setting_up.try_lock() {
+            Ok(up) => Some(up),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     }
 
     /// An idle lock found by a tick: what `lock` does, under the state's

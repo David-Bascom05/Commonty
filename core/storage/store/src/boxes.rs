@@ -455,7 +455,7 @@ pub(crate) fn write_unflushed(root: &Path, name: &str, bytes: &[u8]) -> io::Resu
     write_whole(root, name, bytes, None, false)
 }
 
-fn write_whole(
+pub(crate) fn write_whole(
     root: &Path,
     name: &str,
     bytes: &[u8],
