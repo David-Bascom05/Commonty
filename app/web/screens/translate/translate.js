@@ -225,7 +225,7 @@ function typed() {
 // this), in the reader's language: as said, as they should be read, or both
 function doubted(doubts, lang, which) {
   const words = wordsOf(lang);
-  const one = (d) => (which === "both" ? `${d.said} (${d.meant})` : d[which]) + (d.not ? `, ${words.either}` : "");
+  const one = (d) => (which === "both" && d.said !== d.meant ? `${d.said} (${d.meant})` : d[which === "both" ? "said" : which]) + (d.not ? `, ${words.either}` : "");
   return `${words.check}: ${doubts.map(one).join("; ")}`;
 }
 
@@ -264,7 +264,7 @@ function line(number, lang, from, mine) {
       l.doubts.length ? el("span", { className: "tr-doubt", text: doubted(l.doubts, lang, mine ? "both" : "meant") }) : "");
     const phrases = mine && l.side === "yours" ? offers(l.doubts, async (at) => {
       const [text, fixed] = phrasesFor(lang, from)[at];
-      try { await call({ do: "tell", text, fixed }); } catch (e) { fail(e); return; }
+      try { await call({ do: "tell", text, fixed, of: l.line }); } catch (e) { fail(e); return; }
       act();
     }) : [];
     if (phrases.length) { sure.replaceChildren(...phrases); node.append(sure); } else sure.remove();

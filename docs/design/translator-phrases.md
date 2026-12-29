@@ -75,6 +75,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | 怀孕 | |
 | 63 | left | 左 | |
 | 64 | right | 右 | |
+| 65 | at most | 最多 | |
+| 66 | at least | 至少 | |
+| 67 | monday | 星期一 | |
+| 68 | tuesday | 星期二 | |
+| 69 | wednesday | 星期三 | |
+| 70 | thursday | 星期四 | |
+| 71 | friday | 星期五 | |
+| 72 | saturday | 星期六 | |
+| 73 | sunday | 星期日 | |
 
 ## Indonesian
 
@@ -144,6 +153,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | hamil | |
 | 63 | left | kiri | |
 | 64 | right | kanan | |
+| 65 | at most | paling banyak | |
+| 66 | at least | paling tidak | |
+| 67 | monday | senin | |
+| 68 | tuesday | selasa | |
+| 69 | wednesday | rabu | |
+| 70 | thursday | kamis | |
+| 71 | friday | jumat | |
+| 72 | saturday | sabtu | |
+| 73 | sunday | hari minggu | |
 
 ## Malay
 
@@ -213,6 +231,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | hamil | |
 | 63 | left | kiri | |
 | 64 | right | kanan | |
+| 65 | at most | paling banyak | |
+| 66 | at least | sekurang kurangnya | |
+| 67 | monday | isnin | |
+| 68 | tuesday | selasa | |
+| 69 | wednesday | rabu | |
+| 70 | thursday | khamis | |
+| 71 | friday | jumaat | |
+| 72 | saturday | sabtu | |
+| 73 | sunday | ahad | |
 
 ## Czech
 
@@ -282,6 +309,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | těhotná | |
 | 63 | left | vlevo | |
 | 64 | right | vpravo | |
+| 65 | at most | nejvýše | |
+| 66 | at least | nejméně | |
+| 67 | monday | ponděl | |
+| 68 | tuesday | úter | |
+| 69 | wednesday | střed | |
+| 70 | thursday | čtvrtek | |
+| 71 | friday | pátek | |
+| 72 | saturday | sobot | |
+| 73 | sunday | neděl | |
 
 ## Spanish
 
@@ -351,6 +387,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | embarazada | |
 | 63 | left | izquierda | |
 | 64 | right | derecha | |
+| 65 | at most | como máximo | |
+| 66 | at least | al menos | |
+| 67 | monday | lunes | |
+| 68 | tuesday | martes | |
+| 69 | wednesday | miércoles | |
+| 70 | thursday | jueves | |
+| 71 | friday | viernes | |
+| 72 | saturday | sábado | |
+| 73 | sunday | domingo | |
 
 ## French
 
@@ -420,6 +465,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | enceinte | |
 | 63 | left | gauche | |
 | 64 | right | droite | |
+| 65 | at most | au plus | |
+| 66 | at least | au moins | |
+| 67 | monday | lundi | |
+| 68 | tuesday | mardi | |
+| 69 | wednesday | mercredi | |
+| 70 | thursday | jeudi | |
+| 71 | friday | vendredi | |
+| 72 | saturday | samedi | |
+| 73 | sunday | dimanche | |
 
 ## Dutch
 
@@ -489,6 +543,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | zwanger | |
 | 63 | left | links | |
 | 64 | right | rechts | |
+| 65 | at most | hoogstens | |
+| 66 | at least | minstens | |
+| 67 | monday | maandag | |
+| 68 | tuesday | dinsdag | |
+| 69 | wednesday | woensdag | |
+| 70 | thursday | donderdag | |
+| 71 | friday | vrijdag | |
+| 72 | saturday | zaterdag | |
+| 73 | sunday | zondag | |
 
 ## Portuguese
 
@@ -558,6 +621,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | grávida | |
 | 63 | left | esquerda | |
 | 64 | right | direita | |
+| 65 | at most | no máximo | |
+| 66 | at least | pelo menos | |
+| 67 | monday | segunda feira | |
+| 68 | tuesday | terça | |
+| 69 | wednesday | quarta feira | |
+| 70 | thursday | quinta feira | |
+| 71 | friday | sexta feira | |
+| 72 | saturday | sábado | |
+| 73 | sunday | domingo | |
 
 ## Vietnamese
 
@@ -627,6 +699,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | mang thai | |
 | 63 | left | bên trái | |
 | 64 | right | bên phải | |
+| 65 | at most | tối đa | |
+| 66 | at least | ít nhất | |
+| 67 | monday | thứ hai | |
+| 68 | tuesday | thứ ba | |
+| 69 | wednesday | thứ tư | |
+| 70 | thursday | thứ năm | |
+| 71 | friday | thứ sáu | |
+| 72 | saturday | thứ bảy | |
+| 73 | sunday | chủ nhật | |
 
 ## Turkish
 
@@ -696,6 +777,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | hamile | |
 | 63 | left | sol | |
 | 64 | right | sağ | |
+| 65 | at most | en fazla | |
+| 66 | at least | en az | |
+| 67 | monday | pazartesi | |
+| 68 | tuesday | salı | |
+| 69 | wednesday | çarşamba | |
+| 70 | thursday | perşembe | |
+| 71 | friday | cuma | |
+| 72 | saturday | cumartesi | |
+| 73 | sunday | pazar | |
 
 ## Russian
 
@@ -765,6 +855,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | беременна | |
 | 63 | left | налево | |
 | 64 | right | направо | |
+| 65 | at most | максимум | |
+| 66 | at least | минимум | |
+| 67 | monday | понедельник | |
+| 68 | tuesday | вторник | |
+| 69 | wednesday | среду | |
+| 70 | thursday | четверг | |
+| 71 | friday | пятниц | |
+| 72 | saturday | суббот | |
+| 73 | sunday | воскресень | |
 
 ## Ukrainian
 
@@ -834,6 +933,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | вагітна | |
 | 63 | left | ліворуч | |
 | 64 | right | праворуч | |
+| 65 | at most | максимум | |
+| 66 | at least | щонайменше | |
+| 67 | monday | понеділ | |
+| 68 | tuesday | вівтор | |
+| 69 | wednesday | середа | |
+| 70 | thursday | четвер | |
+| 71 | friday | пятниц | |
+| 72 | saturday | субот | |
+| 73 | sunday | неділ | |
 
 ## Arabic
 
@@ -903,6 +1011,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | حامل | |
 | 63 | left | يسار | |
 | 64 | right | يمين | |
+| 65 | at most | كحد اقصي | |
+| 66 | at least | علي الاقل | |
+| 67 | monday | الاثنين | |
+| 68 | tuesday | الثلاثاء | |
+| 69 | wednesday | الاربعاء | |
+| 70 | thursday | الخميس | |
+| 71 | friday | الجمعه | |
+| 72 | saturday | السبت | |
+| 73 | sunday | الاحد | |
 
 ## Korean
 
@@ -972,6 +1089,15 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | 임신 | |
 | 63 | left | 왼쪽 | |
 | 64 | right | 오른쪽 | |
+| 65 | at most | 최대 | |
+| 66 | at least | 최소 | |
+| 67 | monday | 월요일 | |
+| 68 | tuesday | 화요일 | |
+| 69 | wednesday | 수요일 | |
+| 70 | thursday | 목요일 | |
+| 71 | friday | 금요일 | |
+| 72 | saturday | 토요일 | |
+| 73 | sunday | 일요일 | |
 
 ## Japanese
 
@@ -1041,3 +1167,12 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 62 | pregnant | 妊娠 | |
 | 63 | left | 左 | |
 | 64 | right | 右 | |
+| 65 | at most | 最大 | |
+| 66 | at least | 少なくとも | |
+| 67 | monday | 月曜 | |
+| 68 | tuesday | 火曜 | |
+| 69 | wednesday | 水曜 | |
+| 70 | thursday | 木曜 | |
+| 71 | friday | 金曜 | |
+| 72 | saturday | 土曜 | |
+| 73 | sunday | 日曜 | |

@@ -386,12 +386,12 @@ mod tests {
             assert!(t.doubts().is_empty(), "nothing is made yet");
             let n = t.next().unwrap();
             t.made(&n, made.into());
-            t.doubts().iter().map(|d| (d.said, d.meant)).collect::<Vec<_>>()
+            t.doubts().into_iter().map(|d| (d.said, d.meant)).collect::<Vec<_>>()
         };
-        assert_eq!(made("Peanuts too.", es, None, "Las manzanas también."), [("peanuts", "cacahuetes")]);
+        assert_eq!(made("Peanuts too.", es, None, "Las manzanas también."), [("peanuts".into(), "cacahuetes".into())]);
         assert_eq!(made("Peanuts too.", es, None, "Los cacahuetes también."), []);
         // the other one's answer
-        assert_eq!(made("Sin huevo, por favor.", en, es, "With cheese, please."), [("huevos", "eggs")]);
-        assert_eq!(made("不要花生。", None, None, "Peanuts, please."), [("花生", "peanuts")]);
+        assert_eq!(made("Sin huevo, por favor.", en, es, "With cheese, please."), [("huevos".into(), "eggs".into())]);
+        assert_eq!(made("不要花生。", None, None, "Peanuts, please."), [("花生".into(), "peanuts".into())]);
     }
 }

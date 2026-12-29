@@ -9,7 +9,9 @@ mod mic;
 mod selftest;
 pub mod models;
 pub mod careful;
+mod holding;
 pub mod talk;
+mod numbers;
 mod typed;
 mod unsaid;
 pub mod voice;
@@ -173,6 +175,8 @@ pub struct Translate {
     stopping: Mutex<()>,
     talk: Mutex<talk::Talk>,
     speech: Mutex<voice::Queue>,
+    /// translations with a doubt in them, until its sign was seen
+    holding: Mutex<holding::Holding>,
     typed: Mutex<typed::Typed>,
     /// the screen was left while typed text was being translated: the engine
     /// is given back when that ends
@@ -218,6 +222,7 @@ impl Translate {
             stopping: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
+            holding: Default::default(),
             typed: Mutex::default(),
             left: AtomicBool::new(false),
             running: AtomicBool::new(false),
@@ -408,6 +413,27 @@ impl Translate {
         } else {
             Err("locked".into())
         }
+    }
+
+    // a fixed phrase stands in the talk for line `of`, whose translation may be
+    // wrong; where the voice is on, it says this one, and not that
+    fn instead(self: &Arc<Self>, of: u64, text: &str, fixed: &str) -> Result<(), String> {
+        self.tell(talk::Side::Yours, text, Some(fixed))?;
+        let c = self.choices();
+        let (at, theirs) = {
+            let talk = lock(&self.talk);
+            (talk.heard_as(of), talk.theirs())
+        };
+        let held = at.and_then(|line| lock(&self.holding).drop_line(line));
+        if let Some(p) = held {
+            lock(&self.speech).piece(p.line, &p.solid);
+        }
+        match theirs {
+            // the words are on the screen where it cannot be said
+            Some(theirs) if c.speak && self.running() => drop(self.aloud(&c, fixed.to_string().into(), theirs)),
+            _ => {}
+        }
+        Ok(())
     }
 
     /// A talk begins that both type: the other one's language is `with`, which
@@ -674,10 +700,14 @@ impl Translate {
                     }
                 }
             }
-            let event = match events.recv_timeout(patience / 10) {
+            self.pass_on();
+            let due = lock(&self.holding).due().map(|at| at.saturating_duration_since(Instant::now()));
+            let event = match events.recv_timeout(due.map_or(patience / 10, |d| d.min(patience / 10))) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
+                    self.pass_on();
+                    self.speak();
                     if self.held.load(Ordering::SeqCst) {
                         heard = Instant::now();
                     } else if heard.elapsed() >= patience {
@@ -698,11 +728,22 @@ impl Translate {
                 if talk.id != id {
                     continue;
                 }
-                if let Event::Translated { line, lang, ref solid, after_ms, .. } = event {
-                    self.queue(line, lang, solid, after_ms);
-                }
+                let translated = match &event {
+                    Event::Translated { line, lang, solid, after_ms, .. } => Some((*line, *lang, zeroize::Zeroizing::new(solid.clone()), *after_ms)),
+                    _ => None,
+                };
+                let over = if let Event::Done { line } = &event { Some(*line) } else { None };
                 talk.take(event);
+                if let Some(line) = over {
+                    lock(&self.holding).over(line, talk.doubted(line), Instant::now());
+                }
+                if let Some((line, lang, solid, after_ms)) = translated {
+                    // the sign is up before the voice says it
+                    let sure = talk.sure(line);
+                    lock(&self.holding).take((line, lang, &solid, after_ms), sure, talk.doubted(line), Instant::now());
+                }
             }
+            self.pass_on();
             if failed {
                 let _stopping = lock(&self.stopping);
                 // stopped meanwhile, the next talk may be on: it goes on
@@ -720,6 +761,14 @@ impl Translate {
                 }
             }
             self.speak();
+        }
+    }
+
+    // what waited for its sign goes to the voice
+    fn pass_on(&self) {
+        let ready = lock(&self.holding).ready(Instant::now());
+        for p in ready {
+            self.queue(p.line, p.lang, &p.solid, p.after_ms);
         }
     }
 
@@ -814,6 +863,7 @@ impl Translate {
     }
 
     fn hush(&self) {
+        lock(&self.holding).clear();
         lock(&self.speech).clear();
         self.host.voice().hush();
         self.playing(Out::Speaker, false);
@@ -1201,6 +1251,8 @@ impl Translate {
                 lock(&self.typed).clear();
             }
             "write" => self.write(action["text"].as_str().ok_or("no text")?, action["from"].as_str().and_then(Tongue::of))?,
+            // a fixed phrase in place of line `of`
+            "tell" if action["fixed"].is_string() && action["of"].is_u64() => self.instead(action["of"].as_u64().unwrap_or_default(), action["text"].as_str().ok_or("no text")?, action["fixed"].as_str().unwrap_or_default())?,
             "open" => self.open(action["with"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
             "tell" => self.tell(if action["side"] == "theirs" { talk::Side::Theirs } else { talk::Side::Yours }, action["text"].as_str().ok_or("no text")?, action["fixed"].as_str())?,
             // the screen was left: a talk goes on, an idle engine does not

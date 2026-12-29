@@ -44,6 +44,9 @@ pub enum Event {
         /// new solid words: how long ago the first sound since the solid
         /// words before them was fed. Else 0
         after_ms: u64,
+        /// `solid` and `open` are the translation of all that is heard of the
+        /// line, not only as far as it is made
+        whole: bool,
     },
     /// the line is over: all of it is solid, and no more events have its number
     Done { line: u64 },

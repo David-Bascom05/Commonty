@@ -6,6 +6,7 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: pub mod engine
 crate: pub mod pack
 crate: pub mod tongues
+crate: pub use clock::told as times_told
 crate: pub use engine::
 crate: pub use text::
 crate: pub use tongues::Tongue
@@ -45,7 +46,7 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Failed { error: Error, say: String }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Heard { line: u64, lang: Lang, solid: String, open: String }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Noisy { on: bool }
-crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64}
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64, whole: bool}
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
 crate::engine: impl Engine :: pub fn abandon(&self)
@@ -123,12 +124,13 @@ crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub slow: Duration
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub wrong: bool
 crate::standin: impl Engine
 crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Error>
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
-crate::standin: pub const WRITTEN: [(&str, &str, &str); 6]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 7]
 crate::talk: impl Drop for Held
 crate::talk: impl Drop for Piece
 crate::talk: impl Halves
