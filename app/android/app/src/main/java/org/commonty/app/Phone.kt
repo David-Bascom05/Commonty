@@ -235,11 +235,6 @@ object Phone {
         return JSONObject().put("files", files).toString()
     }
 
-    // Whether the system counts what goes over the network now
-    @JvmStatic
-    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
-        JSONObject().put("metered", context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true).toString()
-
     // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
     fun openFile(context: Context, uri: String): String =

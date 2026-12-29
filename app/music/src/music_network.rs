@@ -1,6 +1,7 @@
 //! Whether the system counts what goes over the network now (music.md,
 //! Quality): NetworkManager on Linux, the connection's cost on Windows,
-//! `ConnectivityManager` on Android. What cannot be asked is not metered.
+//! `ConnectivityManager` on Android. What cannot be
+//! asked is not metered, but on a phone it is.
 
 #[cfg(target_os = "linux")]
 pub(crate) fn metered() -> bool {
