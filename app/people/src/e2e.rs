@@ -844,7 +844,7 @@ fn two_devices_of_the_owner_that_change_the_list_at_once_both_count() {
         let rec = kept::sign_invites_with(by, |m| laptop.sign(m), &list);
         ann.privnet.set_invites(rec.encode());
         let id = ann.privnet.newest_list(&me, "midgard").unwrap().id;
-        let change = Change { version, knew, set: [(hex::encode(who.account_key().unwrap()), stand)].into() };
+        let change = Change { version, knew, set: [(hex::encode(who.account_key().unwrap()), stand)].into(), over: Default::default(), fresh: false };
         (id, change)
     };
     let file = format!("{FOLDER}{}", hex::encode(by));
@@ -869,6 +869,13 @@ fn two_devices_of_the_owner_that_change_the_list_at_once_both_count() {
     note(off);
     rounds(ann);
     assert!(!on_list(ann, ben) && on_list(ann, cat), "a removal stands");
+    // let in there offline, and the server is deleted here meanwhile: on no new one
+    ann.server_deleted("midgard").unwrap();
+    let old = signs(&[cat, ben], ben, Stand::Invited, BTreeMap::from([(whole.id.clone(), whole.version)]));
+    signs(&[cat], cat, Stand::Invited, BTreeMap::new());
+    note(old);
+    rounds(ann);
+    assert!(!on_list(ann, ben) && on_list(ann, cat), "an old invitation opens no new server");
 }
 
 #[test]

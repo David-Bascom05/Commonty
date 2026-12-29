@@ -129,7 +129,15 @@ The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.
   (`app/device/src/invites.rs`).
 - Of a list signed by an app from before these notes, or whose note has not
   arrived, nobody can say whether whom it lacks was taken off. Nobody is let in
-  again past it: until the note is here, or the owner invites them.
+  again past it: until the note is here, or the owner invites them. Whom it has on
+  it though they were taken off before goes after ten minutes, the time its note
+  has to come. So an owner who lets somebody in again does so with a current app.
+- Of its own changes to one server's list a device keeps 64. The first to go says
+  nothing any more, then one that lets somebody in; a removal goes last.
+- A deleted server's end is noted there too, and a first list says that it is one
+  where the notes know of an earlier server of that name. Who was let in without
+  knowing of that was let in on the earlier one, and is not on the new one's list.
+  A removal counts all the same.
 
 ## Guests
 

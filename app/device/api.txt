@@ -526,14 +526,16 @@ crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub id
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub list: ServerList
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub version: u64
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub fresh: bool
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub knew: BTreeMap<String, u64>
+crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub over: BTreeSet<String>
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub set: BTreeMap<String, Stand>
 crate::invites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Change :: pub version: u64
 crate::invites: impl Device
 crate::invites: impl Device :: pub fn change_invites(&self, name: &str, who: &[(Key, Stand)]) -> Result<(), String>
+crate::invites: impl Device :: pub fn invites_end(&self, name: &str) -> Result<(), String>
 crate::invites: impl Device :: pub fn join_invites(&self) -> Result<(), String>
 crate::invites: pub const FOLDER: &str
-crate::invites: pub fn missed(all: &Changes, held: &Held) -> (BTreeMap<String, Stand>, BTreeSet<String>)
 crate::invites: pub fn next(all: &Changes, held: Option<&Held>, who: &[(Key, Stand)], now: u64) -> (ServerList, Change)
 crate::invites: pub type Changes = BTreeMap<String, Change>
 crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
