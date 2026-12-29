@@ -128,8 +128,7 @@ fn words(raw: &str) -> String {
     let all = text_to(raw, MOST_MARKUP);
     let marked = all.contains("</") || all.contains("<br") || all.contains("<p>");
     let (mut out, mut rest) = (String::with_capacity(all.len()), all.as_str());
-    while marked {
-        let Some(i) = rest.find('<') else { break };
+    while let Some(i) = rest.find('<').filter(|_| marked) {
         out.extend(rest[..i].chars().map(|c| if c == '\n' { ' ' } else { c }));
         let tail = &rest[i + 1..];
         // a sign, not a tag: "< 5"
