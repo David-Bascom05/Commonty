@@ -897,6 +897,7 @@ crate::client::backup: pub const RECENTLY_DELETED: u64
 crate::client::backup: pub const SESSION_LAPSE: u64
 crate::client::based: impl Client
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
+crate::client::based: impl Client :: pub fn put_on_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, gone: &[VersionId]) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: pub fn safe_name(path: &[u8]) -> bool
 crate::client::direct: impl Cached

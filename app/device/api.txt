@@ -839,7 +839,7 @@ crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<W
 crate::saves: impl Kept
 crate::saves: impl Saves
 crate::saves: impl Saves :: pub fn give_now(&self) -> Result<(), String>
-crate::saves: impl Saves :: pub fn joined(&self, name: &str, join: Join) -> Result<Option<Joined>, String>
+crate::saves: impl Saves :: pub fn joined(&self, name: &str, join: Join, most: Duration) -> Result<Option<Joined>, String>
 crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String>

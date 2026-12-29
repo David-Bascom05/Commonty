@@ -238,6 +238,11 @@ impl Kept {
         Ok(Kept { kind, app, at, since, size, base, given, gone, gen, sealed: r.rest().to_vec() })
     }
 
+    // the versions storage has not been told to let go yet
+    fn waiting_to_go(&self) -> Vec<VersionId> {
+        if matches!(self.kind, Kind::Text | Kind::Removed) { self.gone.clone() } else { vec![] }
+    }
+
     // all but the text
     fn head(&self) -> Kept {
         Kept { app: self.app.clone(), gone: self.gone.clone(), sealed: vec![], ..*self }
@@ -346,6 +351,8 @@ pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
 /// trying all
 pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
     let text = |e: Error| e.to_string();
+    // where a save is written before it has its name (`wait_again`)
+    let _ = std::fs::remove_dir(old.join(FOLDER).join("tmp"));
     let rd = match std::fs::read_dir(old.join(FOLDER)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         other => other.map_err(|e| e.to_string())?,
@@ -360,7 +367,7 @@ pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
             let text_here = k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
             if text_here || k.kind == Kind::Removed {
                 let (name, bytes) = k.open(c.ring()).map_err(text)?;
-                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
+                let version = text_here.then(|| c.put_on_for(&name, &bytes, k.base, &k.gone)).transpose().map_err(text)?;
                 for v in &k.gone {
                     c.delete_version(&name, *v).map_err(text)?;
                 }
@@ -695,7 +702,7 @@ impl Folder {
         let at = self.stamp(old.as_ref().map_or(1, |k| k.at + 1));
         let (gen, sealed) = self.seal(name, at, base, bytes)?;
         let since = old.as_ref().filter(|k| k.kind == Kind::Text).map_or(at, |k| k.since);
-        let (given, gone) = old.map(|k| (k.given, k.gone)).unwrap_or_default();
+        let (given, gone) = old.map(|k| (k.given, k.waiting_to_go())).unwrap_or_default();
         self.write(&file, &Kept { kind: Kind::Text, app: app.into(), at, since, size: bytes.len() as u64, base, given, gone, gen, sealed })?;
         Ok(Stamp { at, base })
     }
@@ -717,7 +724,7 @@ impl Folder {
         let stored = upto.at == 0;
         let (gen, sealed) = self.seal(name, 0, None, b"")?;
         let mut k = match old {
-            Some(k) => k,
+            Some(k) => Kept { gone: k.waiting_to_go(), ..k },
             None if stored => Kept { kind: Kind::Removed, app: app.into(), at: now_ms(), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
             None => return Err(NotSaved::Changed),
         };
@@ -802,7 +809,10 @@ impl Folder {
             if there.is_empty() {
                 return Ok(None);
             }
-            let (bytes, read) = merged::joined(c, name, join, &there)?;
+            let (bytes, read) = match merged::joined(c, name, join, &there) {
+                Ok(j) => j,
+                Err(e) => return self.newest_here(c, app, name, join)?.map(Some).ok_or(e),
+            };
             return Ok(Some(Joined { bytes, of: texts.into_iter().filter(|t| t.base.is_some_and(|b| read.contains(&b))).collect() }));
         };
         let stamp = Stamp { at: own.at, base: own.base };
@@ -834,6 +844,25 @@ impl Folder {
                 Joined { bytes: text, of: vec![stamp] }
             }
         }))
+    }
+
+    // the newest text of `name` that no box is needed for, alone: the others
+    // stay beside it, to be joined later, and so does one that does not read.
+    // The text typed here goes before what storage has: a save is made on it
+    fn newest_here(&self, c: &Client, app: &str, name: &str, join: Join) -> Result<Option<Joined>, String> {
+        let (k, past) = self.kept_beside(c, name).map_err(|e| e.to_string())?;
+        let here: BTreeSet<VersionId> = c.heads_of(name).iter().filter(|v| c.version_here(v)).map(|v| v.id).collect();
+        let mut texts: Vec<Stamp> = Folder::texts(c, name, k.as_ref(), &past).into_iter().map(|o| o.stamp).collect();
+        if let Some(own) = texts.iter().find(|t| t.waits()).copied() {
+            texts = vec![own];
+        }
+        for stamp in texts.into_iter().filter(|t| t.waits() || t.base.is_some_and(|b| here.contains(&b))) {
+            let bytes = self.bytes(c, app, name, stamp)?;
+            if join(None, &bytes, &bytes).is_some() {
+                return Ok(Some(Joined { bytes, of: vec![stamp] }));
+            }
+        }
+        Ok(None)
     }
 
     /// The bytes of one text of `name` (`Text::others`)
@@ -900,14 +929,16 @@ impl Folder {
             if there {
                 // the name alone stays
                 let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
-                k = Kept { kind: Kind::Done, since: k.at, gen, sealed, ..k };
+                k = Kept { kind: Kind::Done, since: k.at, gone: vec![], gen, sealed, ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
             }
             return Ok(0);
         }
         let mut version = None;
         if k.kind == Kind::Text {
-            version = Some(c.put_on(&name, &bytes, k.base).map_err(text)?);
+            // with what it took the place of, in one: joined later, storage
+            // knows what it was made from
+            version = Some(c.put_on_for(&name, &bytes, k.base, &k.gone).map_err(text)?);
         }
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
@@ -918,7 +949,9 @@ impl Folder {
         guard(&self.before).insert(file.to_string(), Before { kept: k.clone(), became: version });
         match version {
             Some(v) => {
-                k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), gone: vec![], ..k };
+                // what it took the place of stays with its text, should that
+                // have to be given again (`wait_again`)
+                k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
                 c.carried(&name, v);
             }
@@ -1048,15 +1081,16 @@ impl Saves {
     /// Every text of `name` joined into one, for a record that several
     /// devices write: each device's changes since what they were all made
     /// from (`merged`). None: there is no text. One that cannot be read now is
-    /// not in it, and stays beside for a later change
-    pub fn joined(&self, name: &str, join: Join) -> Result<Option<Joined>, String> {
+    /// not in it, and stays beside for a later change. When the boxes do not
+    /// answer within `most`, the newest text that is here, and that one alone
+    pub fn joined(&self, name: &str, join: Join, most: Duration) -> Result<Option<Joined>, String> {
         let (c, f, app) = (self.device.read_copy()?, self.folder(), self.app);
         let typed = f.heads(|all| all.get(&file_of(name)).is_some_and(|k| k.kind == Kind::Text));
         if !typed && c.is_here(name) && c.heads_of(name).len() == 1 {
             return f.joined(&c, app, name, join);
         }
-        let name = name.to_string();
-        crate::reads::within(crate::reads::READ_DEADLINE, move || f.joined(&c, app, &name, join))
+        let (c2, f2, of) = (c.clone(), f.clone(), name.to_string());
+        crate::reads::within(most, move || f2.joined(&c2, app, &of, join)).or_else(|e| f.newest_here(&c, app, name, join)?.map(Some).ok_or(e))
     }
 
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
@@ -1094,16 +1128,19 @@ mod tests {
 
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Client, Client) {
-        let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        two_over(dir, &(0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect::<Vec<_>>())
+    }
+
+    fn two_over(dir: &Path, bs: &[Arc<MemStore>]) -> (Client, Client) {
         let (mut a, _) = Client::init(&dir.join("laptop"), "laptop").unwrap();
-        attach(&mut a, &bs);
+        attach(&mut a, bs);
         a.sync().unwrap();
         let phone = dir.join("phone");
         let rec = BoxRec { place: 1, path: "mem:1".into(), region: "r0".into(), home: "h0".into(), name: "b0".into() };
         let code = request_join(&phone, "phone", bs[0].clone(), &rec).unwrap();
         a.approve(&code.to_lowercase()).unwrap();
         let (mut b, _) = finish_join(&phone, bs[0].clone()).unwrap();
-        attach(&mut b, &bs);
+        attach(&mut b, bs);
         b.sync().unwrap();
         a.sync().unwrap();
         (a, b)
@@ -1409,6 +1446,137 @@ mod tests {
         assert!(read(&older).is_none() && read(&a).is_none());
         save(&a, "anew", None).unwrap();
         assert_eq!(read(&older).map(|(b, t)| (b, t.others.len())), Some(("anew".into(), 0)));
+    }
+
+    // a record of words: what either side added is in it, and what either took
+    // out is not. One with a "?" does not read
+    fn words(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+        let of = |t: &[u8]| -> Option<BTreeSet<String>> { let t = std::str::from_utf8(t).ok()?; (!t.contains('?')).then(|| t.split_whitespace().map(str::to_string).collect()) };
+        let (was, a, b) = (base.map_or(Some(BTreeSet::new()), of)?, of(a)?, of(b)?);
+        let all: Vec<String> = a.union(&b).filter(|w| (a.contains(*w) && b.contains(*w)) || !was.contains(*w)).cloned().collect();
+        Some(all.join(" ").into_bytes())
+    }
+
+    fn joined(c: &Client) -> String {
+        String::from_utf8(at(c).joined(c, "mail", N, words).unwrap().unwrap().bytes).unwrap()
+    }
+
+    // The laptop took "tree" out, which the phone had put in, and the app stops
+    // at any step of giving that to storage. The phone goes on typing on its own
+    // text, not knowing: "tree" stays out
+    #[test]
+    fn what_was_taken_out_stays_out_wherever_the_giving_stops() {
+        for steps in 0.. {
+            let tmp = tempfile::tempdir().unwrap();
+            let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+            let (mut a, mut b) = two_over(tmp.path(), &bs);
+            a.clock = Some(2_000_000_000);
+            b.clock = a.clock;
+            let s = save(&a, "house", None).unwrap();
+            sent(&mut a);
+            b.sync().unwrap();
+            let v = b.heads_of(N)[0].id;
+            save(&a, "house dog", Some(s)).unwrap();
+            let theirs = b.put_on(N, b"house tree", Some(v)).unwrap();
+            b.sync().unwrap();
+            a.sync().unwrap();
+            let j = at(&a).joined(&a, "mail", N, words).unwrap().unwrap();
+            assert_eq!((j.bytes.as_slice(), j.of.len()), (&b"dog house tree"[..], 2));
+            save(&a, "dog house", Some(j.of[0])).unwrap();
+            at(&a).remove("mail", N, j.of[1]).unwrap();
+            assert_eq!(joined(&a), "dog house");
+            let faults = Arc::new(commonty_storage::boxes::Faults::default());
+            a.faults = Some(faults.clone());
+            faults.crash_after(steps);
+            at(&a).give(&mut a, true);
+            let stopped = faults.crashed();
+            let dir = a.dir().to_path_buf();
+            drop(a);
+            // started again, a second later
+            folder(&dir).replaced();
+            let mut a = Client::open(&dir).unwrap();
+            attach(&mut a, &bs);
+            a.clock = Some(2_000_000_001);
+            sent(&mut a);
+            b.put_on(N, b"house tree cat", Some(theirs)).unwrap();
+            b.sync().unwrap();
+            a.sync().unwrap();
+            assert_eq!(joined(&a), "cat dog house", "stopped after {steps} steps");
+            b.sync().unwrap();
+            assert_eq!(joined(&b), "cat dog house", "stopped after {steps} steps, on the phone");
+            if !stopped {
+                assert!(steps > 0, "the faults are not wired in");
+                break;
+            }
+        }
+    }
+
+    // Given to a storage that never sent it, and this device is set up again:
+    // the text waits once more, and still says what it took the place of
+    #[test]
+    fn a_text_that_waits_again_keeps_out_what_was_taken_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let (mut a, mut b) = two_over(tmp.path(), &bs);
+        let s = save(&a, "house", None).unwrap();
+        sent(&mut a);
+        b.sync().unwrap();
+        let v = b.heads_of(N)[0].id;
+        save(&a, "house dog", Some(s)).unwrap();
+        b.put_on(N, b"house tree", Some(v)).unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let j = at(&a).joined(&a, "mail", N, words).unwrap().unwrap();
+        save(&a, "dog house", Some(j.of[0])).unwrap();
+        at(&a).remove("mail", N, j.of[1]).unwrap();
+        at(&a).give(&mut a, true);
+        wait_again(a.dir()).unwrap();
+        // the phone stands for the storage that takes the other's place
+        give_left(a.dir(), &mut b).unwrap();
+        assert_eq!(joined(&b), "dog house");
+        assert_eq!(b.heads_of(N).len(), 1);
+        // and no list of what is long gone grows with the next saves
+        at(&a).replaced();
+        for i in 0..3 {
+            let on = read(&a).unwrap().1.stamp;
+            save(&a, &format!("dog {i}"), Some(on)).unwrap();
+            sent(&mut a);
+        }
+        assert_eq!(at(&a).kept(N).unwrap().unwrap().gone, []);
+    }
+
+    // Two texts here, what both were made from not, and no box answers: the
+    // newest is changed, the other stays beside it, and both are there later
+    #[test]
+    fn a_change_is_made_with_no_box_in_reach_and_the_common_text_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let (mut a, mut b) = two_over(tmp.path(), &bs);
+        let v = a.put_on(N, b"old", None).unwrap();
+        a.sync().unwrap();
+        b.sync().unwrap();
+        for text in ["old one", "old two"] {
+            b.clock = Some(b.now() + 5);
+            b.put_on(N, text.as_bytes(), Some(v)).unwrap();
+        }
+        assert!(b.heads_of(N).len() == 2 && b.heads_of(N).iter().all(|h| b.version_here(h)));
+        let common = b.versions_of(N).into_iter().find(|o| o.id == v).unwrap();
+        assert!(!b.version_here(&common), "nothing tested: the common text is here");
+        for s in &bs { s.offline.store(true, Ordering::SeqCst); }
+        let j = at(&b).joined(&b, "mail", N, words).unwrap().unwrap();
+        assert_eq!((j.bytes.as_slice(), j.of.len()), (&b"old two"[..], 1));
+        save(&b, "old two three", Some(j.of[0])).unwrap();
+        at(&b).give(&mut b, true);
+        for s in &bs { s.offline.store(false, Ordering::SeqCst); }
+        b.sync().unwrap();
+        assert_eq!(joined(&b), "old one three two");
+        // one that does not read stays beside, and alone it is no text to go on from
+        b.clock = Some(b.now() + 5);
+        b.put_on(N, b"?", Some(v)).unwrap();
+        let j = at(&b).joined(&b, "mail", N, words).unwrap().unwrap();
+        assert_eq!((j.bytes.as_slice(), j.of.len()), (&b"old one three two"[..], 2));
+        b.put_on("mail/drafts/2", b"?", None).unwrap();
+        assert!(at(&b).joined(&b, "mail", "mail/drafts/2", words).is_err());
     }
 
     #[test]

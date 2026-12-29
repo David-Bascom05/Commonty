@@ -2,6 +2,7 @@
 //! saves.rs): on this device when the call returns, with a sync under way or
 //! no box in reach, and sent by the device later.
 use commonty_app_device::device::Device;
+use commonty_app_device::reads::READ_DEADLINE;
 use commonty_app_device::saves::{NotSaved, Stamp, MOST_BYTES};
 use commonty_photos_store::{joined, library};
 use commonty_storage::merged::Join;
@@ -19,8 +20,11 @@ fn join_of(name: &str) -> Join {
 pub(crate) enum Saved { As(Option<Vec<u8>>), TooLarge }
 
 pub(crate) fn get(d: &Device, name: &str) -> Result<Vec<u8>, String> {
-    d.saves("photos").joined(name, join_of(name))?.map(|r| r.bytes).ok_or_else(|| format!("{name} is not there"))
+    d.saves("photos").joined(name, join_of(name), READ_DEADLINE)?.map(|r| r.bytes).ok_or_else(|| format!("{name} is not there"))
 }
+
+// a change waits this long for a text at the boxes, then goes on without it
+const A_CHANGE: std::time::Duration = std::time::Duration::from_secs(1);
 
 // one change at a time: two of this device's never save over each other
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -31,7 +35,7 @@ pub(crate) fn update(d: &Device, name: &str, change: &mut commonty_storage::merg
     let s = d.saves("photos");
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        let now = s.joined(name, join_of(name))?;
+        let now = s.joined(name, join_of(name), A_CHANGE)?;
         let Some(new) = change(now.as_ref().map(|r| r.bytes.as_slice()))? else { return Ok(Saved::As(now.map(|r| r.bytes))) };
         if !fits(new.len()) { return Ok(Saved::TooLarge); }
         let Some(joined) = now.map(|r| r.of) else {
@@ -95,10 +99,12 @@ pub(crate) fn list(d: &Device, prefix: &str, mut listed: Vec<(String, String)>) 
     for (name, stamp) in listed {
         match s.read(&name) {
             Ok(None) => {}
-            // every text there is of it, this device's and the others': one
-            // more that comes while this one waits is read too
+            // the texts it is made of, this device's and the others': one more
+            // that comes while this one waits is read too, and one that could
+            // not be read once it can
             Ok(Some(t)) if waits.contains(&name) || !t.others.is_empty() => {
-                let all: Vec<String> = std::iter::once(t.stamp).chain(t.others.iter().map(|o| o.stamp)).map(|s| s.to_string()).collect();
+                let of = match s.joined(&name, join_of(&name), READ_DEADLINE) { Ok(Some(j)) => j.of, _ => vec![t.stamp] };
+                let all: Vec<String> = of.iter().map(|s| s.to_string()).collect();
                 out.push((name, format!("saved {}", all.join(" "))));
             }
             // one that cannot be read now stays listed: the reader says so
