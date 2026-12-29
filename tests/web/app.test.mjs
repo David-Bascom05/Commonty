@@ -21,10 +21,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "window", "clear", "forgetErrors",
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "backupScreens", "window", "clear", "forgetErrors",
   "opened", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
-const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers"];
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers", "backups"];
 // what the page said of what went wrong goes too, once for each time the app was open
 const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
@@ -36,6 +36,8 @@ const page = { dispatchEvent: (e) => told.push(e.type) };
 for (const [app, least, STAYS] of [
   ["projects", 25, ["shapes", "keysOn", "cardTemplate", "rev", "made", "ctx", "x", "waiting"]],
   ["computers", 7, ["sitting"]],
+  // the timer is stopped, not emptied
+  ["backups", 3, ["sitting", "searchTimer"]],
 ]) test(`a lock empties all that the pages of ${app} keep`, () => {
   const dir = new URL("../../app/web/screens/", import.meta.url);
   let seen = 0;
@@ -49,6 +51,25 @@ for (const [app, least, STAYS] of [
     }
   }
   assert.ok(seen >= least, `${seen} found`);
+});
+
+test("Backups' answers are for the sitting they were asked in", async () => {
+  const code = readFileSync(new URL("../../app/web/screens/backups/backups.js", import.meta.url), "utf8");
+  const part = code.slice(code.indexOf("let sitting = 0;"), code.indexOf("// what the app last said"));
+  const answers = [];
+  const p = new Function("invoke", `${part}; return { ask, lock: () => sitting++ };`)(() => new Promise((ok, no) => answers.push({ ok, no })));
+  const heard = [];
+  const asked = () => p.ask({ do: "view" }).then((v) => heard.push(v), (e) => heard.push(e));
+  asked(); asked(); asked();
+  answers.shift().ok("before");
+  await new Promise((ok) => setImmediate(ok));
+  p.lock();
+  answers.shift().ok("late"); answers.shift().no("late too");
+  await new Promise((ok) => setImmediate(ok));
+  asked();
+  answers.shift().no("failed");
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(heard, ["before", "failed"]);
 });
 
 test("Computers' answers are for the sitting they were asked in", async () => {

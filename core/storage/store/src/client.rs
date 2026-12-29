@@ -559,6 +559,8 @@ pub struct Client {
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
+    // what devices taken off the account had signed (left.rs)
+    pub(crate) left: crate::left::Read,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
     // results of walks over the whole catalog (memo.rs)
     memo: Mutex<memo::Memo>,
@@ -1183,6 +1185,7 @@ impl Client {
             said: HashMap::new(),
             quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
+            left: Default::default(),
             health_told: Mutex::new(None),
             memo: Default::default(),
             saved: None,
@@ -2128,6 +2131,10 @@ impl Client {
             .filter(|m| m.sign != gone.sign)
             .cloned()
             .collect();
+        // the removal never waits for the line about it (left.rs)
+        if let Err(e) = self.note_leaving(&gone.sign) {
+            eprintln!("storage: what the boxes name was not noted: {e}");
+        }
         let before = self.account.clone();
         self.account.append(
             self.device.as_ref(),
@@ -2523,6 +2530,10 @@ impl Client {
         })
     }
 
+    pub(crate) fn boxes_reached(&self) -> impl Iterator<Item = &Arc<dyn PieceStore>> {
+        self.stores.values()
+    }
+
     // Every stripe and keep record signed again by this device: records a
     // revoked device signed no longer count on the boxes.
     pub fn resign_records(&mut self) -> usize {
@@ -2825,6 +2836,7 @@ impl Client {
             said: self.said.clone(),
             quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
+            left: self.left.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             memo: Default::default(),
             saved: self.saved,
@@ -4385,7 +4397,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.time_for(path, base),
+            time: self.time_for(path, base, &[]),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -4428,6 +4440,14 @@ impl Client {
         };
         let refs = self.append_chunks(prepared)?;
         let time = self.now();
+        let done = self.commit_over(&path, refs, data.len() as u64, base, time, over);
+        self.unpin(&ids);
+        done
+    }
+
+    // a version and the deletes of what it took the place of, in one commit
+    // and at one time, one by one after it (merged.rs, `History`)
+    pub(super) fn commit_over(&mut self, path: &str, refs: Vec<ChunkRef>, size: u64, parent: Option<VersionId>, time: u64, over: &[VersionId]) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs.into());
@@ -4435,9 +4455,9 @@ impl Client {
         let mut new = vec![Version {
             id,
             path: path.as_bytes().to_vec(),
-            parent: base,
+            parent,
             content,
-            size: data.len() as u64,
+            size,
             time,
             deleted: false,
         }];
@@ -4463,9 +4483,7 @@ impl Client {
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_new(&ids_new);
-        self.unpin(&ids);
-        done.map(|()| id)
+        self.commit_new(&ids_new).map(|()| id)
     }
 
     /// The live versions at exactly `path`: the one that holds the name

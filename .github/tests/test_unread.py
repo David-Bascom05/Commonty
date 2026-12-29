@@ -47,6 +47,10 @@ STILL = {
 # once (2026-12-23); one that turns out to matter moves up. The two together
 # may not grow
 HARMLESS = {
+    # what the kernel says of its disks, in files of /sys and /proc. One that
+    # is not read leaves a filesystem unfrozen or a container closed, and then
+    # any write there undoes the still point
+    "core/backup/src/running.rs": 3,
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
     # whether this device's copy of a bundle opens (#645): a copy that cannot

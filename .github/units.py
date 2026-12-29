@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -47,14 +47,14 @@ WALKED = {
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
-    # nothing in the window uses it yet: its page brings a section of its own
-    "commonty-app-backup": ["shell"],
+    "commonty-app-backup": ["backups"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
     "app/web/screens/ai": ["ai"],
+    "app/web/screens/backups": ["backups"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -106,6 +106,7 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_backups.rs": ["backups"],
     "app/tauri/src/walk_people.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
@@ -301,7 +302,7 @@ def plan(files, names, deps, walked=None):
 SHARDS = 5
 SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
            "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
-           "dictation": 50, "ai": 90, "translate": 30}
+           "dictation": 50, "ai": 90, "backups": 20, "translate": 30}
 # (Dictation's: from a walk on another machine, not measured there yet.)
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)

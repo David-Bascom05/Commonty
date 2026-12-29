@@ -371,14 +371,19 @@ pub fn commit(store: &mut dyn BackupStore, session: &str, snap: &mut Snapshot, e
 
 // a committed backup, with the checks made of it since
 pub fn load(store: &dyn BackupStore, device: &str, time: &str) -> Result<Snapshot> {
-    let mut s = Snapshot::decode(&store.get_record(device, time)?)?;
+    let s = Snapshot::decode(&store.get_record(device, time)?)?;
     if s.device != device || s.time != time {
         return corrupt("backup record names another backup");
     }
-    s.checks.extend(store.checks(device, time)?);
+    Ok(with_checks(s, store.checks(device, time)?))
+}
+
+// a record as it was committed, with the checks kept beside it
+pub fn with_checks(mut s: Snapshot, later: Vec<CheckRecord>) -> Snapshot {
+    s.checks.extend(later);
     s.checks.sort_by_key(|c| c.when);
     s.damaged = damaged(&s.checks);
-    Ok(s)
+    s
 }
 
 // the chunks a check found bad and none has found good since: only a check of

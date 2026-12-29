@@ -5,7 +5,6 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod checks;
 pub mod folders;
-pub mod icons;
 pub mod passwords;
 mod passwords_here;
 /// Reading other managers' files, as the server does (the window walk reads one with it)

@@ -47,7 +47,7 @@ class Header extends Kit {
     const has = typeof asks === "number";
     const friends = has ? item("Friends", "friends") : null;
     if (asks) friends.append(el("span", { className: "count", text: String(asks), ariaLabel: `${asks} waiting` }));
-    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, friends, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, friends, item("Settings", "settings"), item("Backups", "backups"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: `${this.opt("name", "Account")}${asks ? `, ${asks} waiting in Friends` : ""}`, ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
