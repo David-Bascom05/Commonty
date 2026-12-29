@@ -258,20 +258,36 @@ impl Api {
     }
 
     /// What the person gave a day to be deleted on, and that day has passed:
-    /// deleted. `now` as for `empty_trash`; `open`: the Sends whose link still opens
+    /// deleted, never at the first look (`Vault::note_sends`). `now` as for `empty_trash`; `open`: the Sends whose link still opens
     pub fn delete_past_sends(&self, now: i64, open: &std::collections::BTreeSet<String>) {
         let mut i = self.inner();
         let Some(o) = i.open.as_mut() else { return };
         let store = o.store.clone();
+        // not noted now (no room): its days begin at the next look, later
+        let _ = o.vault.note_sends(store.as_ref(), now);
         // one whose link still opens was given a later day on another device, which is not here yet
         if o.vault.delete_past_sends(store.as_ref(), now, &|id| open.contains(id)) == Ok(true) {
             self.hub.sync_vault(&o.keys.user);
         }
     }
 
-    /// Whether a Send's day may have passed, by this device's clock, while open
+    /// Notes the Sends seen for the first time. `now` as for `empty_trash`
+    pub fn note_sends(&self, now: i64) {
+        if let Some(o) = self.inner().open.as_mut() {
+            let store = o.store.clone();
+            // no room: at the next look
+            let _ = o.vault.note_sends(store.as_ref(), now);
+        }
+    }
+
+    /// Whether there are Sends to note, while open
+    pub fn has_new_sends(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.new_sends(now_ms()))
+    }
+
+    /// Whether a Send's time may be over, by this device's clock, while open
     pub fn has_past_sends(&self) -> bool {
-        self.inner().open.as_ref().is_some_and(|o| o.vault.sends.values().any(|r| crate::vault::send_over(r, crate::vault::now_ms())))
+        self.inner().open.as_ref().is_some_and(|o| o.vault.past_sends(now_ms()))
     }
 
     /// Whether anything is in Trash, while open
@@ -974,7 +990,7 @@ impl Api {
         let mut i = self.inner();
         let Some(o) = i.open.as_mut() else { return };
         let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
-        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
+        let same = fresh.items == o.vault.items && fresh.sends == o.vault.sends && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
         // the same to every app, perhaps by a newer version (saved again
         // elsewhere): the next edit is made on that one
         if same && fresh.same_versions(&o.vault) {
