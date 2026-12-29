@@ -112,6 +112,7 @@ const APP = `(() => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
+    if (a.do === "saveAll") return { files: 2 };
     if (a.do === "star") { for (const e of [...all, ...older].filter((x) => a.ids.includes(x.id))) e.starred = a.on; return { ok: true }; }
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
@@ -227,6 +228,16 @@ await look({
       await row("2");
       await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
       if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
+      // on paper, by the menu and by its key: the message that is open, and it alone
+      const printed = (n) => `((all) => all.length === ${n} && all.every((a) => a.id === "2" && /\\d/.test(a.when)))(window.__mail.filter((a) => a.do === "print"))`;
+      if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
+      else await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`);
+      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Print")`, "a message cannot be printed");
+      await picksIn("Print");
+      await see(printed(1), "Print does not print the open message");
+      await see(`!document.querySelector(".c-menu")`, "the menu stays after Print");
+      if (await p.run(`(() => { const ev = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return !ev.defaultPrevented; })()`)) found.push("Ctrl + P prints the window");
+      await see(printed(2), "Ctrl + P does not print the open message");
       // exactly that address goes to the Trash from now on, and Undo or the same menu ends it
       const sender = async (item) => {
         if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
@@ -300,6 +311,9 @@ await look({
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
       await see(`${views} === "View,View"`, "the PDF and the picture, and only they, do not offer View");
+      // both at once, by one press; it says how many there were
+      await p.run(`document.querySelector(".files .save-all button").click()`);
+      await see(`window.__mail.filter((a) => a.do === "saveAll" && a.id === "2").length === 1 && document.querySelector(".c-toasts, .c-toast")?.textContent.includes("Saved 2 files")`, "Save all does not save the message's files");
       const over = `Boolean(document.querySelector(".file-over"))`, bar = (l) => `document.querySelector('.fv-bar [aria-label="${l}"]')`;
       const view = (name) => p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("${name}")).querySelector("c-button button").click()`);
       await view("roof.png");
@@ -1358,6 +1372,25 @@ await look({
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // it speaks of a file and has none: asked once, and not once there is one or it speaks of none
+      const forgets = `document.querySelector(".compose").innerText.includes("there is none")`, bodyIs = (t) => p.run(`(() => { const b = document.querySelector(".compose textarea"); b.value = ${JSON.stringify(t)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const sendsIt = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`, wentTo = `window.__mail.some((a) => (a.do === "send" || a.do === "checkSend") && a.to === "carol" && a.body.includes("plan"))`;
+      await p.run(`document.querySelector("#compose-to").value = "carol"`);
+      await bodyIs("The plan is attached.");
+      await p.run(sendsIt);
+      await see(`${forgets} && !${wentTo}`, "a mail that speaks of a file goes without one, and nothing is asked");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/forgotten-${width}.png`, await p.shot());
+      await bodyIs("The plan is attached. Or not");
+      if (await p.run(forgets)) found.push("what was asked of other words stays");
+      await p.run(sendsIt);
+      await see(forgets, "it is not asked again");
+      await clicksIn(".compose .confirm", "Send without a file");
+      await see(wentTo, "a mail does not go without the file it speaks of");
+      await see(tells("Sending"), "it does not say that it sends without the file");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-to")?.value === "carol"`, "it is not taken back");
+      await bodyIs("");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"`);
       // where mail to people outside can be sent: said once that it can be read on its way, then sent
       await p.run(`window.__outside = { on: true, stopped: null, most: 2, known: false, mails: [] }`);
       const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`;

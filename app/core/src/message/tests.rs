@@ -620,3 +620,23 @@ fn a_fetched_picture_is_one_by_its_bytes_and_of_a_size_to_draw() {
         assert_eq!(picture(&no), None, "{:?}", &no[..no.len().min(8)]);
     }
 }
+
+#[test]
+fn a_printed_message_is_a_page_that_runs_and_loads_nothing() {
+    let html = "From: x@example.com\r\nSubject: s\r\nContent-Type: text/html\r\n\r\n<style>h1{display:none}</style><script>alert(1)</script><p style=\"position:fixed\" onclick=\"x()\">Dear <b>Ann</b></p><img src=\"https://t.example/a.png\"><a href=\"https://a.example/\">here</a><form action=\"https://b.example\"><input></form></main></body></html><h1>Not the subject</h1>";
+    let page = print_page("Bill <b>1</b>", &[("From", "Eve <eve@example.com>".into()), ("Attached", "a.pdf".into())], &show(html.as_bytes()));
+    assert!(page.contains("<h1>Bill &lt;b&gt;1&lt;/b&gt;</h1><dl><dt>From</dt><dd>Eve &lt;eve@example.com&gt;</dd><dt>Attached</dt><dd>a.pdf</dd></dl><main>"), "{page}");
+    assert!(page.contains("Dear <b>Ann</b>") && page.ends_with("</main></body></html>"));
+    // the message ends no part of the page, nor styles, runs or fetches
+    for (what, times) in [("<main", 1), ("</main>", 1), ("<body>", 1), ("<style>", 1), ("<meta", 2)] {
+        assert_eq!(page.matches(what).count(), times, "{what}: {page}");
+    }
+    for never in ["<script", "onclick", "position:fixed", "t.example", "<form", "<input", "<iframe", "display:none"] {
+        assert!(!page.contains(never), "{never}: {page}");
+    }
+    assert_eq!(PRINT_POLICY.split("; ").nth(2).unwrap(), format!("style-src 'sha256-{}'", base64(&sha256(PRINT_STYLE.as_bytes()))));
+    assert!(!PRINT_POLICY.contains("script-src") && !PRINT_POLICY.contains("http") && !PRINT_POLICY.contains("unsafe"));
+
+    let text = print_page("s", &[], &show(b"Subject: s\r\n\r\nOne <two>\r\n  three & https://a.example/\r\n"));
+    assert!(text.contains("<main class=\"text\">One &lt;two&gt;") && text.contains("  three &amp; https://a.example/"), "{text}");
+}

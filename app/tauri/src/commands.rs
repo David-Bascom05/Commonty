@@ -340,6 +340,29 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             device.save_attachment(id, *index, &path)?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        #[cfg(target_os = "android")]
+        Mail::SaveAll { id } => {
+            let (name, bytes, files) = device.zipped_attachments(id)?;
+            match commonty_app_device::android::save(&name, "application/zip", &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "files": files })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "files": 0 })),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        Mail::SaveAll { id } => {
+            let Some(place) = app.dialog().file().set_title("Where to save the attachments").blocking_pick_folder() else {
+                return Ok(serde_json::json!({ "files": 0 }));
+            };
+            let into = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+            Ok(serde_json::json!({ "files": device.save_attachments(id, &into)? }))
+        }
+        #[cfg(desktop)]
+        Mail::Print { id, when } => {
+            let s = device.this_sitting().ok_or("the app is locked")?;
+            crate::print::start(&app, device.mail_page(id, when)?, Some(&s))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         Mail::OpenLink { id, index } => {
             let url = device.mail_link(id, *index)?;
             app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;

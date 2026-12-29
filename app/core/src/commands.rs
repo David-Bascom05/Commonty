@@ -751,8 +751,14 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
+    /// every attachment of a message, into a folder the person picks; on a
+    /// phone, where a dialog takes one file, as one zip
+    SaveAll { id: String },
     /// one attachment's text, as `view` gives a file's
     Look { id: String, index: usize },
+    /// a message on paper, through the system's print dialog. `when`: the time
+    /// it came, as the page says it
+    Print { id: String, when: String },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },

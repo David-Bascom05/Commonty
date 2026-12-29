@@ -509,6 +509,25 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // all at once, beside what is in the folder: nothing there is written over
+    let into = tmp.path().join("all");
+    std::fs::create_dir(&into).unwrap();
+    std::fs::write(into.join("report.pdf"), "mine").unwrap();
+    assert_eq!(bob.save_attachments(&bid, &into).unwrap(), 2);
+    assert_eq!(bob.save_attachments(&bid, &into).unwrap(), 2);
+    let mut there: Vec<_> = std::fs::read_dir(&into).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["notes é (2).txt", "notes é.txt", "report (2).pdf", "report (3).pdf", "report.pdf"]);
+    assert_eq!(std::fs::read(into.join("report.pdf")).unwrap(), b"mine");
+    assert_eq!(std::fs::read(into.join("report (2).pdf")).unwrap(), report);
+    // a phone's dialog takes one file
+    let (name, packed, files) = bob.zipped_attachments(&bid).unwrap();
+    assert_eq!((name.as_str(), files), ("Der Bericht für dich.zip", 2));
+    let mut packed = zip::ZipArchive::new(std::io::Cursor::new(packed)).unwrap();
+    assert_eq!(packed.file_names().map(|n| n.unwrap().into_owned()).collect::<Vec<_>>(), ["report.pdf", "notes é.txt"]);
+    let mut first = Vec::new();
+    std::io::Read::read_to_end(&mut packed.by_index(0).unwrap(), &mut first).unwrap();
+    assert_eq!(first, report);
     // looked at: the same bytes, in parts, and its text where it has one
     let part = |index, start, len| bob.attachment_part(&bid, index, start, len);
     let first = part(0, 0, u64::MAX).unwrap();
