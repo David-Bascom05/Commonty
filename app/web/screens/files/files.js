@@ -8,10 +8,10 @@
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
-import { invoke, go, fail, size, when, moment, status, settingsWrite } from "../../app.js";
+import { invoke, go, fail, size, when, moment, status, settingsWrite, toast } from "../../app.js";
 import { lineOf, together } from "../../shared/file/found.js";
 import { inOrder, kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
-import { catalog, screenOn } from "../../apps.js";
+import { catalog, mineOn, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as here from "../../here.js";
 import * as store from "./store.js";
@@ -20,6 +20,15 @@ import { base, parent, join, within } from "./store.js";
 
 export { file } from "./view.js";
 export { filesSettings } from "./settings.js";
+
+// audio and video Dictation can transcribe (docs/design/dictation.md, Recordings in Files)
+const MEDIA = /\.(mp3|m4a|aac|wav|flac|ogg|opus|wma|amr|3gp|mp4|m4v|mov|mkv|webm|avi)$/i;
+const transcribes = (t) => !t.folder && MEDIA.test(t.name) && status.apps?.includes("dictation") && mineOn("dictation");
+// the transcript is written beside the recording, as `<name>.transcript.vtt`
+async function transcribe(t) {
+  toast("Transcribing…");
+  try { const r = await invoke("dictation", { action: { do: "transcribe", path: t.name } }); toast(`Transcript saved as ${base(r.name)}`); } catch (e) { fail(e); }
+}
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/sidebar.js")]);
@@ -93,6 +102,9 @@ function sortAhead(all, on, done) {
   };
   turn();
 }
+
+// the largest file Files opens from a space (VIEW_LIMIT)
+const OPENS = 16 * 1024 * 1024;
 
 export const files = {
   frame: "app",
@@ -286,6 +298,8 @@ export const files = {
       for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
       mark();
     };
+    const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
+      call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
     // others read it from then on: asked first, with who they are
     const share = async (l, s) => {
       const { confirmPopup } = await import("../../kit/popup.js");
@@ -297,20 +311,9 @@ export const files = {
         const lines = (t) => { const only = t.readers.filter((n) => !t.change.includes(n)); return [t.change.length ? `Can open and change: ${t.change.join(", ")}` : "", only.length ? `Can only open: ${only.join(", ")}` : ""].filter(Boolean); };
         for (const t of to) { const who = lines(t).join("\n"); by.set(who, [...(by.get(who) ?? []), t]); }
         say.replaceChildren(...[...by.values()].flatMap((some) => [el("b", { className: "fs-who", text: some.map((t) => t.name).join(", ") }), ...lines(some[0]).map((text) => el("span", { className: "fs-who", text }))]),
-          el("span", { className: "fs-who", text: "You can take it back. Who opened it may keep a copy." }));
+          el("span", { className: "fs-who", text: "It can be deleted there again. Who opened it may keep a copy." }));
         yes.disabled = false; yes.focus();
       }, (e) => { p.close(); fail(e); });
-    };
-    // out of the space again: what this person put there, and that alone
-    const takeBack = (l) => {
-      const s = currentSpace();
-      store.who(l, s.id).then(async ({ mine: files, others }) => {
-        if (!files.length) { fail("Only who added it can take it back"); return; }
-        const { confirmPopup } = await import("../../kit/popup.js");
-        confirmPopup({ title: `Take ${l.length === 1 ? base(l[0].name) : l.length} back from ${s.title}?`, yes: "Take back", danger: true,
-          text: [l.some((t) => t.folder) ? `${files.length} ${files.length === 1 ? "file" : "files"}.` : "", "It is deleted there for everyone, for good. Who opened it may keep a copy.", others ? "What others added stays." : ""].filter(Boolean).join(" "),
-          onyes: () => { picked.clear(); store.takeBack(files, s.id); } });
-      }).catch(fail);
     };
     // a change to a space's file that somebody else deleted or renamed before it
     // could go there. It waits, seen wherever one is in Files, until it is told where to go
@@ -319,35 +322,40 @@ export const files = {
     const choose = async (w) => {
       const { popup, confirmPopup } = await import("../../kit/popup.js");
       const place = (to) => store.upload({ do: "place", id: w.id, to });
-      const way = (label, to, first) => el("button", { type: "button", className: `c-btn ${first ? "primary" : "quiet"}`, text: label, onclick: () => { p.close(); place(to); } });
+      const way = (label, to, first) => el("c-button", { label, variant: first ? "primary" : "secondary", size: "small", full: true, onclick: () => { p.close(); place(to); } });
       const p = popup({ title: lost(w), className: "small", body: el("div", {}, el("p", { className: "c-popup-text", text: "Your change was not saved there. It is kept on this device until you choose." }),
         el("div", { className: "fs-ways" }, w.now ? way(`Save to ${base(w.now)}`, "now", true) : null, way(`Save in ${spaceOf(w)} as ${base(w.name)}`, "again", !w.now), way("Save in My files", "mine"),
-          el("button", { type: "button", className: "c-btn quiet", text: "Throw away", onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
+          el("c-button", { label: "Throw away", variant: "secondary", size: "small", full: true, onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
     };
-    // the person's own files, by the names the device knows them by
-    const keeps = (l) => l.map((t) => ({ app: "files", id: t.folder ? `${t.name}/` : t.name, title: base(t.name) }));
+    // the person's own files, by the names the device knows them by; a space's
+    // by its item too, and a folder there by its name (shared/opened.rs, Pin)
+    const keeps = (l) => l.map((t) => ({ app: "files", id: `${key ? `//${key}/${t.folder ? "" : t.namespace}/` : ""}${t.name}${t.folder ? "/" : ""}`, title: base(t.name) }));
     // kept itself, or in a folder that is
     const keptBy = (t) => {
-      if (!mine || view === "trash" || t.app) return null;
-      const [{ id }] = keeps([t]);
-      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && id.startsWith(k.id)))) ?? null;
+      if (view === "apps" || view === "trash" || t.app) return null;
+      const [{ id }] = keeps([t]), at = key ? `//${key}//${t.name}` : id;
+      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && at.startsWith(k.id)))) ?? null;
     };
+    // what is not sent yet is here anyway, and what a space does not open is no use here
+    const stays = (l) => l.every((t) => t.folder || (t.namespace && !t.unsent && t.size <= OPENS));
     const keepItem = (l) => (l.some((t) => { const k = keptBy(t); return t.fresh || t.twin || (k && k.id !== keeps([t])[0].id); }) ? null : here.item(keeps(l)));
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
+      mine && l.length === 1 && !l[0].app && transcribes(l[0]) ? { label: "Transcribe", icon: "mic", onpick: () => transcribe(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-", keepItem(l),
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
+        l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
+      ...(key && stays(l) && !l.some((t) => t.up || t.fresh) ? ["-", keepItem(l)] : []),
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
-        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : []),
         ...(deletes() ? ["-", { label: "Delete", icon: "trash", danger: true, onpick: remove }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {

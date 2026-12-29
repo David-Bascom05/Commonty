@@ -250,7 +250,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
     ("SpaceWho", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Who has it'), 300)", "=[...document.querySelectorAll('.fs-pane .fs-past .fact')].map((f) => f.textContent).join() === 'davidCan open and change,samCan only open'"),
     ("SpaceMenu", "document.querySelector('.fs-pane header button').click(); document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 }))",
-     "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Rename,Move,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
+     "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Keep on this device,Rename,Move,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
     ("SpaceRename", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Rename'), 300)", "=document.querySelector('.fs-row .fs-name')?.value === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),
     ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
@@ -279,7 +279,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 #[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
-    "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
+    // from Settings' list, whichever app the steps before left open
+    "__w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400); }, 400)",
     "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
 )];
 

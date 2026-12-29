@@ -288,10 +288,16 @@ latest, and only as the version the space's list has:
 - A person who was taken out can so read, until their device is online again
   and for 30 days at the most, what they had opened before.
 
+"Keep on this device" works on a space's file or folder too (`here.rs`). Its
+files come without being opened, new ones in a folder follow, and none of them
+goes to make room; every other line above holds for them as well. It is known
+by the space and its item, a folder by its name, and followed by its files'
+marks when somebody renames it. A file larger than Files opens from a space
+(16 MB) is not kept.
+
 App 0.14 passes over what is kept here, and removes none of it.
 
-Not yet: keeping a shared file here before it was opened, and moving from one
-shared folder to another.
+Not yet: moving from one shared folder to another.
 
 ### Renaming
 
@@ -311,9 +317,9 @@ of a space is an item of its own: it is renamed there, and not moved.
   as they left it.
 - Who may no longer write there is told that the file keeps its name.
 - A file stays its author's: what they signed, with the name it had, goes with
-  it in the item's list (`renamed`). Take back looks at that. App 0.14 passes
-  over it; if that version then changes the same item, the proof is gone and
-  the file counts as put there by who renamed it.
+  it in the item's list (`renamed`). App 0.14 passes over it; if that version
+  then changes the same item, the proof is gone and the file counts as put
+  there by who renamed it.
 - What this device sent is in the list it keeps before it leaves the queue, and
   a reading that began earlier is not kept over it: no name flickers back.
 
@@ -346,7 +352,9 @@ Nothing is deleted for good, by anybody, and nothing empties it.
 | An opened file is shown while locked, or one that never was opened stands here | read only in an unlocked sitting; only opening keeps one | the same |
 | An old version is shown for the one the space has | only the version its list has opens | the same, `only_the_very_version_the_space_has_stays` |
 | Who was taken out still reads what they had opened | off the disk when the device hears it; no answer opens it for 30 days at the most | `an_opened_shared_file_goes_with_the_membership`, `nothing_opens_after_thirty_days_unheard_nor_with_the_clock_set_back` |
-| What was opened fills the disk | 64 MB, the oldest goes first | `what_was_opened_stays_within_its_limit` |
+| What was opened fills the disk | 64 MB, the oldest goes first; what is kept waits when the disk is near full | `what_was_opened_stays_within_its_limit` |
+| What is kept outlives the right to read it | it goes as what was opened does | `a_shared_file_kept_here_opens_though_it_never_was` |
+| Something else than what was picked is kept | an id names one space, and one item or one folder | `a_pin_is_one_file_of_an_item_or_a_whole_folder` |
 | A save whose file is gone brings it back, or lands under a name nobody chose | held before anything is written, in the sealed queue, until the person says | `a_save_whose_file_was_deleted_meanwhile_waits_for_the_person`, `a_save_whose_file_was_renamed_meanwhile_waits_for_the_person` (`app/org`) |
 | One that is held keeps the others back, or is forgotten at a restart | it is passed over in its turn, and stands on the disk | the same |
 | The page's answer names a file outside the queue | only one that waits is taken, and its name is made from its id | `a_kept_files_id_is_never_a_path` |

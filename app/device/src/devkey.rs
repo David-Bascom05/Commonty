@@ -243,6 +243,44 @@ fn passwords_out(store: &dyn KeyStore, dir: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Whether Passwords' keys are known to be under another PIN than the
+/// device's: the store is not asked for them again with this one, which would
+/// count as a wrong PIN each time. A note that cannot be read says nothing: it is asked
+pub fn passwords_shut(dir: &Path) -> bool {
+    match commonty_storage::kept::read(&dir.join(ONE_PIN)) {
+        Ok(is) => is.is_some_and(|is| is.as_slice() == HELD),
+        Err(e) => {
+            eprintln!("whether every key is under one PIN cannot be read: {e}");
+            false
+        }
+    }
+}
+
+/// Noted, once the device's own PIN did not open them. Where nothing is known
+/// yet the next unlock looks at every key (`one_pin`)
+pub fn passwords_are_shut(dir: &Path) {
+    if dir.join(ONE_PIN).exists() {
+        is_one_pin(dir, true);
+    }
+}
+
+/// Passwords' keys kept under `pin`, the device's, in the place of those
+/// there. A stop on the way leaves the earlier ones, or is put right at the
+/// next unlock (`one_pin`)
+pub fn keep_passwords_keys(store: &dyn KeyStore, dir: &Path, keys: &[u8], pin: Option<&str>) -> Result<(), String> {
+    let Some(pin) = pin.filter(|_| store.needs_pin()) else {
+        return store.put(PASSWORDS_KEYS, keys, pin).map_err(|e| e.to_string());
+    };
+    let known = dir.join(ONE_PIN).exists();
+    not_one_pin(dir)?;
+    put_whole(store, PASSWORDS_KEYS_NEXT, keys, pin)?;
+    next_in_place(store, pin)?;
+    if known {
+        is_one_pin(dir, false);
+    }
+    Ok(())
+}
+
 /// Before a key goes under a PIN the others may not be under
 pub(crate) fn not_one_pin(dir: &Path) -> Result<(), String> {
     match std::fs::remove_file(dir.join(ONE_PIN)) {

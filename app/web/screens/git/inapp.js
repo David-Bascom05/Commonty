@@ -29,7 +29,7 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
+const own = appData((action) => (action.do === "publicSave" ? invoke("git_save", { action }) : invoke("git", { action })), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
@@ -43,7 +43,7 @@ window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? 
 // (app/tauri/src/opened.rs)
 const scheme = (name) => { try { return window.__TAURI__.core.convertFileSrc("", name); } catch { return `${name}://localhost/`; } };
 const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
-async function address(repo, at, path, kind = "gv") {
+async function address(repo, at, path, kind = "rv") {
   return `${scheme("photo")}${await invoke("file_token")}/${kind}/git/${hex([repo, at, path].join("\0"))}`;
 }
 
@@ -65,7 +65,7 @@ function opened(place, { id, repo, at, name, size, plain, link }) {
     open = { which, v };
     v.show({
       name, size, id, plain, link,
-      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "gs"), beside: (path) => address(repo, at, path),
+      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "rs"), beside: (path) => address(repo, at, path),
       save: async () => {
         try { const r = await invoke("git_save", { action: { do: "bytes", repo, ref: at, path: name } }); if (r.saved) toast(`Saved ${r.name}`); } catch (e) { fail(e); }
       },

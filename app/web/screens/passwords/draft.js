@@ -16,7 +16,7 @@ export function reconcile(drafts, items) {
     if (item.id === undefined || item.id === null) return { name, item, base: blank(), gone: false };
     const now = there.get(item.id);
     if (now) return { name, item, base: now, gone: false };
-    const { id, revisionDate, ...rest } = item;
+    const { id, revisionDate, version, ...rest } = item;
     return { name, item: { ...rest, _gone: true }, base: blank(), gone: true };
   });
 }

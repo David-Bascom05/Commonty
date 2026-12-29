@@ -71,6 +71,8 @@ pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10)
 
 // what the uploader last saw, for the status (which never waits)
 
+const SET_UP_AGAIN: &str = "This device is being set up again. Try once more in a moment";
+
 /// Where setting this device up again is (account.rs, sign_in_again)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Again {
@@ -291,6 +293,13 @@ pub struct Parts {
     /// the window in front (desktop: focused); behind others, nothing reads
     /// storage on a timer
     pub in_front: std::sync::atomic::AtomicBool,
+    /// the notifications shown and what a press opens (notes.rs): set once, by the shell
+    pub notes: std::sync::OnceLock<commonty_shared_notify::Board>,
+    /// the computer's lock locks the app too (the shell watches it), so its
+    /// lock screen never has a note's words
+    pub locks_with_computer: std::sync::atomic::AtomicBool,
+    // the app the window shows; empty on Home, Settings and the like
+    pub(crate) on_screen: Mutex<String>,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
@@ -712,6 +721,9 @@ impl Device {
             lock_asked: Default::default(),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
+            notes: Default::default(),
+            locks_with_computer: Default::default(),
+            on_screen: Default::default(),
             seen_session: seen.clone(),
             sitting: Default::default(),
             memory: Default::default(),
@@ -837,7 +849,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| commonty_app_core::apps::fits(a, phone_memory())).map(|a| a.to_string()).collect() },
             guest,
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
@@ -928,7 +940,13 @@ impl Device {
         let began = std::time::Instant::now();
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
-        let ticket = self.inner().lock.begin_unlock();
+        let ticket = {
+            let inner = self.inner();
+            if inner.again == Again::TakesOver {
+                return Err(SET_UP_AGAIN.into());
+            }
+            inner.lock.begin_unlock()
+        };
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
         let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
@@ -966,7 +984,7 @@ impl Device {
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
         if inner.again == Again::TakesOver {
-            return Err("This device is being set up again. Try once more in a moment".into());
+            return Err(SET_UP_AGAIN.into());
         }
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -985,6 +1003,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.keep_always = crate::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
         client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         inner.heard = 0;
@@ -1514,6 +1533,7 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.behind("tvs", |s| s.device().give_tvs());
                 self.here_soon();
                 self.opened_look();
             }
@@ -1996,7 +2016,7 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        let _up = self.not_setting_up().ok_or("This device is being set up again. Try once more in a moment")?;
+        let _up = self.not_setting_up().ok_or(SET_UP_AGAIN)?;
         crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
     }
 
@@ -2032,6 +2052,7 @@ impl Device {
     // What the device itself holds of sitting `ended`, gone at any lock
     // (lock, and locked_now for idleness and the like): with the state held
     fn forget_sitting(&self, ended: u64) {
+        self.notes_at_lock();
         self.views.forget();
         self.lost.forget(ended);
         // where Photos' and Movies' files are, with their keys
@@ -2632,8 +2653,12 @@ impl Device {
         let mut next = inner.settings.clone();
         next.apps = apps;
         keep_settings(&self.dir, &next)?;
-        inner.settings = next.clone();
+        let (was, is) = (std::mem::replace(&mut inner.settings, next.clone()).apps, next.apps.clone());
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        drop(inner);
+        let on = commonty_app_core::apps::on;
+        let turned: Vec<String> = is.keys().chain(was.keys()).filter(|a| on(&was, a) != on(&is, a)).cloned().collect();
+        crate::hooks::switched(self, &turned);
         Ok(())
     }
 
@@ -2734,6 +2759,17 @@ fn keep_missing(after: &Client) -> usize {
         }
     }
     read
+}
+
+// all this phone's memory, asked once; no question on a computer
+fn phone_memory() -> Option<u64> {
+    #[cfg(target_os = "android")]
+    {
+        static MEMORY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        *MEMORY.get_or_init(crate::android::memory)
+    }
+    #[cfg(not(target_os = "android"))]
+    None
 }
 
 #[cfg(test)]
@@ -4161,6 +4197,26 @@ pub(crate) mod tests {
         own().unwrap();
         assert!(!d.inner().away);
         all_there(d, tmp.path(), &["synced", ".commonty/home-order"]);
+    }
+
+    // a talk saved by the translator while a sync has the client: there at
+    // once, and still there when the sync is over
+    #[test]
+    fn a_saved_talk_waits_for_no_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        let name = "Translations/2026-12-25 14.05.txt";
+        let sync = old_sync(&d, |c| save_in(c, "synced"));
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        // on this thread: were it to wait for the client, it would never end
+        d.save_file(name, name.as_bytes()).unwrap();
+        assert!(d.inner().away, "the client is still out");
+        assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
+        sync().unwrap();
+        all_there(d, tmp.path(), &["synced", name]);
+        for other in ["Translations/", "Translations/a/b", "Translations", "notes.txt"] {
+            assert!(!crate::reads::deferrable(other), "{other}");
+        }
     }
 
     // the client's leave to write, kept by a call after the client went

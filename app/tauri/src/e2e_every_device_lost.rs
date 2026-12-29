@@ -5,7 +5,8 @@
 //! Worker, two boxes), the device that is lost, and the new one. Each app is
 //! asked what its screen asks, before the loss and after it.
 //!
-//! What is shared among several people: `shared`.
+//! What is shared among several people: `shared`. The new device an Android
+//! phone: `phone`.
 //!
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
@@ -18,6 +19,8 @@
 //! node with workers/mail, git
 #[cfg(target_os = "linux")]
 mod away;
+#[cfg(target_os = "linux")]
+mod phone;
 mod shared;
 
 use crate::services::prelude::*;
@@ -648,9 +651,20 @@ fn screens(d: &Arc<Device>) -> Value {
             let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
             [("not shown".to_string(), json!(why))].into_iter().collect()
         });
-        all.insert(app.into(), got.into());
+        all.insert(app.into(), got.into_iter().map(|(what, v)| (what, lasting(v))).collect::<Map<_, _>>().into());
     }
     all.into()
+}
+
+// what an answer says of the sitting it was asked in, new at every unlock: the
+// token in the addresses of pictures and films. Of any app's answer
+const OF_THE_SITTING: &[&str] = &["token"];
+
+fn lasting(mut v: Value) -> Value {
+    if let Some(m) = v.as_object_mut() {
+        m.retain(|k, _| !OF_THE_SITTING.contains(&k.as_str()));
+    }
+    v
 }
 
 fn without(mut v: Value, keys: &[&str]) -> Value {
@@ -660,7 +674,7 @@ fn without(mut v: Value, keys: &[&str]) -> Value {
 
 fn of_files(d: &Arc<Device>) -> Map<String, Value> {
     let mut out = Map::new();
-    out.insert("list".into(), without(files(d, json!({ "do": "list" })), &["token"]));
+    out.insert("list".into(), files(d, json!({ "do": "list" })));
     out.insert("trash".into(), files(d, json!({ "do": "trash" })));
     for t in d.things().unwrap() {
         out.insert(t.name.clone(), hash(&d.get_file(&t.name).unwrap()).into());
@@ -721,7 +735,7 @@ fn of_movies(d: &Arc<Device>) -> Map<String, Value> {
         let path = format!("/{token}/mv/{}", video["id"].as_str().unwrap());
         out.insert(format!("played {title}"), played(|from| d.movie_bytes(&path, from, 1 << 20)).into());
     }
-    out.insert("home".into(), without(home, &["token"]));
+    out.insert("home".into(), home);
     out
 }
 
@@ -775,7 +789,7 @@ fn of_mail(d: &Arc<Device>) -> Map<String, Value> {
             let m = mail(d, json!({ "do": "open", "id": e["id"], "quietly": true }));
             let n = m["attachments"].as_array().map_or(0, Vec::len);
             let with: Vec<Value> = (0..n).map(|i| d.attachment(e["id"].as_str().unwrap(), i).map(|(name, b)| json!([name, hash(&b)])).unwrap()).collect();
-            out.insert(format!("{view} {}", e["subject"]), json!({ "message": without(m, &["token"]), "files": with }));
+            out.insert(format!("{view} {}", e["subject"]), json!({ "message": lasting(m), "files": with }));
         }
         out.insert(view.into(), list);
     }
@@ -871,7 +885,7 @@ fn of_music(d: &Arc<Device>) -> Map<String, Value> {
             out.insert(format!("cover {art}"), hash(&d.music_art(&format!("/{token}/mu/{art}")).unwrap()).into());
         }
     }
-    out.insert("library".into(), without(lib, &["token"]));
+    out.insert("library".into(), lib);
     out.insert("trash".into(), music(d, json!({ "do": "trash" })));
     // the songs themselves, as the player reads them
     let of: Vec<_> = d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with("music/")).map(|l| (l.name, l.size)).collect::<Vec<_>>())).unwrap();

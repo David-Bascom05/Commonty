@@ -145,6 +145,13 @@ impl Device {
         Ok(self.space_last(record)?.map(|l| l.files.into_iter().map(|f| (f.0, f.1)).collect()).unwrap_or_default())
     }
 
+    /// The same with each one's size and mark, without the Trash and what other
+    /// apps keep among them
+    pub(super) fn space_marked(&self, record: &str) -> Result<Vec<(String, String, u64, Key)>, String> {
+        let Some(l) = self.space_last(record)? else { return Ok(Vec::new()) };
+        Ok(l.files.into_iter().zip(l.marks).filter(|(f, _)| trashed(&f.1).is_none() && !crate::given::an_apps(&f.1)).filter_map(|(f, m)| Some((f.0, f.1, f.2, m?))).collect())
+    }
+
     /// Whether the kept list has this very version of the file
     pub(super) fn space_has(&self, record: &str, thing: &str, name: &str, mark: &Key) -> Result<bool, String> {
         Ok(self.space_last(record)?.is_some_and(|l| l.files.iter().zip(&l.marks).any(|(f, m)| f.0 == thing && f.1 == name && m.as_ref() == Some(mark))))
@@ -437,6 +444,8 @@ impl Device {
             }
             s.memory(|n: &mut Seen| n.reading.remove(&record));
             if files(&d) != before {
+                // what is kept of it follows
+                d.here_soon();
                 d.tell_page("files");
             }
         });

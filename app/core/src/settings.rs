@@ -33,6 +33,10 @@ pub struct Settings {
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
+    /// this device's notifications turned off or on (docs/design/
+    /// notifications.md): an app ("git") or one kind of an app's
+    /// ("git:review"); one not named is on
+    pub notes: std::collections::BTreeMap<String, bool>,
     /// Developer settings: the services programs may use, each switched on
     /// by the person (docs/design/cli.md). None on a device that had
     /// Developer settings on before the switches: the services it served
@@ -65,6 +69,9 @@ pub struct Settings {
     /// Passwords' "Show website icons" (passwords.md, Website icons): on
     /// unless turned off; off, the server fetches and serves no icon
     pub passwords_icons: bool,
+    /// Passwords' "Look for leaked passwords" (passwords.md): off until turned
+    /// on, as it asks an outside service
+    pub passwords_leaks: bool,
     /// Passwords' "Unlock with: Fingerprint, then PIN": the platform's fingerprint first, on
     /// a device that has one; the PIN as ever after it. Set by the `passwords` command
     /// (`fingerprint`), never by `set`
@@ -114,6 +121,7 @@ impl Default for Settings {
             cache_mb: DEFAULT_CACHE_MB,
             keep_mobile: false,
             previews: Default::default(),
+            notes: Default::default(),
             services: None,
             crash_reports: false,
             crash_always: false,
@@ -124,6 +132,7 @@ impl Default for Settings {
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
+            passwords_leaks: false,
             passwords_fingerprint: false,
             files_apps: false,
         }
@@ -133,6 +142,8 @@ impl Default for Settings {
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
 pub const DEFAULT_CACHE_MB: u64 = 200;
 pub const MOST_CACHE_MB: u64 = 100_000;
+// more apps and kinds than there are
+const MOST_NOTES: usize = 1000;
 
 impl Settings {
     /// Whether programs may use `service` (cli.md): Developer settings on,
@@ -143,6 +154,12 @@ impl Settings {
                 Some(on) => on.iter().any(|s| s == service),
                 None => AGENT_SERVICES_BEFORE.contains(&service),
             }
+    }
+
+    /// Whether this device says an app's notes of `kind`
+    pub fn says(&self, app: &str, kind: &str) -> bool {
+        let on = |k: &str| self.notes.get(k).copied().unwrap_or(true);
+        on(app) && on(&format!("{app}:{kind}"))
     }
 
     /// Whether a locked phone says what `service`'s previews say
@@ -216,6 +233,7 @@ impl Settings {
             }
             "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
+            "passwordsLeaks" => self.passwords_leaks = value.as_bool().ok_or("leaked passwords are looked for or not")?,
             "filesApps" => self.files_apps = value.as_bool().ok_or("the apps' folders are shown or not")?,
             // one service at a time: {"mail": false}
             "previews" => {
@@ -225,6 +243,21 @@ impl Settings {
                     return Err(format!("{service:?} sends no previews"));
                 }
                 self.previews.insert(service.clone(), on.as_bool().ok_or("previews are on or off")?);
+            }
+            "notes" => {
+                let m = value.as_object().filter(|m| m.len() == 1).ok_or("one app's or kind's notifications, on or off")?;
+                let (key, on) = m.iter().next().ok_or("one app's or kind's notifications, on or off")?;
+                let on = on.as_bool().ok_or("notifications are on or off")?;
+                let word = |w: &str| (1..=32).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_alphanumeric());
+                if !key.split_once(':').map_or_else(|| word(key), |(app, kind)| word(app) && word(kind)) {
+                    return Err("no such notifications".into());
+                }
+                // on is how each is until turned off
+                if on {
+                    self.notes.remove(key);
+                } else if self.notes.len() < MOST_NOTES {
+                    self.notes.insert(key.clone(), false);
+                }
             }
             "crashReports" => {
                 self.crash_reports = value.as_bool().ok_or("crash reports are on or off")?;
@@ -371,5 +404,21 @@ mod tests {
         assert!(s.set("previews", &json!({ "git": true })).is_err());
         assert!(s.set("previews", &json!({ "mail": "no" })).is_err());
         assert!(s.set("previews", &json!({ "mail": true, "photos": true })).is_err());
+    }
+
+    #[test]
+    fn an_apps_notifications_and_each_kind_go_off_and_on() {
+        let mut s = Settings::default();
+        assert!(s.says("projects", "assigned"));
+        s.set("notes", &json!({ "projects:assigned": false })).unwrap();
+        assert!(!s.says("projects", "assigned") && s.says("projects", "due") && s.says("git", "assigned"));
+        s.set("notes", &json!({ "projects": false })).unwrap();
+        s.set("notes", &json!({ "projects:assigned": true })).unwrap();
+        assert!(!s.says("projects", "assigned") && !s.says("projects", "due"));
+        s.set("notes", &json!({ "projects": true })).unwrap();
+        assert!(s.says("projects", "assigned") && s.notes.is_empty());
+        for bad in [json!({}), json!({ "a": true, "b": true }), json!({ "projects": 1 }), json!({ "a:b:c": false }), json!({ "../x": false }), json!({ "": false })] {
+            assert!(s.set("notes", &bad).is_err(), "{bad}");
+        }
     }
 }

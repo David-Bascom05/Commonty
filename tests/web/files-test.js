@@ -62,7 +62,13 @@ const doing = {
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
-  status: () => ({ setUp: true, unlocked: true, organisations: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
+  status: () => ({ setUp: true, unlocked: true, organisations: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" }, apps: ["dictation"] }),
+  // the recorder's bar asks every second whether one is recorded (`level`): not what Files asked
+  dictation: ({ action }) => {
+    if (action.do !== "transcribe") return { recording: null };
+    device.asked.push(action);
+    return { name: `${action.path}.transcript.vtt` };
+  },
   files: async ({ action }) => {
     if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
@@ -74,6 +80,12 @@ const answers = {
   },
   org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }, { id: "b2", title: "acme", kind: "work", sections: ["files"], adds: false }] } : null),
   set_setting: ({ name, value }) => ({ [name]: value }),
+  here: ({ action: a }) => {
+    const is = (t) => a.things.some((x) => x.id === t.id);
+    if (a.do === "keep") device.kept = [...(device.kept ?? []).filter((t) => !is(t)), ...a.things.map((t) => ({ ...t, files: 1, bytes: 5, have: 5, gone: false }))];
+    if (a.do === "letGo") device.kept = device.kept.filter((t) => !is(t));
+    return { things: device.kept ?? [], lately: 0, waits: { why: "nothing" }, busy: false };
+  },
   movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
   music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
   photos: ({ action }) => {
@@ -182,6 +194,20 @@ const tests = {
       window.dispatchEvent(new CustomEvent("commonty-drop", { detail: "dropped" }));
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
+  },
+  async "a recording can be transcribed from its menu, and no other file"() {
+    await fresh(["call.m4a", "notes.txt"]);
+    const menu = () => all(".c-menu").pop()?.querySelectorAll("button") ?? [];
+    const open = async (name) => {
+      const before = all(".c-menu").pop();
+      row(name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+      await until("the menu", () => menu().length && all(".c-menu").pop() !== before);
+      return [...menu()];
+    };
+    check("notes", !(await open("notes.txt")).some((b) => b.textContent === "Transcribe"));
+    (await open("call.m4a")).find((b) => b.textContent === "Transcribe").click();
+    await until("the asking", () => device.asked.length);
+    check("what is asked", JSON.stringify(device.asked) === '[{"do":"transcribe","path":"call.m4a"}]', device.asked);
   },
   async "the side list stands still from one entry to the next, and New with it"() {
     await fresh(["a.txt"]);
@@ -582,7 +608,8 @@ const tests = {
     performance.clearResourceTimings();
     await fresh(Array.from({ length: 10_000 }, (_, i) => `p${String(i).padStart(5, "0")}.jpg`));
     const box = document.querySelector(".fs-body");
-    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; await frame(); }
+    // (five frames at each place, as on a slow computer: time enough to ask for some)
+    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; for (let f = 0; f < 5; f++) await new Promise(requestAnimationFrame); }
     const view = box.getBoundingClientRect();
     const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
     const t = performance.now();
@@ -706,7 +733,7 @@ tests["sharing asks first, with who reads it"] = async () => {
   check("nothing is given before it is known who reads it", yes().disabled && !device.asked.some((a) => a.do === "share"));
   tell({ to: [{ name: "In", readers: ["sam", "ann"], change: ["sam", "ann"] }, { name: "b.txt", readers: ["sam", "ann", "ravi"], change: ["sam"] }] });
   await until("the readers", () => !yes().disabled);
-  check("the space, each name, who, and what they may do", text().includes("ourfamily") && all(".c-popup .fs-who").map((w) => w.textContent).join("|") === "In|Can open and change: sam, ann|b.txt|Can open and change: sam|Can only open: ann, ravi|You can take it back. Who opened it may keep a copy.", text());
+  check("the space, each name, who, and what they may do", text().includes("ourfamily") && all(".c-popup .fs-who").map((w) => w.textContent).join("|") === "In|Can open and change: sam, ann|b.txt|Can open and change: sam|Can only open: ann, ravi|It can be deleted there again. Who opened it may keep a copy.", text());
   document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
   check("not given when it is let be", !device.asked.some((a) => a.do === "share") && !document.querySelector(".c-popup"));
   tell = null;
@@ -717,16 +744,41 @@ tests["sharing asks first, with who reads it"] = async () => {
   await until("closed", () => !document.querySelector(".c-popup"));
 };
 
-tests["a space's file says who has it, and only what one gave is taken back"] = async () => {
+tests["a space's file and folder are kept on this device, each by its own id"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), here = await import("/here.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, thing = "7".repeat(64);
+  const f = (name, more = {}) => ({ namespace: thing, name, size: 5, time: now, ...more });
+  doing.list = () => ({ things: [f("lake/a.txt"), f("plan.txt"), f("large.bin", { size: 17 * 1024 * 1024 }), f("new.txt", { unsent: true })], folders: [], renames: true });
+  const labels = () => all(".c-menu button").map((b) => b.textContent);
+  const menu = async (id) => {
+    document.querySelector(".c-menu")?.remove();
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    await until("a menu", () => labels().includes("Open"));
+  };
+  const KEEP = "Keep on this device";
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => names().includes("plan.txt"));
+    for (const id of ["large.bin", "new.txt"]) { await menu(id); check(`${id}: none to keep`, !labels().includes(KEEP), labels()); }
+    for (const id of ["plan.txt", "lake"]) {
+      await menu(id);
+      all(".c-menu button").find((b) => b.textContent === KEEP).click();
+      await until(`${id} is marked`, () => row(id).querySelector(".c-here"));
+    }
+    const ids = here.kept().things.map((t) => t.id).join();
+    check("by the space, the item and the name", ids === `//b1/${thing}/plan.txt,//b1//lake/`, ids);
+    go("files", { folder: "lake" }); await until("in the folder", () => names().join() === "lake/a.txt");
+    check("what is in it is marked too", row("lake/a.txt").querySelector(".c-here"));
+  } finally { doing.list = list; document.querySelector(".c-menu")?.remove(); await pickSpace(null); }
+};
+
+tests["a space's file says who has it"] = async () => {
   const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
   await fresh(["mine.txt"]);
   const list = doing.list, thing = "7".repeat(64);
   let there = [{ namespace: thing, name: "lake/a.txt", size: 5, time: now }, { namespace: thing, name: "lake/b.txt", size: 6, time: now }, { namespace: thing, name: "plan.txt", size: 7, time: now }];
-  const gave = [{ thing, name: "lake/a.txt", size: 5, time: now }];
-  doing.list = () => ({ things: there, folders: [], takesBack: true });
-  let whose = { mine: gave, others: 1 };
-  device.more.who = () => ({ people: [{ name: "sam", change: true }, { name: "ravi", change: false }], all: true, ...whose });
-  device.more.takeBack = ({ files: l }) => { there = there.filter((t) => !l.some((f) => f.name === t.name)); return {}; };
+  doing.list = () => ({ things: there, folders: [] });
+  device.more.who = () => ({ people: [{ name: "sam", change: true }, { name: "ravi", change: false }], all: true });
   const press = async (id, label) => {
     row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
     const entry = () => all(".c-menu button").find((b) => b.textContent === label);
@@ -750,19 +802,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     const said = all(".fs-pane .fs-past .fact").map((f) => f.textContent).join("|");
     check("each with what they may do", said === "samCan open and change|raviCan only open", said);
     files.look({ details: false });
-    device.asked = []; await press("lake", "Take back"); await until("the question", () => document.querySelector(".c-popup"));
-    const text = document.querySelector(".c-popup").textContent;
-    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "deleted there for everyone, for good", "What others added stays."].every((s) => text.includes(s)), text);
-    check("asked before it is done", !device.asked.some((a) => a.do === "takeBack"), device.asked);
-    document.querySelector(".c-popup .c-btn.danger").click(); await until("asked", () => device.asked.some((a) => a.do === "takeBack"));
-    check("exactly one's own", JSON.stringify(device.asked.find((a) => a.do === "takeBack").files) === JSON.stringify(gave), device.asked);
-    go("files", { folder: "lake" }); await until("the other's stays", () => names().join() === "lake/b.txt");
-    // nothing of one's own in it: told, and nothing is asked for
-    whose = { mine: [], others: 1 }; device.asked = [];
-    click("lake/b.txt"); await press("lake/b.txt", "Take back");
-    await until("told", () => document.body.textContent.includes("Only who added it can take it back"));
-    check("nothing asked", !device.asked.some((a) => a.do === "takeBack") && !document.querySelector(".c-popup"), device.asked);
-  } finally { doing.list = list; delete device.more.who; delete device.more.takeBack; await pickSpace(null); go("files"); }
+  } finally { doing.list = list; delete device.more.who; await pickSpace(null); go("files"); }
 };
 
 tests["a space's file is renamed and moved by its item's id, within the folder that is shared"] = async () => {
@@ -800,7 +840,6 @@ tests["a space's file is renamed and moved by its item's id, within the folder t
     // at the top of the space each is shared by itself
     click(`${b}/route.txt`); row(`${b}/route.txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
     await until("the menu", () => menu().length > 2);
-    check("nothing that deletes for good", !menu().some((x) => x.textContent === "Take back"), menu().map((x) => x.textContent));
     check("no move, and no delete where the device has no Trash for it", !menu().some((x) => x.textContent === "Move" || x.textContent === "Delete"), menu().map((x) => x.textContent));
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".c-menu")?.remove();
     key("Delete"); await frame();
@@ -870,7 +909,7 @@ tests["what is deleted in a space is in that space's Trash, and comes back"] = a
     await until("gone at once", () => ids() === [`${a}/plan.txt`, "trip"].sort().join());
     let_go(); hold = null;
     await until("asked", () => asked("bin").length === 1);
-    check("exactly that one, and never for good", same(asked("bin"), [["b1", [b, "plan.txt"]]]) && !device.asked.some((x) => ["delete", "takeBack"].includes(x.do)), device.asked);
+    check("exactly that one, and never for good", same(asked("bin"), [["b1", [b, "plan.txt"]]]) && !device.asked.some((x) => x.do === "delete"), device.asked);
     // a folder of two items, by the key, and Undo
     device.asked = []; click("trip"); key("Delete");
     await until("the folder gone", () => names().join() === "plan.txt" && asked("bin").length === 1);

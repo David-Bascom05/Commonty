@@ -170,7 +170,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb x11-utils x11-apps libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -553,6 +553,22 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
+      # the browser extension with the app's own command, which Windows' browsers
+      # find by the registry; Chromium starts it through a shell there
+      # (docs/design/extension.md). One browser of each kind, no live site
+      - name: The browser extension on Windows
+        if: env.MODE == 'test' && matrix.os == 'windows-latest' && contains(matrix.units, 'commonty-app-passwords')
+        timeout-minutes: 10
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          cargo build -p commonty-agent --bin commonty-cli -p commonty-app-passwords --example passwords_stand_in
+          FIREFOX="$PROGRAMFILES/Mozilla Firefox/firefox.exe" node tests/extension/firefox.mjs
+          npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts playwright@1.63.0
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium
+          for one in "chosen, pressed, filled" "a new login is saved" "other_site_gets_nothing"; do
+            PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright" node tests/extension/fill.mjs --only "$one"
+          done
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -658,6 +674,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
+            -p commonty-app-translate \
             -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:

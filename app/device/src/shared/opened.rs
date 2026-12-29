@@ -22,6 +22,45 @@ const KEPT_MOST: u64 = 64 * 1024 * 1024;
 /// A space that was heard about this lately is not asked about again
 const ASKED: u64 = 10 * 60;
 
+/// A file or folder of a space that the person keeps here (here.rs), by the id
+/// Files gives it: "//<space>/<item>/<name>", and "//<space>//<folder>/" for
+/// a folder, whose files are items of their own. No name of the person's own
+/// begins so
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pin {
+    record: String,
+    thing: String,
+    name: String,
+}
+
+impl Pin {
+    pub(crate) fn of(id: &str) -> Option<Self> {
+        let mut of = id.strip_prefix("//")?.splitn(3, '/');
+        let (record, thing, name) = (of.next()?, of.next()?, of.next()?);
+        let folder = name.ends_with('/') && name.len() > 1;
+        (!record.is_empty() && folder == thing.is_empty() && !name.is_empty()).then(|| Self { record: record.into(), thing: thing.into(), name: name.into() })
+    }
+    pub(crate) fn is(&self, record: &str, thing: &str, name: &str) -> bool {
+        self.record == record && if self.thing.is_empty() { name.starts_with(&self.name) } else { self.thing == thing && self.name == name }
+    }
+    /// The same under another name of it
+    fn named(&self, name: &str) -> String {
+        format!("//{}/{}/{name}", self.record, self.thing)
+    }
+}
+
+/// One file of what is kept of a space, as the space's list has it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pinned {
+    pub(crate) record: String,
+    pub(crate) thing: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) mark: Key,
+    /// whether that very version is here
+    pub(crate) here: bool,
+}
+
 /// One file as it was when it was opened
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Copy {
@@ -43,11 +82,14 @@ struct Index {
     // the latest time this device saw: a clock set back buys nothing
     latest: u64,
     copies: Vec<Copy>,
+    // the ids of what the person keeps here: no room is made of it
+    #[serde(default)]
+    pins: Vec<String>,
 }
 
 impl Index {
     fn new(account: Key) -> Self {
-        Self { account, heard: BTreeMap::new(), latest: 0, copies: Vec::new() }
+        Self { account, heard: BTreeMap::new(), latest: 0, copies: Vec::new(), pins: Vec::new() }
     }
     // whether what is of this space may be opened, unheard, at `at`
     fn stands(&self, record: &str, at: u64) -> bool {
@@ -62,9 +104,21 @@ impl Index {
         self.copies.retain(|c| (&c.record, &c.thing, &c.name) != (&copy.record, &copy.thing, &copy.name));
         self.copies.push(copy);
         self.copies.sort_by_key(|c| c.opened);
-        while self.copies.iter().map(|c| c.bytes).sum::<u64>() > KEPT_MOST {
-            self.copies.remove(0);
-        }
+        self.trim();
+    }
+    fn is_pinned(&self, record: &str, thing: &str, name: &str) -> bool {
+        self.pins.iter().filter_map(|p| Pin::of(p)).any(|p| p.is(record, thing, name))
+    }
+    // room is made of what was only opened, the oldest first
+    fn trim(&mut self) {
+        let pins: Vec<Pin> = self.pins.iter().filter_map(|p| Pin::of(p)).collect();
+        let lately = |c: &Copy| !pins.iter().any(|p| p.is(&c.record, &c.thing, &c.name));
+        let mut over = self.copies.iter().filter(|c| lately(c)).map(|c| c.bytes).sum::<u64>().saturating_sub(KEPT_MOST);
+        self.copies.retain(|c| {
+            let goes = over > 0 && lately(c);
+            if goes { over = over.saturating_sub(c.bytes); }
+            !goes
+        });
     }
     // the copies this space no longer has as they are, by its list
     fn only(&mut self, record: &str, there: &BTreeSet<(&str, &str, Key)>) {
@@ -104,13 +158,15 @@ impl Device {
             if entry.size > VIEW_LIMIT as u64 {
                 return Ok(Some((View { name: name.into(), size: entry.size, text: None }, None)));
             }
-            Ok(Some((commonty_app_core::commands::view(name, &content.get(name)?), content.mark(name)?)))
+            let bytes = Zeroizing::new(content.get(name)?);
+            Ok(Some((commonty_app_core::commands::view(name, &bytes), content.mark(name)?.map(|m| (m, bytes)))))
         });
         match read {
             Ok(Some((view, mark))) => {
-                if let (Some(text), Some(mark)) = (&view.text, mark) {
+                // what cannot be shown stays only where the person keeps it
+                if let Some((mark, bytes)) = mark.filter(|_| view.text.is_some() || self.opened_index().is_ok_and(|x| x.is_pinned(record, thing, name))) {
                     // it is shown whether or not this disk keeps it
-                    if let Err(e) = self.opened_keep(record, thing, name, mark, text, now()) {
+                    if let Err(e) = self.opened_keep(record, thing, name, mark, &bytes, now()) {
                         eprintln!("shared: an opened file is not kept: {e}");
                     }
                 }
@@ -186,14 +242,14 @@ impl Device {
         Ok(())
     }
 
-    fn opened_keep(&self, record: &str, thing: &str, name: &str, mark: Key, text: &str, at: u64) -> Result<(), String> {
+    fn opened_keep(&self, record: &str, thing: &str, name: &str, mark: Key, bytes: &[u8], at: u64) -> Result<(), String> {
         let _one = OPENED.lock().unwrap_or_else(|e| e.into_inner());
         let is = |c: &&Copy| (c.record.as_str(), c.thing.as_str(), c.name.as_str(), c.mark) == (record, thing, name, mark);
         let had = self.opened_index()?.copies.iter().find(is).map(|c| c.file.clone());
         let file = match had {
             Some(f) if self.dir.join(DIR).join(&f).is_file() => f,
             _ => {
-                let sealed = seal_to(&self.read_copy()?.device_key().seal_public(), text.as_bytes()).map_err(|e| e.to_string())?;
+                let sealed = seal_to(&self.read_copy()?.device_key().seal_public(), bytes).map_err(|e| e.to_string())?;
                 let file = format!("{}{COPY}", blake3::hash(&sealed).to_hex());
                 atomic_write(&self.dir.join(DIR), &file, &sealed, None).map_err(|e| e.to_string())?;
                 file
@@ -201,7 +257,7 @@ impl Device {
         };
         self.opened_change_held(|x| {
             x.is_heard(record, at);
-            x.keep(Copy { record: record.into(), thing: thing.into(), name: name.into(), mark, file, opened: at, bytes: text.len() as u64 });
+            x.keep(Copy { record: record.into(), thing: thing.into(), name: name.into(), mark, file, opened: at, bytes: bytes.len() as u64 });
         })
     }
 
@@ -246,12 +302,51 @@ impl Device {
         let look = || -> Result<Vec<String>, String> {
             self.opened_change(|x| x.expire(at))?;
             let x = self.opened_index()?;
-            Ok(x.heard.iter().filter(|(r, heard)| at >= *heard + ASKED && x.copies.iter().any(|c| c.record == **r)).map(|(r, _)| r.clone()).collect())
+            // of what is kept, what is new there is to come here as well
+            let of: BTreeSet<String> = x.copies.iter().map(|c| c.record.clone()).chain(x.pins.iter().filter_map(|p| Pin::of(p)).map(|p| p.record)).collect();
+            Ok(of.into_iter().filter(|r| x.heard.get(r).is_none_or(|heard| at >= *heard + ASKED)).collect())
         };
         match look() {
             Ok(due) => due.iter().for_each(|r| self.space_read_behind(r)),
             Err(e) => eprintln!("shared: what was opened is not looked at: {e}"),
         }
+    }
+
+    /// The person keeps these here, by their ids, and nothing else
+    pub(crate) fn opened_pins(&self, pins: Vec<String>) -> Result<(), String> {
+        if pins.is_empty() && !self.dir.join(DIR).join(INDEX).exists() { return Ok(()); }
+        self.opened_change(|x| { x.pins = pins; x.trim(); })
+    }
+
+    /// The files of what is kept as the space's list, last read here, has
+    /// them; None: nothing there is called so. One larger than Files opens
+    /// from a space is not among them
+    pub(crate) fn space_pinned(&self, pin: &Pin) -> Result<Option<Vec<Pinned>>, String> {
+        let copies = self.opened_index()?.copies;
+        let of: Vec<_> = self.space_marked(&pin.record)?.into_iter().filter(|(thing, name, ..)| pin.is(&pin.record, thing, name)).collect();
+        if of.is_empty() { return Ok(None); }
+        Ok(Some(of.into_iter().filter(|(_, _, size, _)| *size <= VIEW_LIMIT as u64).map(|(thing, name, size, mark)| {
+            let here = copies.iter().any(|c| (&c.record, &c.thing, &c.name, c.mark) == (&pin.record, &thing, &name, mark) && self.dir.join(DIR).join(&c.file).is_file());
+            Pinned { record: pin.record.clone(), thing, name, size, mark, here }
+        }).collect()))
+    }
+
+    /// Where what was kept is now, when nothing there has its name: `was` are
+    /// some of its files, each with its name and mark
+    pub(crate) fn space_pin_went(&self, pin: &Pin, was: &[(&str, &str)]) -> Result<Option<String>, String> {
+        let all = self.space_marked(&pin.record)?;
+        Ok(was.iter().find_map(|(name, mark)| {
+            let rest = if pin.thing.is_empty() { name.strip_prefix(&pin.name)? } else { "" };
+            let (_, to, ..) = all.iter().find(|(thing, to, _, m)| hex::encode(m) == *mark && to.ends_with(rest) && (pin.thing.is_empty() || pin.thing == *thing))?;
+            let to = to.strip_suffix(rest)?;
+            (!to.is_empty() && to.ends_with('/') == pin.thing.is_empty()).then(|| pin.named(to))
+        }))
+    }
+
+    /// Here from now on, as the space has it. False: it was not to be had
+    pub(crate) fn space_bring(&self, f: &Pinned) -> Result<bool, String> {
+        self.space_sent_view(&f.record, &f.name, Some(&f.thing))?;
+        Ok(self.opened_index()?.copies.iter().any(|c| (&c.record, &c.thing, &c.name) == (&f.record, &f.thing, &f.name)))
     }
 
     /// This device left the account: nothing that was opened stays
@@ -267,6 +362,33 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_is_one_file_of_an_item_or_a_whole_folder() {
+        let file = Pin::of("//ab/cd/lake/a.txt").unwrap();
+        assert!(file.is("ab", "cd", "lake/a.txt") && !file.is("ab", "ce", "lake/a.txt") && !file.is("ac", "cd", "lake/a.txt") && !file.is("ab", "cd", "lake/a.txt.bak"));
+        assert_eq!(file.named("b"), "//ab/cd/b");
+        let folder = Pin::of("//ab//lake/").unwrap();
+        assert!(folder.is("ab", "cd", "lake/a.txt") && folder.is("ab", "ce", "lake/in/b") && !folder.is("ab", "cd", "lakes/a.txt") && !folder.is("ac", "cd", "lake/a.txt"));
+        for none in ["", "a", "/ab/cd/e", "//ab", "//ab/cd", "//ab/cd/", "//ab//", "//ab///", "//ab//a.txt", "//ab/cd/lake/", "///cd/a"] {
+            assert_eq!(Pin::of(none), None, "{none}");
+        }
+    }
+
+    // what is kept is never the room that is made, and is again once let go of
+    #[test]
+    fn what_is_kept_is_not_let_go_of_for_room() {
+        let mut x = Index::new([1; 32]);
+        x.pins = vec!["//aa/t/a".into(), "//aa/t/b".into()];
+        x.is_heard("aa", 0);
+        for (i, n) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+            x.keep(copy("aa", n, 1, i as u64, KEPT_MOST / 2));
+        }
+        assert_eq!(names(&x), ["a", "b", "d", "e"]);
+        x.pins.clear();
+        x.trim();
+        assert_eq!(names(&x), ["d", "e"]);
+    }
 
     fn copy(record: &str, name: &str, mark: u8, opened: u64, bytes: u64) -> Copy {
         Copy { record: record.into(), thing: "t".into(), name: name.into(), mark: [mark; 32], file: format!("{name}{mark}"), opened, bytes }
