@@ -6,12 +6,13 @@ use crate::audio::RATE;
 use crate::commit::Committer;
 use crate::engine::{Begin, Models, Shared, Translator};
 use crate::listen::{Follower, Phrase, Recogniser};
-use crate::{Error, Event, Lang, Talk};
+use crate::{Error, Event, Lang, Talk, Tongue};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Sound heard at once. The listener writes every 480 ms, and what completes
 /// a piece for it waits here this long at most
@@ -102,6 +103,9 @@ impl Drop for Held {
 struct Waiting {
     phrases: VecDeque<(Phrase, Instant)>,
     lost: usize,
+    written: VecDeque<Piece>,
+    /// nobody translates any more
+    done: bool,
     over: Option<Result<(), Error>>,
     /// the talk was abandoned: nothing more is translated or said of it
     dropped: bool,
@@ -116,6 +120,26 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
 pub struct Running {
     pub sound: Arc<Sound>,
     phrases: Phrases,
+}
+
+/// A piece of written text to translate between a talk's own
+struct Piece {
+    to: &'static Tongue,
+    text: String,
+    wanted: Arc<AtomicBool>,
+    answers: Sender<Answer>,
+}
+
+impl Drop for Piece {
+    fn drop(&mut self) {
+        self.text.zeroize();
+    }
+}
+
+pub enum Answer {
+    /// a beginning of it, while the rest is made
+    Made(Zeroizing<String>),
+    Whole(Result<String, Error>),
 }
 
 /// A model lent to one of the talk's two threads. It goes back when that is
@@ -175,6 +199,11 @@ impl Running {
         let mouth = Box::new(move || {
             lent.work(|translator| {
                 let said = caught(|| translate(&phrases, &events, translator, talk));
+                {
+                    let mut w = lock(&phrases);
+                    w.done = true;
+                    w.written.clear();
+                }
                 if let Err(error) = &said {
                     s.abandon();
                     say(&phrases, &events, Event::Failed { error: error.clone(), say: error.to_string() });
@@ -185,6 +214,20 @@ impl Running {
         (Running { sound, phrases: kept }, Halves { ears, mouth }, receiver)
     }
 
+    /// A written piece is translated next; its answers end without a `Whole`
+    /// if the talk ends first. None, if it has already
+    pub fn ask(&self, to: &'static Tongue, text: &str) -> Option<(Arc<AtomicBool>, Receiver<Answer>)> {
+        let mut w = lock(&self.phrases);
+        if w.done || w.dropped {
+            return None;
+        }
+        let (answers, receiver) = channel();
+        let wanted = Arc::new(AtomicBool::new(true));
+        w.written.push_back(Piece { to, text: text.into(), wanted: wanted.clone(), answers });
+        self.phrases.1.notify_one();
+        Some((wanted, receiver))
+    }
+
     /// What waits to be heard or translated is dropped, and no event is sent
     /// after this returns. Returns at once
     pub fn abandon(&self) {
@@ -192,6 +235,7 @@ impl Running {
             let mut w = lock(&self.phrases);
             w.dropped = true;
             w.phrases.clear();
+            w.written.clear();
             self.phrases.1.notify_one();
         }
         self.sound.abandon();
@@ -255,6 +299,13 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
                 if w.dropped {
                     return Ok(translator);
                 }
+                // somebody typed it, and waits for it to be read
+                if let Some(piece) = w.written.pop_front() {
+                    drop(w);
+                    write(&mut *translator, &piece)?;
+                    w = lock(phrases);
+                    continue;
+                }
                 if let Some(next) = w.phrases.pop_front() {
                     break (next, std::mem::take(&mut w.lost));
                 }
@@ -311,6 +362,16 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
             send(Event::Behind { ms: if behind { late.as_millis() as u64 } else { 0 }, lost_ms: (lost * 1000 / RATE) as u64 });
         }
     }
+}
+
+fn write(translator: &mut dyn Translator, piece: &Piece) -> Result<(), Error> {
+    let written = translator.write(piece.to, &piece.text, &mut |made| {
+        let _ = piece.answers.send(Answer::Made(Zeroizing::new(made.into())));
+        piece.wanted.load(Ordering::Relaxed)
+    });
+    let broke = written.as_ref().err().cloned();
+    let _ = piece.answers.send(Answer::Whole(written));
+    broke.map_or(Ok(()), Err)
 }
 
 #[derive(Default)]

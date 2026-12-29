@@ -35,7 +35,10 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   are understood, so that each sees being heard, and a word misheard; a tap
   shows what the other reads. Each half stays at its newest line until its reader goes back;
   then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
-  Save and Close. Start goes on under what was said, until Close or a lock;
+  Save and Close. Type opens a small box under it: what is typed there (500
+  characters at most) stands in the talk at once, translated and as typed, for
+  the other person to read; the talk goes on, and it is not said aloud unless
+  asked for (Say again). Start goes on under what was said, until Close or a lock;
   while the phone speaks from its own speaker it does not listen, and both
   halves say so;
   a talk in which nobody speaks for 5 minutes ends and says so, for the screen
@@ -166,7 +169,7 @@ talk is English and Mandarin; elsewhere it is typed text and phrases.
 
 | Situation | Works | Awkward | Missing |
 | --- | --- | --- | --- |
-| Taxi | Phrases for the address, stopping, the price, the card | An address to show is typed under Type text: during a talk that needs Stop and Close, and the talk is gone | Typing into a talk |
+| Taxi | Phrases for the address, stopping, the price, the card. New: an address typed into the talk (Type), shown translated and as typed | - | - |
 | Pharmacy | New: doctor, nearest pharmacy, "it hurts here", "I am allergic to this" | The translator does err; medicines are to be written down and checked | - |
 | Menu | "The menu, please", "I would like this one", the allergy; a dish typed or pasted | Chinese characters cannot be typed by who doesn't know them | The camera, which Google has: David's to decide |
 | Hotel desk | New: "I have a reservation"; else a talk or typed text | The desk's own language is a talk only in Mandarin or English | More spoken languages |

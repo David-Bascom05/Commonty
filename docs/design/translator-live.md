@@ -42,6 +42,10 @@ translator (translator.md).
   wait for the next word, a third one makes them an answer. A sentence's end
   before them does at once. What is not mended: an answer with no gap at all is
   partly not heard, as the recogniser stays with the first language for a moment.
+- **What is typed into a talk goes between two of its translations.** On four
+  cores of a computer, 30 s of read English with three things typed: they were
+  translated in 1.2 to 2.4 s, and the spoken words came 0.14 s later (median
+  1.10 s instead of 0.96 s, once each); none was lost. Not measured on a phone.
 - **A pause is silence in which no words come either.** By loudness alone a
   quiet voice across the table counted as silence, and each new word was cut
   off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
