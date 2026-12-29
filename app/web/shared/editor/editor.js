@@ -88,6 +88,7 @@ const bar = {
     put: (on, key, to) => on.of.put(on.b, on, key, to),
     kinds: (b, on) => on.of.becomes(b),
     has: (key, on) => on.of.marksHas(key),
+    talk: (on) => on.of.talk(on),
   }), (e) => { shownBar = null; throw e; })),
   link: () => bar.ready().then((b) => b.link()),
   shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
@@ -846,7 +847,7 @@ export function editor(host) {
       if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
       else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
       else if (e.shiftKey && /^Digit\d$/.test(e.code)) turnKey(e, b, mirror);
-      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); host.acts.comment(b, mirror); }
+      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); const at = selection(text); host.acts.comment(b, mirror, at && at.start !== at.end ? at : null); }
       else if (many && !e.shiftKey && e.key.toLowerCase() === "a") { const at = selection(text); if (!b.text || (at?.start === 0 && at.end === b.text.length)) { e.preventDefault(); many.all(); } }
       else if (!e.shiftKey && e.key === "/") { e.preventDefault(); closeSlash(); grip.show(); }
       else if (!e.shiftKey && e.key === "Enter" && host.does) doLine(e, b, mirror);
@@ -1261,6 +1262,7 @@ export function editor(host) {
     marksHas,
     becomes: (b) => becomes(b, now),
     put: putMark,
+    talk: (on) => host.acts?.comment && (() => host.acts.comment(on.b, now, on)),
     chosen() {
       const text = document.activeElement?.closest(".txt"), b = text && body.contains(text) && lineOf(text);
       const at = b && !composing && selection(text);

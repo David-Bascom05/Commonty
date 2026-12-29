@@ -296,6 +296,8 @@
 .pages-screen .cquote { flex: 1; min-width: 0; max-width: 100%; }
 .pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
 .pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* words somebody commented on, as they stand in the page */
+.pages-screen .blk .txt::highlight(commented) { background: var(--mark); }
 .pages-screen .cdo { display: flex; justify-content: space-between; width: 100%; }
 .pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,

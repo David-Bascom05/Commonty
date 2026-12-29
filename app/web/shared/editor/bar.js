@@ -31,8 +31,8 @@ export function askLink(anchor, { now = "", label = "Link", done }) {
 
 // chosen(): { b, text, start, end } or null; put(on, key, to) marks it;
 // kinds(b, on): what the line can be, as a menu's items; has(key, on): whether
-// the text can keep this mark
-export function markBar({ chosen, put, kinds, has }) {
+// the text can keep this mark; talk(on): what comments on it, if anything does
+export function markBar({ chosen, put, kinds, has, talk }) {
   let shown = null, pressed = false, timer = 0;
   const shut = () => shown?.close(false);
   const key = (c) => `${c.b.id} ${c.start} ${c.end}`;
@@ -60,7 +60,8 @@ export function markBar({ chosen, put, kinds, has }) {
     const turn = el("c-button", { label: items.find((i) => i.checked)?.label ?? "Text", variant: "quiet", icon: "down", onclick: () => menu(turn, items, { label: "Turn into" }) });
     turn.title = "Turn into";
     const panel = el("div", { className: "editor-bar", onmousedown: (e) => { if (!e.target.closest("input")) e.preventDefault(); } },
-      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), ...(TONES.some(([k]) => has(k, on)) ? [null, tone] : [])] }));
+      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), ...(TONES.some(([k]) => has(k, on)) ? [null, tone] : []),
+        ...(talk(on) ? [null, el("c-iconbutton", { icon: "comment", size: "small", label: `Comment (${COMMAND}Shift+M)`, onclick: () => { const { on: now } = shown; shut(); talk(now)(); } })] : [])] }));
     const r = getSelection().getRangeAt(0).getBoundingClientRect();
     shown = { on, marks, panel };
     // a finger's own menu stands over the text: there the bar is under it

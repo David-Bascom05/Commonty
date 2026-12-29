@@ -1456,14 +1456,15 @@ async function pastTable(b) {
   return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);
 }
 
-// the page's comments (comments.js), in a panel beside it: `block`, for one line
+// the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
+// words of it
 let talk = null;
 const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
-async function commentsPanel(block = null) {
+async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
   const c = await talks();
-  if (view?.title.isConnected) await c.panel(view, block);
+  if (view?.title.isConnected) await c.panel(view, block, null, at);
 }
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
@@ -2156,7 +2157,7 @@ const hostOf = (v, aside) => ({
   previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
     // (a page beside a table is commented on once it is open as a page)
-    ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
+    ...(aside ? {} : { comment: (b, _, at) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null, at).catch(fail) }),
     moveout: moveOut,
     // "@" as if typed, and only people behind it
     // (the spaces may be read only after the page)
