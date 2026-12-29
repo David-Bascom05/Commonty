@@ -2461,6 +2461,26 @@ fn desktop() -> Vec<Step> {
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__seens = out; CanvasRenderingContext2D.prototype.drawImage = draw; } catch (e) { window.__seenErr = String(e); } })()"#,
             r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 170, 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
+        // far on, past what is loaded: the picture left stands, seen through the film until the
+        // new place's is there, and is put away after; a jump right after the first never shows
+        // the first one's copy
+        s("PlayerJumpHolds", r#"(async () => { const h = window.__holds = { rounds: [] }; try { const v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const under = document.querySelector('.mv-player .mv-under'), small = document.createElement('canvas'); small.width = 32; small.height = 18; const g = small.getContext('2d', { willReadFrequently: true });
+            const look = (of) => { g.clearRect(0, 0, 32, 18); g.drawImage(of, 0, 0, 32, 18); return [...g.getImageData(0, 0, 32, 18).data]; };
+            const apart = (a, b) => a.reduce((n, x, i) => n + Math.abs(x - b[i]), 0) / a.length;
+            h.order = !!(under.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING) && getComputedStyle(v).backgroundColor === 'rgba(0, 0, 0, 0)';
+            // (two places far apart that nothing has loaded, the second asked for as soon as the first is there)
+            for (const to of [170, 20]) {
+              window.__sb && !window.__sb.updating && await new Promise((r) => { window.__sb.addEventListener('updateend', r, { once: true }); window.__sb.remove(to - 10, to + 15); });
+              const was = look(v), t0 = performance.now(); let first = null, seen = null, copy = null;
+              bar.value = String(to); bar.dispatchEvent(new Event('input', { bubbles: true }));
+              while (performance.now() - t0 < 5000) { await new Promise(requestAnimationFrame); if (!v.seeking) { if (first !== null) break; continue; } if (!under.hidden) { const c = look(under); if (c.some((x, i) => i % 4 === 3 && x)) { first ??= Math.round(performance.now() - t0); if (!copy) { copy = c; seen = Math.round(apart(was, c)); } } } }
+              while (v.seeking || v.readyState < 2) await pause(20); await pause(100);
+              h.rounds.push({ to, first, apart: seen, next: copy && Math.round(apart(look(v), copy)), landed: Math.round(v.currentTime) });
+            }
+            await pause(2200); h.away = under.hidden; } catch (e) { h.error = String(e); } h.done = true; })()"#,
+            r#"=(() => { const h = window.__holds; window.__note = JSON.stringify(h); return h?.done && !h.error && h.order && h.away && h.rounds.every((r) => r.first !== null && r.apart < 12 && r.next > 2 * r.apart); })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),

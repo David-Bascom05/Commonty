@@ -153,8 +153,8 @@ const jumpCode = text.slice(jumpFrom, text.indexOf("\n  };\n", jumpFrom) + 6);
 test("the clock is at the place of a jump the moment it is asked for, and the last one asked for wins", async () => {
   const shown = [], held = [];
   const video = { currentTime: 50, seeking: false };
-  const { seekTo, clockAt } = new Function("video", "playing", "listen", "landAgain", "paint", `let landing = 0; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
-    video, { video, stop: { fresh: () => new Promise((ok) => held.push(ok)) } }, () => {}, () => {}, (at) => () => shown.push(at()));
+  const { seekTo, clockAt } = new Function("video", "playing", "listen", "landAgain", "paint", "hold", `let landing = 0; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
+    video, { video, stop: { fresh: () => new Promise((ok) => held.push(ok)) } }, () => {}, () => {}, (at) => () => shown.push(at()), () => {});
   const jump = seekTo(40);
   assert.deepEqual([shown.at(-1), clockAt(), video.currentTime], [40, 40, 50]);
   seekTo(30);
@@ -194,7 +194,7 @@ test("a jump that landed is not made again while the video goes to another place
   assert.ok(text.indexOf(ends) > jumpFrom);
   const video = Object.assign(new EventTarget(), { currentTime: 50, seeking: false, readyState: 4, buffered: { length: 1, start: () => 0, end: () => 180 } });
   const playing = { video };
-  const seekTo = new Function("video", "playing", "paint", "trace", `const NEAR = 0.1; ${text.slice(jumpFrom, text.indexOf(ends))}; return seekTo;`)(video, playing, () => {}, () => {});
+  const seekTo = new Function("video", "playing", "paint", "trace", "el", `const NEAR = 0.1; ${text.slice(jumpFrom, text.indexOf(ends))}; return seekTo;`)(video, playing, () => {}, () => {}, () => ({ hidden: true }));
   await seekTo(0);
   video.seeking = true;
   t.mock.timers.tick(100);

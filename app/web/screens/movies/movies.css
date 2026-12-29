@@ -107,10 +107,9 @@
 /* the player covers the window; its controls and the cursor go while it
    plays and the pointer rests, and stay while it is paused */
 .mv-player { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; outline: none; }
-.mv-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-/* the picture a jump leaves, over the film until the new one is there */
-.mv-before { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.mv-before[hidden] { display: none; }
+.mv-video { position: relative; width: 100%; height: 100%; object-fit: contain; }
+/* the picture a jump leaves, seen through the film until that has the new one */
+.mv-under { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .mv-held { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 /* the player's own colours, as it lies over a picture and not on the kit's ground */
 .mv-player { --over: #fff; --over-2: #DCE3EB; --on: #7CCBA2; /* words over a picture */

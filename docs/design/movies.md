@@ -395,7 +395,8 @@ that made them).
   (one round trip), its first piece is fetched (another), appended, and the
   window seeks and draws: two round trips and a start of ffmpeg more than a
   jump inside what is loaded. It is asked for at the click, while the picture
-  before the jump is made to stand.
+  before the jump is made to stand: its copy lies under the film, seen until the
+  new one covers it (PlayerJumpHolds).
 - Two conversions are kept, so a jump on another's heels ends the older. Its
   refusal ("no such session") is not the film's end, which only "the end" is:
   taken for it, the film's length was cut to what was loaded and the jump landed
