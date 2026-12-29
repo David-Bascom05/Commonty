@@ -31,6 +31,7 @@ in
     environment.systemPackages = [
       pkgs.iproute2
       pkgs.nftables
+      pkgs.curl
       pkgs.python3
     ];
   };

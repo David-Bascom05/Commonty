@@ -8,6 +8,8 @@ pub mod device;
 pub mod frames;
 pub mod link;
 pub mod share;
+#[cfg(target_os = "linux")]
+pub mod signin;
 pub mod way;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

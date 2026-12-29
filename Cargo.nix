@@ -11944,6 +11944,11 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }

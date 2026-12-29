@@ -129,61 +129,87 @@ What it does not do yet:
   internet meanwhile. **One that stands on the Wi-Fi by itself** (bridged onto
   the network card) goes beside it: its packets never pass this computer's own
   network. The page says so beside the switch.
-- "Reach devices on this Wi-Fi" and "Sign in to this Wi-Fi" are not built: turn
-  it off for that.
+- "Reach devices on this Wi-Fi" is not built: turn it off for that.
 - **It holds against the Wi-Fi and against mistakes, not against a hostile
   program that runs as the person.** Such a one can have the person's own
   systemd start it where Commonty's service runs, and goes directly then (tried),
   or turn the whole off. One with an administrator's rights can too.
 
-### Signing in to a Wi-Fi (design, not built, not decided)
+### Signing in to a Wi-Fi, on a Linux computer
 
 A hotel's or a train's Wi-Fi lets nothing through until its page is filled in,
 so the box is out of reach and the internet is stopped. Beside "Use this
 connection instead" there is then "Sign in to this Wi-Fi", in the unlocked app
 only.
 
-**What the person sees.** A window of its own with the Wi-Fi's page, the page's
-address, and above it: "This page is the Wi-Fi's, not Commonty's. Only this
-window is on the Wi-Fi. It closes in 5:00." The app's banner says the same
-while it is open. It closes when the box answers ("Signed in. Internet goes
-through home again"), after 5 minutes, at Close, at a lock and at a change of
-network. It can be pressed again.
+**What the person sees** (`app/tauri/src/wifi_window.rs`). A window of its own
+with the Wi-Fi's page, the page's address, and above it: "This page is the
+Wi-Fi's, not Commonty's. Commonty never asks for your password here." and "Only
+this window is on the Wi-Fi. It closes in 9:59." The app says the same while it
+is open. It closes when the box answers ("Signed in. Internet goes through home
+again."), after 10 minutes, at Close, at a lock and at a change of network. Ten,
+as a payment or a code by text message takes that long and a new window would
+lose the form. The computer's sleep counts.
 
-**What is let through: one program of ours, never a rule taken away.** The
-firewall stays as it is. A small program is started where Commonty's service
-runs, which already goes directly. The window sends all it asks for to that
-program, which passes it on. When the program ends, the hole is gone, also when
-the app crashes: it ends with the window's connection, and by its own clock.
+**What is let through: one program of ours, never a rule taken away**
+(`core/network/src/out/signin.rs`). The firewall stays as it is. A small program
+is started where Commonty's service runs, which already goes directly. The window
+sends all it asks for to that program, which passes it on. When it ends, the hole
+is gone. Both programs end when what they read from the app does, so also when
+the app is killed, and each has its own clock.
 
 - It takes connections on this computer alone, with a password made for this
   one window, so no other program gets out by it.
-- It passes TCP on to the page's web addresses: port 80, 443 and those from
-  1024 up. No UDP, no mail, nothing on this computer or the private networks.
+- **Each connection is opened by the Wi-Fi's own interface, to an address judged
+  after its name was looked up**, and each request has a connection of its own,
+  so a redirect is judged too. It reaches what lies on this Wi-Fi and the public
+  internet: never this computer by any of its addresses, nor a private network
+  that is not the one the Wi-Fi's interface is on.
+- **One address beyond that: the Wi-Fi's own page.** Many hotels and trains have
+  it in another private range (10.0.0.1 for a computer on 10.5.0.0/24), or at
+  192.0.2.1. The address the Wi-Fi's first answer for `http://example.com` leads
+  to, looked up by its own name server, is let through for this window's time.
+  That one alone, settled by the first answer: a later one changes nothing. Never
+  this computer, a network it is on besides, one of ours, or a range a box of the
+  person's stands in.
+- TCP to port 80, 443 and those from 1024 up. No UDP, no mail.
 - It asks the Wi-Fi's own name server for that window's names. Every other
   program's names still go home or nowhere.
-- The window keeps nothing: no cookies after it closes, no saved passwords, no
-  downloads, no way to the app or its keys. It opens no other program.
+- It can open no file of the person's and no other program: it is held as the
+  networks' service is ([network-locked.md](network-locked.md)).
 - It begins at `http://example.com`, which every such Wi-Fi answers with its own
   page. No server of ours is asked, so none learns who is at which hotel.
 
+**The window is a program without the app.** It is told a port and that one
+password, and nothing of the account. The page finds none of the app's commands.
+The kernel keeps it, and the web view's own programs, from the person's files,
+which is also how it keeps nothing: no cookies, history or passwords. It refuses
+bad certificates, every address that is not a web page's, downloads, choosing a
+file, the camera, and links that open other programs.
+
 **What stays open on purpose.** The Wi-Fi sees what is done in that window, as it
 does without Commonty. We cannot tell a sign-in page from another, so the person
-could read any site there; the line above the page and the 5 minutes are all
-that speaks against it. A hostile Wi-Fi can show a false page, for example one
-that asks for a Commonty password. Such pages often need the hotel's own name
-server, scripts and a payment provider's site, so a list of allowed sites would
-break them.
+could read any site there. A hostile Wi-Fi can show a false page. A page that
+breaks the web view itself runs as the person's program, without their files, and
+could still speak to other programs of theirs, as any browser's could.
+
+A hostile Wi-Fi can choose that one address, and gains nothing by it: the
+connection goes out by the Wi-Fi's interface, where it could answer for any
+address anyway.
+
+**What will not work.** A Wi-Fi whose page needs a second private address beyond
+the computer's range, or whose page lies in the same range as a box of the
+person's. A box's home is taken for the /24 around the address this device knows
+it by. There the person takes "Use this connection instead", signs in, and turns
+it on again.
 
 | Threat | Test |
 |---|---|
-| another program gets out while it is open | the leak test's recorder with the window open: every plain way refused, only this program's packets beside the tunnel; its port without the password refuses |
-| it stays open: the app killed, the clock changed, the window forgotten | each of them, and no such program after it |
-| the page reaches the app, this computer or the private networks | a page that tries each |
+| another program gets out while it is open | `tests/network/way-out-device.py`: every way refused with it open, only its own packets beside the tunnel; without the password it refuses |
+| a name or a redirect leads to this computer or a private network | the same, by name, by redirect and through it; `only_what_is_on_the_wifi_or_public`, `one_address_of_the_wifis_own_is_let_through_and_the_first_answer_says_which`, `core/network/tests/out_signin.rs` |
+| it stays open: the app killed, a lock, another network, the clock changed, the computer asleep | the same two; `tests/network/locked.py`; `it_ends_when_its_time_is_up_also_when_the_computer_slept_meanwhile` |
+| the page reaches the app or the person's files, opens another program, saves something, or is kept | `commonty-app --signin-test` (`app/tauri/src/signintest.rs`): a page that tries each, a site with a false certificate, and a second window after it |
 | it opens while locked | the locked app's door test |
-
-To decide: 5 minutes; and `example.com` as the first address, which belongs to
-the internet's own registry.
 
 ## So that it does not crowd out the box
 

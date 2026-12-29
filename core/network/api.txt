@@ -346,6 +346,7 @@ crate::netkey: pub fn sign_until(account: Key, device: Key, by: impl Fn(&[u8]) -
 crate::netkey: pub fn token(chain: &[u8], rec: &Rec) -> String
 crate::out: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod device
 crate::out: #[cfg(target_os = "linux")] pub mod closed
+crate::out: #[cfg(target_os = "linux")] pub mod signin
 crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State
 crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State :: pub devices: usize
 crate::out: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct State :: pub on: bool
@@ -401,6 +402,20 @@ crate::out::share: impl State
 crate::out::share: impl Way
 crate::out::share: pub const LEAST: f64
 crate::out::share: pub struct Share
+crate::out::signin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wifi
+crate::out::signin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wifi :: pub gateway: Option<IpAddr>
+crate::out::signin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wifi :: pub name: String
+crate::out::signin: impl Own
+crate::out::signin: impl Wifi
+crate::out::signin: impl Wifi :: pub fn may(&self, a: IpAddr) -> bool
+crate::out::signin: pub async fn serve(l: TcpListener, password: &str, homes: Vec<Net>, clock: impl Fn() -> Duration) -> &'static str
+crate::out::signin: pub const FIRST: &str
+crate::out::signin: pub const LASTS: Duration
+crate::out::signin: pub const USER: &str
+crate::out::signin: pub fn clock() -> Duration
+crate::out::signin: pub fn net(s: &str) -> Option<Net>
+crate::out::signin: pub fn wifi() -> Option<Wifi>
+crate::out::signin: pub type Net = (IpAddr, u8)
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v4: Ipv4Addr
 crate::out::way: #[derive(Clone, Copy, Debug)] pub struct Ends :: pub v6: Ipv6Addr

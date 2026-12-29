@@ -3006,6 +3006,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
+ "commonty-compute-core",
  "commonty-control-worker",
  "commonty-feed",
  "commonty-storage",

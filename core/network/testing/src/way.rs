@@ -7,6 +7,7 @@
 //   privnet way home <bind> <name server> a box that carries a device as Commonty does, to anywhere
 //   privnet way close <uid>                as root: that user's traffic nowhere but there (tests/network/way-out-device.py)
 //   privnet way through <bind> <box>       that device's own part; "off" on its input ends it
+//   privnet way signin [<home>]            as that person, with a password on its input: what goes past it for one window
 //   privnet way far <ms> <netns> <tun> <netns> <tun>   a line this long, between two interfaces
 // IPv4 alone, so that it runs on a kernel without IPv6.
 // The box's own names and rules are left out: only how fast it goes is asked.
@@ -180,6 +181,21 @@ pub async fn through(args: &[String]) {
         },
         _ = says => {}
     }
+}
+
+/// What passes the sign-in window's traffic on, until its input ends; the
+/// password is the first word there
+pub async fn signin(homes: &[String]) {
+    use commonty_network::out::signin;
+    let mut word = String::new();
+    std::io::stdin().read_line(&mut word).unwrap();
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        std::process::exit(0);
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:7480").await.unwrap();
+    println!("there");
+    println!("{}", signin::serve(l, word.trim(), homes.iter().map(|h| signin::net(h).unwrap()).collect(), signin::clock).await);
 }
 
 /// Each packet that comes out of one interface goes into the other `ms` later

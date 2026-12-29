@@ -16,13 +16,35 @@ def says(who, *ports):
         while True:
             c, _ = s.accept()
             threading.Thread(target=lambda c=c: (c.sendall(who.encode()), [c.sendall(who.encode()) for _ in iter(lambda: c.recv(99), b"")], c.close()), daemon=True).start()
+    def named(q):
+        # what the Wi-Fi's own name server says, some of it a trap
+        ends = q.index(0, 12); name, i = [], 12
+        while q[i]: name.append(q[i + 1:i + 1 + q[i]].decode()); i += 1 + q[i]
+        at = {"portal.hotel": "192.168.7.1", "example.com": "192.168.7.3", "far.hotel": "10.9.0.1", "loop.trick": "127.0.0.1", "own.trick": "192.168.7.50", "home.trick": "192.168.1.1", "ours.trick": "100.64.0.9"}.get(".".join(name).lower())
+        yes = at and q[ends + 1:ends + 3] == b"\0\1"
+        return q[:2] + b"\x81\x80\0\1" + (b"\0\1" if yes else b"\0\0") + b"\0\0\0\0" + q[12:ends + 5] + (b"\xc0\x0c\0\1\0\1\0\0\0\1\0\4" + socket.inet_aton(at) if yes else b"")
     def udp(p):
         s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(("::", p))
         while True:
-            _, a = s.recvfrom(2000); s.sendto(who.encode(), a)
+            q, a = s.recvfrom(2000); s.sendto(named(q) if p == 53 and len(q) > 12 else who.encode(), a)
     for p in ports:
         for f in (tcp, udp): threading.Thread(target=f, args=(p,)).start()
     print("there", flush=True)
+
+def portal():
+    """The Wi-Fi's page, which also leads where it should not"""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            to = self.path.partition("?")[2]
+            # its page lies beyond the range the device was given an address of
+            if self.path == "/" and self.headers["Host"] == "example.com": to = "http://far.hotel:8080/"
+            self.send_response(302 if to else 200)
+            if to: self.send_header("Location", to)
+            self.end_headers(); self.wfile.write(b"" if to else b"the hotel's page")
+            # what came with it is the window's own and no more
+            print(self.path, dict(self.headers), flush=True)
+    HTTPServer(("0.0.0.0", 8080), Page).serve_forever()
 
 def world():
     ip = lambda ns, *a: run("ip", *(["-n", ns] if ns else []), *a)
@@ -36,12 +58,12 @@ def world():
         for a in addrs: ip(ns, "addr", "add", a, "dev", dev, *(["nodad"] if ":" in a else []))
         ip(ns, "link", "set", dev, "up")
     def route(ns, to, via, *more): ip(ns, *(["-6"] if ":" in via else []), "route", "add", to, "via", via, *more)
-    on("cafe", "lan", "192.168.7.1/24", "2a02:7::1/64"); on("cafe", "p-dev1", "10.44.0.1/24"); on("cafe", "wan", "81.2.70.1/24", "2a03::1/64"); on("cafe", "p-home", "81.2.69.1/24")
+    on("cafe", "lan", "192.168.7.1/24", "192.168.7.3/24", "10.9.0.1/32", "10.9.0.2/32", "2a02:7::1/64"); on("cafe", "p-dev1", "10.44.0.1/24"); on("cafe", "wan", "81.2.70.1/24", "2a03::1/64"); on("cafe", "p-home", "81.2.69.1/24")
     on("printer", "eth0", "192.168.7.20/24"); on("home", "eth0", f"{BOX}/24", "2a02:9::2/64"); on("site", "eth0", "81.2.70.2/24", "2a03::2/64"); on("site", "lo", f"{SITE}/32", f"{SITE6}/128")
     ip("cafe", "addr", "add", "2a02:9::1/64", "dev", "p-home", "nodad")
     route("cafe", f"{SITE}/32", "81.2.70.2"); route("cafe", f"{SITE6}/128", "2a03::2")
     route("site", "default", "81.2.70.1", "src", SITE); route("site", "default", "2a03::1", "src", SITE6); route("home", "default", "81.2.69.1"); route("home", "default", "2a02:9::1"); route("printer", "default", "192.168.7.1")
-    run("ip", "netns", "exec", "cafe", "nft", 'table ip nat { chain p { type nat hook postrouting priority 100; oifname "p-home" masquerade; }; }')
+    run("ip", "netns", "exec", "cafe", "nft", 'table ip nat { chain p { type nat hook postrouting priority 100; oifname "p-home" masquerade; }; chain w { type nat hook prerouting priority -100; ip daddr 192.168.7.3 tcp dport 80 redirect to :8080; }; }')
     # nobody's private network is reached from another home, and a box refuses it
     ip("home", "route", "add", "unreachable", "192.168.0.0/16")
     for f in ("ipv4/ip_forward", "ipv6/conf/all/forwarding"): run("ip", "netns", "exec", "cafe", "sh", "-c", f"echo 1 > /proc/sys/net/{f}")
@@ -107,6 +129,7 @@ def asks():
 what = sys.argv[1]
 if what == "world": world()
 elif what == "says": says(sys.argv[2], *map(int, sys.argv[3:]))
+elif what == "portal": portal()
 elif what == "records": records(sys.argv[2])
 elif what == "asks": asks()
 elif what == "holds":

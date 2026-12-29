@@ -17,6 +17,9 @@ for who, ports in {"cafe": "53 80", "printer": "80", "site": "80 443"}.items():
 # the box asks its names of a server of its home's
 runs("says-home", f"exec ip netns exec home {nix['cafe']} says home 53")
 runs("box", f"exec ip netns exec home {nix['privnet']} way home 81.2.69.142:7000 81.2.69.142:53")
+runs("portal", f"exec ip netns exec cafe {nix['cafe']} portal")
+# a program of this computer's own, which no page may lead to
+runs("own", "exec python3 -m http.server 9999 --bind 0.0.0.0 --directory /etc/ssh")
 runs("records", f"exec ip netns exec cafe {nix['cafe']} records /tmp/sent")
 machine.wait_until_succeeds("test -e /tmp/sent && systemctl is-active box says-home says-site")
 
@@ -122,6 +125,71 @@ with subtest("the box gone: stopped, until it is back"):
     through()
     nothing_beside("the box is back")
 
+def signs_in(home="192.168.1.0/24"):
+    machine.succeed(f"rm -f {WAY}.sign")
+    machine.succeed(f"{ANN} systemd-run --user --collect --slice commonty.slice --unit signin sh -c '(echo a-word; exec sleep 7777) | {nix['privnet']} way signin {home} > {WAY}.sign 2>&1'")
+    machine.wait_until_succeeds(f"grep -q there {WAY}.sign", timeout=30)
+
+
+def page(url, more="", who="window:a-word"):
+    out = machine.execute(f"sudo -u ann curl -gsSLm 15 -w ' %{{http_code}}' -x http://{who}@127.0.0.1:7480 {more} '{url}' 2>&1")[1]
+    print(url, out)
+    return out
+
+
+with subtest("a sign-in: one window alone reaches the Wi-Fi's page, and it leads nowhere else"):
+    machine.succeed("systemctl stop box")
+    is_("Trying", 120)
+    nothing_beside("before a sign-in")
+    signs_in()
+    # not before the Wi-Fi has answered with it
+    for to in ("10.9.0.1", "far.hotel"):
+        assert "403" in page(f"http://{to}:8080/"), to
+    for url in ("http://example.com/", "http://10.9.0.1:8080/", "http://portal.hotel:8080/", "http://192.168.7.1:8080/"):
+        assert page(url) == "the hotel's page 200", url
+    # that one says its word and stays open
+    assert "site" in page("http://93.184.215.14/", "-p --http0.9 -m 5")
+    # every other program meanwhile
+    stopped()
+    # that one alone, whatever it answers with later
+    for url in ("http://10.9.0.2:8080/", "http://example.com/?http://10.9.0.2:8080/"):
+        assert "403" in page(url), url
+    # by name, by a redirect, by a connection through it
+    traps = ["127.0.0.1", "loop.trick", "own.trick", "192.168.7.50", "home.trick", "192.168.1.1", "ours.trick", "100.64.0.9", "198.18.0.1", "10.0.2.15"]
+    # this curl sends nothing for an IPv6 address through a proxy: those by hand
+    six = ["[::1]:9999", "[::ffff:127.0.0.1]:9999", "[fe80::1]:8080"]
+    tried = [f"-L http://{to}:9999/" for to in traps] + [f"-L http://portal.hotel:8080/?http://{to}:9999/" for to in traps] + [f"-p http://{to}:9999/" for to in traps]
+    machine.succeed("cat > /tmp/traps <<'EOF'\n" + "\n".join(
+        [f"echo \"$(curl -gsm 15 -o /dev/null -w '%{{http_code}} %{{http_connect}}' -x http://window:a-word@127.0.0.1:7480 '{a.split()[1]}' {a.split()[0]}) {a}\"" for a in tried]
+        + [f"echo \"$(printf '{how} HTTP/1.1\\r\\nProxy-Authorization: Basic d2luZG93OmEtd29yZA==\\r\\n\\r\\n' | timeout 10 curl -s telnet://127.0.0.1:7480 | head -n1 | cut -d' ' -f2) {how}\"" for to in six for how in (f"GET http://{to}/", f"CONNECT {to}")]
+    ) + "\nEOF")
+    said = machine.succeed("sudo -u ann sh /tmp/traps").splitlines()
+    print("\n".join(said))
+    assert len(said) == 36 and all("403" in l.split()[:2] for l in said), said
+    assert "407" in page("http://portal.hotel:8080/", who="window:another")
+    assert "GET" not in machine.succeed("journalctl -u own --no-pager")
+    said = machine.succeed("journalctl -u portal --no-pager")
+    assert "/ {" in said and "roxy" not in said, said
+    ways = {("17", "192.168.7.1", "53"), ("6", "192.168.7.1", "8080"), ("6", "192.168.7.3", "80"), ("6", "10.9.0.1", "8080"), ("6", "93.184.215.14", "80")}
+    got = sent()
+    # <time> <interface> proto <number> <from> <port> > <to> <port>
+    beside = [l for l in got if tuple(l.split()[i] for i in (3, 7, 8)) not in ways]
+    assert got and not beside, "\n".join(beside[:20])
+
+with subtest("the sign-in ends with the app"):
+    machine.succeed("pkill -KILL -fx 'sleep 7777'")
+    machine.wait_until_fails("systemctl --user -M ann@ is-active signin", timeout=10)
+    assert "the hotel" not in page("http://portal.hotel:8080/")
+    # the same page where a box of theirs stands in such a range
+    signs_in("10.9.0.0/24")
+    assert "403" in page("http://example.com/")
+    machine.succeed("pkill -KILL -fx 'sleep 7777'")
+    machine.wait_until_fails("systemctl --user -M ann@ is-active signin", timeout=10)
+    machine.succeed(": > /tmp/sent")
+    nothing_beside("after the sign-in")
+    runs("box", f"exec ip netns exec home {nix['privnet']} way home 81.2.69.142:7000 81.2.69.142:53")
+    is_("Through", 120)
+
 with subtest("what holds it shut is killed, or its rules are taken: shut again, never open"):
     machine.succeed("systemctl kill -s KILL commonty-internet-through-home")
     through()
@@ -137,12 +205,18 @@ with subtest("what holds it shut is killed, or its rules are taken: shut again, 
     nothing_beside("with its ways back")
 
 with subtest("another network"):
+    signs_in()
     machine.succeed("ip addr flush dev wifi0; ip link set wifi0 down")
     machine.succeed("ip addr add 10.44.0.50/24 dev wifi1; ip link set wifi1 up; ip route add default via 10.44.0.1 dev wifi1")
     # as long as nobody answers it does not say that it goes
     asks("wifi1")
     asks("wifi1")
     is_("Through", 120)
+    machine.wait_until_succeeds(f"tail -n1 {WAY}.sign | grep -qE 'another network|no network'", timeout=10)
+    # over by itself, with the app still there
+    machine.succeed("pgrep -fx 'sleep 7777'")
+    machine.wait_until_fails("pgrep -fx '[^ ]*privnet way signin .*'", timeout=10)
+    machine.succeed("pkill -fx 'sleep 7777'")
     through("wifi1")
     nothing_beside("on another network")
 

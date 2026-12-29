@@ -25,6 +25,10 @@ tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time", "io-
 # the in-app network, where the OS gives no interface (userspace)
 smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-cubic", "socket-udp"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# which addresses are public (out/signin.rs)
+commonty-compute-core = { path = "../compute/core" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
