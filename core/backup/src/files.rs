@@ -54,6 +54,17 @@ impl Restored {
     pub fn whole(&self) -> bool {
         self.left_out.is_empty()
     }
+
+    /// What another call did, told with this
+    pub fn add(&mut self, one: Restored) {
+        self.files += one.files;
+        self.folders += one.folders;
+        self.links += one.links;
+        self.bytes += one.bytes;
+        self.renamed.extend(one.renamed);
+        self.kept.extend(one.kept);
+        self.left_out.extend(one.left_out);
+    }
 }
 
 /// What becomes of something that is there under the same name
@@ -78,7 +89,7 @@ pub fn restore_backup(store: &dyn BackupStore, device: &str, time: &str, into: &
     for r in &snap.roots {
         let mut e = Entry::new(&last_name(&r.path), Kind::Dir);
         e.content = Content::Tree(r.tree.clone());
-        merge(&mut out, restore_entry(store, &e, into, Put::Beside)?);
+        out.add(restore_entry(store, &e, into, Put::Beside)?);
     }
     Ok(out)
 }
@@ -107,16 +118,6 @@ struct Work<'a> {
     out: Restored,
     // by the group and the bytes: the first one put back
     linked: HashMap<u64, (Content, PathBuf)>,
-}
-
-fn merge(all: &mut Restored, one: Restored) {
-    all.files += one.files;
-    all.folders += one.folders;
-    all.links += one.links;
-    all.bytes += one.bytes;
-    all.renamed.extend(one.renamed);
-    all.kept.extend(one.kept);
-    all.left_out.extend(one.left_out);
 }
 
 impl Work<'_> {

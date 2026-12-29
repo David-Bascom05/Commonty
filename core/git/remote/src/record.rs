@@ -647,6 +647,7 @@ mod tests {
             owner: owner.verifying_key().to_bytes(),
             root: Some(owner.verifying_key().to_bytes()),
             devices: devices.iter().map(|d| d.verifying_key().to_bytes()).collect(),
+            left: Default::default(),
         }
     }
 

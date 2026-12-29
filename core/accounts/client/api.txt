@@ -149,7 +149,7 @@ crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
 crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
-crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
+crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64, Option<Key>)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>
 crate::users: impl Users :: pub fn mailbox_get(&self, id: &str) -> Result<Option<Vec<u8>>, String>
 crate::users: impl Users :: pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String>
@@ -167,7 +167,7 @@ crate::users: impl Users :: pub fn publish_mail_key(&self, account: &Key, by: &d
 crate::users: impl Users :: pub fn purge_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn read_copy(&self, c: &dyn LogCopy) -> Result<State, String>
 crate::users: impl Users :: pub fn records(&self) -> Vec<Record>
-crate::users: impl Users :: pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)])
+crate::users: impl Users :: pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64, Option<Key>)])
 crate::users: impl Users :: pub fn remove_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn remove_way(&self, account: &Key, by: &dyn Speaker, key: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn restore_account(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>

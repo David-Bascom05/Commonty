@@ -4,8 +4,25 @@
 //! after only where the person turned that on
 use commonty_accounts::strength;
 use commonty_passwords::{api::Api, leaks};
+use commonty_web::{Fetch, Web};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+/// The service that knows the leaked passwords, given five characters of a
+/// hash (core leaks.rs). Its answer is padded, so that its length says nothing
+/// to whoever watches the line
+pub fn leaks_with(prefix: &str) -> Result<String, String> {
+    if prefix.len() != 5 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("five characters of a hash, no more".into());
+    }
+    let max = 1 << 20;
+    let r = Web::default().saying("Add-Padding", "true").get(&format!("https://api.pwnedpasswords.com/range/{prefix}"), max)?;
+    match r.status {
+        200 if r.body.len() <= max => String::from_utf8(r.body).map_err(|e| e.to_string()),
+        200 => Err("the service answered too much".into()),
+        other => Err(format!("the service answered {other}")),
+    }
+}
 
 // the logins looked at: their ids and passwords
 fn logins(items: &Value) -> Vec<(&str, &str, &Value)> {

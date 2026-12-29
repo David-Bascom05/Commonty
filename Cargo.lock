@@ -1557,6 +1557,7 @@ dependencies = [
  "commonty-ai",
  "commonty-app-ai",
  "commonty-app-authn",
+ "commonty-app-backup",
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
@@ -1698,6 +1699,7 @@ dependencies = [
  "commonty-backup",
  "commonty-storage",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
@@ -1938,13 +1940,17 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "image",
+ "rcgen",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
+ "webpki-roots 1.0.12",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -2035,17 +2041,31 @@ name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
  "commonty-storage",
+ "commonty-storage-net",
+ "commonty-web",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
+ "hex",
+ "image",
+ "png",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2053,16 +2073,22 @@ name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
  "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-loopback",
  "commonty-passwords",
  "commonty-storage",
+ "commonty-web",
+ "ed25519-dalek 2.2.0",
  "serde_json",
  "tempfile",
- "ureq",
+ "zeroize",
 ]
 
 [[package]]
@@ -2197,6 +2223,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zstd",
+]
+
+[[package]]
+name = "commonty-backup-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
 ]
 
 [[package]]
@@ -2989,6 +3022,7 @@ dependencies = [
  "cbc",
  "chacha20 0.10.2",
  "commonty-loopback",
+ "commonty-web",
  "flate2",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
@@ -3485,6 +3519,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-voice",
  "libloading 0.8.9",
+]
+
+[[package]]
+name = "commonty-web"
+version = "0.1.0"
+dependencies = [
+ "ureq",
 ]
 
 [[package]]
@@ -4891,12 +4932,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -14348,9 +14388,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -14383,9 +14423,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

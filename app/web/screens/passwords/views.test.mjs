@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sections, firstScreen, emptyList, notHere, passwordCheck } from "./views.js";
+import { sections, firstScreen, emptyList, notHere, passwordCheck, movesAlong, unreadLine } from "./views.js";
 
 test("the sidebar names the kinds, with counts, and no tab says Items, Sends or Emergency", () => {
   const s = sections({ counts: { all: 9, login: 7, passkey: 2 }, folders: [{ id: "f1", name: "Family", count: 4 }], trash: 0, links: null });
@@ -53,6 +53,14 @@ test("an empty list says one line and offers its one action", () => {
   assert.equal(emptyList({ category: "identity", rows: 0 }).line, "No identities yet");
   assert.equal(emptyList({ category: "trash", rows: 0 }).action, null);
   assert.equal(emptyList({ category: "folder:f1", rows: 0 }).line, "Nothing in this folder yet");
+});
+
+test("what goes along into a shared folder is named", () => {
+  assert.equal(movesAlong({ login: { password: "p" } }), "with its password");
+  assert.equal(movesAlong({ login: { password: "p", totp: "t", fido2Credentials: [{}] }, passwordHistory: [{}] }), "with its password, one-time code, passkey and older passwords");
+  assert.equal(movesAlong({ type: 2, notes: "n" }), "with everything in it");
+  assert.match(unreadLine(1), /^1 entry in this folder is left out: it /);
+  assert.match(unreadLine(3), /^3 entries in this folder are left out: they /);
 });
 
 test("what is not on this device yet is named", () => {

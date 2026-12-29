@@ -103,7 +103,7 @@ fn world() -> std::sync::MutexGuard<'static, World> {
             i.name = name.into();
             i.game = "valheim-bepinex".into();
             let save = i.worlds.len() as u64 + 1;
-            i.worlds.push(commonty_app_games::games_worlds::World { version: v, save, at, bytes: 18 });
+            i.worlds.push(commonty_app_games::games_worlds::World { version: v, save, at, bytes: 18, without_mods: false });
             let b = serde_json::to_vec(&i).unwrap_or_default();
             put(&mut w, &path, b);
         }
@@ -465,8 +465,10 @@ impl Source for Stand {
         Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
     }
 
-    fn sign_invites(&self, _: &str, invited: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
-        world().added = invited.iter().filter(|k| **k != ANA).copied().collect();
+    fn change_invites(&self, _: &str, who: [u8; 32], stand: commonty_app_device::invites::Stand) -> Result<(), String> {
+        let added = &mut world().added;
+        added.retain(|k| *k != who);
+        added.extend((stand == commonty_app_device::invites::Stand::Invited && who != ANA).then_some(who));
         Ok(())
     }
 

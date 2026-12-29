@@ -5,7 +5,7 @@ use crate::flat::Flat;
 use crate::lock::{same, whole};
 use crate::marks::{annotations, key, name, reals};
 use crate::retype::content;
-use crate::rewrite::{deflated, file};
+use crate::rewrite::{deflated, file, Lock};
 use crate::running::{left_open, plain, resources};
 use crate::Refused;
 use commonty_pdf::content::operations;
@@ -176,10 +176,10 @@ pub fn sheets(doc: &Document, how: Sheets, cancel: &Cancel) -> Result<Document, 
     let mut catalog = Dict::from([(key("Type"), name("Catalog")), (key("Pages"), tree)]);
     catalog.extend(["Version", "Extensions", "OCProperties", "OutputIntents", "Metadata", "Lang"].iter().filter_map(|k| Some((key(k), old.get(&key(k))?.clone()))));
     f.out.changed.insert(root.num, Object::Dict(catalog));
-    let new = Document::open(append(doc, &f.out.changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &f.out.changed)?, cancel)?;
     check(doc, &new, &f.out.changed)?;
     let plan = whole(&new, cancel)?;
-    let last = same(&plan, &new, Document::open(file(&new, &plan, None, cancel)?, doc.limits().clone(), cancel)?, cancel)?;
+    let last = same(&plan, &new, new.changed(file(&new, &plan, Lock::Same, cancel)?, cancel)?, cancel)?;
     if last.pages(cancel)?.len() != count {
         return Err(Refused::ReadBack("its pages"));
     }

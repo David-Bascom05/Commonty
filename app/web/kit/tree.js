@@ -1,10 +1,11 @@
+import { carry, FAR } from "./carry.js";
 import { Kit, el, icon, link, prop } from "./dom.js";
 
 // Things in folders, for a sidebar: each folder opens and closes in place.
 // `items`: the top's entries [{ name, path, dir, kids, icon, mark, fixed }]:
 //   `path` tells one from every other, `kids` are the entries in it, `dir` a
-//   folder whose entries `load(path)` promises, `mark` a sign (an emoji) in
-//   place of the icon, `fixed` one that is not dragged
+//   folder whose entries `load(path)` promises, `mark` a sign (an emoji, or a
+//   function that makes an element) in place of the icon, `fixed` one that is not dragged
 // `open`: the paths shown open; a Set is the screen's own, kept up to date.
 // `current`: the path shown. `label`: what the tree is of.
 // `pick(entry)`: pressing a name goes there, a folder's too, and its arrow
@@ -17,7 +18,6 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // `more` set is not all yet, and is asked again
 // `change(path, { name, mark })` shows another name or sign in its row.
 // Up, Down, Home, End; Right opens and goes in, Left closes and goes out
-const FAR = 5; // so many pixels are a drag and no press
 
 // A press whose row is made anew before the release (an answer came) has no
 // click from the browser: it is given to the same place of the new row
@@ -61,7 +61,7 @@ class Tree extends Kit {
   within(e) { return e.kids ?? this.kids.get(e.path) ?? []; }
   row(e, depth) {
     const { path } = e, on = path === this.opt("current"), folder = e.kids ? e.kids.length > 0 : Boolean(e.dir), open = folder && this.opened.has(path);
-    const inner = [e.mark ? el("span", { className: "mark", text: e.mark, ariaHidden: "true" }) : icon(e.icon ?? (e.dir ? "folder" : "file"), 16), el("span", { className: "label", text: e.name, title: this._pick ? e.name : path })];
+    const inner = [e.mark ? el("span", { className: "mark", ariaHidden: "true" }, typeof e.mark === "function" ? e.mark() : e.mark) : icon(e.icon ?? (e.dir ? "folder" : "file"), 16), el("span", { className: "label", text: e.name, title: this._pick ? e.name : path })];
     const goes = !this._pick && !e.dir;
     const name = goes ? link(this._href ? this._href(path, false) : "#", { className: "name", tabIndex: -1 }, ...inner)
       : el("span", { className: "name", onclick: () => (this._pick ? this._pick(e) : this.toggle(path)) }, ...inner);
@@ -84,37 +84,12 @@ class Tree extends Kit {
   drags(r, e) {
     r.classList.add("takes");
     if (e.fixed) return;
-    r.addEventListener("pointerdown", (d) => {
-      if (d.button || d.pointerType !== "mouse") return;
-      let over = null, far = false;
-      const mark = (to) => { over?.classList.remove("over"); over = to; over?.classList.add("over"); };
-      const move = (m) => {
-        if (!far && Math.hypot(m.clientX - d.clientX, m.clientY - d.clientY) < FAR) return;
-        far = true;
-        r.classList.add("moved");
-        const at = document.elementFromPoint(m.clientX, m.clientY)?.closest(`c-tree .takes, ${this._drag}`);
-        mark(at && (at.dataset.path === undefined || this.takes(e.path, at.dataset.path)) ? at : null);
-      };
-      const end = () => {
-        for (const [type, f] of on) document.removeEventListener(type, f, true);
-        mark(null);
-        r.classList.remove("moved");
-      };
-      const up = () => {
-        const to = over;
-        end();
-        if (!far) return;
-        // it was no press on the name: the click of this release goes nowhere, the next press's does
-        const stop = (c) => { c.preventDefault(); c.stopPropagation(); off(); };
-        const off = () => { document.removeEventListener("click", stop, true); document.removeEventListener("pointerdown", off, true); };
-        document.addEventListener("click", stop, true);
-        document.addEventListener("pointerdown", off, true);
-        setTimeout(off);
-        if (to) this._move?.(e.path, to.dataset.path, to);
-      };
-      const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };
-      const on = [["pointermove", move], ["pointerup", up], ["pointercancel", end], ["keydown", key]];
-      for (const [type, f] of on) document.addEventListener(type, f, true);
+    carry(r, {
+      over: (x, y) => {
+        const at = document.elementFromPoint(x, y)?.closest(`c-tree .takes, ${this._drag}`);
+        return at && (at.dataset.path === undefined || this.takes(e.path, at.dataset.path)) ? at : null;
+      },
+      drop: (to) => this._move?.(e.path, to.dataset.path, to),
     });
   }
   toggle(path) {

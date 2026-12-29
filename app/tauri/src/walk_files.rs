@@ -84,6 +84,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
             "uploads" => Ok(uploads(&act)),
             "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
                 "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
+            "acrossReaders" => Ok(json!({ "to": [{ "name": "overview.txt", "readers": ["david", "ann"], "change": ["david", "ann"] }] })),
             _ => Err("Only in your own files".into()),
         };
     }

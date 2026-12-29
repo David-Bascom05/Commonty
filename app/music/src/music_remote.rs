@@ -485,6 +485,7 @@ pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::sync::mpsc;
 
     // a server of one file that does ranges (or does not), counting what it is asked
     pub(crate) fn serve(file: Vec<u8>, ranges: bool) -> (String, Arc<AtomicUsize>) {
@@ -663,13 +664,20 @@ pub(crate) mod tests {
     }
 
     // a server that sends an answer 8 KB at a time, and how much of all its answers went out
-    fn drips(file: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+    fn drips(file: Vec<u8>) -> (String, Arc<AtomicUsize>) { let (url, sent, _, _) = drips_to(file, usize::MAX); (url, sent) }
+
+    // the same, and the first answer to reach the byte `at` waits there until told, then sends on, slower, and
+    // says whether the line was closed before the answer was whole: that, and no clock, is "nothing more comes".
+    // It is through long before SOON: the client closes the line by itself then, which would look the same
+    fn drips_to(file: Vec<u8>, at: usize) -> (String, Arc<AtomicUsize>, mpsc::Sender<()>, mpsc::Receiver<bool>) {
+        let ((go, told), (say, closed)) = (mpsc::channel(), mpsc::channel());
+        let held = Arc::new(Mutex::new(Some((told, say))));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}/a.mp3", l.local_addr().unwrap().port());
         let sent = Arc::new(AtomicUsize::new(0));
         let n = sent.clone();
         std::thread::spawn(move || for c in l.incoming().flatten() {
-            let (file, n) = (file.clone(), n.clone());
+            let (file, n, held) = (file.clone(), n.clone(), held.clone());
             std::thread::spawn(move || -> io::Result<()> {
                 let mut r = BufReader::new(c.try_clone()?);
                 let (mut c, mut line, mut want) = (c, String::new(), (0, 0));
@@ -677,32 +685,45 @@ pub(crate) mod tests {
                     if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (a, b) = v.trim().split_once('-').unwrap(); want = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()); }
                     line.clear();
                 }
+                r.get_ref().set_read_timeout(Some(Duration::from_millis(200)))?; // now: macOS takes none once the client has closed
                 write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", want.0, want.1, file.len(), want.1 - want.0 + 1)?;
-                for part in file[want.0..=want.1].chunks(8 * 1024) { c.write_all(part)?; n.fetch_add(part.len(), Ordering::SeqCst); std::thread::sleep(Duration::from_millis(40)); }
+                let (mut from, mut say) = (want.0, None);
+                for part in file[want.0..=want.1].chunks(STEP) {
+                    if let Some((told, closed)) = if from == at { held.lock().unwrap().take() } else { None } {
+                        let _ = told.recv_timeout(Duration::from_secs(20));
+                        say = Some(closed);
+                    }
+                    let gone = c.write_all(part).is_err();
+                    if !gone { n.fetch_add(part.len(), Ordering::SeqCst); }
+                    from += part.len();
+                    let Some(say) = &say else { if gone { break; } std::thread::sleep(Duration::from_millis(40)); continue };
+                    // closed once the answer is whole, it was read to its end
+                    if gone || from <= want.1 && match r.read(&mut [0u8; 1]) { Ok(k) => k == 0, Err(e) => !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) } { let _ = say.send(true); return Ok(()); }
+                }
+                if let Some(say) = say { let _ = say.send(false); }
                 Ok(())
             });
         });
-        (url, sent)
+        (url, sent, go, closed)
     }
 
     #[test]
     fn what_was_asked_ahead_stops_when_another_song_is_pressed_and_is_whole_when_it_is_played() {
         let file = data(BLOCK as usize * 6);
-        let (url, sent) = drips(file.clone());
+        let second = BLOCK as usize + STEP;
+        let (url, sent, go, closed) = drips_to(file.clone(), second);
         let r = Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false)));
         let until = |n: usize| { let t = std::time::Instant::now(); while sent.load(Ordering::SeqCst) < n { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(2)); } };
         r.ahead(true);
         std::thread::scope(|s| {
             let warm = s.spawn(|| r.warm());
-            until(BLOCK as usize + 1); // its second part is on its way
+            until(second); // its second part is on its way
             r.ahead(false);
+            go.send(()).unwrap();
             assert!(warm.join().unwrap().is_err());
         });
-        std::thread::sleep(Duration::from_millis(300)); // the server finds the line closed
+        assert!(closed.recv().unwrap(), "the rest of the answer was still read");
         let went = sent.load(Ordering::SeqCst);
-        assert!(went < (HEAD * BLOCK) as usize, "the rest of the answer never came: {went}");
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(sent.load(Ordering::SeqCst), went);
         assert!(r.warm().is_err(), "nor is it asked for by one who comes late");
         assert_eq!(sent.load(Ordering::SeqCst), went);
         // pressed after all, it plays to its end; and a player that waited for the start asked ahead asks itself
@@ -741,27 +762,25 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_ends_what_is_fetched_behind_the_player_and_none_begins_while_locked() {
+        let _one = crate::music::tests::one_at_a_time();
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
         let file = data(BLOCK as usize * 40);
-        let (url, sent) = drips(file.clone());
+        let next = (HEAD * BLOCK) as usize + STEP; // into the first part behind the start
+        let (url, sent, go, closed) = drips_to(file.clone(), next);
         let net = Net { up: Arc::new(|| true), ..net_of(&d) };
-        let play = |sent: &AtomicUsize, blocks: u64| {
-            let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), net.clone());
-            for i in 0..blocks { play.read_at(i * BLOCK, &mut [0u8; 4096]).unwrap(); }
-            (play, sent.load(Ordering::SeqCst))
-        };
+        let first = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), net.clone());
         // the last part of the start plays: what follows it is on its way
-        let (first, before) = play(&sent, HEAD);
+        for i in 0..HEAD { first.read_at(i * BLOCK, &mut [0u8; 4096]).unwrap(); }
         let t = std::time::Instant::now();
-        while sent.load(Ordering::SeqCst) <= before { assert!(t.elapsed().as_secs() < 20, "it is fetched while unlocked"); std::thread::sleep(Duration::from_millis(2)); }
+        while sent.load(Ordering::SeqCst) < next { assert!(t.elapsed().as_secs() < 20, "it is fetched while unlocked"); std::thread::sleep(Duration::from_millis(2)); }
         d.lock(commonty_app_core::lock::Why::Asked);
-        std::thread::sleep(Duration::from_millis(300)); // what was on the line lands, and the server finds it closed
-        let after = sent.load(Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(sent.load(Ordering::SeqCst), after, "nothing more came after the lock");
-        assert!(first.file.onward.0.lock().unwrap().is_empty(), "and nobody waits for it");
+        go.send(()).unwrap(); // what was on the line lands
+        assert!(closed.recv().unwrap(), "still read after the lock");
+        assert!(!first.file.here(HEAD), "nor is it kept");
+        let t = std::time::Instant::now();
+        while !first.file.onward.0.lock().unwrap().is_empty() { assert!(t.elapsed().as_secs() < 20, "and nobody waits for it"); std::thread::sleep(Duration::from_millis(2)); }
         // locked, none begins, and none is waited for
         assert!(!(net.behind)(Box::new(|_| unreachable!("locked"))));
     }
@@ -788,16 +807,16 @@ pub(crate) mod tests {
     #[test]
     fn a_part_read_for_a_song_left_stops_on_its_way() {
         let file = data(BLOCK as usize * 12);
-        let (url, sent) = drips(file.clone());
+        let (url, sent, go, closed) = drips_to(file.clone(), BLOCK as usize * 6 + STEP);
         let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), there());
         std::thread::scope(|s| {
             let read = s.spawn(|| play.read_at(BLOCK * 6 + BLOCK / 2 + 1, &mut [0u8; 64]));
-            while sent.load(Ordering::SeqCst) == 0 { std::thread::sleep(Duration::from_millis(2)); }
+            while sent.load(Ordering::SeqCst) < STEP { std::thread::sleep(Duration::from_millis(2)); }
             assert!(play.stop());
+            go.send(()).unwrap();
             assert!(read.join().unwrap().is_err());
         });
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(sent.load(Ordering::SeqCst) < 2 * BLOCK as usize, "it was not read to its end");
+        assert!(closed.recv().unwrap(), "it was read to its end");
     }
 
     // the server goes away in the middle and comes back at the same address: with the network away that is

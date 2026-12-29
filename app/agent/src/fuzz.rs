@@ -214,6 +214,49 @@ fn the_requests_the_fuzz_starts_from_are_requests() {
     }
 }
 
+static WHERE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+static HELD: Mutex<Vec<std::os::fd::OwnedFd>> = Mutex::new(Vec::new());
+
+// the app's end of the connection held a second time, as a process holds it
+// that starts between a Mac's accept and its close-on-exec (two steps there)
+fn a_program_beside_one_that_holds_its_connection(pid: u32) -> Option<Program> {
+    use std::os::fd::BorrowedFd;
+    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(256, 4096) as i32;
+    for fd in 3..limit {
+        let mut listens: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // a socket, not the one that listens
+        if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut listens as *mut libc::c_int).cast(), &mut size) } != 0 || listens != 0 {
+            continue;
+        }
+        let Ok(copy) = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned() else { continue };
+        let socket = UnixStream::from(copy);
+        if socket.local_addr().is_ok_and(|a| a.as_pathname() == WHERE.get().map(|p| p.as_path())) {
+            guard(&HELD).push(socket.into());
+        }
+    }
+    a_new_program(pid)
+}
+
+#[test]
+fn a_connection_ends_for_the_command_also_while_another_process_holds_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = WHERE.get_or_init(|| tmp.path().join("agent").join("agent.sock")).clone();
+    let app = Arc::new(App { session: AtomicU64::new(1), seen: Mutex::new(Seen::default()) });
+    let server = Server::start_as(app, Listener::bind(&path).unwrap(), &tmp.path().join("in"), a_program_beside_one_that_holds_its_connection);
+    let mut socket = UnixStream::connect(&path).unwrap();
+    // only a connection never ended meets this
+    socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    socket.write_all(&frame(b'J', br#"{"version":0,"service":"git","interactive":false}"#)).unwrap();
+    let mut answer = Vec::new();
+    let ended = socket.read_to_end(&mut answer);
+    assert!(!guard(&HELD).is_empty(), "nobody else held the connection");
+    assert!(String::from_utf8_lossy(&answer).contains("another version of Commonty"), "{answer:?}");
+    ended.expect("the connection was not ended");
+    server.stop();
+    guard(&HELD).clear();
+}
+
 #[test]
 fn whatever_comes_down_the_socket_only_what_may_be_is_served() {
     let seed = number("AGENT_FUZZ_SEED", 1);
