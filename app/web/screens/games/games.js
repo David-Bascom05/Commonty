@@ -89,6 +89,16 @@ export function warm() {
   });
   return warming;
 }
+// the servers people who are no friends invited this person to, each waiting
+// for a yes (Home says so)
+export function offered() {
+  const mine = sitting;
+  return ask({ do: "servers" }).then((s) => {
+    if (mine !== sitting) return [];
+    servers = s;
+    return s.offers ?? [];
+  });
+}
 // commands sent this session, by server, and how many lines a console keeps
 const history = new Map();
 const KEPT_LINES = 5000;
