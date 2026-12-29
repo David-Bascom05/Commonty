@@ -512,16 +512,17 @@ pub fn scan_code() -> Result<String, String> {
     }
 }
 
-/// The code of a `commonty.org/add` link the app was opened with, once
+/// The link the app was opened with, checked, once (core's `opened`)
 #[tauri::command(async)]
-pub fn opened_code() -> Option<String> {
+pub fn opened_link(device: State<'_, Device>) -> Option<commonty_app_core::commands::Opened> {
     #[cfg(target_os = "android")]
     {
-        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+        let _ = device;
+        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::opened(&l))
     }
     #[cfg(not(target_os = "android"))]
     {
-        None
+        device.opened.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 
@@ -597,7 +598,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let d = app.dialog().file();
         let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
         let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
-        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths, false);
     }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]

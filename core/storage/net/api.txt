@@ -18,6 +18,7 @@ crate: pub mod game
 crate: pub mod link
 crate: pub mod listed
 crate: pub mod mine
+crate: pub mod my_servers
 crate: pub mod network
 crate: pub mod noise
 crate: pub mod observe
@@ -422,6 +423,7 @@ crate::copies: pub trait Payment: Send + Sync :: fn units(&self, cpu_millis: u64
 crate::disks: impl DiskServers
 crate::disks: impl DiskServers :: pub fn new(key: SigningKey, disks: Vec<(u64, Option<PieceServer>)>, states: Vec<(u64, PathBuf)>) -> DiskServers
 crate::disks: impl DiskServers :: pub fn servers(&self) -> Vec<Arc<PieceServer>>
+crate::disks: impl DiskServers :: pub fn set_my_servers(&self, m: Arc<crate::my_servers::MyServers>)
 crate::disks: impl Handle for DiskServers
 crate::disks: impl Handle for PieceServer
 crate::disks: impl PieceStore for Watched
@@ -468,6 +470,7 @@ crate::game: pub fn place_of(keeper: &Keeper, router: &Router, peer: &NodeKey, n
 crate::game: pub fn shown(place: Place, ask: &Value, mut answer: Value) -> Value
 crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
+crate::game: pub struct Game :: pub mine: Option<Arc<crate::my_servers::MyServers>>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
 crate::link: impl Link
@@ -522,10 +525,31 @@ crate::mine: impl WorkerSlots
 crate::mine: impl WorkerSlots :: pub fn new(base: &str, asker: Arc<dyn KeySigner>) -> WorkerSlots
 crate::mine: pub struct WorkerSlots
 crate::mine: pub use commonty_storage::mine::
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub carrier: Key
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub network: Network
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub seq: u64
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub thing: String
+crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub until: u64
+crate::my_servers: impl MyServers
+crate::my_servers: impl MyServers :: pub fn answer(&self, req: &Request) -> Answer
+crate::my_servers: impl MyServers :: pub fn list(&self, from: &Key, ask: &Value) -> Value
+crate::my_servers: impl MyServers :: pub fn told(&self, here: &NodeKey, from: &NodeKey, record: &str) -> Result<Option<u64>, String>
+crate::my_servers: pub fn ask(store: &crate::remote::RemoteStore, asking: &Value) -> std::io::Result<Value>
+crate::my_servers: pub fn asking(chain: &Account, records: &[Vec<u8>]) -> Value
+crate::my_servers: pub fn mine(v: &Value, me: &Key, controller: &ed25519_dalek::VerifyingKey, boxes: &[Key], now: u64) -> Option<Mine>
+crate::my_servers: pub fn relays(v: &Value, worker: &Key, boxes: &[Key], now: u64) -> Vec<commonty_transport::RelaySpec>
+crate::my_servers: pub struct MyServers
+crate::my_servers: pub struct MyServers :: pub book: Box<dyn Fn() -> Book + Send + Sync>
+crate::my_servers: pub struct MyServers :: pub guests: BoxGuests
+crate::network: impl GuestsDue
+crate::network: pub const GUESTS_EVERY: u64
 crate::network: pub fn chains(stores: &[Arc<dyn PieceStore>], owners: &[[u8; 32]]) -> Vec<Vec<u8>>
-crate::network: pub fn feed_own(hub: Arc<commonty_feed::Hub>, keeper: Arc<Keeper>, users: String, stores: Vec<Arc<dyn PieceStore>>, data: std::path::PathBuf, every: Duration)
+crate::network: pub fn feed_own(hub: Arc<commonty_feed::Hub>, keeper: Arc<Keeper>, users: String, stores: Vec<Arc<dyn PieceStore>>, data: std::path::PathBuf, every: Duration, owner: Option<[u8; 32]>, mine: Mine)
+crate::network: pub fn guests_of(agent: &ureq::Agent, base: &str, owner: &[u8; 32], key: &ed25519_dalek::SigningKey, entry: &crate::allowance::BoxEntry) -> Result<Vec<Vec<u8>>, crate::removed::Failed>
 crate::network: pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, String>
 crate::network: pub fn signers(cfg: &Config) -> Option<Signers>
+crate::network: pub type Mine = Box<dyn Fn() -> Option<(ed25519_dalek::SigningKey, crate::allowance::BoxEntry)> + Send>
 crate::noise: impl Client
 crate::noise: impl Client :: pub fn connect(url: &str, box_key: &Key) -> io::Result<Client>
 crate::noise: impl Client :: pub fn exchange(&mut self, frame: &[u8]) -> io::Result<Vec<u8>>
@@ -746,40 +770,28 @@ crate::relay_check: pub struct RelayRole :: pub stale: u64
 crate::relay_check: pub struct Running
 crate::relay_check: pub struct Running :: pub relay: Arc<commonty_transport::relay::Relay>
 crate::relay_check: pub struct Running :: pub spec: RelaySpec
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub device: Key
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub host: Key
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub inviter: Vec<u8>
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub link: Key
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub proof: [u8; 64]
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub sig: [u8; 64]
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub thing: String
-crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub until: u64
 crate::relay_gate: impl Admit for RelayGate
-crate::relay_gate: impl GuestLedger for commonty_network::kept::Keeper
-crate::relay_gate: impl GuestPass
-crate::relay_gate: impl GuestPass :: pub fn parse(token: &str) -> Option<GuestPass>
-crate::relay_gate: impl GuestPass :: pub fn signed_for(&self, key: &Key) -> bool
-crate::relay_gate: impl GuestPass :: pub fn token(&self) -> String
+crate::relay_gate: impl Guests for BoxGuests
 crate::relay_gate: impl RelayGate
 crate::relay_gate: impl RelayGate :: pub fn admit_device(&self, key: &NodeKey, token: &str) -> bool
-crate::relay_gate: impl RelayGate :: pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn kept(boxes: Arc<Roster>, members: Option<Arc<RootGate>>, store: Option<Arc<dyn PieceStore>>, dir: Option<PathBuf>) -> Arc<RelayGate>
 crate::relay_gate: impl RelayGate :: pub fn new(boxes: Arc<Roster>, members: Option<Arc<RootGate>>) -> Arc<RelayGate>
 crate::relay_gate: impl RelayGate :: pub fn on_kick(&self, f: Kick)
 crate::relay_gate: impl RelayGate :: pub fn recheck(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn sweep(&self) -> usize
-crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate>
-crate::relay_gate: pub const MOST_PASS: u64
-crate::relay_gate: pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String
+crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, records: Arc<dyn Guests>) -> Arc<RelayGate>
 crate::relay_gate: pub fn token(account: &[u8]) -> String
+crate::relay_gate: pub struct BoxGuests
+crate::relay_gate: pub struct BoxGuests :: pub feed: Arc<commonty_feed::Hub>
+crate::relay_gate: pub struct BoxGuests :: pub keeper: Arc<commonty_network::kept::Keeper>
 crate::relay_gate: pub struct RelayGate
 crate::relay_gate: pub struct RelayGate :: pub boxes: Arc<Roster>
 crate::relay_gate: pub struct RelayGate :: pub dir: Option<PathBuf>
 crate::relay_gate: pub struct RelayGate :: pub members: Option<Arc<RootGate>>
 crate::relay_gate: pub struct RelayGate :: pub store: Option<Arc<dyn PieceStore>>
-crate::relay_gate: pub trait GuestLedger: Send + Sync
-crate::relay_gate: pub trait GuestLedger: Send + Sync :: fn reaches(&self, guest: &Key, thing: &str) -> Option<bool>
+crate::relay_gate: pub trait Guests: Send + Sync
+crate::relay_gate: pub trait Guests: Send + Sync :: fn devices(&self) -> HashSet<Key>
+crate::relay_gate: pub trait Guests: Send + Sync :: fn shows(&self, chain: &Account) -> bool
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Direct(String)
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Net(commonty_transport::NodeAddr)
@@ -1230,6 +1242,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum O
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionAuthority = 16
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionCapability = 12
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetirementProof = 22
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Servers = 31
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedAuthorization = 24
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedChallenge = 23
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Spot = 8

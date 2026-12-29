@@ -144,7 +144,7 @@ fn handler() -> Handler {
         commands::control,
         commands::git,
         commands::scan_code,
-        commands::opened_code,
+        commands::opened_link,
         commands::opened_note,
         commands::org,
         commands::games,
@@ -552,7 +552,15 @@ pub fn run() {
                 use commonty_app_device::instance::{first, Start};
                 let handle = app.handle().clone();
                 let quiet = std::env::args().any(|a| a == background::BACKGROUND_ARG);
-                match first(&dir, quiet, move || background::came_up(&handle)) {
+                // a link the system started this copy with goes to the first
+                let link = std::env::args().skip(1).find(|a| commonty_app_core::commands::opened(a).is_some());
+                let came = move |link: Option<&str>| {
+                    if let Some(l) = link {
+                        background::opened(&handle, l);
+                    }
+                    background::came_up(&handle)
+                };
+                match first(&dir, quiet, link.as_deref(), came) {
                     Start::First => {}
                     Start::Shown => std::process::exit(0),
                     // nothing is opened: the dialog, then this process ends
@@ -591,6 +599,10 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            #[cfg(desktop)]
+            if let Some(l) = std::env::args().skip(1).find(|a| commonty_app_core::commands::opened(a).is_some()) {
+                background::opened(app.handle(), &l);
+            }
             services::tell_ai(app.handle().clone());
             services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
@@ -778,6 +790,11 @@ pub fn run() {
                 // a sync every ten minutes or so while in front, and at
                 // once on a new network (core::sync)
                 let synced = device.sync_if_due(net::network_now());
+                // a guest's servers, asked of a box when due (my_servers.rs)
+                if !walk::on() {
+                    device.guest_turn();
+                    device.taken_off_turn();
+                }
                 // the map's weekly check, on computers, while unlocked
                 if device.with_client(|_| Ok(())).is_ok() {
                     map::weekly(&device, device::now());

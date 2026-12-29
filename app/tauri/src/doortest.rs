@@ -272,7 +272,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("try_now", json!({})),
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
-        ("opened_code", json!({})),
+        ("opened_link", json!({})),
         ("opened_note", json!({})),
     ];
     let ways = [
@@ -461,8 +461,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
-        ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
+        ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree", "move", "moveStay", "moveAgain", "fromBackup"]),
+        ("guests", &["told", "list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
@@ -643,7 +643,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
 }
 
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[("opened_link", "", "null")];
 
 /// A command in `WHILE_LOCKED` runs while locked, and may refuse for a
 /// reason of its own. A new reason is read and added by hand, so no row

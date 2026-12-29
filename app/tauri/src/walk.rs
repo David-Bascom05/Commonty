@@ -106,6 +106,8 @@ struct World {
     joining: bool,
     /// this device's camera reads codes (a phone)
     camera: bool,
+    /// the link the app was opened with
+    opened: Option<commonty_app_core::commands::Opened>,
     /// a new device took the other's code rather than showing its own
     took: bool,
     /// the digits are there to compare, on both sides
@@ -142,6 +144,8 @@ struct World {
     // a status read whose answer comes this much later, read as the call
     // began: a settings write can land between the two
     status_slow_ms: u64,
+    // the status cannot be read
+    status_down: bool,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -151,6 +155,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     needs_lock: false,
     joining: false,
     camera: cfg!(target_os = "android"),
+    opened: None,
     took: false,
     compared: false,
     tv: false,
@@ -173,6 +178,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
+    status_down: false,
     space: None,
     uploads: (0, None),
 });
@@ -544,6 +550,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         return Err("the boxes did not answer".into());
     }
     match command {
+        "status" if world().status_down => Err("the status did not answer".into()),
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
@@ -665,7 +672,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
-        "opened_code" | "opened_note" => Ok(Value::Null),
+        "opened_note" => Ok(Value::Null),
+        "opened_link" => Ok(json!(world().opened.take())),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
@@ -1487,6 +1495,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.sync_holds = value["syncHolds"].as_bool().unwrap_or(w.sync_holds);
         w.guest = value["guest"].as_bool().unwrap_or(w.guest);
+        // a link the system hands the app
+        if let Some(l) = value["opened"].as_str() {
+            w.opened = commonty_app_core::commands::opened(l);
+        }
+        w.status_down = value["statusDown"].as_bool().unwrap_or(w.status_down);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1995,6 +2008,22 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 // the page, then Git's home, which takes its fresh look of the list
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
+// The app opened by an add-device link, on a computer and on a phone: a join
+// already running goes on, and the code waits for Continue
+const ADD_LINK_WHILE_JOINING: Step = s("AddLinkWhileJoining", "__w.world({ opened: 'commonty://add#AAAA-BBBB-CCCC-DDDD' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('already joining')) && document.querySelector('.approve-card h1')?.textContent === 'Almost there' && !document.querySelector('c-field#device-code')");
+const ADD_LINK: Step = s("AddLink", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ opened: 'commonty://add#k7d2-p4x9-m2c8-qrtv' }).then(() => window.dispatchEvent(new Event('commonty-link'))), 300); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'K7D2-P4X9-M2C8-QRTV' && !document.querySelector('.approve-card')");
+const ADD_LINK_PHONE: Step = s("AddLinkPhone", "__w.world({ opened: 'https://commonty.org/add#M2C8-QRTV-K7D2-P4X9' }).then(() => document.dispatchEvent(new Event('visibilitychange'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'M2C8-QRTV-K7D2-P4X9' && !document.querySelector('.approve-card')");
+const ADD_LINK_CONTINUE: Step = s("AddLinkContinue", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'");
+// a guest's invite: filled in, and nothing goes on before a press
+const JOIN_BY_LINK: Step = s("JoinByLink", "document.querySelector('.gate .out .link')?.click(); __w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' && !document.querySelector('c-field#new-name')");
+// a link that comes while the status cannot be read is kept, and opens once it can
+const LINK_KEPT: Step = s("LinkKept", "document.querySelector('#invite input').value = ''; __w.world({ statusDown: true, opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#invite input')?.value === ''");
+const LINK_OPENED: Step = s("LinkOpened", "__w.world({ statusDown: false })", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0'");
+// a friend link is for one signed in, and says so
+const FRIEND_LINK_SIGNED_OUT: Step = s("FriendLinkSignedOut", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('Sign in first')) && !!document.querySelector('c-field#device-code')");
+// a phone without a screen lock: the link waits for one
+const ADD_LINK_NO_LOCK: Step = s("AddLinkNoLock", "__w.world({ needsLock: true, opened: 'https://commonty.org/add#QRTV-M2C8-P4X9-K7D2' }).then(() => window.dispatchEvent(new Event('commonty-account'))).then(() => { document.dispatchEvent(new Event('visibilitychange')); }); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('.gate h1')?.textContent === 'Set a screen lock on this phone first'");
+const ADD_LINK_LOCK_SET: Step = s("AddLinkLockSet", "__w.world({ needsLock: false })", "=document.querySelector('#device-code input')?.value === 'QRTV-M2C8-P4X9-K7D2' && !document.querySelector('.approve-card')");
 // the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
 // nothing beside it. WebKit on Linux may leave a second out of a sound that is
 // led through the page, as this listener does, and the person hears no gap: a
@@ -2110,11 +2139,24 @@ fn desktop() -> Vec<Step> {
         // or a signed-in device's code is typed here
         s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type a code from a signed-in device'), 300)", "c-field#device-code"),
         s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // a link that comes while this device joins does not take its place
+        ADD_LINK_WHILE_JOINING,
+        // an add-device link waits for Continue: as Linux and Windows hand it over, then as Android does
+        ADD_LINK,
+        ADD_LINK_PHONE,
+        FRIEND_LINK_SIGNED_OUT,
+        ADD_LINK_NO_LOCK,
+        ADD_LINK_LOCK_SET,
+        ADD_LINK_CONTINUE,
         // a phone starts at scanning, and the camera opens at once
         s("Welcome", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('welcome')))", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer' && !document.querySelector('c-field#name')"),
         s("Scanned", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('login'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300); }))", "c-field#invite"),
+        // an invite's link opens the app with it filled in; nothing goes on before a press
+        JOIN_BY_LINK,
+        LINK_KEPT,
+        LINK_OPENED,
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
         s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
@@ -4148,6 +4190,12 @@ fn desktop() -> Vec<Step> {
         s("GameShowFriendsOff", "document.querySelector('.show-friends c-toggle button').click()", "=document.querySelector('.show-friends c-toggle button')?.ariaChecked === 'false'"),
         // the tab drawn anew while the link is on its way: it shows all the same
         s("GameInvite", "__w.click('.server-page .gsection button', 'Invite a guest'); __w.click('.server-page c-tabs button', 'Settings'); __w.click('.server-page c-tabs button', 'Players')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/guest#') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
+        // a guest taken off is off once the server's own box has heard, and the page says which
+        s("GameGuestLeaving", "[...document.querySelectorAll('.gsection li.guest')].find((l) => l.textContent.includes('Gus')).querySelector('c-button button').click()", "=(() => { const l = document.querySelector('.gsection li.guest'); return l?.textContent.includes('the server has not heard yet') && !l.querySelector('c-button') && ![...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Removed Gus')); })()"),
+        s("GameGuestOff", "__w.world({ gamesHeard: true })", "=!document.querySelector('.gsection li.guest') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Removed Gus'))"),
+        // a game guests can't join yet: why, in place of the button, and members are invited as ever
+        s("GameGuestsClosed", "__w.world({ gamesGuestsClosed: true }).then(() => { __w.click('.server-page .back button'); setTimeout(() => __w.click('.games-page .server', 'midgard'), 300); setTimeout(() => __w.click('.server-page c-tabs button', 'Players'), 900); })", "=document.querySelector('.gsection .guests-closed')?.textContent === \"Guests can't join yet.\" && !!document.querySelector('.addmember input') && ![...document.querySelectorAll('.server-page .gsection button')].some((b) => b.textContent === 'Invite a guest')"),
+        s("GameGuestsOpen", "__w.world({ gamesGuestsClosed: false }).then(() => { __w.click('.server-page .back button'); setTimeout(() => __w.click('.games-page .server', 'midgard'), 300); setTimeout(() => __w.click('.server-page c-tabs button', 'Players'), 900); })", "=!!document.querySelector('.addmember input') && !document.querySelector('.guests-closed') && [...document.querySelectorAll('.server-page .gsection button')].some((b) => b.textContent === 'Invite a guest')"),
         s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 300)", "=document.querySelector('.gsection .c-term')?.textContent.includes('Game server connected') && document.querySelector('.gsection .c-term').textContent.includes('> save')"),
         // one screen: the command line inside it, with no field drawn around it, ready to type in
         // from a click anywhere or a letter; a click with text marked to copy leaves it marked
@@ -4181,7 +4229,13 @@ fn desktop() -> Vec<Step> {
         s("GameUncounted", "(() => { window.__said = document.querySelector('.gsection .uncounted')?.textContent; __w.click('.server-page c-tabs button', 'Players'); })()", "=window.__said?.includes('does not stop by itself') && !/who is on|on now/i.test(document.querySelector('.gsection').innerText) && ![...document.querySelectorAll('.gsection h3')].some((h) => !h.textContent)"),
         // no tab says that something is not known: with an answer, without one, and of a game that does not say who plays
         s("GameTabsSay", "window.__odd = [...document.querySelectorAll('.server-page c-tabs button')].map((b) => { b.click(); return /not known/i.test(document.querySelector('.server-page').innerText) ? b.textContent : ''; }).join(''); __w.click('.server-page c-tabs button', 'Players')", "=window.__odd === '' && document.querySelectorAll('.server-page c-tabs button').length === 6"),
+        // one that counts more than it names
+        s("GameCounted", "__w.world({ gamesCounted: true })", "=[...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'On now (3)') && document.querySelector('.gsection .plist li span')?.textContent === 'ana'"),
         s("GameHeardLeft", "__w.click('.server-page .back button'); setTimeout(() => __w.click('.games-page .server', 'midgard'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'midgard' && !!document.querySelector('.server-page c-tabs')"),
+        // started, and its system never answers: said so, with what it printed and another try, which asks nothing of a game that never ran
+        s("GameNotUp", "__w.world({ gamesStuck: true })", "=document.querySelector('.server-page .state-word')?.textContent === 'did not come up' && document.querySelector('.not-up')?.textContent === 'midgard did not come up. Its system has not answered in the 5 minutes since it was started.' && ['Try again', 'Show its console', 'Stop', 'Delete'].every((t) => [...document.querySelectorAll('.server-page .spanel button')].some((b) => b.textContent === t))"),
+        s("GameNotUpConsole", "__w.click('.server-page .spanel button', 'Show its console')", "=document.querySelector('.gsection .c-term')?.textContent.includes('Failed to mount /home.') && document.querySelector('.gsection .c-term').textContent.includes('You are in emergency mode.') && document.querySelector('.gsection .cmdline').getBoundingClientRect().height === 0 && document.querySelector('.gsection .term-note').hidden"),
+        s("GameTriedAgain", "__w.click('.server-page .spanel button', 'Try again')", "=document.querySelector('.server-page .state-word')?.textContent === 'running' && !document.querySelector('.not-up') && !document.querySelector('.ending') && document.querySelector('.gsection .c-term')?.textContent.includes('Game server connected') && !document.querySelector('.gsection .c-term').textContent.includes('Failed to mount') && document.querySelector('.gsection .cmdline').getBoundingClientRect().height > 0"),
         s("GameUnsaved", "__w.world({ gamesSilent: true }).then(() => __w.click('.server-page .spanel button', 'Stop'))", "=document.querySelector('.server-page .ending b')?.textContent === 'The game has not confirmed that it saved.' && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Stop anyway,Keep it running' && document.querySelector('.server-page .state-word')?.textContent === 'running'"),
         s("GameKeptOn", "__w.click('.ending button', 'Keep it running')", "=!document.querySelector('.ending') && [...document.querySelectorAll('.server-page .spanel button')].some((b) => b.textContent === 'Stop')"),
         s("GameDeleteUnsaved", "__w.click('.server-page .spanel button', 'Delete'); setTimeout(() => __w.click('.server-page .spanel button', 'Delete it'), 100)", "=document.querySelector('.ending .spec')?.textContent.includes('the last kept world is what stays') && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Delete anyway,Keep it running'"),
@@ -4197,6 +4251,14 @@ fn desktop() -> Vec<Step> {
         s("GameDeleted", "__w.click('.server-page .spanel button', 'Delete'); setTimeout(() => { __w.click('.server-page .spanel button', 'Delete it'); const back = () => (document.querySelector('.server-page .state-word')?.textContent === 'deleted' ? __w.click('.server-page .back button') : setTimeout(back, 100)); back(); }, 100)", "=document.querySelector('.games-page .trash summary')?.textContent === 'Trash1' && ![...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('midgard'))"),
         s("GameTrash", "document.querySelector('.games-page .trash summary').click()", "=(() => { const r = document.querySelector('.games-page .trash[open] c-row'); return r?.textContent.includes('midgard') && ['Restore', 'Delete forever'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t)) && r.getBoundingClientRect().height > 0; })()"),
         s("GameRestored", "__w.click('.games-page .trash c-row button', 'Restore'); (() => { const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('midgard')); if (c) c.click(); else setTimeout(go, 100); }; go(); })()", "=document.querySelector('.server-page .spanel h2')?.textContent === 'midgard' && document.querySelector('.server-page .state-word')?.textContent === 'running'"),
+        // moved to a box with room: how far it is, kept where it was, moved after all
+        s("GameMove", "__w.click('.server-page c-tabs button', 'Settings'); setTimeout(() => { __w.click('.move-form button', 'Move it'); setTimeout(() => __w.click('.move-form button', 'Move it now'), 100); }, 300)", "=document.querySelector('.server-page .state-word')?.textContent === 'moving' && document.querySelector('.server-page .ending')?.textContent.includes('Installing the game on attic') && !document.querySelector('.server-page .ending').textContent.includes('Not there yet') && !document.querySelector('.gsection form')"),
+        s("GameMoveKept", "__w.click('.ending button', 'Keep it on its old box')", "=document.querySelector('.server-page .state-word')?.textContent === 'stopped' && !document.querySelector('.server-page .ending') && !!document.querySelector('.move-form')"),
+        s("GameMoved", "__w.click('.move-form button', 'Move it'); setTimeout(() => { __w.click('.move-form button', 'Move it now'); const go = () => (document.querySelector('.server-page .state-word')?.textContent === 'moving' ? __w.world({ gamesMoved: true }) : setTimeout(go, 100)); go(); }, 100)", "=document.querySelector('.server-page .state-word')?.textContent === 'running' && document.querySelector('.move-form')?.textContent.includes('home1 keeps the copy from before the move')"),
+        // its box cannot be reached: a new server from the last backup, with what is not in it said
+        s("GameBoxGone", "__w.world({ gamesGone: true })", "=/from the last backup, of .+\\. Missing there: what was played after that/.test(document.querySelector('.from-backup')?.textContent ?? '')"),
+        s("GameFromBackup", "__w.click('.from-backup button', 'Start a new server from it'); setTimeout(() => __w.click('.from-backup button', 'Start it'), 100)", "=/^valheim/.test(document.querySelector('.server-page .spanel h2')?.textContent ?? '')"),
+        s("GameBoxFound", "__w.world({ gamesGone: false }).then(() => { __w.click('.server-page .back button'); const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('midgard')); if (!c) return setTimeout(go, 200); c.click(); }; setTimeout(go, 300); })", "=document.querySelector('.server-page .spanel h2')?.textContent === 'midgard' && !document.querySelector('.from-backup')"),
         // Satisfactory's mods from ficsit.app: one brings its loader, and players are told what they need
         s("GameFactory", "{ __w.click('.server-page .back button'); const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('plant')); if (!c) return setTimeout(go, 200); c.click(); setTimeout(() => __w.click('.server-page c-tabs button', 'Mods'), 400); }; setTimeout(go, 200); }", "=document.querySelector('.server-page .spanel h2')?.textContent === 'plant' && !!document.querySelector('.gsection c-search input') && !document.querySelector('.gsection').textContent.includes('Everyone who plays')"),
         s("GameFactoryMods", "__w.type('.gsection c-search input', 'smart'); document.querySelector('.gsection c-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); setTimeout(() => { [...document.querySelectorAll('.gsection .plist li')].find((l) => l.textContent.includes('Smart!'))?.querySelector('button').click(); }, 500)", "=['SML 3.12.1', 'SmartFoundations 35.1.8'].every((n) => [...document.querySelectorAll('.gsection .plist li span:first-child')].some((x) => x.textContent === n)) && [...document.querySelectorAll('.gsection .plist button')].filter((b) => b.textContent === 'Its page').length === 2 && document.querySelector('.gsection').textContent.includes('Everyone who plays needs these mods on their own computer too, at the same versions. Satisfactory Mod Manager puts them in.') && !document.querySelector('.gsection .restart').hidden"),
@@ -4204,6 +4266,9 @@ fn desktop() -> Vec<Step> {
         s("GameModFiles", "{ __w.click('.server-page .back button'); const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('exiles')); if (!c) return setTimeout(go, 200); c.click(); setTimeout(() => __w.click('.server-page c-tabs button', 'Mods'), 400); }; setTimeout(go, 200); }", "=document.querySelector('.server-page .spanel h2')?.textContent === 'exiles' && document.querySelector('.mod-drop')?.textContent.includes(\"Drop a mod's file here\") && !document.querySelector('.gsection c-search') && document.querySelectorAll('.gsection ul.plist:last-of-type li').length === 1"),
         s("GameModDropped", "__w.world({ gamesDrop: 'Hosav.pak' }).then(() => window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' })))", "=[...document.querySelectorAll('.gsection ul.plist:last-of-type li > span:first-child')].map((x) => x.textContent).join() === 'Pippi.pak,Hosav.pak' && !document.querySelector('.gsection .restart').hidden"),
         s("GameModOrder", "__w.click('.gsection button', 'Earlier')", "=[...document.querySelectorAll('.gsection ul.plist:last-of-type li > span:first-child')].map((x) => x.textContent).join() === 'Hosav.pak,Pippi.pak'"),
+        // one laid in the server's folder by hand is asked about before it is replaced
+        s("GameModAsked", "__w.world({ gamesDrop: 'Laid.pak' }).then(() => window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' })))", "=document.querySelector('.mod-asked:not([hidden]) span')?.textContent === 'Laid.pak is on this server already and was not added here. Replace it?' && document.querySelectorAll('.gsection ul.plist:last-of-type li').length === 2"),
+        s("GameModReplaced", "__w.click('.mod-asked button', 'Replace')", "=[...document.querySelectorAll('.gsection ul.plist:last-of-type li > span:first-child')].map((x) => x.textContent).join() === 'Hosav.pak,Pippi.pak,Laid.pak' && document.querySelector('.mod-asked').hidden"),
         // a game whose server fetches its mods itself: one by its page's address, and what is in it
         // one made by an older box release, whose box has no newer system: one line, nothing to press
         s("GameModsNewServer", "{ __w.click('.server-page .back button'); const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('county')); if (!c) return setTimeout(go, 200); c.click(); setTimeout(() => __w.click('.server-page c-tabs button', 'Mods'), 400); }; setTimeout(go, 200); }", "=document.querySelector('.server-page .spanel h2')?.textContent === 'county' && document.querySelector('.gsection')?.textContent === 'This server was made before mods for this game. They come with a new server, once its box is up to date.' && !document.querySelector('.gsection input, .gsection button')"),
@@ -4259,7 +4324,11 @@ fn desktop() -> Vec<Step> {
         s("GuestGames", "__w.world({ guest: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('settings')).then(() => { window.__noSettings = !document.querySelector('.settings'); return m.go('games'); }))", "=window.__noSettings && !!document.querySelector('.games-page form.row') && !document.querySelector('.ggrid') && document.querySelector('.network-tab c-toggle')?.checked === false"),
         s("GuestServer", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .copy input')?.value === 'craft.sam.internal' && document.querySelector('.server-page .network-tab c-toggle')?.checked === false"),
         s("GuestNetworkOn", "__w.click('.server-page .network-tab c-toggle button'); setTimeout(() => __w.click('.c-popup button', 'Allow'), 100)", "=!document.querySelector('.c-popup') && document.querySelector('.server-page .network-tab c-toggle')?.checked === true"),
+        s("GuestLink", "__w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('.games-page form.row input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0'"),
         s("GuestGone", "__w.world({ guest: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('games')))", "=!!document.querySelector('.ggrid')"),
+        s("GuestLinkMember", "__w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('someone new to Commonty')) && !!document.querySelector('.ggrid')"),
+        s("FriendLinkOpened", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#friend-name input')?.value === 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' && document.querySelector('.looked-up').hidden"),
+        s("RepositoryLink", "__w.world({ opened: 'commonty://guest/garden' }).then(() => window.dispatchEvent(new Event('commonty-link'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 500)", "=window.__r === 1 && document.querySelector('#friend-name input')?.value === 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd'"),
         // Projects (docs/design/projects.md, Screens), on the real core with a
         // made-up world: My issues, a team's list grouped by status, the filter
         // language, keys on a picked issue painted in the same frame, the board
@@ -5748,12 +5817,22 @@ fn android() -> Vec<Step> {
         // or a signed-in device's code is typed here
         s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type the code instead'), 300)", "c-field#device-code"),
         s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        ADD_LINK_WHILE_JOINING,
+        ADD_LINK,
+        ADD_LINK_PHONE,
+        FRIEND_LINK_SIGNED_OUT,
+        ADD_LINK_NO_LOCK,
+        ADD_LINK_LOCK_SET,
+        ADD_LINK_CONTINUE,
         // or the computer's code is scanned, the phone's own way
         // while the answer is waited for, the button says so
         s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 2000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),
         s("Scanned", "__w.world({ netSlow: 0 })", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
+        JOIN_BY_LINK,
+        LINK_KEPT,
+        LINK_OPENED,
     ];
     // from the invite to Home the screens and their steps are the computer's,
     // but for the guides': a phone shows the list or the guide, each over the

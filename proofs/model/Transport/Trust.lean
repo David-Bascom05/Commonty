@@ -337,152 +337,97 @@ theorem revoked_refused (s : St) (k : Key) (c : Chain) (h : Chain)
 end Transport.Relay
 
 /-!
-Guests at a relay on a box (docs/design/games.md, Guests;
-`core/storage/net/src/relay_gate.rs`, `admit_guest`). A guest shows a pass:
-its inviter's chain and an invite one of the inviter's devices signed. The
-relay keeps the newest chain per account as for members; a guest is admitted
-only when the inviter is a member and the newest chain held lists the device
-that signed, and a newer chain that drops that device closes its guests.
+Guests at a relay on a box (docs/design/games.md, How a guest's device reaches
+its server; `core/storage/net/src/relay_gate.rs`, `Guests`). A guest's device
+shows its own account's chain. The box's records hold the newest chain per
+account and say which accounts are on some game server's network (`on`: the
+grant, its inviter still allowed, the guest not removed). A key is served only
+while a chain held lists it and the records have that account on a server; the
+sweep closes every live key that is not.
 
-The guests ledger the box holds (`GuestLedger`) has the last word: a guest
-key is admitted only while the ledger grants it the pass's thing (`admitL`),
-and the sweep closes every live guest it no longer grants (`sweepL`).
-
-Proved here: every admitted guest's signing device is listed by the newest
-chain held for its inviter's account; a guest is admitted only for a member's
-invite, signed by a device that chain lists; an invite signed by a device
-a held chain leaves out is refused under any chain no newer; a guest is
-admitted only while the ledger grants it; and after a sweep every live guest
-is one the ledger grants.
+Proved here: a key is admitted only under a held chain that lists it, of an
+account the records have on a server; one whose accounts are on none is
+refused; a device the newest chain leaves out is refused, whatever chain it
+shows; and after a sweep every live guest is one the records serve now.
 -/
 namespace Transport.RelayGuests
 
 open Transport.Relay
 
 structure St where
-  members : List Owner
   held : List Chain
-  /-- guest key, inviter's account, the device that signed its invite -/
-  guests : List (Key × Owner × Key)
+  live : List Key
 
-/-- The newer chain taken, and the guests of the devices it leaves out let go. -/
-def take (s : St) (c : Chain) : St :=
-  if newer s.held c then
-    { s with held := put s.held c,
-             guests := s.guests.filter (fun g => g.2.1 ≠ c.owner ∨ g.2.2 ∈ c.devices) }
-  else s
+/-- The records serve key `k`: a chain held lists it, its account on a server. -/
+def serves (held : List Chain) (on : Owner → Bool) (k : Key) : Bool :=
+  held.any (fun c => on c.owner && decide (k ∈ c.devices))
 
-/-- Guest `k` (proved by the relay's handshake) shows an invite device `d`
-    signed, with its inviter's chain `c`. -/
-def admit (s : St) (k : Key) (c : Chain) (d : Key) : St × Bool :=
-  if c.owner ∈ s.members then
-    match heldFor (take s c).held c.owner with
-    | some h => if d ∈ h.devices then ({ take s c with guests := (k, c.owner, d) :: (take s c).guests }, true)
-                else (take s c, false)
-    | none => (take s c, false)
-  else (s, false)
+/-- The chain shown, kept when newer: of an account the users log lists as a guest. -/
+def shown (held : List Chain) (guests : List Owner) (c : Chain) : List Chain :=
+  if c.owner ∈ guests ∧ newer held c = true then put held c else held
 
-/-- Every admitted guest's signing device is listed by the newest chain held
-    for its inviter's account. -/
-def Inv (s : St) : Prop := ∀ g ∈ s.guests, ∃ h, heldFor s.held g.2.1 = some h ∧ g.2.2 ∈ h.devices
+/-- Key `k` (proved by the relay's handshake) shows chain `c`. -/
+def admit (s : St) (guests : List Owner) (on : Owner → Bool) (k : Key) (c : Chain) : St × Bool :=
+  let held := shown s.held guests c
+  if c.owner ∈ guests ∧ serves held on k = true then ({ held := held, live := k :: s.live }, true)
+  else ({ s with held := held }, false)
 
-theorem take_inv (s : St) (c : Chain) (hi : Inv s) : Inv (take s c) := by
-  unfold take
-  split
-  · intro g hg
-    simp only [List.mem_filter] at hg
-    obtain ⟨hg, hk⟩ := hg
-    by_cases ho : g.2.1 = c.owner
-    · refine ⟨c, ?_, ?_⟩
-      · rw [ho]; exact heldFor_put_self _ _
-      · simpa [ho] using hk
-    · obtain ⟨h, hh, hm⟩ := hi g hg
-      exact ⟨h, by rw [heldFor_put_other _ _ _ ho]; exact hh, hm⟩
-  · exact hi
+/-- The sweep: every live key the records do not serve now closed. -/
+def sweep (s : St) (on : Owner → Bool) : St := { s with live := s.live.filter (serves s.held on) }
 
-theorem admit_inv (s : St) (k : Key) (c : Chain) (d : Key) (hi : Inv s) : Inv (admit s k c d).1 := by
-  have h1 := take_inv s c hi
-  unfold admit
-  split
-  · split
-    · next h hh =>
-      split
-      · next hd =>
-        intro g hg
-        simp only [List.mem_cons] at hg
-        rcases hg with rfl | hg
-        · exact ⟨h, hh, hd⟩
-        · exact h1 g hg
-      · exact h1
-    · exact h1
-  · exact hi
+theorem serves_iff (held : List Chain) (on : Owner → Bool) (k : Key) :
+    serves held on k = true ↔ ∃ c ∈ held, on c.owner = true ∧ k ∈ c.devices := by
+  simp [serves, List.any_eq_true]
 
-/-- A guest is admitted only on a member's invite, signed by a device the
-    newest chain held for the inviter's account lists. -/
-theorem admitted_listed (s : St) (k : Key) (c : Chain) (d : Key) (h : (admit s k c d).2 = true) :
-    c.owner ∈ s.members ∧ ∃ ch, heldFor (admit s k c d).1.held c.owner = some ch ∧ d ∈ ch.devices := by
+/-- Admitted only under a chain held then that lists the key, of an account on a server. -/
+theorem admitted_served (s : St) (guests : List Owner) (on : Owner → Bool) (k : Key) (c : Chain)
+    (h : (admit s guests on k c).2 = true) :
+    c.owner ∈ guests ∧ ∃ d ∈ (admit s guests on k c).1.held, on d.owner = true ∧ k ∈ d.devices := by
   unfold admit at h ⊢
-  split at h
-  · next hm =>
-    refine ⟨hm, ?_⟩
-    simp only [hm, ite_true]
-    split at h
-    · next ch hch =>
-      split at h
-      · next hd => simp only [hch, hd, ite_true]; exact ⟨ch, rfl, hd⟩
-      · simp at h
-    · simp at h
-  · simp at h
-
-/-- Once the relay holds a chain for an account that leaves device `d` out,
-    an invite `d` signed is refused with any chain no newer. -/
-theorem revoked_refused (s : St) (k : Key) (c : Chain) (d : Key) (h : Chain)
-    (hh : heldFor s.held c.owner = some h) (hd : d ∉ h.devices) (hv : c.version ≤ h.version) :
-    (admit s k c d).2 = false := by
-  have hn : newer s.held c = false := by
-    simp only [newer, hh]; simp; omega
-  have ht : take s c = s := by simp [take, hn]
-  unfold admit
-  split
-  · simp only [ht, hh, hd, ite_false]
-  · rfl
-
-/-- The pass checked as `admit` does, and only for a key the ledger grants. -/
-def admitL (s : St) (granted : Key → Bool) (k : Key) (c : Chain) (d : Key) : St × Bool :=
-  if granted k then admit s k c d else (s, false)
-
-/-- The sweep: every live guest the ledger no longer grants closed. -/
-def sweepL (s : St) (granted : Key → Bool) : St :=
-  { s with guests := s.guests.filter (fun g => granted g.1) }
-
-theorem admitL_inv (s : St) (g : Key → Bool) (k : Key) (c : Chain) (d : Key) (hi : Inv s) :
-    Inv (admitL s g k c d).1 := by
-  unfold admitL
-  split
-  · exact admit_inv s k c d hi
-  · exact hi
-
-/-- A guest is admitted only while the ledger grants it, and only as `admit`
-    would: a member's invite, signed by a device the newest chain lists. -/
-theorem admitL_granted (s : St) (g : Key → Bool) (k : Key) (c : Chain) (d : Key)
-    (h : (admitL s g k c d).2 = true) :
-    g k = true ∧ c.owner ∈ s.members ∧ ∃ ch, heldFor (admitL s g k c d).1.held c.owner = some ch ∧ d ∈ ch.devices := by
-  unfold admitL at h ⊢
+  simp only at h ⊢
   split at h
   · next hg =>
-    rw [if_pos hg]
-    exact ⟨hg, admitted_listed s k c d h⟩
+    rw [ite_eq_left hg]
+    exact ⟨hg.1, (serves_iff _ _ _).mp hg.2⟩
   · simp at h
 
-theorem sweepL_inv (s : St) (g : Key → Bool) (hi : Inv s) : Inv (sweepL s g) := by
-  intro x hx
-  simp only [sweepL, List.mem_filter] at hx
-  exact hi x hx.1
+/-- With no account on any server (each grant gone, or none held) nobody is admitted. -/
+theorem ungranted_refused (s : St) (guests : List Owner) (on : Owner → Bool) (k : Key) (c : Chain)
+    (h : ∀ d ∈ shown s.held guests c, k ∈ d.devices → on d.owner = false) :
+    (admit s guests on k c).2 = false := by
+  cases hr : (admit s guests on k c).2 with
+  | false => rfl
+  | true =>
+    obtain ⟨_, d, hd, ho, hk⟩ := admitted_served s guests on k c hr
+    have hd' : d ∈ shown s.held guests c := by
+      revert hd; unfold admit; simp only; split <;> exact id
+    rw [h d hd' hk] at ho
+    exact absurd ho (by simp)
 
-/-- After a sweep, every live guest is one the ledger grants. -/
-theorem sweepL_granted (s : St) (g : Key → Bool) : ∀ x ∈ (sweepL s g).guests, g x.1 = true := by
-  intro x hx
-  simp only [sweepL, List.mem_filter] at hx
-  exact hx.2
+/-- A device that no chain held lists, and the chain shown leaves out or is not
+    newer, is refused: an older chain of its own is no way back in. -/
+theorem left_out_refused (s : St) (guests : List Owner) (on : Owner → Bool) (k : Key) (c : Chain)
+    (hh : ∀ d ∈ s.held, k ∉ d.devices) (hc : k ∉ c.devices ∨ newer s.held c = false) :
+    (admit s guests on k c).2 = false := by
+  apply ungranted_refused
+  intro d hd hk
+  exfalso
+  unfold shown at hd
+  split at hd
+  · next hn =>
+    simp only [put, List.mem_cons, List.mem_filter] at hd
+    rcases hd with rfl | hd
+    · rcases hc with hc | hc
+      · exact hc hk
+      · rw [hn.2] at hc; exact absurd hc (by simp)
+    · exact hh d hd.1 hk
+  · exact hh d hd hk
+
+/-- After a sweep, every live guest is one the records serve now. -/
+theorem sweep_served (s : St) (on : Owner → Bool) :
+    ∀ k ∈ (sweep s on).live, ∃ c ∈ (sweep s on).held, on c.owner = true ∧ k ∈ c.devices := by
+  intro k hk
+  simp only [sweep, List.mem_filter] at hk
+  exact (serves_iff _ _ _).mp hk.2
 
 end Transport.RelayGuests

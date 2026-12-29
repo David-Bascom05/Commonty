@@ -125,8 +125,8 @@ object Phone {
     fun model(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
         JSONObject().put("text", android.os.Build.MODEL ?: "phone").toString()
 
-    // A commonty.org/add link the app was opened with (a camera app read the
-    // code): kept in memory until the window takes it, once
+    // A commonty.org link the app was opened with (a device's code read by a
+    // camera app, a guest's invite, a friend link; core's `opened` checks it): kept in memory until the window takes it, once
     @Volatile
     private var link: String? = null
 
@@ -189,9 +189,10 @@ object Phone {
         }
         intent?.getStringExtra(NOTE_KEY)?.let { note = it }
         val data = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
-        val add = (data.scheme == "https" && data.host == "commonty.org" && data.path == "/add") ||
-            (data.scheme == "commonty" && data.host == "add")
-        if (add) link = data.toString()
+        val kinds = setOf("add", "guest", "friend")
+        val ours = (data.scheme == "https" && data.host == "commonty.org" && data.path?.trim('/') in kinds) ||
+            (data.scheme == "commonty" && data.host in kinds && data.path.isNullOrEmpty())
+        if (ours) link = data.toString()
     }
 
     @JvmStatic

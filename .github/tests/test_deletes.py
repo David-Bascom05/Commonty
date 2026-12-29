@@ -196,7 +196,10 @@ MAY = {
     "core/cli/src/shared/release.rs": {OWN: "download"},
     "core/cli/src/shared/releaselog.rs": {OWN: "append"},
     "core/cli/src/shared/rollout.rs": {SPENT: "save"},
-    "core/compute/box/src/games.rs": {OWN: "forget"},
+    "core/compute/box/src/games.rs": {
+        OWN: "forget",
+        "the copy of a world whose own disk is here and starts now, or is copied out anew": "forget_copy",
+    },
     "core/compute/box/src/host.rs": {
         OWN: "backing create halt replace_file seed",
         ASKED: "rebuild",
@@ -216,7 +219,7 @@ MAY = {
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
     "core/games/runner/src/confined.rs": {CARRIES: "remove", OWN: "create write"},
-    "core/games/runner/src/game.rs": {OWN: "start", ASKED: "try_anew"},
+    "core/games/runner/src/game.rs": {OWN: "wait_ready", ASKED: "try_anew"},
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {

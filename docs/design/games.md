@@ -97,8 +97,8 @@ opened on any router.
   it boots.
 - The network's relay is boxes, not Cloudflare (compute.md, Networking), so
   game traffic stays off Cloudflare's terms. A guest's device is served by
-  our relays on the pass its invite made (transport.md, Relays); the host
-  box's own check of the guest's key keeps it to its servers.
+  our relays (How a guest's device reaches its server); the host box's own
+  check of the guest's key keeps it to its servers.
 
 ## Friends' servers
 
@@ -229,6 +229,179 @@ hack: Git's guests use it later (git.md, Who may post).
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
 
+## How a guest's device reaches its server
+
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule, the
+ledger a server, the relays and "my servers" are built, in the boxes, the
+Workers and the app; the others are not yet. A guest's device gets one server's game ports
+and what its page shows, for as long as the owner lets it, and nothing else
+of the fleet.
+
+What a guest's key may reach:
+
+- At the box its server runs on: packets to and from that server's join
+  ports, and three asks about that server (`status`, `players`, `mods`:
+  the access table's `Join`). Storage, the feed, computers, other servers,
+  the console and the settings refuse it, as they do now
+  (`only_network`, `game.rs` `needs`).
+- The join ports are the catalogue's ports of that game, TCP and UDP, less
+  the ones an admin uses (RCON, telnet, web admin, remote API, metrics,
+  shutdown), which the catalogue names as closed. A port name that is
+  neither is a failing test, so a new game's port is never open unread. A
+  game that speaks RCON on its own port, as Source games do, is open there
+  for UDP, which is what they play over, and closed for TCP. The engine before
+  it (`hlds_run`, `svends_run`: the two custom HLDS games and Sven Co-op)
+  takes admin commands over UDP there, so its password is a setting of ours,
+  made strong for a new server and given to the game at its start. While the
+  one the running game was given is weak or missing, all ports are closed to
+  guests; while the one in its settings is, the Players tab says why in place
+  of "Invite a guest" (`Game::guests_closed`). A password the owner puts in a config file of the
+  game's own, or types into its console, is not seen. The VM itself has no firewall (`core/games/guest.nix`): the box's router
+  holds the rule, `rules::guest_may`, for a guest's node only. Members keep
+  what they reach.
+- A packet from a guest is taken when it is TCP or UDP to an open port, and
+  one to a guest when it is from an open port, so a server cannot reach
+  into a guest's device either. A first fragment must hold its ports; later
+  fragments pass, as they are nothing without the first. Everything else is
+  dropped, ping too.
+- The games service tells the router each server's open ports every half
+  minute (`attach::open`, a line of its own on the attach socket). A server
+  whose ports the router does not know is closed to guests, never open. A port a mod opens by itself (a web
+  map, voice chat) is closed to guests until the catalogue names it.
+- At any box, one more ask: "my servers".
+
+"My servers":
+
+- `core/storage/net/src/my_servers.rs`. The guest's device sends its
+  account's chain and, just after it took an invite, the signed record of
+  that server's guests the accept was answered with. The box takes both as
+  records (`Keeper::take`, the checks every record gets) and passes them to
+  the other boxes, so the server's own box knows the device before it
+  connects. It takes a chain only from a device that chain lists, and only a
+  guest's; of the records, only those of a server's guests, four at most.
+- The answer names only servers the guest reaches now, by the rule the
+  networks are made with (`records::networks`). For each: the controller's
+  signed placement, the server's address and the device's own on that
+  network. Beside them the relays of the fleet that passed their check, as
+  their boxes signed them: a box sits on any of them and does not say which
+  (transport.md), so the server's own box's record would not be enough. No
+  home address, no users log, no ledger, no other guest's chain. A guest who
+  reaches nothing is answered with an empty list, the same as a stranger.
+- A device already on a server's network asks that server's box on
+  `commonty/game/1` (`{"servers": {"chain", "records"}}`), directly or
+  through our relays. Any other (new, or its server moved) sends the same to
+  any box as a signed frame (`Op::Servers`), its answer sealed to a one-time
+  key in it, so whoever carries it reads neither a server nor a relay.
+- The device (`app/device/src/my_servers.rs`) checks the placement's
+  signature and time, its box against the signed boxes list, and that both
+  addresses are those the names make: the box's word is only whether an IPv4
+  address is this node's or a namesake's. It makes its network of those two
+  nodes alone (`Keeper::set_given`), and takes the fleet's relays from the
+  answer, for no box gives a guest the reach book. A server its own records
+  lack is listed too: the answer to an accept can be lost, and boxes hold
+  grants only as the names key signed them.
+- It asks after an accept and a leave, when a connection to a server's box
+  ends or its page is not answered (at most every 15 minutes), and twice a
+  day (a placement lasts 36 hours), so a server that moved is found. The
+  server's own box first, then up to three others by frame; while none
+  answers, from every two minutes to every two hours.
+- A server is off the list once its own box, or two boxes, answer without
+  it: one that is behind empties no list. The last answer is kept on the
+  device, so the list and the networks are there at the next start.
+- First contact, while no box knows the device: through the storage
+  Worker's relay, which passes this one ask and nothing else for a key that
+  is no member's. The chain in it must be at a root in force in the users
+  Worker's signed roots table (its `guests`, apart from the members, whom
+  storage serves) and list the key that signed. At most 20 a day a device
+  and 100 a day for all guests at each box (`RELAY_GUEST`,
+  `RELAY_GUESTS_BOX`), counted apart from members' budgets, so guests cannot
+  spend theirs; a device refused at one box asks another. After that the
+  device reaches the boxes through our relays.
+
+The ledger:
+
+- One signed record a server beside the one for all (`{thing, version,
+  grants}`, `guestbook::ServerGuests`, names key, a higher version replaces a
+  lower): no limit of 150 grants for the whole fleet, and a guest's accept or
+  leave is answered with that one server's record, never the whole ledger;
+  the feed sends a guest's device no more either. So a guest's device can read the names and keys
+  of the guests of a server it was invited to, whom its page shows playing,
+  and of no other. One server's record holds about 250 guests; the accept
+  past that is refused with the reason, a revoke never.
+- A server's record carries the whole ledger's version of when its guests
+  last changed, so of the two the higher version is the newer word on that
+  server, whichever came first (`kept::guests_now`), and boxes of two
+  releases agree on who was removed. The record of a server whose last guest
+  left stays, empty.
+- Members' devices read and offer both, for boxes of an earlier release know
+  only the whole one. It goes once no box or app needs it.
+- A guest taken off a server is off its network at once; their own app
+  stops listing it with its next ask, which the ended connection brings on.
+
+The relays:
+
+- No pass any more. A guest's device shows its own account's chain, as a
+  member's does. A relay serves it while the records its box holds have it
+  on some game server's network (`records::networks`: the grant, the
+  inviter still a member who may invite there, the guest not removed). A
+  relay with no log or no ledger serves no guest. The inviter's device need
+  not be on. The box keeps the chain it is shown and passes it on, so the
+  server's own box knows the device (`relay_gate.rs`, `BoxGuests`).
+- A relay cannot hold a guest to one box (iroh forwards to any key); each
+  box's own check does. What a guest gains at another box is a refused
+  connection. The byte rate a key is the members'.
+
+Taking it back:
+
+- A revoke, a leave, the inviter's removal and the loss of their right to
+  invite all end the same way: the guest is on no network of that server.
+  The box that hears it drops the next packet, closes the open connection
+  within a tenth of a second (`follow_records`), refuses the asks, and has
+  the runner kick the player. A relay closes the key at its next sweep, two
+  seconds at most, if it was the guest's last server.
+- The device that revokes brings the record to the server's own box
+  (`{"guests":<record>}` on the game protocol, answered with the number of
+  the record the box holds; only to a device that may invite there) while
+  the feed takes it to the others. The page says "Removed" only once that
+  box holds it; until then the guest's row says that the server has not
+  heard yet. The device keeps whom it took off and asks again, 15 seconds
+  to 10 minutes apart and at once when the page is opened, also after the
+  app was closed (`taken_off.rs`). The step itself never waits for the box.
+- A box that missed it learns it from any box it links to, and reads the
+  ledger itself when it starts, when the users service answers again after
+  it did not, and every six hours (`network.rs`, `feed_own`). It asks the
+  users Worker (`POST /v1/guests/box`), signing with its key and showing its
+  entry in the storage Worker's signed boxes list, which must be in the list
+  as it is now: a box taken out of the fleet reads nothing. The names key's
+  signature is checked at the box, as of every record.
+  A box that is cut off from everything keeps a guest who is on its own
+  home network until then.
+- The names a guest once saw and the address of a server stay known to
+  them; the address leads nowhere.
+
+Proved, when built (`proofs/model`): a guest's packet is taken only to an
+open port of a server that grants it now, and none after a revoke
+(`Network/Admission.lean`); a relay admits a guest only while the ledger
+grants it something, and after a sweep serves none it does not
+(`Transport/Trust.lean`, in place of the pass).
+
+The invite link, the friend link and the add-device link
+(`https://<domain>/guest#`, `/friend#` and `/add#<code>`) open the app: on
+Android by themselves, on Linux and Windows by the button of the web page
+they lead to (`commonty://guest#<code>`, which the installed package takes;
+an AppImage installs nothing, so there the link is pasted). macOS: with the
+Mac app. Opening fills the link in on the right screen; the person presses
+the button. A running app is handed the link by the second start
+(`instance.rs`), and one that comes while the app is locked waits for the
+unlock. The page never sends what is after the `#`, and the app takes
+exactly these three (core's `opened`), so a repository's address
+(`commonty://<user>/<repo>`) stays what it is.
+
+Order: the ports rule (a box part); the ledger a server; "my servers" and
+the relays (box, both Workers); the app; the link. Guests reach a server
+only once the boxes have the release with all box parts, and the app says so
+until then.
+
 ## The catalogue
 
 Decided 2026-12-08 (David).
@@ -303,10 +476,11 @@ its config like any other setting.
   changed since (`core/games/runner/src/shipped.rs`): the runner notes each
   file's size and time of last change when the install ends. In doubt a
   file is in the backup, and a server installed before there was such a note
-  is backed up whole. What a failed install fetched counts as the install's
-  if a try after it ends well, and as the server's own once the game has run
-  in between. Folders only tools write to (Steam's and the like) are left out;
-  when the server has files of its own there, its console names them.
+  is backed up whole. What an install fetched is noted when it ends, well or
+  not, before the game can run, so what is made while playing after a failed
+  one is the world's and what that one fetched is not. Folders only tools
+  write to (Steam's and the like) are left out; when the server has files of
+  its own there, its console names them.
   Of Wine's folder only Windows itself is left out, not what lies in a user's
   AppData, Documents or Saved Games: some games keep their world there.
 - A backup also holds the server's mods and the settings files its recipe
@@ -337,7 +511,34 @@ its config like any other setting.
   a world are no backup. What a server without a world had of its own is kept
   beside what is put back, in a folder ending in `.before-` and a number.
 - Roll back: pick any backup of the world; the server stops, the world is
-  put back, and it starts again.
+  put back, and it starts again. A roll back brings back exactly the old
+  world, and no folder is emptied for it (`core/games/runner/src/exchange.rs`):
+  1. the world as it is now becomes a backup, read to its end against the
+     world; no backup goes until step 5 is done;
+  2. what the old world takes the place of is moved aside, under
+     `.commonty/world-before` on the same disk;
+  3. the old world is put in, and every file of it read back from the disk;
+  4. the game starts with it;
+  5. once it has been up for a minute, or is stopped or saved while running,
+     what was moved aside goes.
+  Anything that fails before step 5 moves the world from before back, and the
+  server plays that one: a file that does not read, a game that does not start
+  or ends within that minute (the Worlds section says so), and a power cut
+  before every file was in. One after that starts the game with the old world
+  again. So the disk needs room for the backup and for both worlds; without it
+  nothing is touched, and the page says how much larger the disk must be.
+  For a game whose world folders the catalogue does not name, the backup's
+  files take their places and files made since stay beside them. Don't Starve
+  Together, Stationeers and Foundry keep numbered saves: their save folders are
+  moved aside whole, as named ones are, while their backups hold all the server
+  has of its own (mods put in by hand, a token). Nothing goes that the backup
+  of step 1 does not hold: beside named world folders a file that is here
+  stays, and one of the install's that makes way is kept in a file ending in
+  `.before-` and a number.
+  Files come back with the times they had, as some games start with the save
+  written last; a backup that was in the owner's storage carries no times.
+  Which save Stationeers and Foundry start with has not been tried on a real
+  server.
 - Keep old worlds: a new world, or deleting the server, keeps the old world
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
@@ -364,11 +565,62 @@ its config like any other setting.
     own world, so it needs a backup first. 7 Days to Die: only a world on the
     map the server plays. In Palworld the player who hosted a world from
     their own computer begins anew.
+  - Don't Starve Together: the surface's and the caves' saves from a Cluster
+    folder.
+  - Core Keeper, Vintage Story and Sons of the Forest: put in place of the
+    world the server plays, by its newest backup, so it needs a backup first.
+    A Sons of the Forest world that was played alone has to be saved as a
+    multiplayer game first.
+  - V Rising: the last of the world's numbered saves, with a number after all
+    of the server's own, since the server plays the last. It needs a backup
+    first, and a world saved by the same version of the game.
   - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
     whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
-- A server's VM can be rebuilt or moved to another box at any time: its
-  world comes from storage.
+- A server's VM can be rebuilt at any time: its world comes from storage. It
+  moves to another box as below.
+
+## Moving a server
+
+Decided 2026-12-29 (David). The owner moves a server to a box with room, from
+its Settings. A world is never written on two boxes and never on none:
+
+1. One home: the controller keeps one home box for each server, and signs
+   orders to start it for that box alone.
+2. Stopped first: a move begins only once the home has confirmed that the
+   server is off and its world taken out. An order that was only sent does not
+   count.
+3. Locked: until the move ends the controller refuses to start, resize or
+   delete it, and the home refuses to start it, also after a restart of the
+   box. Only keeping it where it was works.
+4. Copied out: the owner's app puts the world as that stop left it into the
+   owner's storage and checks its size and SHA-256. A world over 2 GB can't be
+   taken out whole, so the server stays.
+5. Prepared: the new box holds room and installs the game, under an address of
+   its own that only the owner reaches. Nobody can join, the game is not
+   started and no backups are made. The home is still the old box.
+6. Put in place: the new box takes the world, checks the same SHA-256, lays it
+   out and reads every file of it back from the disk.
+7. Switched: only once the new box has confirmed that does the controller
+   change the home and the server's address, in one step.
+8. The old copy: the old box moves its disks to its Trash and can't start
+   them, also when it was away meanwhile. They stay until the server has
+   started on the new box, for 30 days, and until a backup made there is in
+   the owner's storage.
+9. Cut off: before the switch, whatever stops or goes away leaves the server
+   at home, stopped and whole. The app goes on from what the boxes have when
+   it runs again, or the owner keeps the server where it was.
+10. A home that can't be reached: no move, since nobody can know whether the
+    server still runs there. Its page offers a new server, with a name of its
+    own, from the last backup in storage, and says of when that is and what is
+    missing: what was played after it, passwords this device has not seen, and
+    who was invited.
+
+- The server is off for the whole move, and the app must run for steps 4 to 6.
+- With the world go the server's settings with their passwords, its mods and
+  its settings files. The RCON password is made anew.
+- Both boxes must say that they can (`games-move` among their release's
+  capabilities); the controller names the box with room, as for a new server.
 
 ## Where they run, and the allowance
 
@@ -394,7 +646,12 @@ Decided 2026-12-08 (David).
 - One running server per member on other people's boxes, to start; more on
   their own hardware. The number is a fleet setting.
 - Players are counted from the game's own query or RCON where the game has
-  one, else from connections on the network.
+  one, else from connections on the network. Built: the game's own list (16
+  games), else the query Steam games answer, asked on the VM's loopback
+  (`query.rs`); its "nobody" counts towards auto-stop only once it has counted
+  somebody since the game came up, as some games answer it and always say
+  none. Where neither tells, the page says so and the server stays up.
+  Counting connections is not built.
 
 ## Chip in
 
@@ -405,7 +662,12 @@ Allowance).
   own allowance: cores, memory, or metered time. A server with enough given
   can run a heavier game on other people's boxes.
 - They can take it back at any time. If the server then falls short, it
-  warns everyone on it, then backs up its world and stops.
+  warns everyone on it, then backs up its world and stops. The box does
+  the warning before a stop the controller orders with players on: it
+  says so in the game and stops 30 seconds later, holding up no other
+  order meanwhile, and at once if another order comes for that server (a
+  game with no way to list its players or say a thing stops at once). A
+  person's Stop on the page stops the game first, with no wait.
 - The owner sees who chipped in and how much; others see only the total.
 - Guests cannot chip in.
 
@@ -493,6 +755,16 @@ Decided 2026-12-08 (David).
   person adds it, and nothing is mirrored. Only versions with a LinuxServer
   file for the build of the game the server runs are offered, and SML, the
   loader, comes along as the dependency it is.
+- Minecraft Bedrock's add-ons come as files (`.mcaddon`, `.mcpack`, a zip or
+  a folder). One file is one row, however many packs it holds; each pack lies
+  under its own id in `behavior_packs/` or `resource_packs/`, and the server's
+  start names the ones that are on in the world's two lists, leaving what the
+  world names itself. A newer file takes the place of the packs it brings
+  again; one a person laid in the server's folder by hand is asked about
+  first, and one of the game's own is never replaced. If the list of add-ons
+  can't be read, backups go on without them and the console says so. Players are sent what they need. Not taken: Marketplace add-ons,
+  which are encrypted; add-ons that need experiments, which are a switch in
+  the world itself.
 
 ## Running a server
 
@@ -503,6 +775,15 @@ Decided 2026-12-08 (David).
   what it waits for when there is nothing), its last line the one to type
   commands into the game. Owner and those with Manage only (an
   organisation's Manage included).
+- A server that was started and whose system never answers (box part from
+  0.50): its box says for how long nothing was heard and gives what the
+  system printed as its console. The app calls it starting for the first
+  three minutes, then says that it did not come up and for how long, with
+  its console and Try again (a restart); it says running as soon as its
+  system answers, however late. Nothing is asked of its game meanwhile, and
+  there is nothing to save: no game runs before the box gives its settings.
+  With an older box the app counts from when the box first said that the
+  system does not answer.
 - RCON is spoken by the runner inside the VM, to the game on its own
   loopback, with a password made at creation. The RCON port is never on the
   network. Where a game has no RCON, its console takes the same commands.
@@ -729,11 +1010,11 @@ Built:
   out, a grant taken off), so a revoke, cancel or leave always applies and
   only an accept waits for room; a unit test pins an organisation's Read to
   joining and its Manage to settings, console and start and stop.
-- A box's relay serves a guest's key only while the guests ledger the box
-  holds grants the pass's thing to a guest whose newest chain lists the
-  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
-  relay with no ledger serves no guest, and a guest taken off is closed
-  at the next sweep (transport.md, Relays).
+- A box's relay serves a guest's device by its own chain, only while the
+  records the box holds have it on some game server's network
+  (`relay_gate.rs`, `Guests`); a relay with no records serves no guest, and
+  a guest taken off its last server is closed at the next sweep
+  (transport.md, Relays).
 - The Games screen (`app/web/screens/games`): the library of name tiles
   and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
@@ -758,7 +1039,9 @@ Built:
   placed; the box makes the passwords, which the owner alone sees on
   Settings. Start, Stop, Restart, Delete (to Trash, listed under My
   servers until it is deleted forever), Restore and Delete
-  forever for the owner, the game started and stopped for managers;
+  forever for the owner, the game started and stopped for managers (a
+  stopped game stays stopped when its VM or box boots again, until it is
+  started or the owner stops or restarts the server);
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
   kick, ban and say where the game has them; mods searched on Modrinth or
@@ -897,18 +1180,15 @@ Not yet:
   number of backups holds them, and the room counted that way: today every
   backup has a copy of them, so on a small disk mods of a gigabyte leave
   room for two or three.
-- A guest's device reaching the fleet. Its relay pass (the inviter's device
-  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
-  a box lets in only devices of members it serves and network-only keys,
-  and a network-only key takes the network's packets alone, so a guest's
-  device can neither follow a box's feed (its chain and the ledger offered,
-  the records of its servers taken) nor ask a server's status. The OS does
-  not open the link in the app: it is pasted.
-- The signed guests ledger (guests and their grants) is still one record
-  and grows with every accepted guest: past about 150 grants it outgrows
-  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
-  Worker keeps it beside the guests' list and holds an accept back (never a
-  revoke, cancel or leave) once that nears the storage's 2 MB value.
+- A guest's device reaching the fleet, and the link opening the app: designed
+  (How a guest's device reaches its server), not built. Today the link is
+  pasted, and nothing tells a guest's device where its server or the relays
+  are ("My servers").
+- The whole guests ledger goes on beside the servers' records for boxes and
+  apps of an earlier release, which past about 150 grants take no newer one
+  (compute.md, Limits). The users Worker keeps it beside the guests' list
+  and holds an accept back (never a revoke, cancel or leave) once that nears
+  the storage's 2 MB value.
 - Organisations' servers at the controller: joining by Read and settings
   and console by Manage are the box's, from the access records it holds
   (above); the controller makes servers for members only. What it would
@@ -917,8 +1197,8 @@ Not yet:
   record sent with the request, and placed on the organisation's own boxes
   or its pool on other people's, which waits on how members contribute to
   that pool (compute.md, Open).
-- The warning to players before a server stops for a chip-in taken back,
-  and an invite list carried with a chip-in held to the request's size
+- A server's planned stops do not go along to another box.
+- An invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
   Dockerfile, mod files by link, the players'

@@ -4,8 +4,8 @@
 //! the secret is shown once in the link and kept nowhere. The link's holder
 //! signs up as a guest with it (account.rs, `guest_hold`, `guest_create`), or
 //! a guest already here opens it to add the server. Revoking and leaving are
-//! guestbook steps; each step's answer is the newly signed ledger, kept and
-//! offered to the box at once, as members' devices offer it after a read.
+//! guestbook steps; each step's answer is what was newly signed (the server's
+//! guests, and for a member the whole ledger), kept and offered to the box at once, as members' devices offer it after a read.
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Speak;
 use commonty_accounts::codes::{guest_key, guest_link, guest_seed, new_secret, parse_guest_link};
@@ -48,6 +48,7 @@ pub trait GuestsExt {
     fn display_name(&self, account: &Key) -> String;
     fn username_of(&self, k: &Key) -> Option<String>;
     fn guests_at(&self, thing: &str) -> Vec<Value>;
+    fn guests_shown(&self, thing: &str) -> Vec<Value>;
     fn guest_servers(&self, account: &Key) -> Vec<Value>;
     fn guest_server_of(&self, account: &Key, thing: &str) -> Result<Value, String>;
     fn game_ask(&self, thing: &str, node: &str, req: Value) -> Option<Value>;
@@ -57,7 +58,8 @@ pub trait GuestsExt {
 
 impl GuestsExt for Device {
     /// The window's guest steps: `invite`, `revoke`, `list` (a server's
-    /// guests), `servers` (a guest's own), `open` (a guest takes a link)
+    /// guests), `told` (those as held here, nothing read: which boxes have
+    /// heard meanwhile), `servers` (a guest's own), `open` (a guest takes a link)
     /// and `leave`
     fn guests(&self, action: &Value) -> Result<Value, String> {
         let account = self.account_key()?;
@@ -66,14 +68,19 @@ impl GuestsExt for Device {
             Some("revoke") => {
                 let thing = thing_of(action, &account)?;
                 let guest = hex32(action["guest"].as_str().ok_or("which guest?")?)?;
+                let was = self.guests_at(&thing).into_iter().find(|g| g["id"] == hex::encode(guest)).unwrap_or_default();
                 self.guest_step(&account, &Act::Revoke { guest: hex::encode(guest), thing: thing.clone() })?;
-                Ok(json!({ "guests": self.guests_at(&thing) }))
+                // off the network once the server's own box has it (taken_off.rs)
+                self.taken_off_now(&thing, &guest, was["name"].as_str().unwrap_or_default(), was["username"].as_str().map(String::from));
+                Ok(json!({ "guests": self.guests_shown(&thing) }))
             }
             Some("list") => {
                 let thing = thing_of(action, &account)?;
                 self.ledger_read(&account);
-                Ok(json!({ "guests": self.guests_at(&thing) }))
+                self.taken_off_ask();
+                Ok(json!({ "guests": self.guests_shown(&thing) }))
             }
+            Some("told") => Ok(json!({ "guests": self.guests_shown(&thing_of(action, &account)?) })),
             Some("servers") => Ok(json!({ "servers": self.guest_servers(&account) })),
             Some("server") => self.guest_server(&account, &thing_of(action, &account)?),
             Some("join") => self.guest_join(&account, &thing_of(action, &account)?),
@@ -81,6 +88,7 @@ impl GuestsExt for Device {
             Some("leave") => {
                 let thing = thing_of(action, &account)?;
                 self.guest_step(&account, &Act::Leave { thing: Some(thing) })?;
+                self.guest_ask_again(true);
                 Ok(json!({ "servers": self.guest_servers(&account) }))
             }
             _ => Err("not a guest step".into()),
@@ -149,6 +157,7 @@ impl GuestsExt for Device {
         let proof = rules::prove(&guest_seed(&secret), account);
         let accept = Act::Accept { token: hex::encode(token), name: self.display_name(account), proof: hex::encode(proof) };
         self.guest_step(account, &accept)?;
+        self.guest_ask_again(true);
         Ok(json!({ "servers": self.guest_servers(account) }))
     }
 
@@ -176,23 +185,30 @@ impl GuestsExt for Device {
             .collect()
     }
 
-    /// The servers a guest reaches, by its grants: each with its owner and
-    /// its address on the game network
-    fn guest_servers(&self, account: &Key) -> Vec<Value> {
-        let g = self.privnet.held().map(|k| k.guests()).unwrap_or_default();
-        rules::things_of(&g, account)
-            .iter()
-            .filter_map(|thing| {
-                let owner = rules::thing_owner(thing)?;
+    // those, and after them the ones taken off whose box has not heard
+    fn guests_shown(&self, thing: &str) -> Vec<Value> {
+        let mut all = self.guests_at(thing);
+        let off = self.taken_off_of(thing, &all);
+        all.extend(off);
+        all
+    }
+
+    /// The servers on a guest's list (my_servers.rs): each with its owner
+    /// and its address on the game network
+    fn guest_servers(&self, _account: &Key) -> Vec<Value> {
+        self.guest_list()
+            .into_iter()
+            .filter_map(|(thing, mine)| {
+                let owner = rules::thing_owner(&thing)?;
                 let name = thing.rsplit(':').next()?.to_string();
-                let by = self.username_of(&owner).unwrap_or_default();
+                let by = self.username_of(&owner).or_else(|| mine.map(|m| m.network.label)).unwrap_or_default();
                 let address = format!("{name}.{}.internal", commonty_network::addr::label(&by));
                 Some(json!({ "thing": thing, "name": name, "owner": by, "address": address }))
             })
             .collect()
     }
 
-    // one of this guest's servers, as the ledger names it
+    // one of this guest's servers, as its list names it
     fn guest_server_of(&self, account: &Key, thing: &str) -> Result<Value, String> {
         self.guest_servers(account).into_iter().find(|s| s["thing"] == thing).ok_or_else(|| "you are not invited to that server".into())
     }
@@ -201,26 +217,8 @@ impl GuestsExt for Device {
     // protocol (commonty_storage_net::game: a guest sees whether it is up,
     // who plays and which mods): None when its box is not known or not reached
     fn game_ask(&self, thing: &str, node: &str, req: Value) -> Option<Value> {
-        let keeper = self.privnet.held()?;
-        let carrier = keeper.facts(now()).hosted.iter().find(|h| h.thing == thing)?.carrier;
-        let (addr, t, rt) = self.with_client(|c| self.net.box_dial_key(c, &carrier.0).ok_or_else(String::new)).ok()?;
-        let ask = json!({ "node": node, "req": req }).to_string();
-        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            tokio::time::timeout(ASK_WAIT, async {
-                let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.ok()?;
-                let mut s = conn.open().await.ok()?;
-                s.send.write_all(ask.as_bytes()).await.ok()?;
-                s.send.shutdown().await.ok()?;
-                let mut out = Vec::new();
-                (&mut s.recv).take(1 << 20).read_to_end(&mut out).await.ok()?;
-                Some(out)
-            })
-            .await
-            .ok()
-            .flatten()
-        }))?;
-        serde_json::from_slice::<Value>(&got).ok()?.get("ok").cloned()
+        let carrier = self.guest_list().into_iter().find(|(t, _)| t == thing)?.1?.carrier;
+        self.game_box(&carrier, &json!({ "node": node, "req": req }))?.get("ok").cloned()
     }
 
     // a guest's server page: its address, and whether it is up, who plays
@@ -232,10 +230,16 @@ impl GuestsExt for Device {
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
         let game = status.as_ref().and_then(|v| crate::games::catalogue().game(v["game"].as_str()?));
         s["state"] = crate::games::guests_state(status.as_ref());
+        if status.is_none() {
+            // its box may have changed, or this guest was taken off it
+            self.guest_ask_again(false);
+        }
         s["planned"] = status.as_ref().map(|v| v["planned"].clone()).unwrap_or(Value::Null);
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
-            s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());
+            let on = self.game_ask(thing, &node, json!({ "do": "players" })).unwrap_or_default();
+            s["online"] = on["players"].clone();
+            s["on"] = on["on"].clone();
             s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| crate::games::mods_shown(game, &v)).unwrap_or(json!([]));
             s["modded"] = json!(game.and_then(|g| g.mods.as_ref()).map(|m| m.players));
         }
@@ -256,9 +260,6 @@ impl GuestsExt for Device {
         Ok(json!({ "address": address }))
     }
 }
-
-// how long a box has to answer about a server
-const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[cfg(test)]
 mod tests {

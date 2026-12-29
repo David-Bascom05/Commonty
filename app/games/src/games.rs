@@ -9,6 +9,7 @@
 //! the words come from is a `Source`: the device's own (`Live`), or the
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
+use crate::games_mods::Over;
 use commonty_app_device::away;
 use commonty_app_device::device::Device;
 use commonty_app_device::invites::Stand;
@@ -34,7 +35,7 @@ const LIVE_EVERY: u64 = 3;
 /// My servers asks each server's box at most this often
 const STATUS_EVERY: u64 = 30;
 /// a box's answer to a look at a server
-const LOOK_WAIT: Duration = Duration::from_secs(8);
+pub(crate) const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// a box's answer to a change: a stop is the game's minute, then its world
 const CHANGE_WAIT: Duration = Duration::from_secs(200);
 /// how long a box may say nothing before the person is asked whether a server
@@ -46,7 +47,15 @@ const HEAR_WAIT: Duration = Duration::from_secs(20);
 const SAVE_WAIT: Duration = Duration::from_secs(60);
 /// the box's answers for a server with no game running (commonty-games-box,
 /// its runner)
-const NONE_RUNS: [&str; 3] = ["the server is asleep", "the server is not running", "the server has no spec yet"];
+const NONE_RUNS: [&str; 4] = ["the server is asleep", "the server is not running", "the server has no spec yet", "the server has not come up yet"];
+/// a server's system answers well within this after a start; one that has not
+/// is said not to have come up, until it does
+const COMES_UP_IN: u64 = 180;
+/// a box from before it told this (`silent`) says a server's system does not
+/// answer only after half a minute
+const SAYS_SILENT: Duration = Duration::from_secs(40);
+/// how such a box's answer begins (commonty-compute-box, qmp)
+const NOT_ANSWERING: &str = "the VM is not answering";
 /// how long the app keeps trying to give a new server its settings
 const CONFIGURE_FOR: u64 = 900;
 /// a mod's file, at most, in one ask (the ask is at most 8 MiB, in base64)
@@ -123,6 +132,9 @@ pub trait Source: Send + Sync {
     fn rebuilds(&self) -> bool { false }
     /// what was just dropped on the window, taken once
     fn dropped(&self) -> Vec<std::path::PathBuf> { vec![] }
+    /// what waits for the person's answer about this server, and once it came
+    fn ask_first(&self, _id: &str, _paths: Vec<std::path::PathBuf>) {}
+    fn asked(&self, _id: &str) -> Vec<std::path::PathBuf> { vec![] }
     /// the last answers as kept on this device, readable to it alone and only
     /// while unlocked; None: none, or kept in memory only
     fn kept(&self) -> Result<Option<Vec<u8>>, String>;
@@ -174,6 +186,13 @@ pub struct Heard {
     pub plan: Value,
     #[serde(default)]
     pub error: Option<String>,
+    /// its system has answered since this app last started or stopped it
+    #[serde(default)]
+    pub came_up: bool,
+    /// a box that can't say for how long its system has not answered said
+    /// so first then
+    #[serde(default)]
+    pub silent_since: Option<u64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -184,13 +203,37 @@ struct Kept {
     heard: BTreeMap<String, Heard>,
     #[serde(default)]
     configuring: BTreeMap<String, Form>,
+    #[serde(default)]
+    putting: BTreeMap<String, (String, String)>,
 }
 
 impl Heard {
+    /// Whether its system answered since its start; its mods are a
+    /// running game's word (what an app from before `came_up` kept)
+    fn was_up(&self) -> bool {
+        self.came_up || !self.mods.is_null()
+    }
+
+    /// For how long its system has not answered since it was started, in
+    /// seconds, where its box says so
+    fn silent(&self) -> Option<u64> {
+        if self.error.is_none() {
+            return self.status["silent"].as_u64();
+        }
+        let says = self.error.as_ref().is_some_and(|e| e.starts_with(NOT_ANSWERING));
+        self.silent_since.filter(|_| says && !self.was_up()).map(|t| self.at.saturating_sub(t))
+    }
+
     /// This look with what an earlier one heard and this one did not ask or
     /// was not told: a status alone, a box that did not answer, or one that
     /// left the settings or backups unanswered
     fn after(mut self, old: Heard, page: bool) -> Heard {
+        self.came_up |= old.was_up();
+        if self.error.as_ref().is_some_and(|e| e.starts_with(NOT_ANSWERING)) {
+            self.silent_since = old.silent_since.or(Some(self.at));
+        } else if self.error.is_some() {
+            self.silent_since = old.silent_since;
+        }
         if page && self.error.is_none() {
             if self.settings.is_null() { self.settings = old.settings; }
             if self.backups.is_null() { self.backups = old.backups; }
@@ -221,7 +264,7 @@ impl Form {
 }
 
 /// The number of a form made now, after the one its box was last heard to have
-fn next_number(now: u64, heard: &Value) -> u64 {
+pub(crate) fn next_number(now: u64, heard: &Value) -> u64 {
     now.saturating_mul(1000).max(heard["number"].as_u64().unwrap_or(0).saturating_add(1))
 }
 
@@ -245,6 +288,10 @@ struct State {
     // a new server's settings, until its box has them: kept with the list,
     // sealed (the form may carry a password), so a lock loses none
     configuring: BTreeMap<String, Form>,
+    // a kept world waiting to be put on a new server: of which, which version
+    putting: BTreeMap<String, (String, String)>,
+    // the moves this app carries, and what stands in the way of each
+    carrying: BTreeMap<String, Option<String>>,
     // backups taken into storage: a pass under way, when the last ended,
     // and why a server's last was not taken
     taking: bool,
@@ -444,6 +491,9 @@ pub fn port(g: &Game, settings: &Value) -> u16 {
 pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     let out = |state: &str, label: &str, tone: &str, why: Option<String>| json!({ "state": state, "label": label, "tone": tone, "why": why });
     if let Some(c) = c {
+        if c["moving"].is_object() {
+            return out("moving", "moving", "working", None);
+        }
         if c["purging"] == true {
             return out("purging", "deleting", "working", None);
         }
@@ -463,9 +513,14 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
             return if joining { out("starting", "starting", "working", None) } else { out("stopped", "stopped", "off", None) };
         }
     }
+    if let Some(for_) = heard.and_then(Heard::silent) {
+        return if joining || for_ < COMES_UP_IN { out("starting", "starting", "working", None) } else { out("silent", "did not come up", "broken", None) };
+    }
     let Some(st) = heard.map(|h| &h.status).filter(|s| s.is_object()) else {
         return match c {
             Some(_) if joining => out("starting", "starting", "working", None),
+            // the controller knows its VM is on, and nobody whether its system is
+            Some(_) if heard.is_some_and(|h| h.error.is_some() && !h.was_up()) => out("unheard", "not heard from", "off", None),
             Some(_) => out("running", "running", "ok", None),
             None if joining => out("starting", "starting", "working", None),
             None => out("unknown", "not heard from", "off", heard.and_then(|h| h.error.clone())),
@@ -495,7 +550,7 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
 }
 
 /// A refusal in its words, without the controller's code for it
-fn said(e: String) -> String {
+pub(crate) fn said(e: String) -> String {
     let Some((_, words)) = e.split_once("not-changed: ") else { return e };
     match words {
         PAST_ALLOWANCE => "That is more than you may use on other people's boxes now. Make this server smaller, or stop something else of yours there.".into(),
@@ -552,7 +607,7 @@ impl State {
     }
 
     fn under_way(&self) -> bool {
-        self.games().iter().any(|g| g["pending"].is_string() || g["purging"] == true)
+        self.games().iter().any(|g| g["pending"].is_string() || g["purging"] == true || g["moving"].is_object())
     }
 
     /// whether the controller is due to be asked again, paced as the
@@ -600,7 +655,7 @@ impl State {
                 o.remove("secrets");
             }
         }
-        Kept { who: self.who.clone(), list: self.list.clone(), heard, configuring: self.configuring.clone() }
+        Kept { who: self.who.clone(), list: self.list.clone(), heard, configuring: self.configuring.clone(), putting: self.putting.clone() }
     }
 }
 
@@ -619,7 +674,7 @@ pub struct Known {
     pub entry: Option<Value>,
 }
 
-fn key32(hex_key: &str) -> Option<[u8; 32]> {
+pub(crate) fn key32(hex_key: &str) -> Option<[u8; 32]> {
     hex::decode(hex_key).ok().and_then(|k| k.try_into().ok())
 }
 
@@ -657,18 +712,22 @@ impl Games {
                 st.list = k.list;
                 st.heard = k.heard;
                 st.configuring = k.configuring;
+                st.putting = k.putting;
             }
             let all = st.configuring.len();
             st.configuring.retain(|_, f| !f.over(src.now()));
-            Some((all > st.configuring.len(), st.configuring.keys().cloned().collect::<Vec<_>>()))
+            Some((all > st.configuring.len(), st.configuring.keys().cloned().collect::<Vec<_>>(), st.putting.keys().cloned().collect::<Vec<_>>()))
         });
-        let Ok(Some((gone, waiting))) = waiting else { return };
+        let Ok(Some((gone, waiting, putting))) = waiting else { return };
         if gone {
             self.save(&**src);
         }
         // settings a lock or a quit kept from their box: given on
         for id in waiting {
             self.configure_later(src, &id);
+        }
+        for id in putting {
+            self.put_later(src, &id);
         }
     }
 
@@ -682,7 +741,7 @@ impl Games {
     }
 
     /// the controller asked again behind the screen, when due
-    fn list_later(&'static self, src: &Arc<dyn Source>) {
+    pub(crate) fn list_later(&'static self, src: &Arc<dyn Source>) {
         let now = src.now();
         let due = self.at(&**src, |st| {
             let due = !st.listing && st.list_due(now);
@@ -796,7 +855,19 @@ impl Games {
     fn look(&self, src: &dyn Source, id: &str, page: bool) -> Option<Heard> {
         let k = self.known(src, id).ok()?;
         let at = src.now();
-        let status = match self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT) {
+        let ask = |wait| self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), wait);
+        let mut said = ask(LOOK_WAIT);
+        // never heard since its start: its box may be waiting for its system
+        // still. That it has not answered shows meanwhile
+        let new = said.is_err() && k.entry.as_ref().is_some_and(|c| c["running"] == true && c["pending"].is_null());
+        if new && self.at(src, |st| {
+            let h = st.heard.entry(id.into()).or_default();
+            if h.error.is_none() && !h.was_up() { h.error = said.as_ref().err().cloned(); }
+            !h.was_up()
+        }) == Ok(true) {
+            said = ask(SAYS_SILENT);
+        }
+        let status = match said {
             Ok(s) => s,
             // the worlds kept in storage need no box
             Err(e) => {
@@ -804,7 +875,7 @@ impl Games {
                 return Some(Heard { at, error: Some(e), worlds, ..Heard::default() });
             }
         };
-        let mut h = Heard { at, status, ..Heard::default() };
+        let mut h = Heard { at, came_up: status["vm"] == true && status["silent"].is_null(), status, ..Heard::default() };
         if !page {
             return Some(h);
         }
@@ -828,7 +899,7 @@ impl Games {
                 h.plan = self.ask(src, &k, box_ask(&k.node, json!({ "do": "plan" })), LOOK_WAIT).unwrap_or(Value::Null);
             }
         }
-        if may(k.place, Action::Worlds) {
+        if may(k.place, Action::Worlds) && h.silent().is_none() {
             h.backups = self.ask(src, &k, box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).unwrap_or(Value::Null);
         }
         if k.entry.is_some() {
@@ -842,6 +913,7 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         self.list_later(src);
+        self.moves_on(src);
         let (mine, heard, joining, failed, listed) =
             self.at(&**src, |st| (st.games(), st.heard.clone(), st.joining.clone(), st.failed.clone(), st.list.is_some()))?;
         // one this person lent memory to stays: it is taken back on its page
@@ -885,15 +957,33 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         let k = self.known(&**src, id)?;
+        self.moves_on(src);
         self.look_later(src, id, true);
         let (heard, joining, list, rolling, took) = self.at(&**src, |st| {
             (st.heard.get(id).cloned().unwrap_or_default(), st.joining.contains_key(id), st.list.clone().unwrap_or(Value::Null), st.rolling.get(id).cloned(), st.took.get(id).cloned())
         })?;
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
+        // how many are on, where the game counts more than it names
+        p["on"] = heard.players["on"].clone();
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
-        p["rollFailed"] = json!(rolling.flatten());
+        p["rollFailed"] = json!(rolling.flatten().or_else(|| heard.backups["moved_back"].as_str().map(str::to_string)));
         // not taken into storage, or not made on the box at all
         p["backupFailed"] = json!(took.or_else(|| heard.backups["failed"].as_str().map(str::to_string)));
+        // a page for its owner on a move, and where its box is gone
+        if let Some(c) = &k.entry {
+            let word = |v: &Value| v.as_str().filter(|w| !w.is_empty()).map(String::from);
+            p["moving"] = if c["moving"].is_object() {
+                let said = self.carrying(&**src, |m| m.get(id).cloned().flatten()).flatten();
+                json!({ "step": c["moving"]["step"], "box": c["moving"]["box"], "ours": c["moving"]["ours"], "said": said })
+            } else {
+                Value::Null
+            };
+            p["moveTo"] = c["move"].clone();
+            p["moveFailed"] = json!(word(&c["moveFailed"]));
+            p["left"] = c["left"].clone();
+            // the newest of the backups in storage, for a new server
+            p["fromBackup"] = if crate::games_moves::unreachable(c) { p["worlds"]["kept"][0]["at"].clone() } else { Value::Null };
+        }
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a runner is as old as its server: one from before knows no mods for
@@ -964,8 +1054,12 @@ pub fn guests_state(status: Option<&Value>) -> Value {
 fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
     // its VM is off, as far as is known: the game takes nothing then, and only
     // its owner, or a player's packet to an asleep one, brings it up
-    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false;
+    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false || h.silent().is_some();
     let asleep = h.status["asleep"] == true;
+    // on its way to another box nothing changes it: its page says how far it is
+    if c.is_some_and(|c| c["moving"].is_object()) {
+        return json!({ "worlds": may(p, Action::Worlds), "console": may(p, Action::Console), "settings": may(p, Action::Settings), "mods": may(p, Action::Mods), "invite": may(p, Action::Invite) });
+    }
     json!({
         "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
         "schedule": may(p, Action::Settings) && (h.status["planned"].is_object() || h.plan.is_object()),
@@ -1025,6 +1119,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "port": g.map(|g| port(g, form)).unwrap_or(0),
         "settings": form,
         "secrets": if may(p, Action::Secrets) { h.settings["secrets"].clone() } else { Value::Null },
+        // why no guest can join it now, in words (null: they can)
+        "guestsClosed": h.settings["guests_closed"],
         "autoStop": h.settings["auto_stop"]["enabled"].as_bool().unwrap_or(true),
         "autoStopMins": h.settings["auto_stop"]["after_secs"].as_u64().map(|s| s / 60).unwrap_or(15),
         "backupMins": h.settings["backup_every_secs"].as_u64().map(|s| s / 60).unwrap_or(15),
@@ -1050,10 +1146,12 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
+        "unheard": h.error.is_some() && h.silent().is_none(),
         "planned": h.status["planned"],
         "plan": h.plan,
-        "unheard": h.error.is_some(),
         "why": h.error,
+        // its system has not answered since its start, in whole minutes
+        "silent": h.silent().map(|s| s / 60),
         "can": can(p, c, h, g),
     })
 }
@@ -1168,6 +1266,8 @@ impl Games {
                 k.entry.as_ref().ok_or("only the server's owner may")?;
                 self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
+            what @ ("move" | "moveStay" | "moveAgain") => self.moving(&src, id, what),
+            "fromBackup" => self.start_from_backup(&src, id),
             "configure" => self.configure(&*src, id, a),
             "schedule" => {
                 let k = self.known(&*src, id)?;
@@ -1201,7 +1301,8 @@ impl Games {
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
             "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
             "modCode" => self.mod_code(&*src, id),
-            "modDropped" => self.mods_put(&*src, id, &src.dropped()),
+            "modDropped" if a["over"] == true => self.mods_put(&*src, id, &src.asked(id), true),
+            "modDropped" => self.mods_put(&*src, id, &src.dropped(), false),
             what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;
                 let name = a["name"].as_str().unwrap_or_default();
@@ -1394,7 +1495,10 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
-        let settings = settings_ask(&g.id, a)?;
+        self.make(src, g, settings_ask(&g.id, a)?, a["placement"].as_str().unwrap_or("any"))
+    }
+
+    pub(crate) fn make(&'static self, src: &Arc<dyn Source>, g: &Game, settings: Value, place: &str) -> Result<Value, String> {
         let key = src.ssh_key()?;
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
@@ -1403,13 +1507,13 @@ impl Games {
         let c = loop {
             let mut ending = [0u8; 3];
             getrandom::getrandom(&mut ending).map_err(|e| e.to_string())?;
-            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
+            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, place, &key)) {
                 // a computer of theirs has that very name
                 Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
                 Ok(c) => break c,
                 Err(e) => {
                     let list = src.controller("games", &Value::Null).unwrap_or_default();
-                    return Err(refused(e, g, a["placement"] == "mine", &list));
+                    return Err(refused(e, g, place == "mine", &list));
                 }
             }
         };
@@ -1461,7 +1565,7 @@ impl Games {
 
     // a server's settings given to its box, which takes no form older than
     // the one it has. A box of before the numbers knows no such word
-    fn give(&self, src: &dyn Source, k: &Known, number: u64, settings: &Value) -> Result<Value, String> {
+    pub(crate) fn give(&self, src: &dyn Source, k: &Known, number: u64, settings: &Value) -> Result<Value, String> {
         let ask = |v: Value| self.ask(src, k, box_ask(&k.node, v), LOOK_WAIT);
         match ask(json!({ "do": "configure", "settings": settings, "number": number })) {
             Err(e) if e.contains("unknown field `number`") => ask(json!({ "do": "configure", "settings": settings })),
@@ -1661,7 +1765,7 @@ impl Games {
         let mut installed = vec![];
         for (f, bytes) in files.iter().zip(&whole) {
             // only ficsit.app's take the place of an older one of their name
-            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, m.source == ModSource::Ficsit) {
+            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, if m.source == ModSource::Ficsit { Over::Added } else { Over::None }) {
                 // what came along for one the box refuses does not stay alone
                 for name in installed.iter().map(|n: &String| n.trim_end_matches(".zip")).filter(|n| !on["mods"].as_array().into_iter().flatten().any(|m| m["name"] == *n)) {
                     let _ = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-remove", "name": name })), LOOK_WAIT);
@@ -1715,7 +1819,7 @@ impl Games {
     }
 
     /// One mod file to the server's box, in pieces where it takes them
-    pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, replace: bool) -> Result<Value, String> {
+    pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, over: Over) -> Result<Value, String> {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         if !pieces {
             if bytes.len() > MOD_MOST {
@@ -1729,7 +1833,10 @@ impl Games {
         for n in 0..=last {
             let at = n * MOD_PIECE;
             let piece = &bytes[at..bytes.len().min(at + MOD_PIECE)];
-            let ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": replace });
+            let mut ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": over != Over::None });
+            if over == Over::Laid {
+                ask["over"] = json!(true);
+            }
             said = self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
         }
         Ok(said)
@@ -1747,6 +1854,39 @@ impl Games {
     pub fn worlds_due(&self, src: &dyn Source) -> bool {
         let every = crate::games_worlds::PASS_EVERY;
         self.at(src, |st| !st.taking && src.now() >= st.passed.saturating_add(every)) == Ok(true)
+    }
+
+    /// The member's servers that move, by id
+    pub(crate) fn under_move(&self, src: &dyn Source) -> Vec<String> {
+        let all = self.at(src, |st| st.games()).unwrap_or_default();
+        all.iter().filter(|c| c["moving"].is_object()).filter_map(|c| c["id"].as_str().map(String::from)).collect()
+    }
+
+    pub(crate) fn carrying<R>(&self, src: &dyn Source, f: impl FnOnce(&mut BTreeMap<String, Option<String>>) -> R) -> Option<R> {
+        self.at(src, |st| f(&mut st.carrying)).ok()
+    }
+
+    /// What the controller said of a server's move is the list's newest word
+    pub(crate) fn moved_on(&self, src: &dyn Source, id: &str, c: &Value) -> Result<(), String> {
+        self.at(src, |st| {
+            st.changed(src.now(), c);
+            st.look_again(id);
+        })?;
+        self.save(src);
+        Ok(())
+    }
+
+    /// The kept world a new server waits for
+    pub(crate) fn to_put(&self, src: &dyn Source, id: &str) -> Option<(String, String)> {
+        self.at(src, |st| st.putting.get(id).cloned()).ok().flatten()
+    }
+
+    pub(crate) fn put_kept(&self, src: &dyn Source, id: &str, world: Option<(String, String)>) {
+        let _ = self.at(src, |st| match world {
+            Some(w) => st.putting.insert(id.into(), w),
+            None => st.putting.remove(id),
+        });
+        self.save(src);
     }
 
     pub fn list_asked(&self, src: &dyn Source) -> Option<u64> {
@@ -2052,6 +2192,16 @@ impl Source for Live {
         self.on().map(crate::games_mods::take_dropped).unwrap_or_default()
     }
 
+    fn ask_first(&self, id: &str, paths: Vec<std::path::PathBuf>) {
+        if let Ok(d) = self.on() {
+            crate::games_mods::keep_asked(d, id, paths);
+        }
+    }
+
+    fn asked(&self, id: &str) -> Vec<std::path::PathBuf> {
+        self.on().map(|d| crate::games_mods::take_asked(d, id)).unwrap_or_default()
+    }
+
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         self.on()?;
         commonty_games_mods::fetch(url).map_err(|e| match e {
@@ -2193,6 +2343,7 @@ mod tests {
         sent: Mutex<Vec<Value>>,
         // the lists of mods given to Thunderstore
         shared: Mutex<Vec<String>>,
+        waits: Mutex<Option<(String, Vec<std::path::PathBuf>)>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -2251,6 +2402,8 @@ mod tests {
     }
 
     impl Source for Fake {
+        fn ask_first(&self, id: &str, paths: Vec<std::path::PathBuf>) { *self.waits.lock().unwrap() = Some((id.into(), paths)); }
+        fn asked(&self, id: &str) -> Vec<std::path::PathBuf> { self.waits.lock().unwrap().take_if(|w| w.0 == id).map(|w| w.1).unwrap_or_default() }
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
         fn controller(&self, _: &str, p: &Value) -> Result<Value, String> {
             if let Some(n) = p["name"].as_str() {
@@ -2276,6 +2429,9 @@ mod tests {
                 self.did.lock().unwrap().push(format!("game {what}"));
                 if what == "mods" {
                     if let Some(m) = self.mods.lock().unwrap().clone() { return m; }
+                }
+                if what == "mod-write" && ask["req"]["name"].as_str().is_some_and(|n| n.starts_with("laid")) && ask["req"]["over"] != true {
+                    return Err(format!("mine {}", commonty_games_core::catalogue::NOT_OURS));
                 }
                 if ["mod-write", "mod-install", "mod-id"].contains(&what) { self.sent.lock().unwrap().push(ask["req"].clone()); }
                 if what == "stop" {
@@ -2392,6 +2548,32 @@ mod tests {
         fn now(&self) -> u64 { self.now.load(std::sync::atomic::Ordering::SeqCst) }
         fn later(&self, f: Box<dyn FnOnce() + Send>) { f() }
         fn sleep(&self, d: Duration) { self.now.fetch_add(d.as_secs(), std::sync::atomic::Ordering::SeqCst); }
+    }
+
+    // a server that is on and whose system never answers is never said to run
+    #[test]
+    fn a_server_that_did_not_come_up_says_so_until_it_does() {
+        let c = json!({ "running": true, "pending": null });
+        let word = |h: &Heard, joining| state(Some(&c), Some(h), joining)["label"].as_str().unwrap().to_string();
+        let silent = |secs: u64| Heard { at: 9, status: json!({ "vm": true, "spec": false, "status": null, "want_running": true, "silent": secs }), ..Heard::default() };
+        assert_eq!(word(&silent(20), false), "starting");
+        assert_eq!(word(&silent(COMES_UP_IN), false), "did not come up");
+        assert_eq!(guests_state(Some(&silent(500).status))["state"], "silent", "a guest reads the same");
+        let up = Heard { status: json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true }), came_up: true, ..Heard::default() };
+        assert_eq!(word(&up.clone().after(silent(500), true), false), "running", "late, and up all the same");
+        // a box from before `silent`: counted from when it first said so
+        let old = |at| Heard { at, error: Some(format!("{NOT_ANSWERING}: x")), ..Heard::default() };
+        let h = old(100).after(Heard::default(), true);
+        assert_eq!((word(&h, false).as_str(), h.silent()), ("starting", Some(0)));
+        let h = old(100 + COMES_UP_IN).after(h, true);
+        assert_eq!(word(&h, false), "did not come up");
+        // one that was up is not one that never came up
+        let h = old(100).after(up.clone(), true);
+        assert_eq!((h.silent(), word(&h, false).as_str()), (None, "running"));
+        // its box out of reach: nothing is claimed of one never heard
+        let away = Heard { error: Some("its box did not answer".into()), ..Heard::default() };
+        assert_eq!(word(&away.clone().after(Heard::default(), true), false), "not heard from");
+        assert_eq!(word(&away.after(up, true), false), "running");
     }
 
     // the person picked a file that is there: it stays whole until the new
@@ -2576,6 +2758,27 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_laid_by_hand_is_replaced_only_after_a_yes() {
+        let (g, f, src) = fake(1);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "bed", "game": "minecraft-bedrock", "boxKey": hex::encode([2u8; 32]) }] })));
+        *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": [], "pieces": true, "files": true })));
+        let tmp = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["a.mcpack", "laid.mcpack", "b.mcpack"].iter().map(|n| tmp.path().join(n)).collect();
+        for p in &paths { std::fs::write(p, "x").unwrap(); }
+        let sent = || std::mem::take(&mut *f.sent.lock().unwrap()).iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["over"] == true)).collect::<Vec<_>>();
+        let r = g.mods_put(&*src, "00000000000000a1", &paths, false).unwrap();
+        assert_eq!((&r["ask"], &r["restart"]), (&json!("mine"), &json!(true)));
+        assert_eq!(sent(), [("a.mcpack".to_string(), false)]);
+        // another server's yes is not this one's
+        assert!(src.asked("00000000000000b2").is_empty());
+        let r = g.mods_put(&*src, "00000000000000a1", &src.asked("00000000000000a1"), true).unwrap();
+        assert!(r["ask"].is_null());
+        assert_eq!(sent(), [("laid.mcpack".to_string(), true), ("b.mcpack".to_string(), false)]);
+        // the yes came too late, or twice
+        assert!(g.mods_put(&*src, "00000000000000a1", &src.asked("00000000000000a1"), true).unwrap_err().contains("again"));
+    }
+
+    #[test]
     fn a_mod_by_file_waits_for_a_box_that_knows_how_it_lies() {
         let (g, f, src) = fake(1);
         g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "days", "game": "7-days-to-die", "boxKey": hex::encode([2u8; 32]) }] })));
@@ -2585,7 +2788,7 @@ mod tests {
         let put = |on: Value, name: &str| {
             *f.mods.lock().unwrap() = Some(Ok(on));
             f.sent.lock().unwrap().clear();
-            let r = g.mods_put(&*src, "00000000000000a1", &[tmp.path().join("Better"), tmp.path().join(name)]);
+            let r = g.mods_put(&*src, "00000000000000a1", &[tmp.path().join("Better"), tmp.path().join(name)], false);
             (r, f.sent.lock().unwrap().len())
         };
         let new = json!({ "mods": [], "build": null, "pieces": true, "files": true });
@@ -2856,7 +3059,7 @@ mod tests {
         g.at(&*src, |st| {
             st.asked = Some(1_000);
             st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
-            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found" }), ..Heard::default() });
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }], "failed": "no world found", "moved_back": "the game did not start with that world" }), ..Heard::default() });
         }).unwrap();
         f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
         f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
@@ -2867,6 +3070,7 @@ mod tests {
         assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
         assert_eq!(p["backups"], json!([{ "save": 3 }]));
         assert_eq!(p["backupFailed"], "no world found", "its box made none");
+        assert_eq!(p["rollFailed"], "the game did not start with that world");
         assert_eq!(p["autoStopMins"], 7);
         let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
         let before = asks();

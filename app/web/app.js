@@ -425,6 +425,7 @@ export async function refresh() {
   if (current?.screen.frame === "app") openedByNote();
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   if (opened) openNote();
+  if (link) setTimeout(openedByLink); // after the page this unlock or sign-in goes to
   return status;
 }
 
@@ -788,7 +789,8 @@ window.addEventListener("keydown", (e) => {
 // the app locks by itself when idle or the computer locks: notice it
 setInterval(async () => {
   const was = status?.unlocked;
-  const now = await readStatus();
+  let now;
+  try { now = await readStatus(); } catch { return; } // asked again at the next look
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
     || Boolean(now.clockWrong) !== clockWrong
     || Boolean(now.account) !== Boolean(status?.account)
@@ -809,17 +811,48 @@ window.addEventListener("commonty-changed", (e) => { if (e.detail?.services?.inc
 window.addEventListener("commonty-dates", reminding.changed);
 window.addEventListener("commonty-locked", reminding.changed);
 
-// the app opened by a signed-in device's code (a camera app read it): a new
-// device goes straight on with it
-async function openedByCode() {
-  let code = null;
-  try { code = await invoke("opened_code"); } catch { return; }
-  if (!code || !status) return;
-  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "signin"); return; }
-  try { await signin.addThis(code, null, false); }
-  catch (e) { go("typeCode"); fail(e); }
+// the app opened by a link: a signed-in device's code, a guest's invite or a
+// friend link. Each is filled in where a person would type or paste it, and
+// nothing is done until they press. One that comes while locked, or before
+// the phone has a screen lock, waits; one that comes while this device is
+// joining is dropped: the join goes on
+const joinSteps = ["pickName", "guestName", "recoveryShow", "recoveryCheck"];
+let link = null;
+let linkAgain;
+async function openedByLink() {
+  clearTimeout(linkAgain);
+  try {
+    link = (await invoke("opened_link")) ?? link;
+    if (link && !status) await refresh();
+    await followLink();
+  } catch { linkAgain = setTimeout(openedByLink, 2000); } // the link is kept until what it needs can be read
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
+async function followLink() {
+  if (!link || !status) return;
+  // as it is now: the page's own may be from before a lock
+  const now = await readStatus();
+  if (!link) return; // followed meanwhile
+  if ([now, status].some((s) => s.needsLock || (s.setUp && !s.unlocked))) return;
+  const joining = !status.setUp && (now.joining || joinSteps.includes(current?.name));
+  const { kind, text } = link;
+  link = null;
+  if (joining) {
+    toast("This device is already joining. Finish or cancel that, then open the link again.", "signin");
+    return;
+  }
+  if (kind === "add") {
+    if (status.setUp) toast("This device is already signed in. Use that code on a new device.", "signin");
+    else go("typeCode", { code: text });
+  } else if (kind === "guest") {
+    if (!status.setUp) go("join", { invite: text });
+    else if (status.guest) go("games", { link: text });
+    else toast("This link is for someone new to Commonty: send it on to them");
+  } else if (!status.setUp) toast("Sign in first, then open the friend link again", "signin");
+  else if (status.guest) toast("Friend links are for members");
+  else go("friends", { link: text });
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByLink(); openedByNote(); openNote(); } });
+window.addEventListener("commonty-link", openedByLink);
 
 // mails' notices pressed on the phone: the message, and what was asked, one
 // after the other. The phone keeps each until the page says it is done: what a
@@ -847,4 +880,4 @@ const shown = ({ id, act }) => new Promise((said) => {
   go("mail", { open: id, act, did: () => end(Boolean(status?.unlocked)) });
 });
 
-refresh().then(agentChanged).then(openedByCode).catch(fail);
+refresh().then(agentChanged).catch(fail).then(openedByLink);

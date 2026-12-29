@@ -591,6 +591,9 @@ pub struct Net {
     pub tell_first_ms: std::sync::atomic::AtomicU64,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
+    /// a guest's device: no box gives it the reach book, and its relays come
+    /// with its servers (my_servers.rs)
+    pub guest: std::sync::atomic::AtomicBool,
     // when the fleet's boxes were last taken from the storage Worker
     learned: Mutex<Option<Instant>>,
     // times in a row that no box gave its reach book
@@ -885,6 +888,21 @@ impl Net {
         }
     }
 
+    /// A guest's relays, and the boxes of their servers reached through
+    /// them: the private networks' router dials them so
+    pub fn guest_routes(&self, relays: Vec<commonty_transport::RelaySpec>, boxes: impl Iterator<Item = Key>) {
+        self.take_relays(relays);
+        let via = self.via().unwrap_or_default();
+        let mut hints: std::collections::HashMap<_, _> = self.feed_boxes().into_iter().map(|a| (a.key, a)).collect();
+        for k in boxes {
+            let a = hints.entry(NodeKey(k)).or_insert_with(|| commonty_transport::NodeAddr::new(NodeKey(k)));
+            a.relays = via.clone();
+        }
+        if let Some((router, _, _)) = self.router() {
+            router.set_hints(hints);
+        }
+    }
+
     /// The boxes on the transport, nearest first by measured round trips:
     /// where the live change feed follows (feed.rs)
     pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr> {
@@ -1076,18 +1094,21 @@ impl Net {
         if knows && last.is_some_and(|t| t.elapsed() < wait) {
             return 0;
         }
-        let (at, worker, signer) = (url.to_string(), *key, c.access().signer.clone());
-        let heard = leaving(move || fleet_and_relays(&at, &worker, Some(signer))).unwrap_or_else(|e| Err(e.to_string()));
+        let guest = self.guest.load(SeqCst);
+        let (at, worker, signer) = (url.to_string(), *key, (!guest).then(|| c.access().signer.clone()));
+        let heard = leaving(move || fleet_and_relays(&at, &worker, signer)).unwrap_or_else(|e| Err(e.to_string()));
         match heard {
             Ok((records, relays)) => {
                 *last = Some(Instant::now());
                 let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty() || !b.records.is_empty());
-                if heard || records.is_empty() {
+                if heard || guest || records.is_empty() {
                     self.unheard.store(0, SeqCst);
                 } else {
                     self.unheard.fetch_add(1, SeqCst);
                 }
-                self.take_relays(relays);
+                if !guest {
+                    self.take_relays(relays);
+                }
                 records
                     .into_iter()
                     .filter(|b| c.know_box(b.place, &b.path, &b.name).unwrap_or(false))

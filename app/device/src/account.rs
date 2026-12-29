@@ -1280,6 +1280,7 @@ impl Device {
                 let _ = c.know_box(b.place, &b.path, &b.name);
             }
         }
+        self.net.guest.store(self.bound().is_some_and(|b| b.guest), std::sync::atomic::Ordering::SeqCst);
         let n = self.net.learn(c, self.cfg.storage_url.as_deref(), self.cfg.storage_key.as_ref());
         if n > 0 {
             eprintln!("{n} of the fleet's boxes new to this device");
