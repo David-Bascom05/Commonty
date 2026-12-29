@@ -46,16 +46,13 @@ def reached(port):
 
 
 def changes_over(who):
+    # by itself, at the unlock or at the next sync
     s = told(who, "unlock")
-    assert s["shown"]["offered"] and not s["up"], s
-    port = told(who, "forward")["said"]
-    # her box has heard that this device knows such records; from here on it
-    # changes over by itself, at a sync
     for _ in range(10):
-        s = told(who, "sync")
+        assert s["shown"]["offered"] and s["shown"]["why"] is None, s
         if s["up"]:
-            return s, port
-        assert s["shown"]["why"] is None, s
+            return s
+        s = told(who, "sync")
     raise Exception(f"never: {s}")
 
 
@@ -86,7 +83,8 @@ try:
     with subtest("it changes over in her session, and stays when Commonty is locked and closed"):
         signs_in("1", "ann")
         assert not opens("ann")["up"]
-        s, port = changes_over("ann")
+        s = changes_over("ann")
+        port = told("ann", "forward")["said"]
         assert s["shown"]["started"] and not s["shown"]["untilRestart"], s
         reached(port)
         [pid] = service()
@@ -95,7 +93,9 @@ try:
         group = machine.succeed(f"cat /proc/{pid}/cgroup")
         assert f"user@{uid}.service" in group and "/commonty-network-" in group and ".scope" in group, group
         # and no more sockets to others in it
-        assert "Seccomp:\t2" in machine.succeed(f"cat /proc/{pid}/status")
+        # (the first thread is the test program's own)
+        limits = machine.succeed(f"cd /proc/{pid}/task; for t in *; do [ $t = {pid} ] || grep Seccomp: $t/status; done").split("\n")[:-1]
+        assert len(limits) > 2 and set(limits) == {"Seccomp:\t2"}, limits
         machine.succeed("test -s /home/ann/app.network/network-key.alone")
         quits_and_stays("ann", port)
 
@@ -133,17 +133,15 @@ try:
         assert not service() and not through(port)
         machine.fail("test -e /home/ann/app.network/network-key.alone")
         told("ann", "on")
-        told("ann", "unlock")
-        for _ in range(10):
-            if told("ann", "sync")["up"]:
-                break
+        changes_over("ann")
         reached(port)
         signs_out("ann")
 
     with subtest("without a TPM the key is handed over at the start, and a sign-out ends it until an unlock"):
         signs_in("1", "ben")
         opens("ben")
-        s, port = changes_over("ben")
+        s = changes_over("ben")
+        port = told("ben", "forward")["said"]
         assert s["shown"]["untilRestart"], s
         reached(port)
         machine.fail("test -e /home/ben/app.network/network-key.alone")
@@ -154,10 +152,7 @@ try:
         signs_out("ben", lingers=True)
         signs_in("1", "ben")
         assert not opens("ben")["up"] and not service()
-        told("ben", "unlock")
-        for _ in range(10):
-            if told("ben", "sync")["up"]:
-                break
+        changes_over("ben")
         reached(port)
         told("ben", "lock")
 

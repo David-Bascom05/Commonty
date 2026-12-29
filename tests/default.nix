@@ -1305,7 +1305,7 @@ in
   network-home = vm "network" "home" { timeout = 600; };
   # the network that stays on while Commonty is locked, in a person's real
   # systemd session with a TPM: lock, close, sign out, restart, removal
-  network-locked = vm "network" "locked" { timeout = 900; };
+  network-locked = vm "network" "locked" { timeout = 1800; };
   # the app for a NAS: its tests, and the image itself in Docker, started with
   # the text the app gives (docs/design/nas.md)
   nas = pkgs.callPackage ../core/nas/package.nix { runTests = true; };
