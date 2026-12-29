@@ -243,6 +243,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             l["refused"] = if REFUSED.load(Ordering::SeqCst) { json!([{ "title": "Charade", "typed": "Charade in Paris", "room": false }]) } else { json!([]) };
             Ok(l)
         }
+        // each library its own: a family's holds none of these
+        "find" if !action["space"].is_null() => Ok(json!({ "hits": [] })),
         "find" => {
             let q = action["query"].as_str().unwrap_or_default().to_lowercase();
             let mut hits: Vec<Value> = library()["titles"].as_object().into_iter().flatten().map(|(_, t)| t)
