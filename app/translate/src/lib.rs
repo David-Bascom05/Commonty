@@ -63,6 +63,10 @@ pub trait Host: Send + Sync {
     /// The app is being used: the idle time before a lock starts again. Only
     /// counts while the app is on the screen (the device's `activity`)
     fn used(&self);
+    /// A talk in which nobody speaks for so long ends
+    fn patience(&self) -> Duration {
+        Duration::from_secs(300)
+    }
 }
 
 /// Reads the models in a folder, which takes seconds
@@ -173,6 +177,8 @@ pub struct Translate {
     refused: AtomicBool,
     /// the phone gives the microphone's sound to a call or another app
     held: AtomicBool,
+    /// the voice comes out of the phone's own speaker: nobody is heard meanwhile
+    speaking: AtomicBool,
     download: Arc<Download>,
     /// when the running talk last counted as use
     used: Mutex<Option<std::time::Instant>>,
@@ -209,6 +215,7 @@ impl Translate {
             over: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             held: AtomicBool::new(false),
+            speaking: AtomicBool::new(false),
             download: Arc::default(),
         }
     }
@@ -477,7 +484,7 @@ impl Translate {
                 self.host.mic_stop();
                 return Ok(());
             }
-            talk.clear(Some(c.yours));
+            talk.go_on(c.yours);
             {
                 let mut speech = lock(&self.speech);
                 speech.clear();
@@ -490,7 +497,7 @@ impl Translate {
         *lock(&self.drained) = Some(drained);
         let of = Arc::downgrade(&engine);
         if !self.aside(move |me| {
-            me.drain(&events, id, &of);
+            me.drain(&events, id, mine, &of);
             drop(done);
         }) {
             self.forget();
@@ -506,8 +513,27 @@ impl Translate {
     }
 
     // the events of engine `of`, put in conversation `id` and spoken
-    fn drain(&self, events: &Receiver<Event>, id: u64, of: &Weak<Engine>) {
-        for event in events {
+    fn drain(self: &Arc<Self>, events: &Receiver<Event>, id: u64, epoch: u64, of: &Weak<Engine>) {
+        let patience = self.host.patience();
+        let mut heard = Instant::now();
+        loop {
+            let event = match events.recv_timeout(patience / 10) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.held.load(Ordering::SeqCst) {
+                        heard = Instant::now();
+                    } else if heard.elapsed() >= patience {
+                        // the screen and the models would go on until the battery is empty
+                        self.end_for(epoch, "Nobody spoke for 5 minutes. Press Start to go on.");
+                        heard = Instant::now();
+                    }
+                    continue;
+                }
+            };
+            if matches!(event, Event::Heard { .. }) {
+                heard = Instant::now();
+            }
             let failed = matches!(event, Event::Failed { .. });
             {
                 let mut talk = lock(&self.talk);
@@ -638,6 +664,7 @@ impl Translate {
     /// says is not listened to
     pub fn playing(&self, out: Out, on: bool) {
         if out == Out::Speaker {
+            self.speaking.store(on, Ordering::SeqCst);
             if let Some(engine) = self.engine() {
                 engine.mute(on);
             }
@@ -676,6 +703,11 @@ impl Translate {
     /// start still at work on it, and the screen says why. A later start is
     /// left alone, also one that has not opened its own yet
     pub fn mic_lost(self: &Arc<Self>, of: u64) {
+        self.end_for(of, "The microphone stopped. Press Start to go on.");
+    }
+
+    // talk `of` ended by itself, and why
+    fn end_for(self: &Arc<Self>, of: u64, why: &'static str) {
         self.aside(move |t| {
             if !t.stop_of(Some(of)) {
                 return;
@@ -683,13 +715,11 @@ impl Translate {
             let mut talk = lock(&t.talk);
             // started or stopped again since: nothing to say any more
             if !t.running() && t.epoch.load(Ordering::SeqCst) == of + 1 {
-                talk.error = Some("The microphone stopped. Press Start to go on.".into());
+                talk.error = Some(why.into());
             }
         });
     }
 
-    // one more stop, and whether it was running: under the talk's lock, so a
-    // start cannot come in between. `only`: nothing where one came since then
     fn halt(&self, only: Option<u64>) -> bool {
         let _talk = lock(&self.talk);
         if only.is_some_and(|epoch| epoch != self.epoch.load(Ordering::SeqCst)) {
@@ -911,6 +941,7 @@ impl Translate {
             "error": talk.error,
             "refused": self.refused.load(Ordering::SeqCst),
             "held": self.running() && self.held.load(Ordering::SeqCst),
+            "speaking": self.running() && self.speaking.load(Ordering::SeqCst),
             "voice": { "can": voice.can(), "missing": missing, "behind": c.speak && self.running() && late, "earbuds": c.speak && voice.earbuds() },
         })
     }

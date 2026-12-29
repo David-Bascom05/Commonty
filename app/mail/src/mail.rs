@@ -682,7 +682,7 @@ impl MailExt for Device {
                     judged.push(id.clone());
                 }
                 keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account, marks)?;
-                said.insert(id.clone(), message::text_of(&opened.raw));
+                said.insert(id.clone(), message::searched(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
@@ -893,7 +893,7 @@ impl MailExt for Device {
                 let all = index.all();
                 let mut e = entry_in(self, &all, id)?;
                 let raw = raw_of(self, &e)?;
-                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::text_of(&raw))]);
+                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::searched(&raw))]);
                 if !quietly && !e.read && !behind {
                     arrived::settled(self, std::slice::from_ref(id));
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
@@ -912,7 +912,7 @@ impl MailExt for Device {
                     entry: view(m),
                     // (one not readable here says who and when)
                     start: raw_of(self, m).map(|raw| {
-                        said.insert(m.id.clone(), message::text_of(&raw));
+                        said.insert(m.id.clone(), message::searched(&raw));
                         start_of(&raw)
                     }).unwrap_or_default(),
                 }).collect();

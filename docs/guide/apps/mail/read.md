@@ -8,7 +8,7 @@ description: Open messages, view and save attachments, follow links and search.
 - Pick **Inbox**, **Sent** or **Spam**.
 - Click a message to open it.
 - The list's filter shows **All**, **Unread** or **From members**.
-- Type in the search box at the top to search.
+- Type in the search box at the top to search. It also finds new mail by the names of its files. Pick **With files** above the results to see only those.
 - **Mark unread** or **Mark read** changes its mark.
 - On a computer, open the menu with three dots beside the message's time and pick **Print**, or press `Ctrl + P`.
 - Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.

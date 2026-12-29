@@ -51,6 +51,18 @@ export function suggest(input, ask) {
     light(-1);
   };
   input.addEventListener("input", show);
+  // a list of people out of another program: "Bob Hill <bob@example.org>, ..."
+  input.addEventListener("paste", (e) => {
+    const all = [...(e.clipboardData?.getData("text/plain") ?? "").matchAll(/<([^<>\s@]+@[^<>\s@]+)>/gu)].map((m) => m[1]);
+    if (!all.length) return;
+    e.preventDefault();
+    const before = input.value.slice(0, input.selectionStart), after = input.value.slice(input.selectionEnd);
+    const text = `${before}${/[^\s,;]\s*$/u.test(before) ? ", " : ""}${all.join(", ")}`;
+    input.value = text + (/^\s*[^\s,;]/u.test(after) ? ", " : "") + after;
+    input.setSelectionRange(text.length, text.length);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    away();
+  });
   input.addEventListener("blur", () => { turn++; away(); });
   input.addEventListener("keydown", (e) => {
     if (!list || e.isComposing || e.ctrlKey || e.metaKey) return;

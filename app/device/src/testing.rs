@@ -217,9 +217,11 @@ pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dy
     };
     // ended: nothing more is written, and a new start finds the disk as it is
     let end = |d: Device, dir: &Path| {
-        std::mem::forget(d);
         let tmp = tempfile::tempdir().unwrap();
         copy_dir(dir, tmp.path());
+        // what it still does is done in the folder nobody opens again; its memory is let go, for there are thousands of these
+        d.lock(commonty_app_core::lock::Why::Asked);
+        drop(d);
         for f in ["lock", "lock.who"] {
             let _ = std::fs::remove_file(tmp.path().join("laptop").join(crate::device::STORAGE).join(f));
         }

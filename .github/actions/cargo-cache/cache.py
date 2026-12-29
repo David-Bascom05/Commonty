@@ -57,7 +57,7 @@ STORAGE = "v0-rust-storage-feedback-"
 # the program that draws a STEP file (app.yml, linux)
 SHAPES = "shapes-"
 # kept.yml's, and passed.yml's
-NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
+NIX = ("nix-crates-", "nix-kept-", "nix-passed-", "nix-translate-")
 
 
 def git(*args):

@@ -148,7 +148,11 @@ fn a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were
     let id = |v: &Value, n: usize| v[n]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
-    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    // he says yes to it, and her app takes him in
+    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    let people = org(json!({ "do": "read", "id": family }));
     let him = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
     let sync_album = |d: &Device| d.photos(&json!({ "do": "sharedSync", "album": album }));
     let _ = sync_album(ravi); // his first look: from it on he can be given the keys
