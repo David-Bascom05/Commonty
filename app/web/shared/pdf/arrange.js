@@ -24,7 +24,7 @@ const HOW = matchMedia("(pointer: coarse)").matches ? "Hold and drag to move, ta
 const count = (n, one = "page") => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, onDone }) {
-  // every page there is to place: the PDF's own, then those of PDFs added, each { of, page, w, h, from }
+  // every page there is to place: the PDF's own, then those of PDFs added, copies and blank ones, each { of, page, w, h, from, copy, blank }
   let sheets = sizes.map((s, page) => ({ ...s, page }));
   // the pages as they are to be, [{ page, turn }] with `page` a place in `sheets`, and each state before
   let now = sizes.map((_, page) => ({ page, turn: 0 }));
@@ -32,6 +32,7 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   let picked = new Set();
   let last = null;           // the page picked last: Shift picks from it on
   let saving = false;
+  let looking = false;       // for blank pages
   let closed = false;
   let signed = null;         // whether the PDF is, once asked
   let tiles = new Map();     // place in `sheets` -> its tile
@@ -45,7 +46,10 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   const every = button("Pick all", pickAll);
   const turns = [button("Turn left", () => turn(3)), button("Turn right", () => turn(1))];
   const deletes = button("Delete", remove);
-  const adds = button("Add PDF", () => choosePdf(ask, added));
+  const adds = button("Add PDF or picture", () => choosePdf(ask, added));
+  const twice = button("Duplicate", duplicate);
+  const empties = button("Add blank page", addBlank);
+  const finds = button("Pick blank pages", pickBlank);
   const parts = button("Save as new PDF", extract);
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
@@ -54,7 +58,7 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   const root = el("section", { className: "pdfv-arrange", ariaLabel: "Pages" },
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Pages" }),
       el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
-    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, every, ...turns, deletes, adds, parts)),
+    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, every, finds, ...turns, twice, deletes, empties, adds, parts)),
     wrong, scroll);
   host.append(root);
 
@@ -62,6 +66,7 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   const near = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
       const img = target.querySelector("img");
+      if (sheets[Number(target.dataset.key)].blank) continue;
       if (isIntersecting && !img) {
         const { of, page, w, h } = sheets[Number(target.dataset.key)];
         const small = el("img", { alt: "", draggable: false, src: picture(page, WIDE * Math.min(1, w / h), { w, h, of }) });
@@ -72,26 +77,77 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   }, { root: scroll, rootMargin: "100% 0px" });
 
   // what a page is called wherever it stands now
-  const named = (at) => { const { from, page } = sheets[at]; return `Page ${page + 1}${from ? ` of ${from}` : ""}`; };
+  const named = (at) => { const { from, page, copy, blank } = sheets[at]; return blank ? "Blank page" : `${copy ? "Copy of page" : "Page"} ${page + 1}${from ? ` of ${from}` : ""}`; };
   // the pages as the shell is asked for them
-  const asked = (list) => list.map(({ page, turn }) => ({ page: sheets[page].page, turn, ...(sheets[page].of ? { from: sheets[page].of } : {}) }));
+  const asked = (list) => list.map(({ page: at, turn }) => {
+    const { of, page, w, h, copy, blank } = sheets[at];
+    return blank ? { blank: [w, h], turn } : { page, turn, ...(of ? { from: of } : copy ? { copy: true } : {}) };
+  });
 
   // another PDF's pages after the last one picked, or at the end; they are picked, to be moved on
   function added({ name, session, pages, signed: was }) {
     if (closed) { ask({ do: "close", session }).catch(() => {}); return; } // it goes at a lock anyway
     const from = name.slice(name.lastIndexOf("/") + 1);
+    put(pages.map((s, page) => ({ ...s, page, of: session, from })));
+    if (was) breaks();
+  }
+  const breaks = () => wrong.replaceChildren(el("c-notice", { text: "This PDF is signed. Adding pages breaks its signature." }));
+
+  function put(more, turned = []) {
     const first = sheets.length;
-    sheets.push(...pages.map((s, page) => ({ ...s, page, of: session, from })));
-    pages.forEach((_, i) => tiles.set(first + i, tile(first + i)));
+    sheets.push(...more);
+    more.forEach((_, i) => tiles.set(first + i, tile(first + i)));
     const at = now.findLastIndex((p) => picked.has(p.page)) + 1 || now.length;
     const next = [...now];
-    next.splice(at, 0, ...pages.map((_, i) => ({ page: first + i, turn: 0 })));
-    picked = new Set(pages.map((_, i) => first + i));
+    next.splice(at, 0, ...more.map((_, i) => ({ page: first + i, turn: turned[i] ?? 0 })));
+    picked = new Set(more.map((_, i) => first + i));
     last = first;
     change(next);
-    if (was) wrong.replaceChildren(el("c-notice", { text: "This PDF is signed. Adding pages breaks its signature." }));
     tiles.get(first).scrollIntoView({ block: "nearest" });
     tiles.get(first).focus({ preventScroll: true });
+  }
+
+  // of the PDF's own making: its signature, if it has one, does not hold with them
+  async function own(more, turned) {
+    put(more, turned);
+    try { signed ??= (await ask({ do: "delete" })).signed; } catch { return; } // the save says what is wrong
+    if (!closed && signed && holds()) breaks();
+  }
+
+  // the picked ones once more, after them
+  function duplicate() {
+    const list = now.filter((p) => picked.has(p.page));
+    own(list.map((p) => ({ ...sheets[p.page], copy: true })), list.map((p) => p.turn));
+  }
+
+  // as large as the page before it, and lying as that lies
+  function addBlank() {
+    const before = now.findLast((p) => picked.has(p.page)) ?? now.at(-1);
+    const { w, h } = sheets[before.page];
+    own([{ ...(before.turn % 2 ? { w: h, h: w } : { w, h }), page: 0, blank: true }]);
+  }
+
+  // those of this PDF nothing is seen on, and the blank ones just added
+  async function pickBlank() {
+    looking = true;
+    wrong.replaceChildren();
+    show();
+    try {
+      const empty = new Set();
+      for (let from = 0; from !== null && !closed;) {
+        const got = await ask({ do: "blanks", from });
+        got.pages.forEach((n) => empty.add(n));
+        from = got.next;
+      }
+      if (closed) return;
+      const is = ({ of, page, blank }) => blank || !of && empty.has(page);
+      picked = new Set(now.map((p) => p.page).filter((at) => is(sheets[at])));
+      const at = now.findIndex((p) => picked.has(p.page));
+      if (at < 0) wrong.replaceChildren(el("c-notice", { text: "No blank page was found." }));
+      else tiles.get(now[at].page).scrollIntoView({ block: "nearest" });
+    } catch (e) { if (!closed) wrong.replaceChildren(el("c-notice", { failure: e })); }
+    looking = false;
+    if (!closed) show();
   }
 
   // the PDFs added are let go: saved, or not wanted
@@ -103,6 +159,12 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
     const t = el("button", { type: "button", className: "pdfv-small", dataset: { key: String(page), name: named(page) }, // a page to pick and drag: the kit has no such part
       onclick: (e) => pick(page, e.shiftKey) },
     el("span", { className: "pdfv-paper" }), el("span", { className: "pdfv-number" }));
+    if (sheets[page].blank) {
+      const { w, h } = sheets[page], paper = el("span", { className: "pdfv-blank" });
+      paper.style.width = `${Math.min(1, w / h) * 100}%`;
+      paper.style.aspectRatio = `${w} / ${h}`;
+      t.firstChild.append(paper);
+    }
     near.observe(t);
     return t;
   }
@@ -150,7 +212,8 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
       t.dataset.deg = String(deg);
       t.style.setProperty("--deg", `${deg}deg`);
       t.ariaPressed = String(picked.has(page));
-      t.ariaLabel = `Page ${number}${sheets[page].from ? `, page ${sheets[page].page + 1} of ${sheets[page].from}` : page === i ? "" : `, was ${page + 1}`}${q ? `, turned ${q * 90} degrees` : ""}`;
+      const { from: whose, page: n, copy, blank } = sheets[page];
+      t.ariaLabel = `Page ${number}${blank ? ", blank" : copy ? `, copy of page ${n + 1}${whose ? ` of ${whose}` : ""}` : whose ? `, page ${n + 1} of ${whose}` : page === i ? "" : `, was ${page + 1}`}${q ? `, turned ${q * 90} degrees` : ""}`;
     });
     const changed = holds();
     undoes.disabled = saving || !before.length;
@@ -166,7 +229,9 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
     deletes.disabled = saving || !picked.size || picked.size >= now.length;
     // all of them are the PDF itself
     parts.disabled = deletes.disabled;
-    adds.disabled = saving;
+    twice.disabled = saving || !picked.size;
+    adds.disabled = empties.disabled = saving;
+    finds.disabled = saving || looking;
     grid.inert = saving;
     said.textContent = saving ? "Saving…" : picked.size ? `${count(picked.size)} picked` : `${count(now.length)}. ${HOW}`;
   }

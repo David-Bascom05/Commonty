@@ -6,14 +6,15 @@
 import { el } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
+import * as here from "../../here.js";
 
 const byName = (a, b) => a.name.localeCompare(b.name);
 const MOST = 100; // letters of a name
 
 // `library()` as it is now; `change(op, here)` keeps an op, `here` being the
-// library with it done; `menu(button, items)`; `show(view)`; `trash(song)`; `radio(song)`
+// library with it done; `menu(button, items)`; `show(view)`; `trash(song)`, where `trashes(song)`; Keep on this device where `keeps(song)`; `radio(song)`
 // `queueing(what, name)`: a menu's ways to put songs in the queue
-export function playlists({ library, change, menu, show, trash, radio, queueing }) {
+export function playlists({ library, change, menu, show, trash, trashes, keeps, radio, queueing }) {
   // a name asked for; `keep(name)` once there is one
   function ask(title, yes, value, keep) {
     const f = el("c-field", { label: "Name", value });
@@ -56,6 +57,8 @@ export function playlists({ library, change, menu, show, trash, radio, queueing 
 
   return {
     byName,
+    fresh: () => create(),
+    move: (p, at, to) => change({ op: "move", id: p.id, at, to, song: p.tracks[at] }, edit(p.id, (x) => { const t = [...x.tracks], [one] = t.splice(at, 1); t.splice(to, 0, one); return { tracks: t }; })),
     plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
     ofPlaylist: (button, p) => menu(button, [...(p.tracks.length ? queueing({ tracks: p.tracks }, p.name) : []),
       { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },
@@ -72,8 +75,10 @@ export function playlists({ library, change, menu, show, trash, radio, queueing 
       { label: "Start radio", onpick: () => radio(song) },
       { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
       p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null,
-      // a catalogue's song is nobody's to throw away
-      song.includes("/") ? null : { label: "Move to Trash", onpick: () => trash(song) }]),
+      // not a catalogue's song, nor one of a family's library
+      keeps(song) ? here.item([{ app: "music", id: `t/${song}`, title: library().songs.find((s) => s.id === song)?.title || "A song" }]) : null,
+      // a catalogue's song is nobody's to throw away, nor one of a library the person only reads or does not see here
+      !trashes(song) ? null : { label: "Move to Trash", onpick: () => trash(song) }]),
     addTo,
   };
 }

@@ -247,7 +247,7 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     assert!(!f.u.publish_mail_key(&f.ravi, &device, 1, &[8; 32]).unwrap(), "unmoved");
     assert_eq!(f.u.mail_key(&f.ravi).unwrap(), Some((1, [8; 32], 1)));
     assert_eq!(f.u.verified_mail_key(&st, &f.ravi).unwrap(), (1, [8; 32]));
-    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 1)]);
+    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 1, Some([8; 32]))]);
     // as any signer would have the answer read
     let answer = |by: u8, signs: u8, seq: u64, gen: u64, k: [u8; 32]| {
         let msg = commonty_accounts_worker::mailside::mail_key_bytes(&f.u.owner(), &f.ravi, &public(by), seq, gen, &k);
@@ -264,17 +264,32 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     *f.t.change.lock().unwrap() = None;
     assert!(f.u.publish_mail_key(&f.ravi, &device, 2, &[9; 32]).unwrap());
     assert_eq!(f.u.verified_mail_key(&st, &f.ravi).unwrap(), (2, [9; 32]));
-    // never back, in either number
-    assert!(told(answer(RAVI.1, RAVI.1, 1, 2, [9; 32])).is_err());
-    assert!(told(answer(RAVI.1, RAVI.1, 2, 1, [8; 32])).is_err());
+    // never an older generation; within one, another key only with a higher
+    // count, and the same key whatever its count, which is then the one held
+    assert!(told(answer(RAVI.1, RAVI.1, 3, 1, [8; 32])).is_err());
+    for seq in [1, 2] {
+        assert!(told(answer(RAVI.1, RAVI.1, seq, 2, [6; 32])).is_err());
+    }
+    assert_eq!(told(answer(RAVI.1, RAVI.1, 1, 2, [9; 32])).unwrap(), (2, [9; 32]));
+    assert_eq!(f.u.mail_keys_seen(), [(f.ravi, 1, 2, Some([9; 32]))]);
     assert_eq!(told(answer(RAVI.1, RAVI.1, 2, 2, [9; 32])).unwrap(), (2, [9; 32]));
     // what is kept across runs only moves forward
-    f.u.remember_mail_keys(&[(f.ravi, 1, 9)]);
-    f.u.remember_mail_keys(&[(f.david, 4, 5)]);
+    f.u.remember_mail_keys(&[(f.ravi, 1, 9, None)]);
+    f.u.remember_mail_keys(&[(f.david, 4, 5, None)]);
     assert!(told(answer(RAVI.1, RAVI.1, 2, 8, [9; 32])).is_err());
     let mut seen = f.u.mail_keys_seen();
     seen.sort_by_key(|s| s.1);
-    assert_eq!(seen, [(f.ravi, 2, 9), (f.david, 4, 5)]);
+    assert_eq!(seen, [(f.ravi, 1, 9, None), (f.david, 4, 5, None)]);
+    // the count starts again once the device that published the last key is
+    // removed: a newer generation is newer whatever its count, an older one never
+    assert_eq!(told(answer(RAVI.1, RAVI.1, 1, 10, [7; 32])).unwrap(), (10, [7; 32]));
+    assert!(told(answer(RAVI.1, RAVI.1, 3, 9, [9; 32])).is_err());
+    assert!(told(answer(DAVID.1, DAVID.1, 1, 11, [6; 32])).is_err(), "another member's device");
+    // what was kept before does not take the place of what was seen since
+    f.u.remember_mail_keys(&[(f.ravi, 2, 9, None), (f.ravi, 5, 10, Some([4; 32]))]);
+    assert!(f.u.mail_keys_seen().contains(&(f.ravi, 1, 10, Some([7; 32]))));
+    assert_eq!(told(answer(RAVI.1, RAVI.1, 2, 10, [5; 32])).unwrap(), (10, [5; 32]));
+    *f.t.change.lock().unwrap() = None;
     assert!(f.u.verified_mail_key(&st, &public(99)).is_err());
 }
 
@@ -286,9 +301,9 @@ fn a_months_tokens_are_taken_from_the_wallet_once_each() {
     f.t.w.service.lock().unwrap().set_allowance(Some([44; 32]), Some(public(93)));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tokens.json");
-    let w = Wallet::at(path.clone()).unwrap();
+    let w = Wallet::at(path.clone(), &commonty_accounts_worker::allowance::ALLOWANCE).unwrap();
     assert_eq!((w.left(), w.take_tokens(1)), (0, vec![]));
-    let witness = f.u.allowance_key(month).unwrap();
+    let witness = f.u.token_key(&commonty_accounts_worker::allowance::ALLOWANCE, month).unwrap();
     assert!(w.refill(&f.u, &f.ravi, &key(RAVI.1), &[1; 32]).is_err(), "a key the boxes did not see");
     let n = w.refill(&f.u, &f.ravi, &key(RAVI.1), &witness).unwrap();
     assert!(n > 2);
@@ -296,10 +311,35 @@ fn a_months_tokens_are_taken_from_the_wallet_once_each() {
     let two = w.take_tokens(2);
     assert_eq!(two.len(), 2);
     assert!(two[0] != two[1] && two[0].len() > 20);
-    assert_eq!(Wallet::at(path.clone()).unwrap().left(), n - 2);
+    assert_eq!(Wallet::at(path.clone(), &commonty_accounts_worker::allowance::ALLOWANCE).unwrap().left(), n - 2);
     // a later month's none of these
     assert!(w.take_tokens_at(1, machine_now() + 40 * 86_400).is_empty());
-    assert_eq!(Wallet::at(path).unwrap().left(), 0);
+    assert_eq!(Wallet::at(path, &commonty_accounts_worker::allowance::ALLOWANCE).unwrap().left(), 0);
     // a wallet that cannot be read now is an error, not an empty one
-    assert!(Wallet::at(dir.path().to_path_buf()).is_err());
+    assert!(Wallet::at(dir.path().to_path_buf(), &commonty_accounts_worker::allowance::ALLOWANCE).is_err());
+}
+
+// Stamps (docs/design/people.md): a few at a time, by any device, until the
+// account's month is used up
+#[test]
+fn stamps_come_a_few_at_a_time_until_the_month_is_used_up() {
+    use commonty_accounts::tokens::Wallet;
+    use commonty_accounts_worker::allowance::{month_of, STAMP};
+    let f = fleet_of_two();
+    f.t.w.service.lock().unwrap().set_allowance(Some([44; 32]), Some(public(93)));
+    let witness = f.u.token_key(&STAMP, month_of(machine_now())).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut had = std::collections::BTreeSet::new();
+    for n in 0..STAMP.batches {
+        // another device each time: a wallet of its own
+        let w = Wallet::at(dir.path().join(n.to_string()), &STAMP).unwrap();
+        assert_eq!(w.refill(&f.u, &f.ravi, &key(RAVI.1), &witness).unwrap(), STAMP.units as usize);
+        // some left: nothing more is asked
+        assert_eq!(w.take_tokens(2).len(), 2);
+        assert_eq!(w.refill(&f.u, &f.ravi, &key(RAVI.1), &witness).unwrap(), STAMP.units as usize - 2);
+        had.extend(w.take_tokens(9));
+    }
+    assert_eq!(had.len(), STAMP.batches * (STAMP.units as usize - 2));
+    let w = Wallet::at(dir.path().join("more"), &STAMP).unwrap();
+    assert!(w.refill(&f.u, &f.ravi, &key(RAVI.1), &witness).unwrap_err().contains("given already"));
 }

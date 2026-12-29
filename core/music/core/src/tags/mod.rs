@@ -8,6 +8,7 @@
 //! (property tests in tests/tags.rs).
 use serde::{Deserialize, Serialize};
 
+mod adts;
 mod ape;
 mod filename;
 mod flac;
@@ -317,6 +318,8 @@ fn read_dyn(src: &dyn Source) -> Result<Read, Error> {
         riff::read_wav(&b)?
     } else if h.len() >= 12 && &h[0..4] == b"FORM" && (&h[8..12] == b"AIFF" || &h[8..12] == b"AIFC") {
         riff::read_aiff(&b)?
+    } else if adts::looks_like(&h) {
+        adts::read(&b, start)?
     } else if mpeg::looks_like(&h) || id3.is_some() {
         mpeg::read(&b, start)?
     } else {

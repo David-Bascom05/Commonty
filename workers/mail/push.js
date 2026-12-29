@@ -125,13 +125,15 @@ export async function notifyKeyOk(hexKey) {
 // (the From address DMARC passed for; a display name proves nothing), and
 // its subject, cut. None when the checks did not pass: the phone then says
 // "New mail" alone, so nobody can make it say "New mail from Your Bank"
-export function mailNote(summary, at) {
+// `id` is the message's, for the notice's own Archive and, where mail to
+// people outside can be sent, Reply
+export function mailNote(summary, at, id, reply = false) {
   if (summary?.checks?.dmarc !== 'pass' || !summary?.from_address) return null;
   const clean = (s, most) => {
     const t = String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
     return t.length > most ? `${t.slice(0, most - 1)}…` : t;
   };
-  return { v: 1, service: 'mail', who: clean(String(summary.from_address).toLowerCase(), 64), text: clean(summary.subject, 120), at };
+  return { v: 1, service: 'mail', who: clean(String(summary.from_address).toLowerCase(), 64), text: clean(summary.subject, 120), at, id, reply };
 }
 
 /// RFC 8291: `plain` encrypted to one subscription, as one record

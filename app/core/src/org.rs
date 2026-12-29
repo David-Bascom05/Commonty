@@ -177,8 +177,13 @@ pub fn rung_ok(s: &str) -> bool {
 /// orgs.rs HIDEABLE): its services and the others shared there, never Mail
 pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
 
+/// Passwords' shared folders in an organisation's record: the first kind after
+/// the four with names of their own (docs/design/accounts.md, The access
+/// record), so every version since then folds it, with this name for good
+pub const PASSWORDS: &str = "kind-4";
+
 pub fn service_ok(s: &str) -> bool {
-    matches!(s, "files" | "git" | "photos")
+    matches!(s, "files" | "git" | "photos" | PASSWORDS)
 }
 
 /// A team's name: 1 to 64 bytes, not only spaces, no control characters
@@ -290,7 +295,7 @@ impl Org {
             }
             Org::Open { id: i, service } => {
                 id(i)?;
-                if service != "movies" { return Err("not a service an organisation opens".into()); }
+                if !matches!(service.as_str(), "movies" | PASSWORDS | "kind-5") { return Err("not a service an organisation opens".into()); }
                 Ok(())
             }
             Org::Hide { id: i, apps } => {
