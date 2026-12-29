@@ -230,6 +230,7 @@
 .mail-keys kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); font: 600 var(--t-xs) var(--mono); }
 
 /* settings: a new address */
+.addr-acts { display: inline-flex; align-items: center; gap: 8px; }
 .addr-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .addr-form c-field { flex: 1; min-width: 160px; }
 .addr-form .suffix { height: 46px; display: flex; align-items: center; font: 15px var(--mono); color: var(--ink-2); }

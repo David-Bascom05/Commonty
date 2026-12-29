@@ -809,6 +809,7 @@ crate::message: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Part ::
 crate::message: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Part :: pub size: u64
 crate::message: impl Attached
 crate::message: impl Attached :: pub fn view(&self, index: usize) -> Part
+crate::message: pub const FILES: char
 crate::message: pub const FRAME_POLICY: &str
 crate::message: pub const FRAME_SCRIPT: &str
 crate::message: pub const FRAME_SCRIPT_HASH: &str
@@ -837,6 +838,7 @@ crate::message: pub fn picture(bytes: &[u8]) -> Option<String>
 crate::message: pub fn plain(s: &str) -> String
 crate::message: pub fn print_page(subject: &str, heading: &[(&str, String)], shown: &Shown) -> String
 crate::message: pub fn safe_file_name(name: &str) -> String
+crate::message: pub fn searched(raw: &[u8]) -> String
 crate::message: pub fn show(raw: &[u8]) -> Shown
 crate::message: pub fn show_with(raw: &[u8], fetched: &HashMap<String, String>) -> Shown
 crate::message: pub fn spoofed(name: &str, address: &str) -> bool
