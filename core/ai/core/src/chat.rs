@@ -89,6 +89,9 @@ pub struct Record {
     /// the earlier answers that were not sent for it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub without: Option<Without>,
+    /// the projects whose instructions or files were sent for it. Not among `from`: they are for whoever answers its chats
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::project::Used>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -252,7 +255,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at, unfinished: false }
     }
 
     #[test]

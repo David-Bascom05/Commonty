@@ -3,6 +3,7 @@
 //! chat is in it: no instructions of a project, no remembered line, no passage
 //! of the person's own things.
 use crate::chat::Record;
+use crate::project::Used;
 use commonty_ai_runtime::backend::{Part, Role};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,8 @@ pub struct Holds {
     pub pictures: usize,
     /// the apps whose things its answers were made from ("memory": what is remembered)
     pub from: Vec<String>,
+    /// the projects whose instructions or files its answers were given
+    pub projects: Vec<Used>,
 }
 
 /// `path`: the branch to share, first message first; `me`: who asked
@@ -47,6 +50,9 @@ pub fn text(title: &str, me: &str, path: &[&Record]) -> (String, Holds) {
             let fence = "`".repeat(ticks(&f.text).max(2) + 1);
             out += &format!("\n**{}**\n\n{fence}\n{}\n{fence}\n", line(&f.name).replace('*', "\\*"), f.text);
             holds.files.push(f.name.clone());
+        }
+        for u in &r.projects {
+            u.clone().into(&mut holds.projects);
         }
         for a in &r.from {
             if !holds.from.contains(a) {
@@ -83,13 +89,14 @@ mod tests {
         let all = [
             record("system", json!({ "parts": [{ "type": "text", "text": "SECRET-TOLD" }] })),
             record("user", json!({ "parts": [{ "type": "text", "text": "What did it cost?" }], "files": [{ "name": "a\n# b.txt", "text": "has ``` in it", "cut": false }] })),
-            record("assistant", json!({ "parts": [{ "type": "text", "text": "42 euros" }], "from": ["mail", "memory"], "things": [{ "service": "mail", "item": "1", "title": "SECRET-TITLE" }] })),
+            record("assistant", json!({ "parts": [{ "type": "text", "text": "42 euros" }], "from": ["mail", "memory"], "projects": [{ "id": "1", "name": "Shelf", "told": true }], "things": [{ "service": "mail", "item": "1", "title": "SECRET-TITLE" }] })),
             record("user", json!({ "parts": [{ "type": "text", "text": "Sure?" }] })),
             record("assistant", json!({ "parts": [{ "type": "text", "text": "HALF" }], "unfinished": true })),
             record("assistant", json!({ "error": "overloaded" })),
+            record("assistant", json!({ "parts": [{ "type": "text", "text": "Yes" }], "projects": [{ "id": "1", "name": "Shelves", "files": true }] })),
         ];
         let (t, h) = text("The\nkettle", "ann", &all.iter().collect::<Vec<_>>());
-        assert_eq!(t, "# The kettle\n\n## ann\n\nWhat did it cost?\n\n**a # b.txt**\n\n````\nhas ``` in it\n````\n\n## AI\n\n42 euros\n\n## ann\n\nSure?\n");
-        assert_eq!(h, Holds { messages: 3, files: vec!["a\n# b.txt".into()], pictures: 0, from: vec!["mail".into(), "memory".into()] });
+        assert_eq!(t, "# The kettle\n\n## ann\n\nWhat did it cost?\n\n**a # b.txt**\n\n````\nhas ``` in it\n````\n\n## AI\n\n42 euros\n\n## ann\n\nSure?\n\n## AI\n\nYes\n");
+        assert_eq!(h, Holds { messages: 4, files: vec!["a\n# b.txt".into()], pictures: 0, from: vec!["mail".into(), "memory".into()], projects: vec![Used { id: "1".into(), name: "Shelves".into(), told: true, files: true }] });
     }
 }

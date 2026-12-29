@@ -9,6 +9,8 @@ import { MOST_FILE, ai, ask, dataOf, fileChip, loadChats } from "./state.js";
 
 const MOST_TOLD = 8000;
 export const nameOf = (id) => ai.projects.find((p) => p.id === id)?.name;
+// what an answer was given of a project. It may be deleted since, or have another name
+export const givenOf = (p, cut = (name) => name) => `the ${[p.told && "instructions", p.files && "files"].filter(Boolean).join(" and ")} of ${cut(p.name)}`;
 
 // a new one, or another name for `project`
 export function nameProject(project = null) {

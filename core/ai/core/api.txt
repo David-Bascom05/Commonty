@@ -75,6 +75,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub stru
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub id: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parent: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parts: Vec<Part>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub projects: Vec<crate::project::Used>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub provenance: Option<Provenance>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub role: Role
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub sources: Vec<Source>
@@ -289,17 +290,27 @@ crate::openai: pub fn parse_embeddings(body: &[u8]) -> Result<(String, Vec<Strin
 crate::openai: pub fn stream_end(id: &str, model: &str, created: u64, usage: Usage, provenance: &Value) -> String
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub files: Vec<File>
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub id: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub name: String
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub remembered: Vec<String>
 crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub told: String
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub at: u64
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub name: String
 crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub told: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub files: bool
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub id: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub name: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub told: bool
 crate::project: impl About
 crate::project: impl About :: pub fn merge(a: About, b: About) -> About
 crate::project: impl About :: pub fn parse(bytes: &[u8]) -> Option<About>
 crate::project: impl Project
 crate::project: impl Project :: pub fn messages(&self, chat: &Chat, leaf: &str, budget: Option<usize>) -> Vec<Message>
+crate::project: impl Project :: pub fn used(&self) -> Option<Used>
+crate::project: impl Used
+crate::project: impl Used :: pub fn into(self, all: &mut Vec<Used>)
 crate::project: pub const FOLDER: &str
 crate::project: pub const MOST_NAME: usize
 crate::project: pub const MOST_TOLD: usize
@@ -476,6 +487,7 @@ crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub str
 crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub from: Vec<String>
 crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub messages: usize
 crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub pictures: usize
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub projects: Vec<Used>
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub at: u64
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub name: String

@@ -399,7 +399,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 return Ok(json!({ "name": "Packing list.md", "meta": c }));
             }
             Ok(json!({ "seen": "seen", "name": "Packing list.md", "state": if had { "update" } else { "new" }, "same": false, "at": had.then_some(1_797_300_000),
-                "holds": { "messages": 2, "files": ["costs.txt"], "pictures": 1, "from": ["mail"] }, "readers": ["david", "ann", "sam"], "change": ["david", "ann"] }))
+                "holds": { "messages": 2, "files": ["costs.txt"], "pictures": 1, "from": ["mail"], "projects": [{ "id": "none", "name": "Living room shelf", "told": true, "files": true }] }, "readers": ["david", "ann", "sam"], "change": ["david", "ann"] }))
         }
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
@@ -433,6 +433,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
             let provider = meta["pin"]["provider"].is_string();
             let own = meta["pin"]["routes"][0] == "own";
+            let folder = meta["folder"].clone();
             let (chat2, a2, q2) = (chat.clone(), a.clone(), q.clone());
             std::thread::spawn(move || {
                 if busy {
@@ -491,6 +492,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 let mut r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "sources": if search { json!([source]) } else { json!([]) }, "at": 1_797_300_001 });
                 if things {
                     r["things"] = json!([{ "service": "mail", "item": "none", "title": "Your receipt from the kettle shop, with a long subject line that goes on" }, { "service": "pages", "item": "none", "title": "" }]);
+                }
+                if folder != "" {
+                    r["projects"] = json!([{ "id": folder, "name": "Living room shelf", "told": true, "files": true }]);
                 }
                 if pounds {
                     r["without"] = json!({ "apps": ["mail", "pages"], "search": false });

@@ -130,7 +130,7 @@ mod tests {
     use commonty_ai_runtime::backend::Role;
 
     fn rec(role: Role, text: &str, files: Vec<File>) -> Record {
-        Record { id: "a".repeat(32), parent: None, role, parts: vec![Part::Text { text: text.into() }], files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: 1, unfinished: false }
+        Record { id: "a".repeat(32), parent: None, role, parts: vec![Part::Text { text: text.into() }], files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at: 1, unfinished: false }
     }
 
     fn file(name: &str, text: &str) -> File {
