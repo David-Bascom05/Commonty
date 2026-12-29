@@ -1628,7 +1628,7 @@ function menuItems(page, spaces, aside) {
       const on = () => `Last edited by ${e.mine || who.peer(page, e.peer)?.me ? "you" : who.peer(page, e.peer)?.name ?? "someone else"}: ${dayName(e.at)}, ${clock(e.at)}`;
       say(on());
       if (!e.mine && await who.load(page, { peers: [e.peer] })) say(on());
-    }).catch(() => {}); return ""; } },
+    }).catch(() => { /* the line stays empty: the menu is for what can be done */ }); return ""; } },
     words && { icon: "text", note: () => { const v = at(); return v ? countSaid(counted([...v.ed.body.querySelectorAll(".txt")].map((t) => t.textContent).join("\n"))) : ""; } }]);
 }
 
