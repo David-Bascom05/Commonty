@@ -1,4 +1,4 @@
-import { carry } from "./carry.js";
+import { carry, FAR } from "./carry.js";
 import { Kit, el, icon, link, prop } from "./dom.js";
 
 // Things in folders, for a sidebar: each folder opens and closes in place.
@@ -19,11 +19,28 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // `change(path, { name, mark })` shows another name or sign in its row.
 // Up, Down, Home, End; Right opens and goes in, Left closes and goes out
 
+// A press whose row is made anew before the release (an answer came) has no
+// click from the browser: it is given to the same place of the new row
+const PLACES = [".twist", ".name"];
+function pressed(d) {
+  const path = d.target.closest(".leaf")?.dataset.path, place = PLACES.find((c) => d.target.closest(c));
+  if (d.button || d.pointerType !== "mouse" || path === undefined || !place) return;
+  const done = () => { document.removeEventListener("pointerup", up, true); document.removeEventListener("pointercancel", done, true); };
+  const up = (u) => {
+    done();
+    if (d.target.isConnected || Math.hypot(u.clientX - d.clientX, u.clientY - d.clientY) >= FAR) return;
+    const now = document.elementFromPoint(u.clientX, u.clientY)?.closest(`c-tree ${place}`);
+    if (now?.closest(".leaf").dataset.path === path) now.click();
+  };
+  document.addEventListener("pointerup", up, true);
+  document.addEventListener("pointercancel", done, true);
+}
+
 class Tree extends Kit {
   build() {
     this.kids ??= new Map();
     this.opened ??= this._open instanceof Set ? this._open : new Set(this._open ?? []);
-    this.list = el("div", { className: "rows", role: "tree", ariaLabel: this.opt("label", "Files"), onkeydown: (e) => this.key(e) });
+    this.list = el("div", { className: "rows", role: "tree", ariaLabel: this.opt("label", "Files"), onkeydown: (e) => this.key(e), onpointerdown: pressed });
     if (this._paths) {
       this.find ??= el("input", { type: "search", ariaLabel: "Go to file", placeholder: "Go to file", autocomplete: "off",
         oninput: () => this.draw() });
