@@ -98,13 +98,15 @@ class Workflows(unittest.TestCase):
             text = path.read_text()
             if path == crates:
                 # one folder, out of the cache kept.yml saves on main, and no other
-                line = 'echo "extra-substituters = file://$RUNNER_TEMP/crates?trusted=true"'
+                line = 'echo "extra-substituters = file://$KEPT?trusted=true"'
+                self.assertEqual(re.findall(r"KEPT: (.*)", text), ["${{ runner.temp }}/${{ inputs.what }}"])
                 self.assertEqual(text.count(line), 1)
                 text = text.replace(line, "")
-                self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-crates-"] * 2)
+                self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-${{ inputs.what }}-"] * 2)
             self.assertNotRegex(text, r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
-        users = {(p.name, n) for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
-        self.assertEqual(users, {("os.yml", "checks")})
+        users = {(p.name, n): re.findall(r"actions/nix-crates\n(?: +with:\n +what: (.*)\n)?", j)
+                 for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
+        self.assertEqual(users, {("os.yml", "checks"): [""], ("os.yml", "translate"): ["translate"]})
         # nor does the step that runs a test have the job's token
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
