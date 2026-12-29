@@ -1394,6 +1394,14 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     }
 })}
 
+/// Device backups (docs/design/device-backups.md): the devices and their
+/// backups, the size first, start, pause, browse, restore, delete, settings
+#[tauri::command(async)]
+pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use crate::backups::BackupsExt;
+    device.backups(&app, &action)
+})}
+
 /// The live translator (app/translate), on a phone so far
 #[tauri::command(async)]
 pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {

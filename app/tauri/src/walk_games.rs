@@ -103,7 +103,7 @@ fn world() -> std::sync::MutexGuard<'static, World> {
             i.name = name.into();
             i.game = "valheim-bepinex".into();
             let save = i.worlds.len() as u64 + 1;
-            i.worlds.push(commonty_app_games::games_worlds::World { version: v, save, at, bytes: 18 });
+            i.worlds.push(commonty_app_games::games_worlds::World { version: v, save, at, bytes: 18, without_mods: false });
             let b = serde_json::to_vec(&i).unwrap_or_default();
             put(&mut w, &path, b);
         }

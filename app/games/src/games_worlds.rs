@@ -26,6 +26,8 @@ pub const TAKE_MOST: u64 = 16 << 30;
 const HANDED_MOST: u64 = 2 << 30;
 /// servers one pass looks at, at most
 const PASS_MOST: usize = 8;
+// a zip with nothing in it: a backup of before that found no world
+const EMPTY_ZIP: u64 = 22;
 /// a pass every this long while the app runs
 pub const PASS_EVERY: u64 = 300;
 /// versions an index names, at most
@@ -61,6 +63,9 @@ pub struct World {
     pub save: u64,
     pub at: u64,
     pub bytes: u64,
+    /// its mods' files are not in it, only a list of them
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_mods: bool,
 }
 
 /// The box's backup to take: its newest, unless that one was taken already
@@ -142,7 +147,7 @@ fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
     let mut index = Index { name: word("name"), game: word("game"), worlds: vec![] };
     for (version, at, bytes) in versions {
         // no box's backup is known for it: save 0
-        add_world(&mut index, World { version, save: 0, at, bytes });
+        add_world(&mut index, World { version, save: 0, at, bytes, without_mods: false });
     }
     Ok(Some(index))
 }
@@ -230,6 +235,7 @@ impl Games {
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
+        let without_mods = list["backups"].as_array().is_some_and(|l| l.iter().any(|b| b["save"] == save && b["without_mods"] == true));
         // a file of this pass alone, gone with it whatever becomes of it
         let part = Part::new(&src.scratch()?, &k.id)?;
         let mut f = std::fs::File::create(&part.0).map_err(|e| e.to_string())?;
@@ -240,7 +246,7 @@ impl Games {
         drop(part);
         index.name = k.name.clone();
         index.game = k.game.clone();
-        add_world(&mut index, World { version, save, at, bytes: offset });
+        add_world(&mut index, World { version, save, at, bytes: offset, without_mods });
         write_index(src, &k.id, &index)
     }
 
@@ -248,11 +254,6 @@ impl Games {
     /// the box holds, and kept worlds of the game from servers deleted since
     pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String> {
         let k = self.known(src, id)?;
-        let shown = |i: &Index, live: &[String], from: &str| -> Vec<Value> {
-            let mut w: Vec<&World> = i.worlds.iter().filter(|w| live.contains(&w.version)).collect();
-            w.sort_by_key(|w| std::cmp::Reverse((w.at, w.save)));
-            w.iter().map(|w| json!({ "version": w.version, "at": w.at, "bytes": w.bytes, "from": from })).collect()
-        };
         let kept = match read_index(src, id)? {
             Some(i) => shown(&i, &src.store_versions(&world_path(id))?, id),
             None => vec![],
@@ -795,13 +796,20 @@ impl Games {
                     index.name = k.name.clone();
                     index.game = k.game.clone();
                     // no box's backup: save 0
-                    add_world(&mut index, World { version, save: 0, at: s.now(), bytes });
+                    add_world(&mut index, World { version, save: 0, at: s.now(), bytes, without_mods: false });
                     write_index(&*s, &id, &index)
                 });
             self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "rolling": true }))
     }
+}
+
+// the worlds kept that storage still has, newest first
+fn shown(i: &Index, live: &[String], from: &str) -> Vec<Value> {
+    let mut w: Vec<&World> = i.worlds.iter().filter(|w| w.bytes != EMPTY_ZIP && live.contains(&w.version)).collect();
+    w.sort_by_key(|w| std::cmp::Reverse((w.at, w.save)));
+    w.iter().map(|w| json!({ "version": w.version, "at": w.at, "bytes": w.bytes, "from": from, "without_mods": w.without_mods })).collect()
 }
 
 #[cfg(test)]
@@ -812,7 +820,7 @@ mod tests {
     use commonty_accounts_guests::access::Place;
 
     fn index(worlds: &[(u64, u64)]) -> Index {
-        Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1 }).collect(), ..Index::default() }
+        Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1, without_mods: false }).collect(), ..Index::default() }
     }
 
     fn zip_of(names: &[&str]) -> std::io::Cursor<Vec<u8>> {
@@ -1010,6 +1018,8 @@ mod tests {
         /// the box is up, and stops answering at this ask
         gone: Option<&'static str>,
         asked: std::sync::Mutex<Vec<String>>,
+        /// the box's backup is without its mods' files
+        light: bool,
     }
 
     impl Store {
@@ -1039,7 +1049,7 @@ mod tests {
                 };
             }
             Ok(match ask["box"]["do"].as_str() {
-                Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3 }] }),
+                Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3, "without_mods": self.light }] }),
                 _ => json!({ "bytes_b64": "bmV3", "offset": 0, "total": 3, "end": true }),
             })
         }
@@ -1114,6 +1124,42 @@ mod tests {
             f()
         }
         fn sleep(&self, _: Duration) {}
+    }
+
+    #[test]
+    fn a_world_kept_without_its_mods_says_so() {
+        // a list of before does not say, and none is said of it
+        let i: Index = serde_json::from_value(json!({ "name": "a", "game": "g", "worlds": [{ "version": "1:1", "save": 1, "at": 1, "bytes": 5 }, { "version": "1:2", "save": 2, "at": 2, "bytes": 5, "without_mods": true }] })).unwrap();
+        let live = ["1:1".to_string(), "1:2".to_string()];
+        let said: Vec<Value> = shown(&i, &live, "a").iter().map(|w| w["without_mods"].clone()).collect();
+        assert_eq!(said, [true, false]);
+        // taken from the box, it is noted
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store { dir: dir.path().into(), light: true, ..Store::default() };
+        let k = Known {
+            id: "00000000000000a1".into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
+            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
+        };
+        Games::default().take(&store, &k).unwrap();
+        assert!(read_index(&store, &k.id).unwrap().unwrap().worlds[0].without_mods);
+    }
+
+    #[test]
+    fn an_empty_backup_of_before_is_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store { dir: dir.path().into(), ..Store::default() };
+        let id = "00000000000000a1";
+        let empty = zip::ZipWriter::new(std::io::Cursor::new(Vec::new())).finish().unwrap().into_inner();
+        assert_eq!(empty.len() as u64, EMPTY_ZIP);
+        store.put(&world_path(id), &empty);
+        store.put(&world_path(id), b"a world");
+        store.put(&world_path(id), b"size not known");
+        let at = |n: u64, bytes: u64| json!({ "version": format!("1:{n}"), "save": n, "at": n, "bytes": bytes });
+        store.put(&index_path(id), json!({ "name": "Ours", "game": "project-zomboid", "worlds": [at(1, EMPTY_ZIP), at(2, 7), at(3, 0)] }).to_string().as_bytes());
+        let i = read_index(&store, id).unwrap().unwrap();
+        let live = store.store_versions(&world_path(id)).unwrap();
+        let shown: Vec<Value> = shown(&i, &live, id).iter().map(|w| w["version"].clone()).collect();
+        assert_eq!(shown, ["1:3", "1:2"]);
     }
 
     // a list that does not read is not an empty one: it is kept aside as it

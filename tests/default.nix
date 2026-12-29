@@ -804,7 +804,8 @@ in
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
     pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images-pinned.serviceConfig.ExecStart);
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
@@ -833,6 +834,30 @@ in
       if MEMINFO=mem room 4; then exit 1; fi
       systemctl() { return 3; }
       MEMINFO=mem room 40
+      # an image of another revision, or of none noted, is taken away; the
+      # pinned one stays, whatever a release gone back to put there between
+      cat > pinned.sh <<'EOS'
+      ${import ../os/services/compute/pinned.nix}
+      EOS
+      . ./pinned.sh
+      dir=$TMPDIR/images; mkdir $dir; touch v1 v2
+      rev=aaaa
+      if unpinned games; then exit 1; fi
+      ln -s $PWD/v1 $dir/games.qcow2
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
+      [ -e v1 ]
+      ln -s $PWD/v1 $dir/games.qcow2
+      built games
+      if unpinned games; then exit 1; fi
+      [ -e $dir/games.qcow2 ]
+      ln -sfn $PWD/v2 $dir/games.qcow2
+      unpinned games
+      ln -s $PWD/v2 $dir/games.qcow2
+      built games
+      rev=bbbb
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
       touch $out
     '';
 
@@ -971,6 +996,13 @@ in
   # checked against each filesystem's own tools, retention, checks, the erase
   # permit (docs/design/device-backups.md)
   backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
+
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
