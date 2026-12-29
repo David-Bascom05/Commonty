@@ -15,6 +15,8 @@ struct World {
     keys: Vec<Value>,
     apps: Vec<Value>,
     chats: Vec<Value>,
+    /// each as its page has it: id, name, told, files
+    projects: Vec<Value>,
     records: Vec<(String, Value)>,
     port: Option<u16>,
     drafts: std::collections::BTreeMap<String, (String, u64)>,
@@ -63,6 +65,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
                 json!({ "id": c1, "title": "Kettle descaling", "folder": "", "at": 1_797_200_000, "pin": { "provider": hex(9), "model": "claude-opus-5-5" } }),
                 json!({ "id": hex(2), "title": "Trip to Lisbon", "folder": "", "at": 1_797_100_000, "pin": { "provider": hex(9), "model": "claude-opus-5-5" } }),
             ],
+            projects: vec![],
             records: vec![
                 (c1.clone(), json!({ "id": hex(3), "parent": null, "role": "user", "parts": [{ "type": "text", "text": "How do I descale a kettle?" }], "at": 1_797_200_000 })),
                 (c1.clone(), json!({ "id": hex(4), "parent": hex(3), "role": "assistant", "parts": [{ "type": "text", "text": "Fill it halfway with equal parts water and white vinegar, boil, leave it an hour, then rinse twice." }], "provenance": prov, "at": 1_797_200_005 })),
@@ -249,7 +252,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "settings": w.settings, "monty": w.monty }))
         }
-        Some("chats") => Ok(json!({ "chats": w.chats })),
+        Some("chats") => Ok(json!({ "chats": w.chats, "projects": w.projects.iter().map(|p| json!({ "id": p["id"], "name": p["name"] })).collect::<Vec<_>>() })),
         // the browser is the walk's: it comes back by itself, a moment after the second press
         Some("chatgptSignIn") => {
             w.chatgpt = "waiting";
@@ -333,6 +336,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             if action.get("pin").is_some() {
                 c["pin"] = action["pin"].clone();
             }
+            if let Some(p) = action.get("project") {
+                c["folder"] = p.clone();
+            }
             Ok(json!({ "meta": c }))
         }
         Some("delete") => {
@@ -341,11 +347,35 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.records.retain(|(c, _)| json!(c) != id);
             Ok(json!({ "ok": true }))
         }
+        Some(what) if what.starts_with("project") => {
+            if what == "projectSet" && action["id"].is_null() {
+                w.projects.push(json!({ "id": next(), "name": action["name"], "told": "", "files": [] }));
+                return Ok(w.projects.last().unwrap().clone());
+            }
+            let at = w.projects.iter().position(|p| p["id"] == action["id"]).ok_or("no such project")?;
+            if what == "projectDelete" {
+                return Ok(w.projects.remove(at));
+            }
+            let p = &mut w.projects[at];
+            for k in ["name", "told"] {
+                if let Some(v) = action.get(k).filter(|_| what == "projectSet") {
+                    p[k] = v.clone();
+                }
+            }
+            let files = p["files"].as_array_mut().ok_or("no files")?;
+            match what {
+                "projectFile" => {
+                    let f = commonty_app_ai::files::read(&action)?;
+                    files.push(json!({ "id": next(), "name": f["name"], "chars": f["text"].as_str().unwrap_or("").len(), "cut": f["cut"] }));
+                }
+                "projectFileOff" => files.retain(|f| f["id"] != action["file"]),
+                _ => {}
+            }
+            Ok(p.clone())
+        }
         // the app's own reader
         Some("readFile") => {
-            use base64::Engine;
-            let data = base64::engine::general_purpose::STANDARD.decode(action["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-            commonty_app_ai::files::view(action["name"].as_str().unwrap_or(""), &data)
+            commonty_app_ai::files::read(&action)
         }
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
@@ -358,7 +388,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let mut meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
                 Some(m) => m.clone(),
                 None => {
-                    let m = json!({ "id": chat, "title": action["text"].as_str().unwrap_or("New chat").chars().take(60).collect::<String>(), "folder": "", "at": 1_797_300_000, "pin": pin });
+                    let m = json!({ "id": chat, "title": action["text"].as_str().unwrap_or("New chat").chars().take(60).collect::<String>(), "folder": action["project"].as_str().unwrap_or(""), "at": 1_797_300_000, "pin": pin });
                     w.chats.insert(0, m.clone());
                     m
                 }

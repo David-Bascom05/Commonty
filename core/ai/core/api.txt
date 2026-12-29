@@ -8,6 +8,7 @@ crate: pub mod files
 crate: pub mod keep
 crate: pub mod oai
 crate: pub mod openai
+crate: pub mod project
 crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
@@ -77,6 +78,7 @@ crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat
 crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat :: pub records: BTreeMap<String, Record>
 crate::chat: impl Chat
 crate::chat: impl Chat :: pub fn add(&mut self, r: Record)
+crate::chat: impl Chat :: pub fn branch(&self, leaf: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn children(&self, parent: Option<&str>) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn latest_leaf(&self) -> Option<&Record>
 crate::chat: impl Chat :: pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message>
@@ -259,6 +261,23 @@ crate::openai: pub fn new_key() -> String
 crate::openai: pub fn parse_chat(body: &[u8]) -> Result<ChatRequest, Bad>
 crate::openai: pub fn parse_embeddings(body: &[u8]) -> Result<(String, Vec<String>), Bad>
 crate::openai: pub fn stream_end(id: &str, model: &str, created: u64, usage: Usage, provenance: &Value) -> String
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub files: Vec<File>
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub told: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub at: u64
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub name: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub told: String
+crate::project: impl About
+crate::project: impl About :: pub fn merge(a: About, b: About) -> About
+crate::project: impl About :: pub fn parse(bytes: &[u8]) -> Option<About>
+crate::project: impl Project
+crate::project: impl Project :: pub fn messages(&self, chat: &Chat, leaf: &str, budget: Option<usize>) -> Vec<Message>
+crate::project: pub const FOLDER: &str
+crate::project: pub const MOST_NAME: usize
+crate::project: pub const MOST_TOLD: usize
+crate::project: pub fn about_path(id: &str) -> Option<String>
+crate::project: pub fn file_path(id: &str, file: &str) -> Option<String>
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef :: pub id: String
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef :: pub quant: String

@@ -7,6 +7,7 @@
 //! - `provenance`: every answer's record, signed by boxes and helpers
 //! - `provider`: the provider table and both request shapes
 //! - `chat`: history records and branches
+//! - `project`: chats with the same instructions and files
 //! - `context`: the member's data, searched on the device
 //! - `openai`: the device's OpenAI-compatible endpoint and app keys
 //! - `engine`: one answer, end to end
@@ -20,6 +21,7 @@ pub mod files;
 pub mod keep;
 pub mod oai;
 pub mod openai;
+pub mod project;
 pub mod provenance;
 pub mod provider;
 pub mod route;
