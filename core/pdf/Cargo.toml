@@ -14,6 +14,5 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 png = { version = "0.18", default-features = false }
 # reads TrueType and OpenType outlines; safe Rust, already in the tree (ab_glyph)
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names", "variable-fonts"] }
-
-[dev-dependencies]
+# the hashes of a PDF locked with AES-256, already in the tree (app/core)
 sha2 = "0.10"

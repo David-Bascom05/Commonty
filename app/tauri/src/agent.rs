@@ -13,7 +13,7 @@ use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_agent::{install, ipc};
 use commonty_app_core::commands::{Mail, MailFilter};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,8 @@ struct Asking {
     // program until the door keeps it with the Allow (Backend::level_for)
     levels: BTreeMap<u64, commonty_agent::proto::Level>,
     leveled: BTreeMap<String, commonty_agent::proto::Level>,
+    // the programs whose last question ran out of time, until told so
+    unanswered: BTreeSet<String>,
 }
 
 /// The app's agent: the door while it is on, and the questions waiting
@@ -235,17 +237,8 @@ impl Backend for AppBackend {
             show(&self.app);
         }
         tell(&self.app);
-        let started = Instant::now();
+        let answer = agent.wait(id, &q.program().key(), ASK_FOR, || device.session() == Some(session));
         let mut a = guard(&agent.asking);
-        let answer = loop {
-            if let Some(yes) = a.answers.remove(&id) {
-                break yes;
-            }
-            if started.elapsed() > ASK_FOR || device.session() != Some(session) {
-                break false;
-            }
-            a = agent.answered.wait_timeout(a, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
-        };
         a.queue.retain(|(i, _)| *i != id);
         if let Some(g) = a.chosen.remove(&id) {
             a.granted.insert(q.program().key(), g);
@@ -258,6 +251,10 @@ impl Backend for AppBackend {
         drop(a);
         tell(&self.app);
         answer
+    }
+
+    fn unanswered(&self, q: &Question) -> bool {
+        self.app.state::<Agent>().ran_out(&q.program().key())
     }
 
     fn grant_for(&self, q: &Question) -> Grant {
@@ -524,12 +521,18 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
-        Request::PasswordsMake { length, symbols, digits } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits }),
+        Request::PasswordsMake { length, symbols, digits, words } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits, "words": words }),
         Request::PasswordsCopy { origin, id, what } => {
             let what = what.word();
             copied = Some(what);
             // the site the app itself named for it, and nothing is put on a page
             json!({ "do": what.0, "origin": origin, "id": id, "near": true })
+        }
+        Request::PasswordsPicture { origin, id, wide, high, dots, keep } => json!({ "do": "picture", "origin": origin, "id": id, "wide": wide, "high": high, "dots": dots, "keep": keep }),
+        Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+        Request::PasswordsCopyField { origin, id, at } => {
+            copied = Some(("", "value"));
+            json!({ "do": "field", "origin": origin, "id": id, "at": at })
         }
         Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
         Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
@@ -544,8 +547,9 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             }
             json!({ "do": "madeUsed", "password": password })
         }
+        Request::PasswordsElsewhere { origin, password } => json!({ "do": "elsewhere", "origin": origin, "password": password }),
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
-        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+        Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
         _ => return Err("not a passwords request".into()),
     };
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {
@@ -576,7 +580,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
 // Passwords switch is
 fn tell_browsers(on: bool) {
     let done = install::home().and_then(|home| match on {
-        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join("commonty")).map(|_| ()),
+        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join(format!("commonty{}", std::env::consts::EXE_SUFFIX))).map(|_| ()),
         false => {
             commonty_agent::browser::untell(&home);
             Ok(())
@@ -735,6 +739,31 @@ impl Agent {
     /// Every question put since the app started
     pub fn asked(&self) -> Vec<String> {
         guard(&self.history).clone()
+    }
+
+    // the answer to question `id`; a no when the sitting ends meanwhile, or
+    // when nobody answers for `most`, which is kept for `unanswered`
+    fn wait(&self, id: u64, program: &str, most: Duration, here: impl Fn() -> bool) -> bool {
+        let started = Instant::now();
+        let mut a = guard(&self.asking);
+        loop {
+            if let Some(yes) = a.answers.remove(&id) {
+                return yes;
+            }
+            if !here() {
+                return false;
+            }
+            if started.elapsed() > most {
+                a.unanswered.insert(program.into());
+                return false;
+            }
+            a = self.answered.wait_timeout(a, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    // whether `program`'s last question ran out of time, told once
+    fn ran_out(&self, program: &str) -> bool {
+        guard(&self.asking).unanswered.remove(program)
     }
 
     /// Whether an Allow of question `id` is the person's PIN
@@ -910,6 +939,17 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_time_running_out_is_nobody_answering() {
+        let agent = Agent::default();
+        guard(&agent.asking).answers.extend([(1, false), (2, true)]);
+        assert!(!agent.wait(1, "p", Duration::ZERO, || true) && !agent.ran_out("p"), "a no");
+        assert!(agent.wait(2, "p", Duration::ZERO, || true) && !agent.ran_out("p"), "a yes");
+        assert!(!agent.wait(3, "p", Duration::ZERO, || false) && !agent.ran_out("p"), "locked meanwhile");
+        assert!(!agent.wait(4, "p", Duration::ZERO, || true), "nobody");
+        assert!(!agent.ran_out("q") && agent.ran_out("p") && !agent.ran_out("p"), "this program's, told once");
+    }
+
     // a program reaches a person's own projects/ folder, and never Projects' files
     // (the device stand-in is Unix-only: commonty_app_device::testing)
     #[cfg(unix)]
@@ -992,12 +1032,12 @@ mod tests {
                 s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
             })
         };
-        let t = std::time::Instant::now();
         for _ in 0..100 {
             let (shown, fresh, begin) = s.look(1, 0);
             assert!(shown.is_none() && !fresh && !begin, "one read at a time");
         }
-        assert!(t.elapsed() < std::time::Duration::from_millis(100));
+        // the read ends only now: every look above answered while it hung
+        assert!(!reader.is_finished());
         tx.send(()).unwrap();
         reader.join().unwrap();
         let (shown, fresh, begin) = s.look(1, 0);

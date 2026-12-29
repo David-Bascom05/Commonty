@@ -1,0 +1,236 @@
+# Excel files changed
+
+A person's own Excel file (.xlsx, .xlsm), open in Files, is changed cell by
+cell and saved. `core/sheets` holds the file and changes it; `app/files/src/sheets.rs`
+is its door; `app/web/shared/preview/sheets-edit.js` is what a person sees. How
+a file is shown is previews.md's.
+
+## What a person sees
+
+- A press or the arrow keys choose a cell. Typing goes into it, or into the line
+  above the sheet; Enter and Tab go on, Escape gives up. Several cells are chosen
+  with Shift or by dragging, copied, cut, emptied and pasted, also from and to
+  other programs. Within the file a copy keeps looks, every digit, and formulas,
+  which mean the cells as far from them as before; Ctrl+D and Ctrl+R put the
+  first row or column chosen into the others.
+- What is cut and put elsewhere takes the formulas that mean it along, on every
+  sheet, as in Excel: an area that was cut whole goes with it; one that lost its
+  first or last rows or columns reaches to where they are now, unless they went
+  past its other end or out of line (`core/sheets/src/follow.rs`). A formula that
+  meant the cells written over goes on meaning that place, where Excel puts
+  `#REF!`. Cells that have a name in the file, or that a formula over several
+  cells uses, can't be moved so, which is said. Charts and rules for looks keep
+  the place they had.
+- A formula is typed after `=`, in English, with commas. It stands in the look
+  of what it adds up. One that is refused says why and stays in its cell to be put
+  right: it can't be read, it has a name, a sheet or a function not known here, it
+  needs its own result. A function not known here that the file already uses may
+  be typed with as many arguments as there; it shows "?".
+- While a formula is typed, cells pressed, dragged over or gone to with the
+  arrows go into it wherever cells can stand, whole rows and columns by their
+  heads; pressed again, others take their place. F4 fixes them (`$A$1`, `A$1`,
+  `$A1`). Brackets left open at the end are closed. Cells of another sheet are
+  typed by name: going to it ends the typing.
+- What is typed is what Excel makes of it: a number, a share, money, a day in
+  the order of the region, TRUE, an error, else words. A day in a cell without a
+  format gets the look of one. `'` before anything keeps it as words.
+- The cells chosen are made bold, italic or underlined, get a color for their
+  words or behind them, a side they stand to, and a format for their numbers, with
+  a digit more or fewer after the point (Ctrl+B, Ctrl+I, Ctrl+U). What the first of
+  them has is down. A look changes no value and works nothing out. Money is
+  dollars, euros or pounds by name: Excel's own formats for money take the sign of
+  the computer they are opened on.
+- Whole rows and columns are put in beside those chosen, or taken out: from
+  **Rows and columns** over the sheet, or a right click. A press on a row's number
+  or a column's letter chooses it whole. New rows look like the one above them,
+  new columns like the one to their left, as in Excel. What stood in what is taken
+  out is gone from the sheet; Undo brings it back.
+- Rows are sorted by the column of the cell chosen, from **Sort** over the sheet:
+  all rows around it up to an empty row and column, or the table it is in,
+  without their headings. Where several rows are chosen, those.
+- Rows are filtered by what a column reads, from **Filter** over the sheet: a list
+  of its values to tick. Which columns are filtered stands by the file's size.
+- How wide columns are and how high rows, and which are hidden, from **Width and
+  height** or by pulling a side among the letters or numbers; pressed twice, a side
+  goes to what fits.
+- Undo and Redo, as far back as it was opened, over a save too.
+- Nothing is written before Save. Leaving with changes asks first.
+- A cell that can't be changed says why: the sheet is protected, it belongs to
+  a formula over several cells, a pivot table or the headings of a table.
+- A file that can't be changed opens to read as before: signed, with a
+  password, damaged, more than 64 MB or two million cells.
+
+## Results
+
+- What a change reaches is worked out again at once, each result after those it
+  needs (`core/sheets/src/work.rs`); `TODAY`, `NOW` and `RAND` with every change.
+  About 180 functions are known (`functions.rs`).
+- A formula of the file is first tried on the cells as the file has them. Only
+  if it comes to the result that is in the file is it worked out from then on; if
+  not, something about it is not known here, and it is out of date once a change
+  reaches it.
+- What may come out otherwise than in Excel is not worked out, but out of date:
+  a function not known, words that may be a day in some region, the order of words
+  with accents, lookups in lists that are out of order, circles, more than 60
+  million cells looked at for one change.
+- A formula with a function not known here goes on showing what was last saved,
+  in gray and counted above the sheet; what is worked out of it shows "?". The 0 of
+  a program that works nothing out is no such result.
+- Undo puts back the results that were there; it works nothing out.
+
+## Rows and columns
+
+`core/sheets/src/shift.rs` writes every file of the package that says where a
+cell is, and opens the result as the workbook gone on with. The one before is
+held whole: undo goes back to it (of those held, the oldest go once they come to
+more than four million cells).
+
+- What moves along: cells, formulas on every sheet, names that say a fixed
+  place, joined cells, rules for looks and for what may be typed, links, filters,
+  page breaks, widths, small charts in cells, notes, tables, pivot tables and what
+  they are made from, pictures, and the cells a chart draws.
+- An area grows with what is put in between its first and last, and shrinks with
+  what is taken out. Of a formula that meant only cells taken out `#REF!` is left.
+  A rule whose first cell goes is said anew from the first that is left. A rule
+  for looks right above new rows, or left of new columns, is for them too.
+- Refused, with the reason: a protected sheet; columns within a table, its
+  headings, totals or last row; part of a pivot table or of a formula over several
+  cells; columns under a filter that is on; cells that would go off the sheet's
+  end; more than 10,000 put in at once. Also a formula over several sheets
+  (`Jan:Dec!A1`), buttons and other files within the sheet, and anything that
+  names cells in a way not known here: it is never left to mean another cell.
+- Results that gained or lost cells, or that say where they are, are worked out
+  again; the others stay. What was not trusted before is not after.
+- Read again, every cell must be the one it was, at its new place; else nothing
+  is changed. The page is given the file and reads it anew, and takes nothing
+  typed until it has: it could go into another cell.
+- As they were: what stands still on the screen, and names that say a cell from
+  where they are used.
+
+## Sorting
+
+`core/sheets/src/sort.rs` puts rows in order as Excel does. It is one step, taken
+back by one Undo.
+
+- Rows stay whole: one column chosen sorts the rows as wide as what is around it.
+  The first row is taken for headings if it is words alone, with something else, or
+  another look, under them; a table says itself whether it has any.
+- The order: numbers, words, FALSE, TRUE, errors; the other way round for the
+  last first. Empty cells are last either way, and rows that are alike stay in
+  the order they were in. Of words capitals and accents count for nothing, and a
+  hyphen or an apostrophe only where all else is the same.
+- A formula goes with its row and means the cells as far from it as before; `$`
+  stays. One that names a sheet, its own too, goes on meaning the very cell it
+  named: Excel leaves these as they are, LibreOffice moves those of its own sheet.
+- A formula elsewhere that means cells among the rows goes on meaning that place,
+  and so what is there now. It is worked out again.
+- Looks, links and notes go with their cells. The height of a row, rules for
+  looks and for what may be typed, pictures and charts stay where they are.
+- Hidden rows stay where they are, as in Excel. A total right under the rows is
+  one of them, as there: the guide says to choose the rows above it.
+- Refused, with the reason: joined cells among the rows (Excel takes them if all
+  are of one size), a protected sheet, part of a pivot table or of a formula over
+  several cells, a link over several cells, rows that reach past a table, a column
+  with a result not worked out here, a formula that would mean cells past the
+  sheet's edge, more than a million cells.
+
+## Filtering
+
+A filter is Excel's own: what is wanted of a column stands in the file
+(`<filters>`), and the rows it hides are hidden there. Excel opens it as it was
+left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
+
+- It is over the table a cell is in, what is filtered already, or the rows
+  around, whose first is taken for headings. One sheet has one filter beside those
+  of its tables, as in Excel: another is refused while the first is on.
+- Excel filters by what a cell reads as, in its format, and days by the day.
+  Only the page knows that, so it finds the values and which rows are hidden
+  (`app/web/shared/preview/read/filter.js`); the app takes rows of the area alone.
+- Columns filtered together narrow each other. The list of one has the values
+  the others let through.
+- One of a kind not known here (the ten largest, a color, "contains") stays and
+  is on; the only thing it can be here is taken off.
+- `SUBTOTAL` counts only the rows a filter shows, and is worked out again.
+- It is not applied again by itself once a cell changes, as in Excel.
+
+## Widths and heights
+
+`core/sheets/src/size.rs` writes only them; every cell stays as it is.
+
+- As Excel counts them: a width in digits of its own letters (7 px each, and 5
+  beside), a height in points.
+- What fits a column the page finds, for it alone measures words: the worker gives
+  the longest of each look. Joined cells and those whose words go on to the next line
+  don't count, and an empty column stays as it is, as in Excel.
+- What fits a row is no height at all in the file: Excel, and the page, then make it
+  as high as its words.
+- One pulled among several chosen whole takes them all with it. Pulled to nothing it
+  is hidden. Hidden ones come back from those beside them.
+- Rows a filter hides stay hidden, and keep their height.
+
+## What is saved
+
+- The file is written anew from the one opened. In a sheet only the changed
+  cells differ, letter by letter; every other file of the package keeps its very
+  bytes: charts, macros, pictures, comments, formats, what we don't know.
+- A formula typed goes in as Excel writes it, newer functions with their mark
+  (`_xlfn.`), and only one that Excel takes: the number of arguments, cells where
+  only cells will do, texts of 255 characters.
+- Words typed stand in the cell itself (`inlineStr`); the list of texts all
+  sheets share is left alone. A format a cell needs is added at the end of the
+  styles.
+- A look is a new style at their end, the cell's own with what was changed
+  in it, and the letters, fill and number format that needs; no style of the file is
+  touched, and looks taken back leave none. Of a cell that only looks otherwise
+  only the number of its style differs: words of which some are bold keep that.
+- A result that depends on a changed cell and could not be worked out is out
+  of date. It is shown as "?", counted above the sheet, and left out of the file,
+  and the file asks to be worked out when it is opened: Excel and LibreOffice do.
+  The one exception is a formula with a function not known here: its cell stays
+  letter by letter, last result too. Whoever opens the file in a program that does
+  not work it out sees that older result, with no sign that it is one.
+- What depends on what is read from the formulas, names and tables. A formula
+  that can't be read, or that finds its cells as it goes (`INDIRECT`, `OFFSET`),
+  counts as depending on everything.
+- Before the bytes are handed over they are opened again and every cell of
+  every sheet is compared with what the person sees. One that differs, and
+  nothing is saved.
+- It goes on top of the version that was opened, which stays among the file's
+  versions. Where another device has changed the file meanwhile, both are kept.
+
+Files saved so are plain Excel files: app 0.14 and earlier show and sync them
+as any other.
+
+## Threats
+
+| threat | what is done | test |
+|---|---|---|
+| a change damages the file: a cell lost, a formula, a chart, a macro | only the changed cells are put in, all else is copied; read back and compared before it is kept; the version before stays | `a_changed_cell_is_all_that_differs`, `a_formula_many_cells_share_outlives_its_first_cell` (core/sheets), `a_save_is_a_new_version_and_the_one_before_stays` (app/files) |
+| a look given loses what is in the cell, or changes cells that share it | only the number of the cell's style is put in; styles are added, none changed, and read back | `a_look_changes_only_the_look`, `a_look_on_a_look_is_one_and_can_be_taken_off`, `a_look_that_can_t_be_given_changes_nothing` |
+| a look is shown otherwise by other programs | LibreOffice shows what the test saved | `libreoffice_shows_the_looks_that_were_saved` (core/sheets) |
+| the window puts words of its own into the styles | a color is six digits, a side and a format are names of a list | `a_look_is_given_told_to_the_page_and_saved` (app/files) |
+| other programs can't open it, or read other values in it | the order and names of the format are kept, and LibreOffice opens what the test saved | `libreoffice_reads_what_was_saved` (core/sheets) |
+| a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
+| cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |
+| rows put in or taken out leave a formula, rule, note, picture or chart at other cells | all that names cells moves by one rule, on every sheet; what is not known refuses; every cell compared | `everything_moves_along_with_rows_put_in`, `what_meant_rows_taken_out_says_so_and_the_rest_goes_up`, `a_change_that_can_t_be_followed_is_refused_and_changes_nothing`, `real_workbooks_are_the_same_once_rows_came_and_went` |
+| sorting tears a row apart, or loses one | whole rows of the block go; every row of real workbooks is there again, and undo gives the file as it was | `the_rows_meant_are_whole_and_without_their_headings`, `real_workbooks_have_the_same_rows_once_sorted` |
+| sorted rows leave a formula, link or note at another row, or a result that is of another | formulas follow by one rule and are worked out; links and notes are written anew; what can't go along refuses | `rows_are_sorted_with_their_formulas_as_in_excel`, `links_and_notes_go_with_their_rows`, `a_function_not_known_here_goes_along_with_its_last_result`, `what_can_t_be_sorted_is_refused_and_nothing_moves` |
+| a filter loses rows, or hides others than those said | rows are only marked hidden; read again, every cell and every hidden row is compared | `rows_are_hidden_as_excel_writes_it_and_come_back`, `real_workbooks_are_the_same_once_filtered` |
+| the window hides rows elsewhere, or writes XML of its own as a value | rows of the area alone, in order; values are escaped, 10,000 at most | `a_filter_that_can_t_be_is_refused_and_changes_nothing` |
+| a filter is taken for another than it is | days, cases, empty cells and kinds not known are told apart | tests/web/office.test.mjs, `a_table_is_filtered_in_its_own_file` |
+| a width or height loses cells, or shows rows a filter hides | read again, every cell is compared; rows a filter hides are left alone | `rows_a_filter_hides_stay_hidden`, `real_workbooks_are_the_same_with_other_widths` |
+| the window sends widths that can't be | in order, within the sheet, numbers alone, 100,000 rows at most; a protected sheet is refused | `a_size_that_can_t_be_is_refused_and_changes_nothing` |
+| other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
+| rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
+| what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |
+| a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |
+| a formula typed makes a file that Excel calls broken | what Excel would not take is refused, with all that was typed with it | `a_formula_excel_would_not_take_is_refused_and_changes_nothing` |
+| a formula that never ends, or fills the memory | cells looked at, parts within parts, names within names and texts have an end; circles are found | `a_hostile_formula_ends_and_takes_no_room` |
+| a formula fetches or tells something: `WEBSERVICE`, another file | no such function is known, or can be typed though the file has it; no other file is read | `a_formula_excel_would_not_take_is_refused_and_changes_nothing`, `a_function_not_known_here_keeps_what_was_last_saved` |
+| a hostile file: endless tags, a package that swells, cells out of order, a formula in formulas without end | the package is read with limits, no outside names, no entities; two million cells; formulas nest 100 deep; safe Rust | `a_damaged_or_hostile_file_is_refused` |
+| another cell is changed than the one seen: the file was replaced since it was drawn, or two sheets have one name | the bytes changed must have the sum of the bytes shown; a sheet is named, and two of one name refuse the file | `what_another_device_saved_meanwhile_is_kept_beside_it` (app/files) |
+| another device's change is overwritten | saved beside it, both kept and said | the same |
+| the window writes somewhere else | it names a file only to open it; a save goes to that one | `a_lock_a_refusal_and_a_file_closed_write_nothing` |
+| the file is held after a lock | it is in the sitting's memory, which a lock drops | the same |
+| a change held for long stops the app | it is worked on off the window's thread, and outside the sitting's memory | `a_long_column_of_running_totals_is_followed_at_once` |
+| a protected or signed sheet is changed in secret | locked cells and signed files refuse | `a_cell_that_can_t_be_changed_says_why_and_nothing_else_is`, `a_damaged_or_hostile_file_is_refused` |

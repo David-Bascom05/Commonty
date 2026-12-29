@@ -44,6 +44,7 @@ crate: pub mod release
 crate: pub mod report
 crate: pub mod resolve
 crate: pub mod secrets
+crate: pub mod warrant
 crate: pub mod workflow
 crate: pub struct Facts<'a>
 crate: pub struct Facts<'a> :: pub account_mode: SecretMode
@@ -95,6 +96,7 @@ crate::actions: pub fn key(github: bool, owner: &str, repo: &str, reference: &st
 crate::actions: pub fn parse(uses: &str) -> Result<Uses, String>
 crate::actions: pub fn resolve(lock: &Lock, uses: &[String], resolver: &mut dyn Resolver) -> Result<Lock, String>
 crate::actions: pub fn rewrite(document: &mut Value, lock: &Lock) -> Result<Vec<(String, String)>, String>
+crate::actions: pub fn used(workflow: &[u8], job: &str, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Vec<(String, String, String)>, String>
 crate::actions: pub fn visible_change(older: &Lock, newer: &Lock) -> bool
 crate::actions: pub trait Resolver
 crate::actions: pub trait Resolver :: fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String>
@@ -116,7 +118,6 @@ crate::cache: pub fn save(entries: &mut Vec<Entry>, entry: Entry) -> Result<(), 
 crate::cache: pub fn write_scope(event: &Event) -> String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub authors_machine: bool
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub issued: u64
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub name: String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub passed: bool
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub workflow: String
@@ -565,6 +566,61 @@ crate::secrets: pub fn referenced(source: &[u8], job: &str) -> Result<std::colle
 crate::secrets: pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>) -> (crate::Settings, SecretMode)
 crate::secrets::sig: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 64], D::Error>
 crate::secrets::sig: pub fn serialize<S: Serializer>(v: &[u8; 64], s: S) -> Result<S::Ok, S::Error>
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Write
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Write :: Package(String)
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Write :: Push(String)
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Write :: Release(String)
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Job
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Job :: pub job: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Job :: pub secrets: BTreeSet<String>
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Job :: pub workflow: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Job :: pub writes: BTreeSet<Write>
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub boxes: BTreeSet<String>
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub commit: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub ends: u64
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub issued: u64
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub jobs: Vec<Job>
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub number: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub outsider: bool
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub public: bool
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub repository: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub sig: String
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub signer: [u8; 32]
+crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub workflows: BTreeMap<String, String>
+crate::warrant: impl Warrant
+crate::warrant: impl Warrant :: pub fn counts(&self, r: &Record, counted: &dyn Fn(&[u8; 32]) -> bool) -> bool
+crate::warrant: impl Warrant :: pub fn may_start(&self, s: &Start, counts: &dyn Fn(&[u8; 32]) -> bool) -> Result<(), String>
+crate::warrant: impl Warrant :: pub fn may_try_again(&self, workflow: &str, job: &str) -> bool
+crate::warrant: impl Warrant :: pub fn shape_ok(&self) -> bool
+crate::warrant: impl Warrant :: pub fn sign(self, device: &SigningKey) -> Warrant
+crate::warrant: impl Warrant :: pub fn sign_by(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Warrant
+crate::warrant: impl Warrant :: pub fn signed(&self) -> bool
+crate::warrant: pub const AHEAD: u64
+crate::warrant: pub const LONGEST: u64
+crate::warrant: pub fn jobs(plan: &[Planned], secrets: &dyn Fn(&str, &str) -> BTreeSet<String>, writes: &dyn Fn(&str, &str) -> BTreeSet<Write>) -> Vec<Job>
+crate::warrant: pub fn number() -> Result<String, String>
+crate::warrant: pub struct Record<'a>
+crate::warrant: pub struct Record<'a> :: pub by: &'a str
+crate::warrant: pub struct Record<'a> :: pub commit: &'a str
+crate::warrant: pub struct Record<'a> :: pub job: &'a str
+crate::warrant: pub struct Record<'a> :: pub newest_attempt: bool
+crate::warrant: pub struct Record<'a> :: pub number: &'a str
+crate::warrant: pub struct Record<'a> :: pub own_box: bool
+crate::warrant: pub struct Record<'a> :: pub repository: &'a str
+crate::warrant: pub struct Record<'a> :: pub workflow: &'a str
+crate::warrant: pub struct Record<'a> :: pub workflow_digest: &'a str
+crate::warrant: pub struct Record<'a> :: pub write: Option<&'a Write>
+crate::warrant: pub struct Start<'a>
+crate::warrant: pub struct Start<'a> :: pub commit: &'a str
+crate::warrant: pub struct Start<'a> :: pub job: &'a str
+crate::warrant: pub struct Start<'a> :: pub now: u64
+crate::warrant: pub struct Start<'a> :: pub own_box: bool
+crate::warrant: pub struct Start<'a> :: pub repository: &'a str
+crate::warrant: pub struct Start<'a> :: pub secrets: &'a BTreeSet<String>
+crate::warrant: pub struct Start<'a> :: pub this_box: &'a str
+crate::warrant: pub struct Start<'a> :: pub workflow: &'a str
+crate::warrant: pub struct Start<'a> :: pub workflow_digest: &'a str
 crate::workflow: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct On
 crate::workflow: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct On :: pub branches: Option<Vec<String>>
 crate::workflow: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct On :: pub branches_ignore: Option<Vec<String>>

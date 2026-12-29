@@ -103,9 +103,13 @@ fn key_of(h: &str) -> Option<[u8; 32]> {
     bytes?.try_into().ok()
 }
 
-fn holds(c: &dyn Storage, check: &Check) -> bool {
-    let signers = c.signers();
-    check.signatures_hold() && key_of(&check.assignment.assigner).is_some_and(|k| signers.accepts(&k))
+/// The key that says it assigned this check's run
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<[u8; 32]> {
+    key_of(&serde_json::from_slice::<Check>(bytes).ok()?.assignment.assigner)
+}
+
+fn holds(signers: &commonty_storage::keys::Signers, check: &Check, bytes: &[u8]) -> bool {
+    check.signatures_hold() && key_of(&check.assignment.assigner).is_some_and(|k| signers.counts(&k, || id_of(bytes)))
 }
 
 /// Keeps a runner's check for the repository: its signatures must hold and
@@ -119,10 +123,10 @@ pub fn store(c: &mut dyn Storage, repo: &str, check: &Check, fresh: &Fresh) -> R
     if check.assignment.repository.split_once('/').map(|(_, r)| r) != Some(repo) {
         return Err("the check names another repository".into());
     }
-    if !holds(c, check) {
+    let b = serde_json::to_vec(check).map_err(|e| e.to_string())?;
+    if !holds(&c.signers(), check, &b) {
         return Err("the check's signatures do not hold, or its run was not assigned by this account".into());
     }
-    let b = serde_json::to_vec(check).map_err(|e| e.to_string())?;
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("checks/{}", hex(&id_of(&b))), b)])?;
     a.done()
@@ -144,9 +148,10 @@ pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Check>, String> {
             })
             .collect()
     };
+    let signers = c.signers();
     for b in raw {
         if let Ok(check) = serde_json::from_slice::<Check>(&b) {
-            if holds(c, &check) {
+            if holds(&signers, &check, &b) {
                 out.push(check);
             }
         }
@@ -180,15 +185,13 @@ pub struct Held {
     pub assigners: BTreeSet<String>,
     /// owner/name
     pub repository: String,
-    /// the same under the names the repository had before (repo::NAMES)
-    pub former: BTreeSet<String>,
     /// the controller's statements of who owns which runner (`owners/`)
     pub owners: Vec<Ownership>,
 }
 
 impl Held {
     pub fn none() -> Held {
-        Held { checks: vec![], assigners: BTreeSet::new(), repository: String::new(), former: BTreeSet::new(), owners: vec![] }
+        Held { checks: vec![], assigners: BTreeSet::new(), repository: String::new(), owners: vec![] }
     }
 
     /// From the repository's records (`checks/`), against the owner's signers
@@ -200,18 +203,14 @@ impl Held {
                 continue;
             }
             if let Ok(c) = serde_json::from_slice::<Check>(&b) {
-                if c.signatures_hold() && key_of(&c.assignment.assigner).is_some_and(|k| signers.accepts(&k)) {
+                if holds(signers, &c, &b) {
                     checks.push(c);
                 }
             }
         }
         let assigners = checks.iter().map(|k| k.assignment.assigner.clone()).collect();
         let owners = read_owners(area);
-        let keys = crate::repo::former_keys(area);
-        let user = repository.split('/').next().unwrap_or_default();
-        let named = |r: &str| r.split_once('/').is_some_and(|(u, n)| u == user && keys.contains(&commonty_git_core::name::repo_key(n)));
-        let former = checks.iter().map(|k| k.assignment.repository.clone()).filter(|r| *r != repository && named(r)).collect();
-        Held { checks, assigners, repository, former, owners }
+        Held { checks, assigners, repository, owners }
     }
 
     /// Only the runs that gave a result: a cancelled one is none
@@ -228,17 +227,8 @@ impl Held {
     /// rule "a machine the author doesn't own" fails closed).
     pub fn runs(&self, commit: &str, author: Option<&str>) -> Vec<commonty_git_core::protect::CheckRun> {
         let said = author.map(|a| verified(&self.owners, a)).unwrap_or_default();
-        let under = |name: &str| for_commit(&self.checks, name, commit, author.unwrap_or(""), &self.assigners, &said, false);
-        // run numbers count within one name; across names, when it was issued
-        let mut newest: BTreeMap<(String, String), Counted> = BTreeMap::new();
-        for c in std::iter::once(&self.repository).chain(&self.former).flat_map(|n| under(n)) {
-            let key = (c.workflow.clone(), c.name.clone());
-            if newest.get(&key).is_none_or(|n| n.issued < c.issued) {
-                newest.insert(key, c);
-            }
-        }
-        newest
-            .into_values()
+        for_commit(&self.checks, &self.repository, commit, author.unwrap_or(""), &self.assigners, &said, false)
+            .into_iter()
             .map(|c| commonty_git_core::protect::CheckRun {
                 name: c.name.into_bytes(),
                 workflow: c.workflow.into_bytes(),

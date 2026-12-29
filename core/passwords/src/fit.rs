@@ -190,7 +190,35 @@ fn fitting(r: &Value, page: &Site) -> Option<Value> {
         Fit::Here => None,
         Fit::Near(h) => Some(h),
     };
-    Some(json!({ "id": r["id"], "name": name(r), "user": user(r), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some() }))
+    Some(json!({ "id": r["id"], "name": name(r), "user": user(r), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some(), "more": has_more(r) }))
+}
+
+// whether a login has a note or fields of its own to show
+fn has_more(r: &Value) -> bool {
+    r["notes"].as_str().is_some_and(|n| !n.trim().is_empty()) || own(r).next().is_some()
+}
+
+// a login's own fields that hold something, each with its place among all of
+// them; one that stands for another (type 3) is that other
+fn own(r: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    r["fields"].as_array().into_iter().flatten().enumerate().filter(|(_, f)| f["type"] != 3 && f["value"].as_str().is_some_and(|v| !v.is_empty()))
+}
+
+/// A login's note and its own fields, for a person who looks at them in the
+/// popup. Of a hidden one only the name: the app copies it (`own_field`)
+pub fn more(r: &Value, page: &Site) -> Result<Value, String> {
+    may(r, page, true)?;
+    told(r, false)?;
+    let fields: Vec<Value> = own(r).map(|(at, f)| json!({ "at": at, "name": f["name"], "value": if f["type"] == 1 { &Value::Null } else { &f["value"] } })).collect();
+    Ok(json!({ "notes": r["notes"], "fields": fields }))
+}
+
+/// One of a login's own fields, to be copied by the app
+pub fn own_field(r: &Value, page: &Site, at: usize) -> Result<Value, String> {
+    may(r, page, true)?;
+    told(r, false)?;
+    let (_, f) = own(r).find(|(i, _)| *i == at).ok_or("no such field")?;
+    Ok(json!({ "value": f["value"] }))
 }
 
 /// The most logins one search answers with
@@ -216,7 +244,7 @@ pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, tex
             }
             let (rank, v) = match page.and_then(|p| fitting(r, p)) {
                 Some(v) => (u8::from(!v["near"].is_null()), v),
-                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": first_page(r), "asks": asks(r), "code": codes(r).is_some() })),
+                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": first_page(r), "asks": asks(r), "code": codes(r).is_some(), "more": has_more(r) })),
             };
             Some((rank, !of[0].starts_with(&text), r["favorite"] != true, of[0].clone(), v))
         })
@@ -280,11 +308,38 @@ pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String> {
     }
 }
 
+/// The login that a password pasted on `page` is kept for, where that is
+/// another site: its name and its site, for a warning. None where a login of
+/// this site has it too. One that asks for the PIN is never compared, as in
+/// `known`: where this site has such a login it may be that one's, whatever was
+/// pasted, and there is no warning. Nor is a password so short that many have it
+pub fn elsewhere<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, password: &str) -> Option<Value> {
+    if password.chars().count() < 8 {
+        return None;
+    }
+    // whose site it is, whatever the way there: http is another matter
+    let plain = |s: &Site| Site { https: true, host: s.host.clone(), port: 443 };
+    let here = plain(page);
+    let mut other = None;
+    for r in items.filter(|r| r["type"] == 1 && r["deletedDate"].is_null() && (asks(r) || r["login"]["password"] == password)) {
+        let sites: Vec<Site> = r["login"]["uris"].as_array().into_iter().flatten().filter_map(|u| Site::saved(u["uri"].as_str()?)).collect();
+        if sites.iter().any(|s| plain(s).fits(&here).is_some()) {
+            return None;
+        }
+        if asks(r) {
+            continue;
+        }
+        other = other.or(sites.first().map(|s| json!({ "name": name(r), "site": s.host })));
+    }
+    other
+}
+
 /// What a login just sent on `page` is to the vault, for the question to save
 /// it: `same` (there already, or not to be changed from outside: nothing is
 /// asked), `new`, or `changed` with the logins it may be the new password of.
 /// A page that asks only for a new password sends no user name. A login that
-/// asks for the PIN is never compared by its password: only that it is there
+/// asks for the PIN is never compared by its password: only that it is there, so
+/// with a user name `same` does not say that this password is the one saved
 pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value {
     let user = user.trim();
     let mut of = Vec::new();
@@ -316,6 +371,24 @@ pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str
 pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value {
     let name = if name.trim().is_empty() { page.host.strip_prefix("www.").unwrap_or(&page.host) } else { name };
     crate::import::login(name, &page.address(), user.trim(), password, "", "")
+}
+
+/// A login with the codes that its site's own page has just set up. One that
+/// has codes already keeps them: without the old ones nobody may get in
+pub fn with_codes(r: &Value, page: &Site, keep: &str) -> Result<Value, String> {
+    may(r, page, true)?;
+    if page.open() {
+        return Err("this site is not encrypted: type the code's key in Commonty".into());
+    }
+    if asks(r) {
+        return Err("this login asks for the PIN each time: change it in Commonty".into());
+    }
+    if r["login"]["totp"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+        return Err("this login has one-time codes already: change them in Commonty".into());
+    }
+    let mut r = r.clone();
+    r["login"]["totp"] = keep.into();
+    Ok(r)
 }
 
 /// A login with its new password; the one before goes on top of its older
@@ -370,6 +443,78 @@ mod tests {
         assert_eq!(k("https://login.shop.example", "ana", "new")["state"], "new", "and never changed from there");
         assert_eq!(k("https://evil.example", "ana", "one")["state"], "new", "nothing said of another site");
         assert!(!k("https://shop.example", "ana", "new").to_string().contains("one"), "without a secret");
+    }
+
+    // a hidden field is a name alone until the app copies it; nothing for
+    // another site, of one that asks for the PIN, or from the Trash
+    #[test]
+    fn a_note_and_own_fields_are_shown_and_a_hidden_one_is_not() {
+        let own = json!({ "notes": "at the desk", "fields": [{ "name": "Member", "value": "L-1", "type": 0 }, { "name": "Empty", "value": "", "type": 0 }, { "name": "PIN", "value": "hush", "type": 1 }, { "name": "User", "value": "x", "type": 3 }] });
+        let with = |k: &str, v: Value| {
+            let mut o = own.clone();
+            o[k] = v;
+            made("a", "ana", "one", o)
+        };
+        let (r, here) = (made("a", "ana", "one", own.clone()), Site::origin("https://shop.example").unwrap());
+        assert_eq!(more(&r, &here).unwrap(), json!({ "notes": "at the desk", "fields": [{ "at": 0, "name": "Member", "value": "L-1" }, { "at": 2, "name": "PIN", "value": null }] }));
+        assert_eq!(own_field(&r, &here, 2).unwrap()["value"], "hush");
+        assert!([1, 3, 4].iter().all(|at| own_field(&r, &here, *at).is_err()), "empty, another's, none");
+        let told = list([&r].into_iter(), &here);
+        assert_eq!(told[0]["more"], true);
+        assert!(!json!(told).to_string().contains("L-1") && !json!(told).to_string().contains("desk"), "a list says only that there is more");
+        assert_eq!(list([&made("b", "bo", "two", json!({ "notes": " ", "fields": null }))].into_iter(), &here)[0]["more"], false);
+        for (r, page) in [(&r, "https://evil.example"), (&with("reprompt", 1.into()), "https://shop.example"), (&with("deletedDate", "2026-01-01T00:00:00.000Z".into()), "https://shop.example")] {
+            let page = Site::origin(page).unwrap();
+            assert!(more(r, &page).is_err() && own_field(r, &page, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn codes_are_added_where_there_are_none_and_by_the_logins_own_site() {
+        let at = |o: &str| Site::origin(o).unwrap();
+        let r = made("a", "ana", "one", json!({}));
+        assert_eq!(with_codes(&r, &at("https://shop.example"), "k").unwrap()["login"]["totp"], "k");
+        assert_eq!(with_codes(&r, &at("https://login.shop.example"), "k").unwrap()["login"]["password"], "one");
+        for o in ["https://evil.example", "http://shop.example"] {
+            assert!(with_codes(&r, &at(o), "k").is_err(), "{o}");
+        }
+        let mut has = r.clone();
+        has["login"]["totp"] = "GEZDGNBV".into();
+        for r in [has, made("a", "ana", "one", json!({ "reprompt": 1 })), made("a", "ana", "one", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" }))] {
+            assert!(with_codes(&r, &at("https://shop.example"), "k").is_err());
+        }
+    }
+
+    #[test]
+    fn a_password_of_another_site_is_known_by_that_site() {
+        let items = [
+            made("a", "ana", "made-up-shop", json!({})),
+            made("p", "pia", "made-up-pin", json!({ "reprompt": 1 })),
+            made("t", "tom", "made-up-gone", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" })),
+            made("s", "sol", "short", json!({})),
+            made("w", "wil", "made-up-none", json!({ "login": { "username": "wil", "password": "made-up-none", "uris": null } })),
+        ];
+        let at = |o: &str, p: &str| elsewhere(items.iter(), &Site::origin(o).unwrap(), p);
+        for o in ["https://evil.example", "https://shop.example.evil.example", "http://shop-example.test"] {
+            assert_eq!(at(o, "made-up-shop"), Some(json!({ "name": "Shop", "site": "shop.example" })), "{o}");
+        }
+        for o in ["https://shop.example", "https://login.shop.example", "http://shop.example"] {
+            assert_eq!(at(o, "made-up-shop"), None, "{o}");
+        }
+        for p in ["made-up-pin", "made-up-gone", "short", "made-up-none", "made-up-sho", "made-up-shop ", ""] {
+            assert_eq!(at("https://evil.example", p), None, "{p:?}");
+        }
+        // a site with a login that asks for the PIN: no warning, whether it has that password or not
+        for pin in ["made-up-shop", "made-up-else"] {
+            let mut r = made("q", "quy", pin, json!({ "reprompt": 1 }));
+            r["login"]["uris"] = json!([{ "uri": "https://bank.example" }]);
+            let with = [r, items[0].clone()];
+            let at = |o: &str| elsewhere(with.iter(), &Site::origin(o).unwrap(), "made-up-shop").is_some();
+            assert_eq!((at("https://bank.example"), at("https://evil.example")), (false, true), "{pin}");
+        }
+        // used on both: this is one of its sites
+        let both = [items[0].clone(), { let mut r = items[0].clone(); r["login"]["uris"] = json!([{ "uri": "https://evil.example" }]); r }];
+        assert_eq!(elsewhere(both.iter(), &Site::origin("https://evil.example").unwrap(), "made-up-shop"), None);
     }
 
     // whatever is sent as the password, the answer is the same: nobody can
@@ -569,7 +714,7 @@ mod tests {
         let v = find("a");
         assert!(!Value::from(v.clone()).to_string().contains("s3cret") && !Value::from(v.clone()).to_string().contains("SEED"));
         assert_eq!(v[0], list(items.iter(), &page)[0], "one that fits is told as in the list");
-        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443/in", "asks": false, "code": false }));
+        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443/in", "asks": false, "code": false, "more": true }));
         assert_eq!(find("card")[0]["site"], Value::Null);
         assert!(values(&items[1], &page, true, true).is_err(), "found, and still not filled here");
         let many: Vec<Value> = (0..20).map(|n| made(&n.to_string(), "u", "p", json!({}))).collect();

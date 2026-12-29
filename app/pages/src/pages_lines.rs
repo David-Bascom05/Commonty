@@ -16,7 +16,7 @@ pub(super) fn target(b: &Block) -> Option<&str> {
 }
 
 fn line_json(n: &PageNode) -> Value {
-    json!({ "id": format!("{ID}{}", n.page), "type": LINE, "page": n.page, "kind": n.kind, "title": n.title, "icon": n.icon, "text": "" })
+    json!({ "id": format!("{ID}{}", n.page), "type": LINE, "page": n.page, "kind": n.kind, "title": n.title, "icon": n.icon, "own": own_icon(&n.own), "text": "" })
 }
 
 fn write_line(d: &mut Doc, at: usize, sub: &str) -> Result<String, String> {
@@ -40,7 +40,7 @@ impl Pages {
                 if !std::mem::replace(&mut stands[i], true) {
                     let mut v = line_json(&node.children[i]);
                     if let Some(d) = depth(&b) { v["depth"] = json!(d); }
-                    if let Some(n) = column(&b) { v["column"] = json!(n); }
+                    in_column(&b, &mut v);
                     if b.props.get("inline") == Some(&json!(true)) && node.children[i].kind == "database" { v["inline"] = json!(true); }
                     out.push(v);
                 }
@@ -59,13 +59,18 @@ impl Pages {
 
     /// A page's blocks as they were, with what the pages in them are called now
     pub(super) fn named(&self, blocks: &[Block]) -> Vec<Value> {
-        let mut names: HashMap<String, (String, String)> = HashMap::new();
-        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon)))); }
+        let mut names: HashMap<String, PageNode> = HashMap::new();
+        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page.clone(), n))); }
         let mut out: Vec<Value> = blocks.iter().map(|b| {
             let mut v = block_json(b);
             if let Some(p) = target(b) {
                 v[LINE] = json!(p);
-                if let Some((title, icon)) = names.get(p) { v["title"] = json!(title); v["icon"] = json!(icon); }
+                if let Some(n) = names.get(p) {
+                    v["title"] = json!(n.title);
+                    v["icon"] = json!(n.icon);
+                    if let Some(o) = own_icon(&n.own) { v["own"] = json!(o); }
+                    if n.kind == "database" && b.props.get("inline") == Some(&json!(true)) { v["inline"] = json!(true); }
+                }
             }
             v
         }).collect();

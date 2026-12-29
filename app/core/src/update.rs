@@ -40,8 +40,10 @@ pub fn signed_version(trusted_comment: &str) -> Option<&str> {
 }
 
 /// The platform Android's package is listed under in `update.json`, beside
-/// Tauri's own (`linux-x86_64`, `windows-x86_64`, ...)
-pub const ANDROID_PLATFORM: &str = "android-aarch64";
+/// Tauri's own (`linux-x86_64`, `windows-x86_64`, ...): the one built for this
+/// app's own processor. `android-armv7` is the package for TVs whose Android
+/// is 32-bit
+pub const ANDROID_PLATFORM: &str = if cfg!(target_arch = "arm") { "android-armv7" } else { "android-aarch64" };
 
 /// An APK is at most this large
 pub const MOST_APK: usize = 256 * 1024 * 1024;
@@ -56,13 +58,17 @@ pub fn android_package(
     running: &str,
     listed: Version,
 ) -> Result<(String, String), String> {
+    package_for(ANDROID_PLATFORM, manifest, repo, running, listed)
+}
+
+fn package_for(platform: &str, manifest: &[u8], repo: &str, running: &str, listed: Version) -> Result<(String, String), String> {
     let m: serde_json::Value = serde_json::from_slice(manifest).map_err(|e| format!("not an update manifest: {e}"))?;
     let announced = m["version"].as_str().ok_or("the manifest names no version")?;
     match decide(running, listed, announced) {
         Decision::Install => {}
         d => return Err(format!("not an update for this one: {d:?}")),
     }
-    let p = &m["platforms"][ANDROID_PLATFORM];
+    let p = &m["platforms"][platform];
     let url = p["url"].as_str().ok_or("this release has no Android package")?;
     let signature = p["signature"].as_str().ok_or("the Android package has no signature")?;
     let base = crate::release::download_url(repo, &crate::release::Kind::App.tag(listed), "");
@@ -184,6 +190,22 @@ mod tests {
         }
         let none = serde_json::json!({ "version": "0.5.0", "platforms": {} }).to_string();
         assert!(android_package(none.as_bytes(), REPO, "0.4.0", v("0.5")).is_err());
+    }
+
+    /// each processor's own package, and never the other's in its place
+    #[test]
+    fn a_32_bit_tv_takes_its_own_package() {
+        let tv = APK.replace(".apk", "-tv32.apk");
+        let mut m = serde_json::json!({ "version": "0.5.0", "platforms": {
+            "android-aarch64": { "url": APK, "signature": "c2ln" },
+            "android-armv7": { "url": tv, "signature": "dHY=" },
+        } });
+        let asked = |m: &serde_json::Value, p| package_for(p, m.to_string().as_bytes(), REPO, "0.4.0", v("0.5"));
+        assert_eq!(asked(&m, "android-armv7").unwrap(), (tv, "dHY=".to_string()));
+        assert_eq!(asked(&m, "android-aarch64").unwrap().0, APK);
+        // a release made before there was one
+        m["platforms"].as_object_mut().unwrap().remove("android-armv7");
+        assert!(asked(&m, "android-armv7").is_err());
     }
 
     fn b64(s: &str) -> String {

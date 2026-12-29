@@ -1,0 +1,111 @@
+# commonty-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug)] pub struct Rng(pub u64)
+crate: impl Rng
+crate: impl Rng :: pub fn below(&mut self, n: u64) -> u64
+crate: impl Rng :: pub fn chance(&mut self, per_thousand: u64) -> bool
+crate: impl Rng :: pub fn next_u64(&mut self) -> u64
+crate: impl Rng :: pub fn swarm(&mut self, allowed: u32) -> u32
+crate: pub use disk::
+crate: pub use net::
+crate: pub use run::
+crate: pub use time::
+crate::disk: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Full
+crate::disk: #[derive(Clone, Debug, Default)] pub struct Disk
+crate::disk: impl Disk
+crate::disk: impl Disk :: pub fn append(&mut self, name: &str, bytes: &[u8]) -> Result<(), Full>
+crate::disk: impl Disk :: pub fn crash(&mut self, rng: &mut Rng)
+crate::disk: impl Disk :: pub fn names(&self) -> impl Iterator<Item = &str>
+crate::disk: impl Disk :: pub fn new(capacity: u64) -> Disk
+crate::disk: impl Disk :: pub fn read(&self, name: &str) -> Option<&[u8]>
+crate::disk: impl Disk :: pub fn remove(&mut self, name: &str) -> bool
+crate::disk: impl Disk :: pub fn rename(&mut self, from: &str, to: &str) -> bool
+crate::disk: impl Disk :: pub fn rot(&mut self, rng: &mut Rng) -> Option<String>
+crate::disk: impl Disk :: pub fn sync(&mut self, name: &str)
+crate::disk: impl Disk :: pub fn sync_names(&mut self)
+crate::disk: impl Disk :: pub fn used(&self) -> u64
+crate::disk: impl Disk :: pub fn wipe(&mut self)
+crate::disk: impl Disk :: pub fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), Full>
+crate::net: #[derive(Clone, Debug, Default)] pub struct Net
+crate::net: #[derive(Clone, Debug, Default)] pub struct Net :: pub delay: (Time, Time)
+crate::net: #[derive(Clone, Debug, Default)] pub struct Net :: pub drop: u64
+crate::net: #[derive(Clone, Debug, Default)] pub struct Net :: pub repeat: u64
+crate::net: #[derive(Clone, Debug, Default)] pub struct Replica<S>
+crate::net: #[derive(Clone, Debug, Default)] pub struct Replica<S> :: pub deaf_until: Time
+crate::net: #[derive(Clone, Debug, Default)] pub struct Replica<S> :: pub state: S
+crate::net: impl Net
+crate::net: impl Net :: pub fn cut(&mut self, a: u32, b: u32)
+crate::net: impl Net :: pub fn heal(&mut self, a: u32, b: u32)
+crate::net: impl Net :: pub fn heal_all(&mut self)
+crate::net: impl Net :: pub fn new(delay: (Time, Time)) -> Net
+crate::net: impl Net :: pub fn send(&self, rng: &mut Rng, now: Time, from: u32, to: u32) -> [Option<Time>; 2]
+crate::net: impl<S: Default> Replica<S>
+crate::net: impl<S: Default> Replica<S> :: pub fn listening(&self, now: Time) -> bool
+crate::net: impl<S: Default> Replica<S> :: pub fn wipe(&mut self)
+crate::run: #[derive(Clone, Debug)] pub struct Speed
+crate::run: #[derive(Clone, Debug)] pub struct Speed :: pub cores: usize
+crate::run: #[derive(Clone, Debug)] pub struct Speed :: pub coverage: Coverage
+crate::run: #[derive(Clone, Debug)] pub struct Speed :: pub ops: u64
+crate::run: #[derive(Clone, Debug)] pub struct Speed :: pub runs: u64
+crate::run: #[derive(Clone, Debug)] pub struct Speed :: pub secs: f64
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fail<K>
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fail<K> :: pub detail: String
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fail<K> :: pub kind: K
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K>
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K> :: pub coverage: Coverage
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K> :: pub failure: Option<(usize, Fail<K>)>
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K> :: pub millis: Time
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K> :: pub ops: u64
+crate::run: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Outcome<K> :: pub story: Vec<String>
+crate::run: #[derive(Debug, Default)] pub struct Run
+crate::run: impl Run
+crate::run: impl Run :: pub fn add(&mut self, what: &'static str, n: u64)
+crate::run: impl Run :: pub fn at(&self) -> usize
+crate::run: impl Run :: pub fn count(&mut self, what: &'static str)
+crate::run: impl Run :: pub fn op(&mut self)
+crate::run: impl Run :: pub fn say(&mut self, line: impl FnOnce() -> String)
+crate::run: impl Run :: pub fn spanned(&mut self, ms: Time)
+crate::run: impl Run :: pub fn step(&mut self, i: usize)
+crate::run: impl Run :: pub fn telling(&self) -> bool
+crate::run: impl Speed
+crate::run: impl Speed :: pub fn ops_a_second(&self) -> f64
+crate::run: impl Speed :: pub fn years_a_second(&self, ops_a_year: u64) -> f64
+crate::run: impl<K: Copy> Outcome<K>
+crate::run: impl<K: Copy> Outcome<K> :: pub fn counted(&self, what: &str) -> u64
+crate::run: impl<K: Copy> Outcome<K> :: pub fn kind(&self) -> Option<K>
+crate::run: pub fn gate_seeds(n: u64) -> [Range<u64>; 2]
+crate::run: pub fn measure<M: Model>(m: &M, seeds: Range<u64>) -> Speed
+crate::run: pub fn run_many<M: Model>(m: &M, seeds: Range<u64>, each: impl Fn(u64, Outcome<M::Kind>) + Sync)
+crate::run: pub fn run_script<M: Model>(m: &M, seed: u64, steps: &[M::Step], tell: bool) -> Outcome<M::Kind>
+crate::run: pub fn run_seed<M: Model>(m: &M, seed: u64, tell: bool) -> Outcome<M::Kind>
+crate::run: pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<Shrunk<M>>
+crate::run: pub fn shrink_steps<S: Clone>(mut steps: Vec<S>, fails: impl Fn(&[S]) -> bool) -> Vec<S>
+crate::run: pub fn story<S, K>(seed: u64, steps: &[S], outcome: &Outcome<K>) -> String
+crate::run: pub trait Model: Sync
+crate::run: pub trait Model: Sync :: fn run(&self, seed: u64, steps: &[Self::Step], run: &mut Run) -> Result<(), Fail<Self::Kind>>
+crate::run: pub trait Model: Sync :: fn script(&self, seed: u64) -> Vec<Self::Step>
+crate::run: pub trait Model: Sync :: type Kind: Copy + Eq + Debug + Send
+crate::run: pub trait Model: Sync :: type Step: Clone + Debug + Send
+crate::run: pub type Coverage = BTreeMap<&'static str, u64>
+crate::run: pub type Shrunk<M> = (Vec<<M as Model>::Step>, Outcome<<M as Model>::Kind>)
+crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock
+crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock :: pub drift_ppm: i32
+crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock :: pub offset_ms: i64
+crate::time: impl Clock
+crate::time: impl Clock :: pub fn wall(&self, now: Time) -> u64
+crate::time: impl<E> Default for Schedule<E>
+crate::time: impl<E> Eq for Item<E>
+crate::time: impl<E> Ord for Item<E>
+crate::time: impl<E> PartialEq for Item<E>
+crate::time: impl<E> PartialOrd for Item<E>
+crate::time: impl<E> Schedule<E>
+crate::time: impl<E> Schedule<E> :: pub fn advance(&mut self, to: Time)
+crate::time: impl<E> Schedule<E> :: pub fn after(&mut self, delay: Time, e: E)
+crate::time: impl<E> Schedule<E> :: pub fn at(&mut self, when: Time, e: E)
+crate::time: impl<E> Schedule<E> :: pub fn is_empty(&self) -> bool
+crate::time: impl<E> Schedule<E> :: pub fn len(&self) -> usize
+crate::time: impl<E> Schedule<E> :: pub fn new() -> Schedule<E>
+crate::time: impl<E> Schedule<E> :: pub fn next_event(&mut self) -> Option<E>
+crate::time: impl<E> Schedule<E> :: pub fn next_until(&mut self, t: Time) -> Option<E>
+crate::time: impl<E> Schedule<E> :: pub fn now(&self) -> Time
+crate::time: pub struct Schedule<E>
+crate::time: pub type Time = u64

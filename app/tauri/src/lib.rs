@@ -2,20 +2,33 @@
 //! own pages and asks the app for a few narrow things
 mod agent;
 mod monty;
+mod rewrite;
 mod agent_kept;
 mod agenttest;
 mod background;
 #[cfg(desktop)]
 pub mod clipboard;
 mod commands;
+mod files_pictures;
+mod opened;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
+mod page_own;
 mod doortest;
+// the test device and its boxes are Unix's alone
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_backups_again;
+#[cfg(all(test, unix))]
+mod e2e_every_device_lost;
 mod explain;
+mod live;
 mod frametest;
 mod headless;
 mod leaving;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod keymap;
+mod notes;
 mod livecheck;
 mod oslock;
 mod pdf;
@@ -23,6 +36,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(desktop)]
+mod print;
 mod smoke;
 mod tell;
 mod testexit;
@@ -32,24 +47,35 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_files;
+mod walk_here;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
 mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
+mod walk_translate;
 mod walk_pages;
 mod walk_pdf;
 mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
+mod walk_backups;
+mod backups;
+#[cfg(desktop)]
+mod backupstest;
 mod projects;
 mod walk_ai;
 mod save;
+mod tv;
+mod tvtest;
+mod walk_monty;
 mod walk_movies;
 mod walk_music;
+mod walk_dictation;
 #[cfg(all(test, target_os = "linux"))]
 mod nsstest;
 
@@ -95,14 +121,18 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
+        commands::open_git_pdf,
+        commands::file_token,
         commands::unlock,
         commands::lock,
         commands::leave,
         commands::activity,
+        commands::notices,
         commands::sign_in,
         commands::manage,
         commands::mail,
         commands::monty,
+        commands::rewrite,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -116,12 +146,14 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::opened_code,
+        commands::opened_note,
         commands::org,
         commands::games,
         commands::guests,
         commands::photos,
         commands::movies,
         commands::music,
+        commands::dictation,
         commands::pages,
         commands::pdf,
         commands::apps,
@@ -131,21 +163,33 @@ fn handler() -> Handler {
         commands::computers,
         commands::ai,
         commands::crash,
+        commands::backups,
         commands::buckets,
-        commands::git_keys,
+        commands::api_keys,
         commands::git_save,
+        commands::git_add,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
+        commands::tv,
+        commands::translate,
+        commands::here,
     ]);
     let real = gated(real);
+    let real: Handler = Box::new(move |invoke| {
+        if tv::on(invoke.message.webview_ref().app_handle()) { tv::handle(invoke) } else { real(invoke) }
+    });
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
     #[cfg(not(target_os = "android"))]
     real
 }
+
+/// How often the idle lock is looked at
+const IDLE_ROUND: Duration = Duration::from_secs(15);
 
 /// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
 /// first, so no command has to remember to ask
@@ -163,6 +207,24 @@ fn gated(real: Handler) -> Handler {
     })
 }
 
+/// Archive in mails' notices, behind the screen: each stays until it is done,
+/// also over a lock. One that does not work is said again as new
+#[cfg(target_os = "android")]
+fn archive_noted(device: &Device) {
+    let presses = &commonty_app_device::presses::ARCHIVED;
+    while let Some(note) = device.is_unlocked().then(|| presses.first()).flatten() {
+        let mark = commonty_app_core::commands::Mail::MarkAll { ids: vec![note.id.clone()], read: None, spam: None, archived: Some(true), trashed: None };
+        if let Err(e) = device.in_one_sitting(|| device.mail(&mark)) {
+            if !device.is_unlocked() {
+                return;
+            }
+            eprintln!("mail: not archived from its notice: {e}");
+            android::notify_mail(serde_json::json!({ "count": 1 }));
+        }
+        presses.done(&note);
+    }
+}
+
 /// Phones: mail the boxes hold is taken in after each sync, and a
 /// notification says how many arrived while the app is not in front. The
 /// app stays unlocked off the screen for the idle window (the same setting
@@ -174,7 +236,11 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
     // the push address taken back (docs/design/app.md, Apps)
     let on = device.app_on("mail");
     if on {
-        android::new_mail(|| device.take_in_mail());
+        // its words only where the person lets notices say them; one a filter
+        // put away at once leaves an older one the newest, which is not said
+        let newest = || device.settings().preview_on("mail").then(|| device.to_say()).flatten();
+        let before = newest().map_or(0, |n| n.0);
+        android::new_mail(|| device.take_in_mail(), || newest().filter(|n| n.0 > before).map(|n| n.1));
     } else if let Err(e) = device.take_in_mail() {
         eprintln!("mail not taken in: {e}");
     }
@@ -201,6 +267,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.try_state::<Device>().is_none() {
         return;
     }
+    // one for printing goes when it is closed, and nothing else with it
+    #[cfg(desktop)]
+    if print::is_one(window.label()) {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -219,9 +290,9 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
-            // a phone's page saves what it has not (Mail's draft) on this; a
-            // desktop's is asked for it below (leaving.rs)
-            #[cfg(not(desktop))]
+            #[cfg(desktop)]
+            print::close(&app);
+            // the page saves what it has not (Mail's draft)
             if let Some(page) = app.get_webview_window("main") {
                 let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
             }
@@ -236,8 +307,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     }
                     let _ = window.hide();
                 }
-                // a phone has no one to ask: the save is on disk before
-                // anything is let go
+                // the save is on disk before anything is let go (on computers `asks` waits for it)
                 #[cfg(not(desktop))]
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
@@ -256,12 +326,15 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // other phones: off the screen is closed, as far as the lock goes
         // (Android keeps it for the idle window while the phone is unlocked)
         #[cfg(all(mobile, not(target_os = "android")))]
-        WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        WindowEvent::Focused(false) => {
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || leaving::lock(&app, Why::WindowClosed));
+        }
         // behind other windows, nothing reads storage on a timer
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a chat of AI's, its files.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -272,6 +345,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     movies::dropped(&device, paths.clone());
                     commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    commonty_app_ai::files::dropped(&device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
                 }
@@ -292,11 +366,13 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 /// The app's runs that test it. (--live-check is not one: it is the live
 /// services' own check, with the test account)
-const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
+const TEST_MODES: [&str; 6] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test", "--smoke"];
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -324,7 +400,7 @@ pub fn run() {
     let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
-    let context = context();
+    let mut context = context();
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -344,24 +420,32 @@ pub fn run() {
     smoke::start();
     agenttest::start();
     doortest::start();
+    tvtest::start();
     livecheck::start();
     frametest::start();
+    live::allow(&mut context);
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
-    let builder = background::plugins(tauri::Builder::default())
+    let builder = background::plugins(tauri::Builder::default());
+    // a message's page on its way to paper, to its own window alone (print.rs)
+    #[cfg(desktop)]
+    let builder = builder.register_uri_scheme_protocol("print", |ctx, request| print::scheme(ctx.app_handle(), ctx.webview_label(), request.uri().path()));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
-        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>" (and "/whole", with its marks)
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
-                return responder.respond(walk_pdf::scheme(request.uri().path()));
+                return walk_pdf::scheme(request.uri().path().to_string(), responder);
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
+        // a website the person asked to see in a page: the app's page around it (live.rs)
+        .register_uri_scheme_protocol(live::SCHEME, |ctx, request| live::answer(ctx.app_handle(), request.uri().path()))
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -371,13 +455,16 @@ pub fn run() {
             let origin = request.headers().get("origin").and_then(|v| v.to_str().ok()).filter(|o| photos::app_origin(o)).map(str::to_string);
             let preflight = request.method() == tauri::http::Method::OPTIONS;
             std::thread::spawn(move || {
+                if tv::on(&handle) {
+                    return responder.respond(tv::scheme(&handle, &request));
+                }
                 let device = handle.state::<Device>();
                 // a video: the part the player asked for, from its opening
                 // seconds on this device or a range of storage (photos.rs)
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "rv" | "rs") || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -402,7 +489,9 @@ pub fn run() {
                     }
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
-                        else if kind == "mv" { device.movie_bytes(&path, start, len) } else { device.video_bytes(&path, start, len) };
+                        else if kind == "mv" { device.movie_bytes(&path, start, len) }
+                        else if matches!(kind.as_str(), "fv" | "ev" | "rv" | "rs") { opened::part(&device, &path, start, len) }
+                        else if kind == "fs" || kind == "es" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -412,15 +501,18 @@ pub fn run() {
                             // the app's own capped caches hold these: WebKit keeps none
                             .header("cache-control", "no-store")
                             .body(p.bytes),
-                        Err(_) => cors(tauri::http::Response::builder()).status(416).body(Vec::new()),
+                        // why a file is not shown, for the file viewer to say
+                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "rv" | "rs") { e.into_bytes() } else { Vec::new() }),
                     };
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games_covers.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs); a UI
+                // test's are made up, as Home asks for them in every one
+                let found = if kind == "gc" { if commonty_app_device::outside::is_shut() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
+                    else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     // Music's covers, the library's and the catalogues' (commonty-app-music)
                     // fetched here when it is not kept: not handed over once locked meanwhile
@@ -429,8 +521,9 @@ pub fn run() {
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
+                // and a photo that stands in a page, drawn into its export (pages/export.js)
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -479,6 +572,14 @@ pub fn run() {
             if android::test_run() {
                 commonty_app_device::signin::refuse_pinned();
             }
+            // a TV is not one of the person's devices: its own page, and
+            // nothing below, which is all for a device (tv.rs)
+            if tv::is_one() {
+                return tv::start(app, &dir);
+            }
+            if tv::may_be_one() {
+                tv::window(app, None)?;
+            }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
@@ -496,6 +597,7 @@ pub fn run() {
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
+            services::front_dictation(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -507,16 +609,19 @@ pub fn run() {
             } else {
                 commonty_app_files::start(&app.state::<Device>());
             }
-            // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs), and an import that did not finish
+            // Photos' and Music's watched folders, looked through every few minutes while
+            // unlocked (photos_backup.rs, music_folders.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
+                    device.music_folders_look();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    // device backups' schedule, and one a lock stopped (backups.rs)
+                    backups::BackupsExt::backups_tick(&*device, &handle);
                 });
             }
 
@@ -532,13 +637,20 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
+            let watched = handle.clone();
+            oslock::watch(
+                Arc::new(move || leaving::lock(&handle, Why::SystemLocked)),
+                Box::new(move || watched.state::<Device>().locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst)),
+            );
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
                 walk::start_android();
                 android::keystore_test();
                 android::background_test();
+                if let Ok(dir) = app.path().app_data_dir() {
+                    commonty_app_translate::phone_test(dir.join("translate"));
+                }
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
@@ -577,6 +689,9 @@ pub fn run() {
                                 off = Default::default();
                             }
                             android::unlocked(device.is_unlocked());
+                            // Archive in mails' notices
+                            android::gather_presses();
+                            archive_noted(&device);
                             // an FCM ping while unlocked: follow and look again now
                             if device.is_unlocked() && android::push_woken() {
                                 device.feed.signal(feed::Pending { gap: true, ..Default::default() });
@@ -592,6 +707,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
+            // no made-up account says anything on the computer it is walked on
+            if !walk::on() && !doortest::on() {
+                notes::begin(&handle);
+            }
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));
@@ -635,12 +754,17 @@ pub fn run() {
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                std::thread::sleep(IDLE_ROUND);
                 // an ending app takes no new work here (testexit.rs)
                 if testexit::stopping() {
                     return;
                 }
                 let device = handle.state::<Device>();
+                // idle by the next round: what the window holds is saved
+                // while it still can be
+                if device.idle_within(IDLE_ROUND) {
+                    leaving::hand_over(&handle, leaving::HAND_OVER);
+                }
                 device.tick();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open
@@ -706,7 +830,12 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .build(context)
+        .build({
+            if tv::may_be_one() {
+                context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
+            }
+            context
+        })
         .expect("the app could not start")
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
