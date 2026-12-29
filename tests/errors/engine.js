@@ -20,12 +20,14 @@ window.__TAURI__ = {
       if (name === "status") return structuredClone(engine.status);
       if (name === "activity" || name === "lock") return null;
       // as app/tauri/src/explain.rs answers
-      if (name === "explain") return { app: { version: "0.14.0", commit: "abc1234", system: "NixOS 26.05" }, ...(args.text.includes("could not open") ? { plain: args.text.replaceAll(MARK, "…"), where: "app/device/src/files.rs:12", causes: ["no box answered (app/device/src/net.rs:3)"] } : {}) };
+      if (name === "explain") return { app: { version: "0.14.0", commit: "abc1234", system: "NixOS 26.05" }, ...(/could not open|did not answer/.test(args.text) ? { plain: args.text.replaceAll(MARK, "…"), where: "app/device/src/files.rs:12", causes: ["no box answered (app/device/src/net.rs:3)"] } : {}) };
       // what the test has an app answer after all: `files list`
       const said = engine.answers[`${name} ${args?.action?.do}`];
       if (said) return structuredClone(said);
       await args?.action?.when;
-      throw `could not open ${MARK}`;
+      (engine.asked ??= []).push({ name, args });
+      // nobody answered: as core/accounts/client/src/away.rs marks it
+      throw engine.away ? `the box of ${MARK} did not answer\u2063\u2060\u2063` : `could not open ${MARK}`;
     },
   },
   event: { listen: async () => () => {} },

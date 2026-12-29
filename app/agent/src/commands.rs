@@ -51,11 +51,11 @@ const JSON: &str = "The app's answer, as JSON.";
 pub const COMMANDS: &[Command] = &[
     // git
     Command { group: "git", verb: "list", usage: "", note: "", about: "Lists your repositories.", opts: &[], does: Does::Reads, prints: "One repository a line: `owner/name`, `public` or `private`, its description, then its topics in brackets." },
-    Command { group: "git", verb: "public", usage: "<repo> [--yes]", note: "(asks first, unless --yes)", about: "Makes a repository public: anyone can read it, with its history, issues, pull requests and earlier names.", opts: &[flag("yes", "Do it without being asked.")], does: Does::Asks, prints: REPO_LINE },
+    Command { group: "git", verb: "public", usage: "<repo>", note: "", about: "Makes a repository public: anyone can read it.", opts: &[], does: Does::Asks, prints: REPO_LINE },
     Command {
-        group: "git", verb: "private", usage: "<repo> [--lose-missing] [--yes]", note: "(asks first, unless --yes)",
+        group: "git", verb: "private", usage: "<repo> [--lose-missing]", note: "",
         about: "Makes a repository private again.",
-        opts: &[flag("lose-missing", "Go on even if no box gives back some of its Git LFS objects. Those are lost for good, so the app asks first."), flag("yes", "Do it without being asked.")],
+        opts: &[flag("lose-missing", "Go on even if a box does not answer or no box gives back some of the repository. Pushes, releases, packages, CI runs, issues, pull requests, comments and Git LFS objects that are missing are lost for good, so the app asks first.")],
         does: Does::Changes, prints: REPO_LINE,
     },
     Command {

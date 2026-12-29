@@ -1,14 +1,20 @@
 # commonty-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod attest
 crate: pub mod chat
+crate: pub mod chatgpt
 crate: pub mod context
 crate: pub mod engine
+crate: pub mod files
 crate: pub mod keep
+crate: pub mod memory
 crate: pub mod oai
 crate: pub mod openai
+crate: pub mod project
 crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
+crate: pub mod search
+crate: pub mod share
 crate: pub use commonty_ai_runtime as runtime
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof :: Attested
@@ -47,26 +53,47 @@ crate::attest: pub type Measurements = BTreeMap<u64, BTreeMap<u8, String>>
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub named: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub no_memory: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub search: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub shared: Vec<crate::share::Copy>
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub things: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub thorough: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub title: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub item: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub service: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Thing :: pub title: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without :: pub apps: Vec<String>
+crate::chat: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Without :: pub search: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub error: Option<String>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub files: Vec<File>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub from: Vec<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub id: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parent: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parts: Vec<Part>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub projects: Vec<crate::project::Used>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub provenance: Option<Provenance>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub role: Role
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub sources: Vec<Source>
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub things: Option<Vec<Thing>>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_call_id: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_calls: Vec<ToolCall>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub unfinished: bool
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub without: Option<Without>
 crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat
 crate::chat: #[derive(Debug, Default, Clone)] pub struct Chat :: pub records: BTreeMap<String, Record>
 crate::chat: impl Chat
 crate::chat: impl Chat :: pub fn add(&mut self, r: Record)
+crate::chat: impl Chat :: pub fn branch(&self, leaf: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn children(&self, parent: Option<&str>) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn latest_leaf(&self) -> Option<&Record>
-crate::chat: impl Chat :: pub fn messages(&self, leaf: &str) -> Vec<Message>
+crate::chat: impl Chat :: pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message>
+crate::chat: impl Chat :: pub fn only(&self, leaf: &str, allowed: &dyn Fn(&str) -> bool) -> (Chat, Vec<String>, Vec<String>)
 crate::chat: impl Chat :: pub fn path(&self, leaf: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn siblings(&self, id: &str) -> Vec<&Record>
 crate::chat: impl Chat :: pub fn title(&self) -> String
@@ -79,12 +106,57 @@ crate::chat: impl Record :: pub fn message(&self) -> Message
 crate::chat: impl Record :: pub fn parse(bytes: &[u8]) -> Option<Record>
 crate::chat: pub const FOLDER: &str
 crate::chat: pub const GONE: &str
+crate::chat: pub const LEFT_OUT: &str
 crate::chat: pub const MOST_RECORD: usize
 crate::chat: pub fn chat_folder(chat: &str) -> Option<String>
 crate::chat: pub fn id_ok(id: &str) -> bool
 crate::chat: pub fn meta_path(chat: &str) -> Option<String>
 crate::chat: pub fn new_id() -> String
 crate::chat: pub fn record_path(chat: &str, msg: &str) -> Option<String>
+crate::chat: pub fn title_of(all: &[&Record]) -> String
+crate::chatgpt: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Reach>
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub api: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub authorize: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub configuration: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub issuer: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub token: String
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub details: Option<String>
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub words: String
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Code { code: String, client: String }
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Other
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Refused(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Said(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Token(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Now(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Refused(Why)
+crate::chatgpt: impl From<&str> for Why
+crate::chatgpt: impl SignIn
+crate::chatgpt: impl SignIn :: pub fn address(&self, reach: &Reach, host: &str) -> String
+crate::chatgpt: impl SignIn :: pub fn came(&self, target: &str) -> Came
+crate::chatgpt: impl SignIn :: pub fn finish(&self, http: &dyn Http, reach: &Reach, code: &str, client: &str) -> Result<Tokens, No>
+crate::chatgpt: impl SignIn :: pub fn new(client: Option<String>, port: u16) -> Result<SignIn, String>
+crate::chatgpt: pub const CALLBACK: &str
+crate::chatgpt: pub const ID: &str
+crate::chatgpt: pub const NAME: &str
+crate::chatgpt: pub const PORT: u16
+crate::chatgpt: pub fn given_back(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> &'static str
+crate::chatgpt: pub fn models(http: &dyn Http, reach: &Reach, access: &str) -> Result<Vec<(String, String)>, Fail>
+crate::chatgpt: pub fn new_host() -> Result<String, String>
+crate::chatgpt: pub fn reach() -> Reach
+crate::chatgpt: pub fn refresh(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> Result<Tokens, No>
+crate::chatgpt: pub fn revoke(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> bool
+crate::chatgpt: pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), Fail>
+crate::chatgpt: pub struct SignIn
+crate::chatgpt: pub struct Tokens
+crate::chatgpt: pub struct Tokens :: pub access: String
+crate::chatgpt: pub struct Tokens :: pub email: Option<String>
+crate::chatgpt: pub struct Tokens :: pub lasts: u64
+crate::chatgpt: pub struct Tokens :: pub refresh: Option<String>
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index :: pub passages: Vec<Passage>
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index :: pub vectors: Vec<Vec<f32>>
@@ -92,13 +164,21 @@ crate::context: impl Index
 crate::context: impl Index :: pub fn add(&mut self, p: Passage)
 crate::context: impl Index :: pub fn drop_service(&mut self, service: &str)
 crate::context: impl Index :: pub fn search(&self, query: &str, services: &[String], limit: usize) -> Vec<(f64, &Passage)>
+crate::context: impl Look
+crate::context: impl Look :: pub fn best(&self) -> BTreeMap<String, HashSet<String>>
+crate::context: impl Look :: pub fn of(question: &str) -> Option<Look>
+crate::context: impl Look :: pub fn passages(&self, index: &Index, budget: usize) -> Vec<Passage>
+crate::context: impl Look :: pub fn see(&mut self, service: &str, item: &str, title: &str, text: &str)
 crate::context: pub const BUDGET: usize
 crate::context: pub const FOLDER: &str
+crate::context: pub const NOTHING: &str
 crate::context: pub fn chunks(service: &str, item: &str, title: &str, text: &str) -> Vec<Passage>
 crate::context: pub fn framed(passages: &[Passage]) -> String
 crate::context: pub fn pick(found: Vec<(f64, &Passage)>, budget: usize) -> Vec<Passage>
+crate::context: pub fn read(index: &mut Index, service: &str, item: &str, title: &str, text: &str)
 crate::context: pub fn tokens(text: &str) -> usize
 crate::context: pub fn used(passages: &[Passage]) -> Vec<crate::provenance::Used>
+crate::context: pub struct Look
 crate::engine: #[derive(Debug)] pub struct Answered
 crate::engine: #[derive(Debug)] pub struct Answered :: pub done: Done
 crate::engine: #[derive(Debug)] pub struct Answered :: pub provenance: Provenance
@@ -126,6 +206,14 @@ crate::engine: pub struct Ask<'a> :: pub settings: &'a Settings
 crate::engine: pub struct Ask<'a> :: pub tools: Vec<Tool>
 crate::engine: pub trait Runner
 crate::engine: pub trait Runner :: fn run(&self, on: &Candidate, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
+crate::files: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File
+crate::files: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub cut: bool
+crate::files: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub name: String
+crate::files: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub text: String
+crate::files: pub const HERE: usize
+crate::files: pub const MOST_FILES: usize
+crate::files: pub fn framed(files: &[File]) -> String
+crate::files: pub fn messages(branch: &[&Record], budget: Option<usize>) -> Vec<Message>
 crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T>
 crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T> :: Missing
 crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T> :: Unreadable
@@ -135,6 +223,21 @@ crate::keep: impl<T> Loaded<T> :: pub fn for_view(self, default: T) -> T
 crate::keep: impl<T> Loaded<T> :: pub fn for_write(self, default: T) -> Result<T, String>
 crate::keep: pub fn load<T>(copies: &[Vec<u8>], parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T>
 crate::keep: pub fn merge_provider_keys(a: Vec<Key>, b: Vec<Key>) -> Vec<Key>
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub at: u64
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub made: u64
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub shown: bool
+crate::memory: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Line :: pub text: String
+crate::memory: impl Line
+crate::memory: impl Line :: pub fn merge(a: Line, b: Line) -> Line
+crate::memory: impl Line :: pub fn parse(bytes: &[u8]) -> Option<Line>
+crate::memory: pub const FOLDER: &str
+crate::memory: pub const HERE: usize
+crate::memory: pub const MOST_LINE: usize
+crate::memory: pub const MOST_LINES: usize
+crate::memory: pub fn fits(all: &[Line]) -> usize
+crate::memory: pub fn framed(lines: &[String]) -> Option<String>
+crate::memory: pub fn path(id: &str) -> Option<String>
 crate::oai: #[derive(Default)] pub struct Stream
 crate::oai: #[derive(Default)] pub struct Stream :: pub done: bool
 crate::oai: #[derive(Default)] pub struct Stream :: pub finish: Option<Finish>
@@ -187,6 +290,34 @@ crate::openai: pub fn new_key() -> String
 crate::openai: pub fn parse_chat(body: &[u8]) -> Result<ChatRequest, Bad>
 crate::openai: pub fn parse_embeddings(body: &[u8]) -> Result<(String, Vec<String>), Bad>
 crate::openai: pub fn stream_end(id: &str, model: &str, created: u64, usage: Usage, provenance: &Value) -> String
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub files: Vec<File>
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub id: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub name: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub remembered: Vec<String>
+crate::project: #[derive(Debug, Clone, PartialEq, Default)] pub struct Project :: pub told: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub at: u64
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub name: String
+crate::project: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct About :: pub told: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub files: bool
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub id: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub name: String
+crate::project: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Used :: pub told: bool
+crate::project: impl About
+crate::project: impl About :: pub fn merge(a: About, b: About) -> About
+crate::project: impl About :: pub fn parse(bytes: &[u8]) -> Option<About>
+crate::project: impl Project
+crate::project: impl Project :: pub fn messages(&self, chat: &Chat, leaf: &str, budget: Option<usize>) -> Vec<Message>
+crate::project: impl Project :: pub fn used(&self) -> Option<Used>
+crate::project: impl Used
+crate::project: impl Used :: pub fn into(self, all: &mut Vec<Used>)
+crate::project: pub const FOLDER: &str
+crate::project: pub const MOST_NAME: usize
+crate::project: pub const MOST_TOLD: usize
+crate::project: pub fn about_path(id: &str) -> Option<String>
+crate::project: pub fn file_path(id: &str, file: &str) -> Option<String>
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef :: pub id: String
 crate::provenance: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelRef :: pub quant: String
@@ -260,7 +391,7 @@ crate::provider: pub const ANTHROPIC_VERSION: &str
 crate::provider: pub const PROVIDERS: &[Provider]
 crate::provider: pub fn anthropic_body(model: &str, messages: &[Message], tools: &[Tool], max_tokens: u32) -> Value
 crate::provider: pub fn base_ok(url: &str) -> Result<(String, bool), String>
-crate::provider: pub fn chat_request(key: &Key, model: &str, job: &Job) -> Result<Request, String>
+crate::provider: pub fn has_levels(p: &Provider) -> bool
 crate::provider: pub fn models_request(key: &Key) -> Result<Request, String>
 crate::provider: pub fn parse_models(body: &[u8]) -> Vec<String>
 crate::provider: pub fn provider(id: &str) -> Option<&'static Provider>
@@ -331,3 +462,39 @@ crate::route: pub fn allowed(settings: &Settings, limit: &Limit, c: &Candidate) 
 crate::route: pub fn choose(settings: &Settings, limit: &Limit, candidates: &[Candidate], max_wait: f64) -> Result<Choice, NoRoute>
 crate::route: pub fn filter_passages(settings: &Settings, route: Route, passages: Vec<Passage>) -> (Vec<Passage>, Vec<String>)
 crate::route: pub fn ran_on_words(c: &Candidate) -> String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub title: String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub url: String
+crate::search: #[derive(Default)] pub struct Cited
+crate::search: #[derive(Default)] pub struct Responses
+crate::search: #[derive(Default)] pub struct Responses :: pub done: bool
+crate::search: #[derive(Default)] pub struct Responses :: pub finish: Option<Finish>
+crate::search: #[derive(Default)] pub struct Responses :: pub id: Option<String>
+crate::search: #[derive(Default)] pub struct Responses :: pub usage: Usage
+crate::search: #[derive(Default)] pub struct Whole
+crate::search: impl Cited
+crate::search: impl Cited :: pub fn add(&mut self, c: &Value) -> Option<Event>
+crate::search: impl Cited :: pub fn end(&mut self) -> Option<Event>
+crate::search: impl Responses
+crate::search: impl Responses :: pub fn line(&mut self, line: &str) -> Result<Vec<Event>, String>
+crate::search: impl Whole
+crate::search: impl Whole :: pub fn message(self) -> Value
+crate::search: impl Whole :: pub fn see(&mut self, v: &Value, line: usize) -> Result<(), String>
+crate::search: pub const MOST_SOURCES: usize
+crate::search: pub fn anthropic(body: &mut Value)
+crate::search: pub fn has(provider: &str) -> bool
+crate::search: pub fn responses_body(model: &str, messages: &[Message], limits: &Limits) -> Result<Value, String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub files: Vec<String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub from: Vec<String>
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub messages: usize
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub pictures: usize
+crate::share: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)] pub struct Holds :: pub projects: Vec<Used>
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub at: u64
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub name: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub size: u64
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub space: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub sum: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub thing: Option<String>
+crate::share: pub fn text(title: &str, me: &str, path: &[&Record]) -> (String, Holds)

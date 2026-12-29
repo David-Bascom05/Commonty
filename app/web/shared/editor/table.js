@@ -4,7 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { menu } from "./menus.js";
+import { watchSizes } from "../../kit/sizes.js";
 
 export const cells = (b) => b.table?.rows.flatMap((r) => r.cells) ?? [];
 // every line of a page that can be written in, those in a table too
@@ -91,8 +91,9 @@ let mouse = "";
 // `line(cell)`: the element a cell is written in. `act(edit, cell)`: an edit of
 // the table's shape, then the cursor in the cell that `cell(table)` says.
 // `turn(key)`: the head's look on or off. `remove()`: the table goes. `become()`:
-// it is a database from now on, where there are any. `sides`: a column can be its head
-export function tableEl(b, { line, act, turn, remove, become, sides = true }) {
+// it is a database from now on, where there are any. `menu(at, items, { label })`
+// opens one. `sides`: a column can be its head
+export function tableEl(b, { line, act, turn, remove, become, menu, sides = true }) {
   const t = b.table, rows = t.rows.length, cols = t.cols.length;
   // the cell the handles are for: under the mouse, or with the cursor
   let at = { r: 0, c: 0 };
@@ -170,7 +171,7 @@ export function tableEl(b, { line, act, turn, remove, become, sides = true }) {
   };
   const stand = (r, c) => { if (byRow.busy() || byCol.busy()) return; at = { r, c }; whole.classList.add("on"); beside(); };
   scroll.onscroll = beside;
-  new ResizeObserver(beside).observe(scroll);
+  watchSizes(beside).observe(scroll);
   scroll.append(el("table", {}, el("tbody", {}, ...t.rows.map((x, r) => el("tr", { dataset: { id: x.id } }, ...x.cells.map((cell, c) => {
     const td = el((t.header && r === 0) || (t.side && c === 0) ? "th" : "td", cell.id ? { dataset: { id: cell.id } } : {});
     td.addEventListener("pointermove", (e) => {

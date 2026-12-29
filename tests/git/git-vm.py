@@ -23,7 +23,7 @@ box.succeed(
     f" && git remote add origin commonty://ann/demo && {env} git push -q origin main"
 )
 box.succeed(f"{env} commonty-cli git describe demo --description 'A demo in a VM'")
-box.succeed(f"{env} commonty-cli git public demo --yes")
+box.succeed(f"{env} commonty-cli git public demo")
 first = box.succeed("cd /root/w && git rev-parse HEAD").strip()
 
 # a large file through stock git-lfs
@@ -34,7 +34,7 @@ box.succeed(
     f" && git remote add origin commonty://ann/media && {env} git push -q origin main"
 )
 assert "oid sha256:" in box.succeed("cd /root/l && git cat-file blob HEAD:data.bin")
-box.succeed(f"{env} commonty-cli git public media --yes")
+box.succeed(f"{env} commonty-cli git public media")
 data_sum = box.succeed("sha256sum /root/l/data.bin").split()[0]
 
 box.systemctl("start commonty-git")

@@ -74,8 +74,9 @@ people's homes, so private things open only in code installed on the device.
   sync moves no catalog when nothing changed: each device's catalog has a
   mark beside it naming what it holds (`index/<device>.<change key>`), one
   list reads the marks, and only a catalog whose mark moved is read; a
-  device's own is sent only when it changed, or an hour on (storage's
-  client.rs). Still to come: a box's hint over a socket, so a change shows
+  device's own is sent only when it changed, or an hour on, and not to a
+  box where another device's catalog says the same already, so one change
+  is written once however many devices take it in (storage's client.rs). Still to come: a box's hint over a socket, so a change shows
   sooner.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
@@ -127,8 +128,20 @@ Decided 2026-12-08 (David): most people will not want every app.
   when two devices change it.
 - A choice's time is held to at most five minutes past the reading
   device's clock, so a device whose clock runs fast cannot pin it.
-- An organisation hides apps in its space for everyone in it (Files and
-  Git today; Mail and Photos are each person's own). It is one of its
+- An organisation hides apps in its space for everyone in it (the
+  names the users Worker takes, `HIDEABLE`; Mail is each person's own). All
+  eight names of the setting's one byte are given.
+  The first seven stand in the change's `apps`, where a version refuses the
+  whole record for a name it does not know; Pages stands in `more`, which the
+  versions from before do not read. They go on showing Pages, and an app of
+  that kind that hides or shows another one shows Pages to everyone again;
+  Settings, Apps says under it: "Older versions of Commonty still show it."
+  A word in `more` that a version doesn't know is ignored there and handed on
+  with its next `hide`, so the next name needs no new form in the change (it
+  needs a place in the setting, whose byte is full).
+  **The users Worker can't go back** to a version from before Pages could be
+  hidden once an organisation has hidden it: that version refuses the stored
+  snapshot. What is hidden is one of the organisation's
   settings, in its signed record (accounts.md, Organisations): a `hide`
   change, which only its owners and admins may make, as with its other
   settings; a member or someone with a grant, even Write on everything, is
@@ -167,8 +180,15 @@ Decided 2026-12-08 (David): most people will not want every app.
   the person takes the emoji out of the list.
 - A version from before this shows the name and keeps the mark when it saves the
   page; the record and the pictures are not its files, and it leaves them alone.
-- Not yet: a family's or an organisation's own; in the icon of a page, in
-  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+- In a text kept as Markdown (`shared/editor/text.js`) it is a picture with that
+  name, `![:party_cat:](its place)`. The copy goes where the text's pictures go,
+  so whoever reads the text sees it. An app that gives the editor a place for
+  pictures (`attach` and `image`) has them; any other offers letters alone.
+- **In a mail** the text and the draft keep the name alone. Sending puts each
+  picture the text names inside the message, as a part of its own beside the text
+  as HTML, so any mail program shows it; Commonty draws it in the text. A picture
+  that cannot be read then stays a name: no mail waits for it.
+- Not yet: a family's or an organisation's own.
 
 ## The editor
 
@@ -347,6 +367,14 @@ menu under Recent errors until the lock. One way for all: `app/web/kit/failure.j
 - The app is asked for its words when an error is copied, not when it is
   shown, and holds none of them after: reading them all is the slow part.
 - An error nothing on the page caught is under Recent errors too.
+- A service or a box that did not answer is one line everywhere, "No
+  connection"; what the app said of it is in the copy alone. The app marks
+  such an error where the asking failed (`core/accounts/client/src/away.rs`),
+  and only `failure.js` reads the mark; no words are looked at. A box slow
+  because it is at work for this device (a sync, a big file) is not marked.
+- Try again beside it asks the same once more, of what was picked then. With
+  something typed on the page the same button is pressed instead, so the text
+  is read as it stands. What nobody pressed has none in a toast.
 
 Threats, each with its test:
 
@@ -369,11 +397,37 @@ exception says why in a comment on its line. What stood before is counted in
 
 A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
 typed into to narrow it, and takes one or several. Projects' issue rows,
-picked bar and issue page set their fields with it.
+picked bar and issue page set their fields with it. What a thing's property is
+now, pressed to change it, is `c-property` (`kit/property.js`): with its name
+beside it, or `compact`, a symbol alone. For several things that differ it is
+`mixed`, and the list has a dash at what only some have.
+
+A property in a row, on a card or in a bar is a small symbol that opens its
+list, not a labelled field: `compact`, or `bare`, a chip with its symbol and
+value. What it is and its key stand in the tooltip (`key`; `keys` at a
+`c-iconbutton`). A line of a menu can lead to a menu (`items`) or a list
+(`list`) of its own, so what can be set on a thing is in its menu too, each
+line with its symbol and its key. A `c-select` opens the same list, on a touch
+screen the system's; it too can be `compact`.
 
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.
+
+An app's settings are a `c-settings` (`kit/settings.js`), over the window's
+whole width: its sections in a list on the left, the picked one on the right;
+one section alone has no list. A row takes its card's whole width too: its
+words begin at the left, what changes it ends at the right, so nothing is left
+empty beside it. Many rows get a search field, which goes to the row itself:
+each section says in `find` what is on it, by the names that stand there, and
+`widths-window` checks that they do. The arrow and Esc go back; on a phone the
+list comes first and a section opens over it.
+
+A page of settings, or of any sections, is a `c-sections` (`kit/sections.js`)
+and has no width of its own: its sections lie in two columns where two of
+480 px fit, and in one below that. Fields that would stand in a narrow strip
+are a `c-fields`. `widths-window` measures every app's settings at 1280 to
+2560 px and at a phone's width; a new page of settings is added to it.
 
 ## Crash reports
 
@@ -425,7 +479,8 @@ analytics, ever. Crash reports only, and off until the person turns them on.
 ## Must hold
 
 - The window runs only the app's own code: a content policy allowing only
-  itself, talking only to the boxes, no outside frames.
+  itself, talking only to the boxes, no outside frames. Scripts carry the
+  window's policy too.
 - The window can ask the app for a few narrow things, and nothing else. No
   remote page gets any.
 - Tested on real Windows and Mac machines (GitHub's runners, free for public

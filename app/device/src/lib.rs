@@ -4,41 +4,66 @@
 //! -mail, -git, -computers, -org, -updater) is built on it and adds to it
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
+/// The kind of an error when nobody answered
+pub use commonty_accounts::away;
+mod again;
 pub mod accountkey;
 pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
 pub mod ask_pace;
+pub mod box_keys;
 pub mod boxes;
 pub mod buckets;
 pub mod control;
 pub mod crash;
 pub mod device;
 pub mod devkey;
+#[cfg(target_os = "linux")]
+pub mod desktop_env;
 pub mod emoji;
 pub mod feed;
+pub mod downloads;
 pub mod files;
+pub mod files_open;
+pub mod given;
 pub mod guest_words;
+pub mod held;
+pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
+pub mod invites;
 pub mod kept;
 pub mod net;
+pub mod notes;
 pub mod notify;
+pub mod on_tv;
 pub mod online;
+pub mod openfiles;
+pub mod outside;
 pub mod ownership;
 pub mod plans;
 pub mod played;
+pub mod presses;
 pub mod privnet;
 pub mod reads;
+pub mod recovery_test;
 pub mod saves;
+pub(crate) mod second;
 pub mod send;
 pub mod shared;
+pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+mod tv_lock;
+pub mod tv_page;
+pub mod tvs;
 pub mod uploads;
+mod uploads_folder;
+mod uploads_list;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
@@ -64,6 +89,8 @@ mod e2e_no_lock;
 #[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]
+mod e2e_back;
+#[cfg(all(test, unix))]
 mod e2e_take;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
@@ -71,6 +98,8 @@ mod e2e_recovery;
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
+#[cfg(all(test, unix))]
+mod e2e_mailkey;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
 #[cfg(all(test, unix))]
