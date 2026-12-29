@@ -106,6 +106,30 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
 }
 
 #[test]
+fn a_new_spreadsheet_is_empty_can_be_typed_in_and_writes_over_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let made = |name: &str| crate::new_sheet(&d, name).unwrap()["name"].as_str().unwrap().to_string();
+    let was = d.get_file(N).unwrap();
+    let stem = N.trim_end_matches(".xlsx");
+    assert_eq!(made(N), format!("{stem} (2).xlsx"));
+    assert_eq!(d.get_file(N).unwrap(), was);
+    // without its ending it gets it, in a folder too
+    assert_eq!((made("Plans/Next year"), made("Loud.XLSX")), ("Plans/Next year.xlsx".to_string(), "Loud.XLSX".to_string()));
+    let name = "Plans/Next year.xlsx";
+    let s = ask(&d, json!({ "do": "open", "name": name, "sum": commonty_sheets::sum(&d.get_file(name).unwrap()) })).unwrap()["session"].as_u64().unwrap();
+    ask(&d, json!({ "do": "set", "session": s, "sheet": "Sheet1", "cells": [[0, 0, "=1+1"]], "order": "mdy", "now": 46382.5 })).unwrap();
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(Book::open(d.get_file(name).unwrap()).unwrap().formula(0, 0, 0).as_deref(), Some("1+1"));
+    // one that was deleted leaves its name to the next, and stays in Trash
+    d.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    assert_eq!(made(name), name);
+    assert_eq!(Book::open(d.get_file(name).unwrap()).unwrap().formula(0, 0, 0), None);
+    d.lock(commonty_app_core::lock::Why::Asked);
+    assert!(crate::new_sheet(&d, "x").is_err());
+}
+
+#[test]
 fn sheets_are_put_in_named_moved_taken_out_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

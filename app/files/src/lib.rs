@@ -22,7 +22,7 @@ use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
 
 pub use search::search;
-pub use sheets::{back, of_book, sheet};
+pub use sheets::{back, new_sheet, of_book, sheet};
 
 pub(crate) const APP: &str = "files";
 

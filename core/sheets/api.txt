@@ -17,6 +17,7 @@ crate: pub use book::
 crate: pub use filter::
 crate: pub use find::Seek
 crate: pub use formula::Area
+crate: pub use made::empty
 crate: pub use shift::Lines
 crate: pub use size::Size
 crate: pub use styles::
@@ -106,6 +107,7 @@ crate::graph: impl Around<'_>
 crate::graph: impl Graph
 crate::graph: impl Lines
 crate::load: impl Column
+crate::made: pub fn empty() -> Result<Vec<u8>, Refused>
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>

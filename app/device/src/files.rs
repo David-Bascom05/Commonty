@@ -78,6 +78,8 @@ pub enum Action {
     Search { query: String },
     /// an Excel file of the person's own, changed (commonty-app-files, sheets.rs)
     Sheet { ask: Sheet },
+    /// an empty spreadsheet; a name that is taken gets a number
+    NewSheet { name: String },
 }
 
 /// What a spreadsheet open is asked. Only `Open` names a file: a save goes to
@@ -264,6 +266,11 @@ fn taken(all: &[Entry]) -> BTreeSet<String> {
         out.extend(e.shown.match_indices('/').map(|(i, _)| e.shown[..=i].to_string()));
     }
     out
+}
+
+/// `name`, or with a number where something has it already
+pub fn free_name(c: &Client, name: &str) -> String {
+    free(name, &names_taken(c))
 }
 
 pub(crate) fn names_taken(c: &Client) -> BTreeSet<String> {

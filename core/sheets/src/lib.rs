@@ -17,6 +17,9 @@ mod formula;
 mod functions;
 mod graph;
 mod load;
+mod made;
+#[cfg(test)]
+mod made_tests;
 mod package;
 mod save;
 mod series;
@@ -40,6 +43,7 @@ mod xml;
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
 pub use find::Seek;
+pub use made::empty;
 pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use size::Size;

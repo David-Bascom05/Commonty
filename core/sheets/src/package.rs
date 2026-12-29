@@ -123,6 +123,11 @@ impl Package {
         String::from_utf8(out).map_err(|_| DAMAGED)
     }
 
+    /// One of these files alone
+    pub(crate) fn of(files: &BTreeMap<String, String>) -> Result<Vec<u8>, Refused> {
+        Package { b: Vec::new(), files: Vec::new(), names: HashMap::new() }.grown(&BTreeMap::new(), files)
+    }
+
     /// The package with some files changed, and some gone (`None`). The order
     /// stays, and so do the packed bytes of every other
     pub(crate) fn with(&self, changed: &BTreeMap<String, Option<String>>) -> Result<Vec<u8>, Refused> {

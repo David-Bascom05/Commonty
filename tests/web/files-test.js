@@ -42,6 +42,7 @@ const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "
 const doing = {
   list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [...(device.stars ?? [])] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
+  newSheet: ({ name }) => { const made = named(name); device.things.push({ name: made, size: 1500, time: 1 }); return { name: made, names: [made] }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
   moveBack: ({ names }) => relocate(names),
@@ -210,7 +211,7 @@ const tests = {
       check("a file's menu", menu().join() === "Open,Keep on this device,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
-      check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
+      check("the New menu", menu().join() === "Spreadsheet,Upload files,Upload a folder", menu());
       window.dispatchEvent(new CustomEvent("commonty-drop", { detail: "dropped" }));
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
@@ -323,6 +324,32 @@ const tests = {
       device.stars = ["In/"];
       await until("gone from there", () => names().join() === "In");
     } finally { device.more = {}; delete device.stars; }
+  },
+  async "a spreadsheet is made under the name typed, and opened"() {
+    await fresh(["New spreadsheet.xlsx", "In/b.txt"]);
+    const menu = () => all(".c-menu button"), field = () => document.querySelector(".fs-name");
+    const asks = async () => {
+      document.querySelector(".fs c-sidebar c-button button").click();
+      await until("the New menu", () => menu().some((b) => b.textContent === "Spreadsheet"));
+      menu().find((b) => b.textContent === "Spreadsheet").click();
+      await until("its name", field);
+      await frame();
+    };
+    const press = (k) => field().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    await asks();
+    check("a name nothing has, its ending not picked", field().value === "New spreadsheet (2).xlsx" && field().value.slice(field().selectionStart, field().selectionEnd) === "New spreadsheet (2)", field().value);
+    press("Escape");
+    await until("given up", () => !field());
+    check("nothing is made", !device.asked.length && names().length === 2, device.asked);
+    // left without Enter it is made, and the list stays
+    await asks(); field().value = "Plan"; field().blur();
+    await until("made", () => device.asked.length === 1 && !waits());
+    await frame();
+    check("under that name, with its ending", JSON.stringify(device.asked[0]) === JSON.stringify({ do: "newSheet", name: "Plan.xlsx" }) && names().includes("Plan.xlsx") && picked().join() === "Plan.xlsx", [device.asked, names()]);
+    // another device had the name first
+    await asks(); field().value = "Year.xlsx"; device.things.push({ name: "Year.xlsx", size: 1, time: 1 });
+    press("Enter");
+    await until("opened by the name it got", () => document.querySelector(".fv-bar")?.textContent.includes("Year (2).xlsx"));
   },
   async "a copy is there at once, beside what is there, and an earlier version is put back"() {
     await fresh(["a.txt", "In/b.txt"]);

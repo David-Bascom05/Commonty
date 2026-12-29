@@ -5,7 +5,7 @@
 use crate::kept::{self, Journal, Line, Typing};
 use crate::APP;
 use commonty_app_device::device::Device;
-use commonty_app_device::files::{Dress, Sheet};
+use commonty_app_device::files::{free_name, Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
 use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Seek, Size, Tab, Value as Holds};
@@ -170,6 +170,22 @@ fn open(d: &Device, name: &str, sum: u32) -> Result<Value, String> {
         }
         json!({ "session": o.last, "back": back })
     })
+}
+
+/// An empty spreadsheet among the person's files. A name that is taken gets a
+/// number: nothing is written over
+pub fn new_sheet(d: &Device, name: &str) -> Result<Value, String> {
+    d.unlocked_here()?;
+    let name = if name.to_lowercase().ends_with(".xlsx") { name.to_string() } else { format!("{name}.xlsx") };
+    let bytes = commonty_sheets::empty().map_err(|e| e.0)?;
+    let made = d.by(APP).with_client_mut(|c| {
+        let made = free_name(c, &name);
+        let at = d.place(c, &made)?;
+        c.put(&at, &bytes).map_err(|e| d.write_failed(e))?;
+        Ok(made)
+    })?;
+    // `name` is what is opened, `names` what what still waits goes by (screens/files/store.js)
+    Ok(json!({ "name": made, "names": [made] }))
 }
 
 // where the file is that the window has under this name, and its version

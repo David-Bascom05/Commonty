@@ -121,6 +121,7 @@ function free(l) {
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
+  if (a.do === "newSheet") return { ...l, things: [...l.things.filter((t) => t.name !== a.name), { name: a.name, size: 0, time: Math.floor(Date.now() / 1000) }] };
   if (a.do === "star") { const stars = new Set(l.stars); for (const n of a.names) stars[a.on ? "add" : "delete"](n); return { ...l, stars }; }
   // what a read has already is not added again
   const more = (add) => { const there = new Set(l.things.map((t) => t.name)); return [...l.things, ...add.filter((t) => !there.has(t.name))]; };
@@ -215,7 +216,7 @@ function renamed(meant, got, space) {
     if (space) { for (const n of a.names ?? []) [n.from, n.to] = [now(n.from), now(n.to)]; continue; }
     a.pairs = a.pairs?.map((p) => p.map(now));
     if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
-    if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
+    if (a.wire?.name && a.do !== "newFolder" && a.do !== "newSheet") a.wire.name = now(a.wire.name);
     if (a.do === "restore") a.name = now(a.name);
     if (a.wire?.to && ["move", "copy"].includes(a.do)) a.wire.to = to(a.wire.to, true);
   }
@@ -266,6 +267,8 @@ export const download = (list) => upload({ do: "download", names: list.map((t) =
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
+// its name once it is there: another device may have had this one
+export function newSheet(name) { undone = null; return change({ do: "newSheet", name }, { do: "newSheet", name }, [name]).then((r) => r.name); }
 // a folder of a space may be of several shared items: each by itself
 const parts = (list) => list.flatMap((t, i) => (t.folder ? (t.of.size ? [...t.of] : [null]) : [t.namespace ?? null]).map((thing) => ({ thing, t, i })));
 // in the open space: each by its shared item's id, a folder by those it is of

@@ -1,9 +1,17 @@
 ---
-title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, find and replace, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, add, rename, move and delete sheets, and save it as a new version.
+title: Make or change an Excel file
+description: Start a new spreadsheet, type values and formulas into an Excel file in Files, find and replace, change how cells look, sort, filter, insert, delete, resize and hide rows and columns, add, rename, move and delete sheets, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
+
+## Start a new spreadsheet
+
+1. In **My files**, open the folder it should be in.
+2. Click **New**, then **Spreadsheet**.
+3. Type a name and press Enter. The empty spreadsheet opens.
+
+If another file has that name, the new one gets a number after it.
 
 ## Change a cell
 

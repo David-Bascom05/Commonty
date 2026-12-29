@@ -546,6 +546,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Name { space: String, names: Vec<crate::shared::Rename> }
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: NewSheet { name: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool, space: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Place { id: String, to: crate::shared::To }
@@ -569,6 +570,7 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files: pub fn free_name(c: &Client, name: &str) -> String
 crate::files: pub fn shown(c: &Client) -> Vec<Shown>
 crate::files: pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String>
 crate::files_open: impl Device

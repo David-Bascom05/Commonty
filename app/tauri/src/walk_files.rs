@@ -153,6 +153,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
         }
         "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
+        "newSheet" => { k.files.push((text("name"), include_bytes!("walk_files/budget.xlsx").len() as u64, now())); Ok(json!({ "name": text("name"), "names": [text("name")] })) }
         "rename" | "move" | "moveBack" => {
             let pairs: Vec<(String, Option<String>)> = match act.as_str() {
                 "rename" => vec![(text("name"), None)],

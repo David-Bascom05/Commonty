@@ -279,6 +279,10 @@ left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
 - It goes on top of the version that was opened, which stays among the file's
   versions. Where another device has changed the file meanwhile, both are kept.
 
+A new one (`core/sheets/src/made.rs`) is one empty sheet, in the few files Excel
+needs, and says nothing of who made it or when. New in My files asks its name in
+the list, as for a folder, and Enter opens it.
+
 Files saved so are plain Excel files: app 0.14 and earlier show and sync them
 as any other.
 
@@ -309,6 +313,8 @@ as any other.
 | a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
 | a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |
 | the window gives a sheet a name that breaks the file, or that another has | it is held to Excel's rules and escaped | `a_name_that_excel_would_not_open_is_refused` |
+| a new spreadsheet writes over a file, one another device has just sent too | a free name is found as it is written | `a_new_spreadsheet_is_empty_can_be_typed_in_and_writes_over_nothing` (app/files) |
+| a new spreadsheet tells who made it | it holds no name, day or program | `nothing_in_it_says_who_made_it_or_when` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |
 | a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |

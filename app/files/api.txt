@@ -36,6 +36,7 @@ crate::search: impl Shelved for Files
 crate::search: pub fn search(d: &Device, typed: &str) -> Result<Value, String>
 crate::sheets: impl OfSitting for Open
 crate::sheets: pub fn back(book: &Book, typing: Value) -> Value
+crate::sheets: pub fn new_sheet(d: &Device, name: &str) -> Result<Value, String>
 crate::sheets: pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String>
 crate::sheets: pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String>
 crate::tree: impl Tree
