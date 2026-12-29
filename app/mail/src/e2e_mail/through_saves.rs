@@ -193,3 +193,117 @@ fn a_snooze_is_kept_though_the_ones_before_it_are_on_a_box_out_of_reach() {
         assert_eq!(asleep["entries"].as_array().unwrap().len(), 2, "{asleep}");
     }
 }
+
+// `desk` hears that `name` changed, and what it says is on the box alone,
+// which does not answer
+fn unread(w: &World, laptop: &Device, desk: &Device, name: &str) {
+    laptop.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&laptop.storage_dir()).give(c, true))).unwrap();
+    w.sync(laptop);
+    w.sync(desk);
+    std::fs::remove_dir_all(desk.storage_dir().join("keep")).unwrap();
+    assert!(desk.with_client(|c| Ok(!c.heads_of(name).is_empty() && !commonty_storage::merged::here(c, name))).unwrap(), "on the box alone");
+}
+
+// Taken back on a device that cannot read the time: it does not go all the same
+#[test]
+fn a_mail_that_was_to_go_later_and_is_stopped_out_of_reach_does_not_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (laptop, away) = ann(&mut w);
+    let desk = second_of(&w, "ann", &laptop);
+    let when = records::now() + 9000;
+    crate::later::send_at(&laptop, ID, "what it says", Some(when), &Default::default()).unwrap();
+    unread(&w, &laptop, &desk, LATER);
+    away.go(REFUSES);
+    // (a second later: the later of two is what counts)
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let stopped = crate::later::send_at(&desk, ID, "what it says", None, &Default::default());
+    away.back();
+    synced(&w, &[&desk, &laptop]);
+    for d in [&desk, &laptop] {
+        assert!(stopped.is_ok() && crate::later::sends(d).is_empty(), "{stopped:?}: {:?}", crate::later::sends(d));
+    }
+}
+
+// The same for a signature taken away; and the screen shows at once what was
+// done to a record not read
+#[test]
+fn what_is_set_out_of_reach_shows_at_once_and_an_emptied_signature_stays_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (laptop, away) = ann(&mut w);
+    let desk = second_of(&w, "ann", &laptop);
+    crate::signature::save(&laptop, "Ann, by the sea").unwrap();
+    crate::later::send_at(&laptop, &"cd".repeat(16), "the first", Some(records::now() + 9000), &Default::default()).unwrap();
+    unread(&w, &laptop, &desk, crate::signature::SIGNATURE);
+    away.go(REFUSES);
+    // (a second later: the later of two is what counts)
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::signature::save(&desk, "").unwrap();
+    crate::later::send_at(&desk, ID, "what it says", Some(records::now() + 9000), &Default::default()).unwrap();
+    assert!(crate::later::sends(&desk).iter().any(|s| s.0 == ID), "not on the screen: {:?}", crate::later::sends(&desk));
+    away.back();
+    synced(&w, &[&desk, &laptop]);
+    for d in [&desk, &laptop] {
+        assert_eq!((crate::signature::shown(d).text.as_str(), crate::later::sends(d).len()), ("", 2));
+    }
+}
+
+// A filter has no time to say which is newer: changed or deleted unread, the
+// person is told, and what is said to be done is
+#[test]
+fn a_filter_changed_or_deleted_out_of_reach_is_so_or_the_person_is_told() {
+    use commonty_app_core::commands::MailRule;
+    for change in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = world(tmp.path());
+        let (laptop, away) = ann(&mut w);
+        let desk = second_of(&w, "ann", &laptop);
+        let rule = |label: &str| MailRule { from: Some("shop".into()), label: Some(label.into()), ..MailRule::default() };
+        let id = crate::rules::save(&laptop, None, rule("zebra")).unwrap();
+        unread(&w, &laptop, &desk, crate::rules::RULES);
+        away.go(REFUSES);
+        let done = if change { crate::rules::save(&desk, Some(&id), rule("apple")).map(drop) } else { crate::rules::remove(&desk, &id) };
+        // one that is new is kept beside those not read
+        let new = crate::rules::save(&desk, None, rule("new")).unwrap();
+        away.back();
+        synced(&w, &[&desk, &laptop]);
+        for d in [&desk, &laptop] {
+            let all: std::collections::BTreeMap<_, _> = crate::rules::all(d).unwrap().into_iter().map(|r| (r.id, r.rule.label.unwrap())).collect();
+            assert!(all.contains_key(&new), "{all:?}");
+            let now = all.get(&id).map(String::as_str);
+            assert!(if done.is_err() { now == Some("zebra") } else { now == change.then_some("apple") }, "said {done:?}, and it is {now:?}");
+        }
+    }
+}
+
+// With as much waiting for the boxes as core lets an app have, a mail that
+// goes is in Sent all the same
+#[test]
+fn a_mail_sent_with_much_waiting_for_the_boxes_is_in_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (laptop, _) = w.member("ann");
+    let bob = w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let t = DraftText { body: "long ".repeat(400_000), ..text("bob", "", "", "") };
+    let kept = super::several::keep(&laptop, &t);
+    let saves = laptop.saves("mail");
+    // room for the draft once more, and not for its copy beside it
+    let (most, piece) = (commonty_app_device::saves::MOST_WAITING_BYTES, 24 << 20);
+    let mut left = most - 3_000_000;
+    for n in 0.. {
+        let some = left.min(piece);
+        if some == 0 {
+            break;
+        }
+        saves.save(&format!("mail/fill/{n}"), &vec![7; some as usize], None).unwrap();
+        left -= some;
+    }
+    assert_eq!(go(&laptop, &t, kept).unwrap(), json!({ "ok": true }));
+    assert_eq!(sent(&laptop).len(), 1);
+    let file = crate::drafts::keep_file(&laptop, "a.bin", &vec![1; 5_000_000]).unwrap();
+    assert_eq!(file.size, 5_000_000);
+    receive(&bob);
+    assert_eq!(super::sending::count(&bob.0, false, "Garden"), 1);
+}

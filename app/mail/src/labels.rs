@@ -113,10 +113,10 @@ impl Labels {
     }
 }
 
-fn update(d: &Device, change: impl FnOnce(&mut Labels)) -> Result<(), String> {
-    records::update(d, LABELS, |was: Option<&Labels>| {
+fn update(d: &Device, change: impl FnOnce(&mut Labels, bool) -> Result<(), String>) -> Result<(), String> {
+    records::update_seen(d, LABELS, |was: Option<&Labels>, read| {
         let mut now = was.cloned().unwrap_or_default();
-        change(&mut now);
+        change(&mut now, read)?;
         if now.labels.len() > MOST {
             return Err(format!("at most {MOST} labels have a colour or a place"));
         }
@@ -132,7 +132,15 @@ pub(crate) fn colour(d: &Device, label: &str, colour: Option<&str>) -> Result<()
     if !there.iter().any(|l| l == label) {
         return Err("no such label".into());
     }
-    update(d, |l| l.labels.entry(label.into()).or_default().colour = Set { is: colour.map(Into::into), at: records::now() })
+    update(d, |l, read| {
+        let now = &mut l.labels.entry(label.into()).or_default().colour;
+        // where both sides are not known, none gives way to a colour (`joined`)
+        if !read && colour.is_none() && now.is.is_none() {
+            return Err(records::UNREAD.into());
+        }
+        *now = Set { is: colour.map(Into::into), at: records::now() };
+        Ok(())
+    })
 }
 
 pub(crate) fn put(d: &Device, label: &str, before: Option<&str>) -> Result<(), String> {
@@ -143,7 +151,10 @@ pub(crate) fn put(d: &Device, label: &str, before: Option<&str>) -> Result<(), S
     if before == Some(label) {
         return Ok(());
     }
-    update(d, |l| l.put(there, label, before, records::now()))
+    update(d, |l, _| {
+        l.put(there, label, before, records::now());
+        Ok(())
+    })
 }
 
 fn in_use(d: &Device) -> Result<Vec<String>, String> {

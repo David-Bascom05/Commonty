@@ -767,11 +767,10 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
     // or it is there and the app stopped before it was listed: under this
     // message's own id, the same but for its date, so that one is listed
     let of = format!("mail/{}.", entry.id);
-    let saves = drafts::saves(d);
-    let there = saves.names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
+    let there = drafts::saves(d).names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
     match there {
         Some(hash) => entry.hash = hash,
-        None => drop(saves.save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?),
+        None => drafts::keep_whole(d, &message_file(&entry), &opened.raw)?,
     }
     words::seen(d, said);
     lists::change(d, |index| {

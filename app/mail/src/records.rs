@@ -69,6 +69,9 @@ pub(crate) fn settled<T: Mergeable + Default + PartialEq + Send + Sync + 'static
     }
 }
 
+/// What a person is told when a change needs what is not readable here yet
+pub(crate) const UNREAD: &str = "This cannot be changed now: it is not on this device yet.";
+
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
 }
@@ -78,22 +81,37 @@ pub(crate) fn now() -> u64 {
 /// changed beside it, and the two are joined once both are read: what a person
 /// does is never refused for want of a box
 pub(crate) fn update<T: Mergeable + Send + Sync + 'static>(d: &Device, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<(), String> {
+    update_seen(d, name, |now, _| change(now))
+}
+
+/// The same, and `change` is told whether the record was read. Where it was
+/// not, that something is not in it says nothing: a change that takes
+/// something away is written with its time, or refused with `UNREAD`
+pub(crate) fn update_seen<T: Mergeable + Send + Sync + 'static>(d: &Device, name: &str, change: impl FnOnce(Option<&T>, bool) -> Result<Option<T>, String>) -> Result<(), String> {
     let (s, mut change) = (saves(d), Some(change));
-    let mut made = |now: Option<&T>| change.take().ok_or("it is read once")?(now);
+    let mut made = |now: Option<&T>, read| change.take().ok_or("it is read once")?(now, read);
     let mut asked = false;
     let done = s.update(name, |now| {
         asked = true;
-        made(now)
+        made(now, true)
     });
     if asked || done.is_ok() {
         return done.map(|now| known(d, name, &now));
     }
     eprintln!("mail: {name} is not read here, and is changed beside it: {}", done.err().unwrap_or_default());
+    let mut new = None;
     s.update_here(name, joined::<T>, &mut |now| {
         let now = now.map(|b| T::decode(b).ok_or_else(|| format!("{name} is not one this version reads"))).transpose()?;
-        Ok(made(now.as_ref())?.map(|new| new.encode()))
-    })
-    .map(drop)
+        new = made(now.as_ref(), false)?;
+        Ok(new.as_ref().map(T::encode))
+    })?;
+    // the screen has it at once, with what was last known
+    if let Some(new) = new {
+        let known = d.this_sitting().and_then(|s| s.memory(|r: &mut Records| r.0.get(name).cloned())).flatten();
+        let both = known.and_then(|k| k.downcast::<T>().ok()).map(|k| T::merge(None, &k, &new));
+        self::known(d, name, &Some(Arc::new(both.unwrap_or(new))));
+    }
+    Ok(())
 }
 
 fn joined<T: Mergeable>(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
