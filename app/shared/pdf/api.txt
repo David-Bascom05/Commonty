@@ -25,9 +25,11 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Crashed
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Encrypted
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Fixed(&'static str)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Form(usize, &'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Letter(char)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Page(usize, &'static str)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Sheet(usize, &'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooSlow
@@ -53,16 +55,23 @@ crate: impl Sessions :: pub fn unlock(&self, id: u64, password: &str, cancel: &C
 crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn as_picture(&self, n: usize, dots: f64, jpeg: bool, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static>
+crate: impl Viewer :: pub fn blank_pages(&self, from: usize, cancel: &Cancel) -> Result<(Vec<usize>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure>
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
+crate: impl Viewer :: pub fn file(&self, n: usize, cancel: &Cancel) -> Result<(String, Vec<u8>), Failure>
+crate: impl Viewer :: pub fn files(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn hold(&self, file: &[u8], cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
+crate: impl Viewer :: pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
+crate: impl Viewer :: pub fn made_flat(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn made_lighter(&self, low: bool, cancel: &Cancel) -> Result<Vec<u8>, Failure>
+crate: impl Viewer :: pub fn made_sheets(&self, how: Sheets, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
@@ -70,6 +79,8 @@ crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Vie
 crate: impl Viewer :: pub fn open_with(bytes: impl Into<Arc<Vec<u8>>>, password: &str, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn picture(&self, which: Which, stop: &Cancel) -> Result<Vec<u8>, Failure>
+crate: impl Viewer :: pub fn pictures(&self, n: usize, cancel: &Cancel) -> Result<Vec<Bounds>, Failure>
+crate: impl Viewer :: pub fn places_of(&self, text: &str, inside: bool, from: usize, cancel: &Cancel) -> Result<(Boxes, Option<usize>), Failure>
 crate: impl Viewer :: pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn signed(&self, cancel: &Cancel) -> bool
@@ -78,6 +89,7 @@ crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) ->
 crate: impl Viewer :: pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn totals(&self, action: &Value) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn typed(&self, n: usize) -> Result<Value, Failure>
+crate: impl Viewer :: pub fn with_file(&self, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn without_password(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn words(&self, n: usize, cancel: &Cancel) -> Result<Value, Failure>
@@ -87,8 +99,11 @@ crate: pub const MAX_OPEN: usize
 crate: pub const MAX_QUERY: usize
 crate: pub fn asked(path: &str) -> Option<(u64, Which)>
 crate: pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change)>>
+crate: pub fn of_pictures(files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>, cancel: &Cancel) -> Result<Vec<u8>, String>
 crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer
+crate: pub type Boxes = Vec<(usize, Bounds)>
 crate: pub type Guests = HashMap<u64, Arc<Viewer>>
 crate: pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE
 crate: pub use commonty_pdf_edit::SEAL_RANDOM
+crate: pub use commonty_pdf_edit::Sheets
