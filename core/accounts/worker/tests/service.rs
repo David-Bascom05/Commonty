@@ -2081,7 +2081,7 @@ fn mine(w: &mut World, account: u8, by: u8) -> Value {
     use commonty_accounts_worker::orgs::mine_bytes;
     let at = w.now;
     let sig = signing(by).sign(&mine_bytes(&fleet(), &public(account), &public(by), at));
-    w.post("/v1/access/mine", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+    ask(w, "/v1/access/mine", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
         "at": at, "signature": hex::encode(sig.to_bytes()) })).unwrap()
 }
 
@@ -2241,7 +2241,7 @@ fn a_removed_devices_change_is_refused_however_old_its_place() {
     let (mut w, acme) = org_world();
     let rec = org_rec(&acme);
     w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
-    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "admin"}))).unwrap();
+    comes_in(&mut w, &rec, 1, 1, 51, json!({"do": "add", "key": hex::encode(public(1)), "role": "admin"}));
     let before = w.records();
     // ann's device 51 is removed from her account
     let st = check_log(fleet(), &admins(), &before).unwrap();
@@ -3459,7 +3459,7 @@ mod content_rows {
         let (mut w, acme) = org_world();
         let rec = org_rec(&acme);
         w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
-        w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "member"}))).unwrap();
+        comes_in(&mut w, &rec, 1, 1, 51, json!({"do": "add", "key": hex::encode(public(1)), "role": "member"}));
         w.s.access.attester = Some(signing(NAMES));
         // as the object: rows are read when asked for, and only so many kept
         w.s.content.lazy = true;
@@ -3874,7 +3874,7 @@ fn an_organisations_game_is_shared_by_those_it_lets_manage_everything() {
     w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
     assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "not yet hers to share");
     let g = |rung: &str| json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": rung, "at": "everything"});
-    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, g("write"))).unwrap();
+    comes_in(&mut w, &rec, 1, 1, 51, g("write"));
     assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "write is not managing");
     w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, g("manage"))).unwrap();
     guest_step(&mut w, 1, 51, now, invite).unwrap();
@@ -4477,4 +4477,323 @@ fn lists_are_ordered_and_read_fresh() {
     }
     assert_eq!(order(&mut w, [6; 32], 1, 1, false, 50, [6; 32]), Err(429));
     order(&mut w, id, 3, 12, false, 50, id).unwrap();
+}
+
+// invitations into organisations (invited.rs)
+fn changes(w: &World, rec: &Key) -> u64 {
+    w.s.access.chains[rec].len
+}
+
+// `about`: how many changes the record has, for a new one; else the signature of
+// the invitation answered
+fn say(w: &mut World, rec: &Key, person: u8, say: &str, op: &Value, about: &Value, (account, by): (u8, u8)) -> Result<Value, (u16, String)> {
+    use commonty_accounts_worker::invited::{step_bytes, About, Say};
+    let said: Say = serde_json::from_value(json!(say)).unwrap();
+    let (op, at) = (op.to_string(), w.now);
+    let (since, to) = (about.as_u64().unwrap_or_default(), about.as_str().unwrap_or_default());
+    let about = if said == Say::Invite { About::Record(since) } else { About::Invitation(to) };
+    let sig = signing(by).sign(&step_bytes(&fleet(), rec, &public(person), said, &op, about, &public(account), &public(by), at));
+    ask(w, "/v1/access/invite", json!({ "record": hex::encode(rec), "person": hex::encode(public(person)), "say": say, "op": op, "since": since, "to": to,
+        "account": hex::encode(public(account)), "by": hex::encode(public(by)), "at": at, "signature": hex::encode(sig.to_bytes()) }))
+}
+
+fn invited(w: &mut World, rec: Option<&Key>, account: u8, by: u8) -> Result<Value, (u16, String)> {
+    let at = w.now;
+    let sig = signing(by).sign(&commonty_accounts_worker::invited::read_bytes(&fleet(), rec, &public(account), &public(by), at));
+    ask(w, "/v1/access/invited", json!({ "record": rec.map(hex::encode), "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+        "at": at, "signature": hex::encode(sig.to_bytes()) }))
+}
+
+// as the object answers: what a request needs is read from storage and it is
+// asked again, and nothing of invitations is held between two requests
+fn ask(w: &mut World, path: &str, body: Value) -> Result<Value, (u16, String)> {
+    let body = body.to_string();
+    let mut asked = 0;
+    loop {
+        let r = w.s.handle("POST", path, None, body.as_bytes(), w.now, &mut OsRng);
+        if r.need.is_empty() && r.list.is_none() {
+            w.keep(&r.writes);
+            if w.s.access.reads {
+                assert!(!w.s.access.cold.keys().any(|k| k.starts_with(commonty_accounts_worker::invited::STORED) || k.starts_with(commonty_accounts_worker::invited::YES)), "an invitation is held after its answer");
+            }
+            return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+        }
+        assert!(asked < commonty_accounts_worker::service::MOST_ASKS, "{path}: asked too often");
+        asked += 1;
+        for k in &r.need {
+            let v = w.store.0.get(k).cloned();
+            w.s.supply(k, v);
+        }
+        if let Some(p) = &r.list {
+            let keys = w.store.0.keys().filter(|k| k.starts_with(p.as_str())).cloned().collect();
+            w.s.supply_list(p, keys);
+        }
+    }
+}
+
+fn invite(w: &mut World, rec: &Key, person: u8, op: &Value, by: (u8, u8)) -> Result<Value, (u16, String)> {
+    let n = changes(w, rec);
+    say(w, rec, person, "invite", op, &json!(n), by)
+}
+
+// `person` (their way `way`) says yes to `op`, and the owner makes it
+fn comes_in(w: &mut World, rec: &Key, index: u64, person: u8, way: u8, op: Value) {
+    say(w, rec, person, "invite", &op, &json!(index), (OWNER, 50)).unwrap();
+    let to = invited(w, None, person, way).unwrap()[0]["invitation"]["said"]["signature"].clone();
+    say(w, rec, person, "accept", &op, &to, (person, way)).unwrap();
+    let c = change(w, rec, index, OWNER, 50, op);
+    ask(w, "/v1/access", c).unwrap();
+}
+
+fn acme_open(reads: bool) -> (World, Key) {
+    let (mut w, acme) = org_world();
+    w.s.access.reads = reads;
+    let rec = org_rec(&acme);
+    let c = change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}));
+    ask(&mut w, "/v1/access", c).unwrap();
+    (w, rec)
+}
+
+fn waiting(w: &World) -> usize {
+    use commonty_accounts_worker::invited::{MARK, STORED};
+    w.store.0.keys().filter(|k| k.starts_with(STORED) || k.starts_with(MARK)).count()
+}
+
+#[test]
+fn nobody_comes_into_an_organisation_without_their_own_yes() {
+    for reads in [false, true] {
+        let (mut w, rec) = acme_open(reads);
+        let ann = hex::encode(public(1));
+        let as_member = json!({"do": "add", "key": ann, "role": "member"});
+        let try_it = |w: &mut World, i: u64, op: &Value| {
+            let c = change(w, &rec, i, OWNER, 50, op.clone());
+            ask(w, "/v1/access", c)
+        };
+        refused(try_it(&mut w, 1, &as_member), "NotAccepted");
+        // all of it by a grant is in as well; a part of it is not
+        let all = json!({"do": "grant", "who": {"person": ann}, "rung": "read", "at": "everything"});
+        refused(try_it(&mut w, 1, &all), "NotAccepted");
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        refused(try_it(&mut w, 1, &as_member), "NotAccepted");
+        assert!(mine(&mut w, 1, 51).as_array().unwrap().is_empty(), "invited, and listed as in it");
+        refused(read_as(&mut w, &rec, 1, 51), "NotHolder");
+
+        // both sides see it, and it says what it is to
+        let hers = invited(&mut w, None, 1, 51).unwrap();
+        assert_eq!((&hers[0]["record"], &hers[0]["kind"], &hers[0]["invitation"]["yes"]), (&json!(hex::encode(rec)), &json!("work"), &Value::Null));
+        assert_eq!(hers[0]["invitation"]["op"], as_member.to_string());
+        assert_eq!(invited(&mut w, Some(&rec), OWNER, 50).unwrap(), hers);
+        refused(invited(&mut w, Some(&rec), 1, 51), "NotHolder");
+        let to = hers[0]["invitation"]["said"]["signature"].clone();
+
+        // the yes is hers alone, to this change and this invitation
+        refused(say(&mut w, &rec, 1, "accept", &as_member, &to, (OWNER, 50)), "NotAllowed");
+        refused(say(&mut w, &rec, 1, "accept", &as_member, &json!("another's"), (1, 51)), "NoInvitation");
+        let as_admin = json!({"do": "add", "key": ann, "role": "admin"});
+        refused(say(&mut w, &rec, 1, "accept", &as_admin, &to, (1, 51)), "NoInvitation");
+        say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 51)).unwrap();
+        // who may take her in is told with the records, without asking
+        assert_eq!(mine(&mut w, OWNER, 50)[0]["accepted"], true);
+        assert!(invited(&mut w, Some(&rec), OWNER, 50).unwrap()[0]["invitation"]["yes"].is_object());
+        refused(try_it(&mut w, 1, &as_admin), "NotAccepted");
+        // asked for the same again it stands; for another, her yes is gone
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        assert!(invited(&mut w, None, 1, 51).unwrap()[0]["invitation"]["yes"].is_object());
+        invite(&mut w, &rec, 1, &as_admin, (OWNER, 50)).unwrap();
+        refused(try_it(&mut w, 1, &as_admin), "NotAccepted");
+        refused(try_it(&mut w, 1, &as_member), "NotAccepted");
+        // the yes from before is not one to it, nor to the first asked again
+        w.now += 1;
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        refused(say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 51)), "NoInvitation");
+
+        // a restart between, then her yes, and she is in; nothing of it stays
+        let to = invited(&mut w, None, 1, 51).unwrap()[0]["invitation"]["said"]["signature"].clone();
+        say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 51)).unwrap();
+        w.s = Service::restore(fleet(), admins(), w.store.0.clone().into_iter().collect()).unwrap();
+        w.s.access.reads = reads;
+        if reads {
+            // the object loads none of them at a cold start
+            w.s.access.cold.retain(|k, _| !k.starts_with(commonty_accounts_worker::invited::STORED) && !k.starts_with(commonty_accounts_worker::invited::YES));
+        }
+        try_it(&mut w, 1, &as_member).unwrap();
+        assert_eq!(waiting(&w), 0);
+        assert_eq!(mine(&mut w, 1, 51)[0]["record"], hex::encode(rec));
+        // looked at once more, nobody who said yes waits
+        assert_eq!(invited(&mut w, Some(&rec), OWNER, 50).unwrap(), json!([]));
+        assert_eq!(mine(&mut w, OWNER, 50)[0]["accepted"], Value::Null);
+        // in it, her role and grants change as before
+        try_it(&mut w, 2, &json!({"do": "setRole", "key": ann, "role": "admin"})).unwrap();
+        // out of it and wanted again, she is asked again
+        try_it(&mut w, 3, &json!({"do": "remove", "key": ann})).unwrap();
+        refused(try_it(&mut w, 4, &as_member), "NotAccepted");
+        // and a yes runs out
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        let to = invited(&mut w, None, 1, 51).unwrap()[0]["invitation"]["said"]["signature"].clone();
+        say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 51)).unwrap();
+        w.now += commonty_accounts_worker::invited::LASTS + 1;
+        refused(try_it(&mut w, 4, &as_member), "NotAccepted");
+        assert_eq!((invited(&mut w, None, 1, 51).unwrap(), waiting(&w)), (json!([]), 0));
+    }
+}
+
+#[test]
+fn an_invitation_is_declined_withdrawn_and_made_only_by_who_may() {
+    let (mut w, rec) = acme_open(true);
+    let ann = hex::encode(public(1));
+    let as_member = json!({"do": "add", "key": ann, "role": "member"});
+    // not for a part of it, not for herself, not by somebody else, not for nobody
+    let git = json!({"do": "grant", "who": {"person": ann}, "rung": "write", "at": {"service": "git"}});
+    refused(invite(&mut w, &rec, 1, &git, (OWNER, 50)), "NotAllowed");
+    refused(invite(&mut w, &rec, 1, &as_member, (1, 51)), "NotHolder");
+    let nobody = json!({"do": "add", "key": hex::encode(public(9)), "role": "member"});
+    refused(invite(&mut w, &rec, 9, &nobody, (OWNER, 50)), "NoAccount");
+    refused(invite(&mut w, &rec, 1, &nobody, (OWNER, 50)), "NotAllowed");
+    // a part of it needs no yes, and who has it may invite nobody
+    let c = change(&w, &rec, 1, OWNER, 50, git);
+    ask(&mut w, "/v1/access", c).unwrap();
+    refused(invite(&mut w, &rec, 1, &as_member, (1, 51)), "refused");
+    let asked = |w: &mut World| {
+        invite(w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        invited(w, None, 1, 51).unwrap()[0]["invitation"]["said"]["signature"].clone()
+    };
+    // she reads the record and sees no invitation in it that she may not make
+    let to = asked(&mut w);
+    assert_eq!(invited(&mut w, Some(&rec), 1, 51).unwrap(), json!([]));
+    refused(say(&mut w, &rec, 1, "withdraw", &as_member, &to, (1, 51)), "refused");
+    // no: gone, for both
+    say(&mut w, &rec, 1, "decline", &as_member, &to, (1, 51)).unwrap();
+    assert_eq!((waiting(&w), invited(&mut w, Some(&rec), OWNER, 50).unwrap()), (0, json!([])));
+    // withdrawn: her yes comes too late
+    let to = asked(&mut w);
+    say(&mut w, &rec, 1, "withdraw", &as_member, &to, (OWNER, 50)).unwrap();
+    refused(say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 51)), "NoInvitation");
+    assert_eq!(waiting(&w), 0);
+    // said long ago is said to nobody
+    let at = w.now;
+    let to = asked(&mut w);
+    w.now += 301;
+    let sig = signing(51).sign(&commonty_accounts_worker::invited::step_bytes(&fleet(), &rec, &public(1), commonty_accounts_worker::invited::Say::Accept, &as_member.to_string(), commonty_accounts_worker::invited::About::Invitation(to.as_str().unwrap()), &public(1), &public(51), at));
+    refused(ask(&mut w, "/v1/access/invite", json!({ "record": hex::encode(rec), "person": ann, "say": "accept", "op": as_member.to_string(), "to": to,
+        "account": ann, "by": hex::encode(public(51)), "at": at, "signature": hex::encode(sig.to_bytes()) })), "Replayed");
+}
+
+// a team that reaches all of it takes its people in with it
+#[test]
+fn a_team_takes_nobody_in_without_their_yes_either() {
+    let (mut w, rec) = acme_open(true);
+    let ann = hex::encode(public(1));
+    let mut i = 0;
+    let mut does = |w: &mut World, op: &Value| {
+        let c = change(w, &rec, i + 1, OWNER, 50, op.clone());
+        ask(w, "/v1/access", c).map(|_| i += 1)
+    };
+    does(&mut w, &json!({"do": "addTeam", "name": "Ops"})).unwrap();
+    let r = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    assert_eq!(r["count"], 2);
+    let team = commonty_accounts_core::access::new_access(public(OWNER), commonty_accounts_core::access::Kind::Work, 0).next_team;
+    let join = json!({"do": "join", "team": team, "key": ann});
+    does(&mut w, &join).unwrap();
+    let all = json!({"do": "grant", "who": {"team": team}, "rung": "write", "at": "everything"});
+    assert_eq!(does(&mut w, &all).unwrap_err().0, 409);
+    invite(&mut w, &rec, 1, &all, (OWNER, 50)).unwrap();
+    let to = invited(&mut w, None, 1, 51).unwrap()[0]["invitation"]["said"]["signature"].clone();
+    say(&mut w, &rec, 1, "accept", &all, &to, (1, 51)).unwrap();
+    does(&mut w, &all).unwrap();
+    does(&mut w, &json!({"do": "part", "team": team, "key": ann})).unwrap();
+    assert_eq!(does(&mut w, &join).unwrap_err().0, 409);
+}
+
+// whether ann is asked, and whether her yes stands, as each side is told
+fn stands(w: &mut World, rec: &Key, way: u8, boss: u8) -> Option<bool> {
+    let hers = invited(w, None, 1, way).unwrap();
+    assert_eq!(invited(w, Some(rec), OWNER, boss).unwrap(), hers);
+    hers.get(0).map(|i| i["invitation"]["yes"].is_object())
+}
+
+fn agrees(w: &mut World, rec: &Key, op: &Value, way: u8) {
+    let to = invited(w, None, 1, way).unwrap()[0]["invitation"]["said"]["signature"].clone();
+    say(w, rec, 1, "accept", op, &to, (1, way)).unwrap();
+}
+
+// what a device signed counts while it is one of theirs: with it gone the
+// person is asked again at once, and a lost inviter's invitation is none
+#[test]
+fn an_invitation_signed_by_a_device_since_removed_is_asked_again() {
+    for reads in [false, true] {
+        let (mut w, rec) = acme_open(reads);
+        let as_member = json!({"do": "add", "key": hex::encode(public(1)), "role": "member"});
+        w.one(add_way(1, 51, 3, 52, DEVICE)).unwrap();
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        agrees(&mut w, &rec, &as_member, 51);
+        assert_eq!(stands(&mut w, &rec, 52, 50), Some(true));
+        revoke(&mut w, 1, 52, 4, 51);
+        assert_eq!(stands(&mut w, &rec, 52, 50), Some(false), "her yes went with her device, and nobody asks her");
+        let c = change(&w, &rec, 1, OWNER, 50, as_member.clone());
+        refused(ask(&mut w, "/v1/access", c), "NotAccepted");
+        assert_eq!(mine(&mut w, OWNER, 50)[0]["accepted"], Value::Null);
+        // asked for the same by the same device it is the same one, still open
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        agrees(&mut w, &rec, &as_member, 52);
+        assert_eq!(stands(&mut w, &rec, 52, 50), Some(true));
+        // the inviter's device goes: nobody is invited, and the next one counts
+        let seq = check_log(fleet(), &admins(), &w.records()).unwrap().signin.accounts.iter().find(|a| a.account == public(OWNER)).unwrap().last;
+        w.one(add_way(OWNER, 50, seq + 1, 60, DEVICE)).unwrap();
+        revoke(&mut w, OWNER, 60, seq + 2, 50);
+        let to = {
+            let i: Value = serde_json::from_str(w.store.0.iter().find(|(k, _)| k.starts_with(commonty_accounts_worker::invited::STORED)).unwrap().1).unwrap();
+            i["said"]["signature"].clone()
+        };
+        refused(say(&mut w, &rec, 1, "accept", &as_member, &to, (1, 52)), "NoInvitation");
+        assert_eq!((stands(&mut w, &rec, 52, 60), waiting(&w)), (None, 0));
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 60)).unwrap();
+        agrees(&mut w, &rec, &as_member, 52);
+        let c = change(&w, &rec, 1, OWNER, 60, as_member.clone());
+        ask(&mut w, "/v1/access", c).unwrap();
+        assert_eq!(waiting(&w), 0);
+    }
+}
+
+// access taken from somebody ends the invitation from before it, their yes
+// too, in whichever way it is taken; they come in by a new one alone
+#[test]
+fn nobody_comes_back_by_an_invitation_from_before_their_access_was_taken() {
+    let ann = hex::encode(public(1));
+    let as_member = json!({"do": "add", "key": ann, "role": "member"});
+    let team = commonty_accounts_core::access::new_access(public(OWNER), commonty_accounts_core::access::Kind::Work, 0).next_team;
+    let (git, hers, ops) = (json!({"service": "git"}), json!({"person": ann}), json!({"team": team}));
+    let grant = |who: &Value, rung: &str| json!({"do": "grant", "who": who, "rung": rung, "at": git});
+    let in_team = vec![json!({"do": "addTeam", "name": "Ops"}), json!({"do": "join", "team": team, "key": ann}), grant(&ops, "write")];
+    let ways = [
+        (vec![grant(&hers, "write")], json!({"do": "ungrant", "who": hers, "at": git})),
+        (vec![grant(&hers, "manage")], grant(&hers, "read")),
+        (vec![grant(&hers, "write")], json!({"do": "remove", "key": ann})),
+        (in_team.clone(), json!({"do": "ungrant", "who": ops, "at": git})),
+        (in_team.clone(), json!({"do": "part", "team": team, "key": ann})),
+        (in_team, json!({"do": "dropTeam", "team": team})),
+    ];
+    for (reads, (given, taken)) in ways.iter().flat_map(|x| [(false, x), (true, x)]) {
+        let (mut w, rec) = acme_open(reads);
+        let does = |w: &mut World, op: &Value| {
+            let c = change(w, &rec, changes(w, &rec), OWNER, 50, op.clone());
+            ask(w, "/v1/access", c)
+        };
+        for op in given {
+            does(&mut w, op).unwrap();
+        }
+        let before = changes(&w, &rec);
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        agrees(&mut w, &rec, &as_member, 51);
+        // what is given her, or taken from somebody else, changes nothing of it
+        does(&mut w, &json!({"do": "grant", "who": hers, "rung": "read", "at": {"service": "files"}})).unwrap();
+        assert_eq!(stands(&mut w, &rec, 51, 50), Some(true));
+        does(&mut w, taken).unwrap();
+        assert_eq!((stands(&mut w, &rec, 51, 50), waiting(&w)), (None, 0), "{taken}");
+        refused(does(&mut w, &as_member), "NotAccepted");
+        // nor by one signed before it that comes late
+        refused(say(&mut w, &rec, 1, "invite", &as_member, &json!(before), (OWNER, 50)), "Index");
+        invite(&mut w, &rec, 1, &as_member, (OWNER, 50)).unwrap();
+        agrees(&mut w, &rec, &as_member, 51);
+        does(&mut w, &as_member).unwrap();
+    }
 }

@@ -18,8 +18,8 @@ const REQUEST: c_int = 30;
 const NOTIFY: c_int = 31;
 /// How long an app has to answer
 const ANSWER: Duration = Duration::from_millis(700);
-/// How long an app has to ask for the text once Ctrl+V was pressed
-const ASKS: Duration = Duration::from_millis(1500);
+/// How long an app has to ask for the text once Ctrl+V was pressed. One that is slower gets what the person had copied, and `UNTAKEN` says so
+const ASKS: Duration = Duration::from_secs(3);
 /// No more questions for so long: it has what it wanted
 const QUIET: Duration = Duration::from_millis(150);
 /// What is larger comes and goes in parts, which this does not do
@@ -85,7 +85,8 @@ impl Drop for Clip {
     }
 }
 
-/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: nothing was written.
+/// Puts `text` on the clipboard, has it pasted by `press`, and puts back what was there. An error: the text was not written; after `UNTAKEN`
+/// a slow app may still paste what was there.
 pub fn paste(display: Option<&str>, text: &str, press: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
     let clip = Clip::open(display).ok_or("The clipboard could not be reached, so nothing was written")?;
     let was = clip.all()?;
@@ -347,7 +348,7 @@ mod tests {
         // far from a real session's, and from those of tests/x11.rs
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let name = format!(":{}", 50_000 + (std::process::id() % 1500) * 8 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-        let s = Server(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"), name);
+        let s = Server(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path (Ubuntu: xvfb)"), name);
         let end = Instant::now() + Duration::from_secs(120);
         while Typer::open(Some(&s.1)).is_err() {
             assert!(Instant::now() < end, "Xvfb did not open in two minutes");
@@ -391,6 +392,24 @@ mod tests {
         .unwrap();
         assert_eq!(reads.unwrap().join().unwrap(), "It is late, 会".as_bytes());
         assert_eq!(there(&s.1), was);
+    }
+
+    #[test]
+    fn an_app_that_takes_two_seconds_to_paste_gets_the_text_and_not_what_was_copied() {
+        let s = server();
+        copied(&s.1, &[("UTF8_STRING", b"mine")]);
+        let (mut reads, at) = (None, s.1.clone());
+        paste(Some(&s.1), "It is late", &mut || {
+            let at = at.clone();
+            reads = Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                app(&at).join().unwrap()
+            }));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(reads.unwrap().join().unwrap(), b"It is late");
+        assert_eq!(there(&s.1)[0].1, b"mine");
     }
 
     #[test]

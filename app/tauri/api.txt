@@ -185,11 +185,13 @@ crate::files_pictures: impl Pictures
 crate::files_pictures: impl Place
 crate::files_pictures: pub fn picture(device: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::frametest: pub fn live(url: String) -> String
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)
 crate::frametest: pub fn seen_status()
 crate::frametest: pub fn start()
 crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
+crate::frametest: pub static LIVE: Mutex<crate::live::Waiting>
 crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
@@ -210,6 +212,16 @@ crate::leaving: pub fn hand_over(app: &tauri::AppHandle, most: Duration)
 crate::leaving: pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
+crate::live: #[derive(Default)] pub struct Waiting(Vec<(String, String, Instant)>)
+crate::live: impl OfSitting for Waiting
+crate::live: impl Waiting
+crate::live: impl Waiting :: pub const NONE: Waiting
+crate::live: impl Waiting :: pub fn keep(&mut self, url: String) -> String
+crate::live: pub const SCHEME: &str
+crate::live: pub fn allow<R: tauri::Runtime>(context: &mut tauri::Context<R>)
+crate::live: pub fn answer<R: tauri::Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>>
+crate::live: pub fn asked(url: &str) -> Result<String, String>
+crate::live: pub fn open(device: &Device, url: &str) -> Result<serde_json::Value, String>
 crate::livecheck: impl T
 crate::livecheck: pub fn device(dir: &Path) -> Device
 crate::livecheck: pub fn frame(action: &Value) -> Result<Value, String>

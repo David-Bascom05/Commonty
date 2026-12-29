@@ -17,7 +17,7 @@ const APP = `(() => {
   const now = Math.floor(Date.now() / 1000), box = (k, more) => ({ key: k.repeat(16), lifecycle: "active", owner: "ann", seen: now - 60, ...more });
   const tours = [{ id: "files.tour", title: "Tour of Files", app: "files", steps: [{ text: "These are your files", place: "files.home" }, { text: "Search", control: "files.search" }, { text: "That is all" }] }];
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", version: "1.0", organisations: true, signIn: ["recovery"], settings: { background: true, cacheMb: 200 }, homesShort: 0, notOnBoxes: [],
+    status: () => ({ setUp: true, unlocked: true, username: "ann", version: "1.0", organisations: true, signIn: ["recovery"], developer: true, settings: { background: true, cacheMb: 200 }, homesShort: 0, notOnBoxes: [],
       apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords"], uploads: { waiting: 0, error: null },
       account: { username: "ann", admin: true, vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }] } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [], my_boxes: () => [{ id: "1", name: "Living room", up: true }], storage_usage: () => ({ used: 4e9, limit: 189e9 }),
@@ -58,7 +58,7 @@ const APP = `(() => {
 })();`;
 
 const STOPS = [["files", { folder: "" }], ["photos", {}], ["photoImport", {}], ["photoSettings", {}], ["movies", { tab: "all" }],
-  ["settings", { tab: "hardware" }], ["settings", { tab: "account" }], ["settings", { tab: "apps" }], ["home", {}]];
+  ...["hardware", "account", "apps", "admin", "storage", "monty", "device", "network", "keys", "orgs", "developer"].map((tab) => ["settings", { tab }]), ["home", {}]];
 
 const [web, chromium, only] = process.argv.slice(2);
 const site = await serve(web), b = await browser(chromium);
@@ -88,6 +88,25 @@ await Promise.all([[1280, 800], [1000, 640], [390, 844]].map(async ([width, heig
     const wrong = await p.run("window.__errors.splice(0)");
     for (const w of new Set(wrong)) failed.push(`${width}x${height}, ${slow} times slower: ${w} (${wrong.filter((x) => x === w).length} times)`);
   }
+  // a terminal made narrower: its lines are cut to the new width in the frame
+  // after the size was told, not one later, where a person saw them run past
+  // the edge and the walk's layout check (walk_layout.js) found them there
+  await p.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  const over = await p.run(`(async () => {
+    const { Terminal } = await import("./shared/terminal/view.js"), frame = () => new Promise((r) => requestAnimationFrame(r));
+    const t = new Terminal({}), box = document.createElement("div");
+    box.style.cssText = "position: fixed; inset: 0 auto auto 0; width: 360px; height: 200px";
+    box.append(t.el); document.body.append(box);
+    for (let i = 0; i < 6; i++) await frame();
+    await t.write(new TextEncoder().encode("a line as long as the terminal is wide, and longer than that"));
+    for (let i = 0; i < 6; i++) await frame();
+    const past = () => [...box.querySelectorAll(".line")].filter((l) => [...l.children].some((s) => s.getBoundingClientRect().right > l.getBoundingClientRect().right + 1.5)).length;
+    const out = [box.querySelectorAll(".line span").length ? past() : "nothing drawn"];
+    for (const w of [220, 330, 180]) { box.style.width = w + "px"; await frame(); await frame(); out.push(past()); }
+    t.close(); box.remove();
+    return JSON.stringify(out);
+  })()`);
+  if (over !== "[0,0,0,0]") failed.push(`${width}x${height}: lines past a terminal's edge two frames after its size changed, at its first and three later sizes: ${over}`);
 }));
 for (const f of failed) console.error(`NOT SO: ${f}`);
 if (!failed.length) console.log(`${STOPS.length} pages on a quick and a slowed machine, in windows whose size changes: sizes are told without an error`);

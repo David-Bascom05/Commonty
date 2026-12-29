@@ -39,7 +39,7 @@ import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { waiting } from "./waiting.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
-import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, goneWords, inside as beneath, lineIn, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
 import { synced } from "./synced.js";
@@ -48,12 +48,18 @@ import { blank } from "./offers.js";
 import { counted, countSaid } from "./words.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
+import { address } from "../../shared/editor/marks.js";
+import { shapeOf, showing, showsHere } from "./live.js";
+import { showButton } from "../../shared/embed-frame.js";
 import { picker } from "./move.js";
+import { writers } from "./writers.js";
+import { sideEdge } from "./edge.js";
+import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { daysFor, say } from "../../shared/editor/dates.js";
-import { depths } from "../../shared/editor/nest.js";
+import { boxed, boxes, depths, over } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -100,7 +106,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); toShare.forget(); forgetSigns();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); who.forget(); toShare.forget(); forgetSigns();
   tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -213,9 +219,9 @@ function drawOne(v, data) {
     // locked by somebody: it is drawn to be read
     if (v.top.takes(data.look) && v === view) { go("pages", { page: mirror.id }); return; }
   }
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.colwidth, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.line, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = document.activeElement?.closest(".blocks") === ed.body ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -227,7 +233,7 @@ function drawOne(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined, synced: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, colwidth: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined, synced: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -1368,8 +1374,10 @@ function sidebar(page, spaces) {
 
 // a page saved as a file (export.js)
 function exportPopup(page) {
+  const table = tree.find((n) => n.id === page)?.kind === "database";
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file),
+  exportPage(page, { ask, ready: flush, fail, toast, inside: table ? 0 : under(page), table,
+    pictureOf: async (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0])?.ed.pictureOf(file),
     async sourceOf(p) {
       if (p.photo) { await photosReady(); return screenUrl(p.photo); }
       if (p.small) return pictureOf(ask, p.file);
@@ -1454,7 +1462,7 @@ async function historyBar(page) {
   if (past?.panel.isConnected) { past.shut(); return; }
   document.querySelector(".cpanel")?.remove();
   const { history } = await import("./past.js");
-  past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
+  past = history(page, { ask, fail, live, who, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
     table: tree.find((n) => n.id === page)?.kind === "database",
     put: (words, undo) => { go("pages", { page }); toast(words, "", undo ? () => undo().then(() => go("pages", { page }), fail) : () => turnBack("undo")); } });
   document.querySelector(".pages-screen").append(past.panel);
@@ -1472,7 +1480,8 @@ async function pastEl(page, lines, now = false) {
     return row;
   });
   const deep = depths(lines.map((x) => x.b));
-  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
+  const box = boxes(lines.map((x) => x.b));
+  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); boxed(r, lines[i].b, box.get(i)); });
   const n = tree.find((x) => x.id === page);
   const body = el("div", { className: "blocks", ariaLabel: now ? "The page" : "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
   for (const x of [body, ...body.querySelectorAll("*")]) {
@@ -1528,7 +1537,7 @@ async function pastTable(b) {
 // the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
 // words of it
 let talk = null;
-const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
+const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush, who })));
 async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
@@ -1537,7 +1546,7 @@ async function commentsPanel(block = null, at = null) {
 }
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
-const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
+const copyAddress = (page, line = null) => navigator.clipboard.writeText(linkOf(page, line)).then(() => toast("Link copied"), () => fail("Could not copy"));
 
 // Who has the page, and asking others in. The first time it goes among the shared ones, and
 // is read anew there
@@ -1596,7 +1605,7 @@ function menuItems(page, spaces, aside) {
   if (node?.reads) return pageMenu([
     { note: space ? `Shared with ${space}, only to read` : `Shared by ${node.by}, only to read`, icon: "team" }, "-",
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
+    { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   const locked = tops.get(page)?.locked(), writes = words && !locked;
   return pageMenu([
     ...(tops.get(page)?.menu() ?? []),
@@ -1609,12 +1618,18 @@ function menuItems(page, spaces, aside) {
     writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
-    words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    { label: "Export", icon: "file", run: () => exportPopup(page) },
     // its files, and those of the pages inside it: the words are here anyway
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) },
+    { icon: "clock", note: (say) => { ask({ do: "edited", page }).then(async (e) => {
+      if (!e) return;
+      const on = () => `Last edited by ${e.mine || who.peer(page, e.peer)?.me ? "you" : who.peer(page, e.peer)?.name ?? "someone else"}: ${dayName(e.at)}, ${clock(e.at)}`;
+      say(on());
+      if (!e.mine && await who.load(page, { peers: [e.peer] })) say(on());
+    }).catch(() => { /* the line stays empty: the menu is for what can be done */ }); return ""; } },
     words && { icon: "text", note: () => { const v = at(); return v ? countSaid(counted([...v.ed.body.querySelectorAll(".txt")].map((t) => t.textContent).join("\n"))) : ""; } }]);
 }
 
@@ -1661,18 +1676,21 @@ async function deletedInTable(page, redraw, at) {
   } catch (e) { fail(e); }
 }
 
-// a Markdown file, a folder of them or an Evernote export made into new pages
+const USED = "pages.used";
+function usedLast() { try { const l = JSON.parse(localStorage.getItem(USED)); return Array.isArray(l) ? l.filter((x) => typeof x === "string") : []; } catch { return []; } }
+
+// Markdown, web pages and tables, a folder of them or an Evernote export made into new pages
 function importMenu(section, anchor) {
-  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
+  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,.html,.htm,.csv,text/markdown,text/plain,text/html,text/csv", multiple: true, hidden: true, ariaLabel: "Files",
     onchange: async () => {
-      const f = pick.files[0];
-      if (!f) return;
+      const list = [...pick.files];
+      pick.value = "";
+      if (!list.length) return;
       try {
-        if (f.size > 5_000_000) throw new Error("That file is too large for a page");
-        const { withPictures } = await import("./import.js"), out = [];
-        const r = await withPictures(ask, base64, { do: "import", section, markdown: await f.text() }, new Map(), f.name, out);
-        go("pages", { page: r.id });
-        if (out.length) fail(`${out.length} ${out.length === 1 ? "picture" : "pictures"} did not come in: a file beside the text comes in with its folder`);
+        await flush();
+        const { bringFiles } = await import("./import.js"), { first, said } = await bringFiles(list, section, { ask, base64 });
+        if (first) go("pages", { page: first });
+        if (said) fail(said);
       } catch (e) { fail(e); }
     } });
   // a folder of pages, pictures and tables (Obsidian, Logseq, an unzipped Notion export)
@@ -1696,7 +1714,7 @@ function importMenu(section, anchor) {
       enex.value = "";
     } });
   openMenu(anchor, [
-    { label: "Markdown file", icon: "file", onpick: () => pick.click() },
+    { label: "Files", hint: "Markdown, HTML, CSV", icon: "file", onpick: () => pick.click() },
     { label: "Folder", hint: "Obsidian, Logseq, Notion", icon: "folder", onpick: () => folder.click() },
     { label: "Evernote export", hint: ".enex", icon: "file", onpick: () => enex.click() }], { label: "Import", align: "end" });
 }
@@ -1711,11 +1729,21 @@ const markOf = (n) => (n.own ? () => signOf.image(n) : n.icon);
 
 // where the person came from, each with the place it is left at
 const came = [], ahead = [];
-function stepInto(page, from, block, focus = false) {
+function stepInto(page, from, block, focus = false, line = null) {
   came.push({ page: from, block, top: document.getElementById("view").scrollTop });
   if (came.length > 50) came.shift();
   ahead.length = 0;
-  go("pages", { page, focus });
+  go("pages", { page, focus, line });
+}
+// one line of the page brought into sight and marked for a moment; what hides it is opened
+function showLine(root, id, mirror = null) {
+  const at = mirror?.blocks.findIndex((b) => b.id === id) ?? -1, hid = at < 0 ? [] : over(mirror.blocks, at).filter((t) => shut.has(t.id));
+  if (hid.length) { for (const t of hid) shut.delete(t.id); mirror.v.ed.redraw(mirror); }
+  const row = root.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!row) { toast("The line this link leads to was deleted"); return; }
+  row.scrollIntoView({ block: "center" });
+  row.classList.add("led");
+  setTimeout(() => row.classList.remove("led"), 2500);
 }
 function stepBack() {
   let to = came.pop();
@@ -1983,9 +2011,9 @@ window.addEventListener("commonty-drop", (e) => {
 });
 
 // "@" and what was typed behind it becomes a link, with the cursor behind that
-async function linkTo(b, mirror, page, start, end) {
+async function linkTo(b, mirror, page, start, end, line = null) {
   const title = tree.find((n) => n.id === page)?.title.trim() ? tree.find((n) => n.id === page).title : "Untitled";
-  mirror.v.send({ do: "link", block: b.id, start, end, page });
+  mirror.v.send({ do: "link", block: b.id, start, end, page, ...(line ? { line } : {}) });
   await flush();
   await takeIn();
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
@@ -2022,11 +2050,60 @@ async function askPreview(b, mirror) {
   const { askLink } = await import("../../shared/editor/bar.js");
   askLink(mirror.v.ed.rowOf(b.id), { label: "Show preview", done: (to) => to && showPreview(b, mirror, to) });
 }
+// a web address pasted into an empty line is a link, and the line asks what else it could
+// be. Nobody is asked for anything until one is picked
+function addressAlone(e, into, at, mirror) {
+  const words = e.clipboardData.getData("text/plain").trim(), v = mirror.v;
+  if (!into || into.type !== "text" || into.text || at.start !== 0 || at.end !== 0 || !/^https?:\/\/\S+$/i.test(words) || address(words) !== words) return false;
+  v.ed.putLink(into, 0, 0, words, words);
+  const line = () => mirror.blocks.find((b) => b.id === into.id && linkIn(b) === words);
+  openMenu(v.ed.rowOf(into.id), [{ heading: "Show it as" },
+    { label: "Link", icon: "link", onpick: () => {} },
+    { label: "Card with a preview", icon: "globe", onpick: () => { const b = line(); if (b) showPreview(b, mirror, words); } },
+    ...(showing(words) ? [{ label: "Embed", icon: "full", onpick: () => { const b = line(); if (b) askLive(b, mirror).catch(fail); } }] : [])], { label: "The pasted address" });
+  return true;
+}
+// "/embed": the line becomes the link's card. Nobody is asked for anything yet
+async function askLive(b, mirror) {
+  const { askLink } = await import("../../shared/editor/bar.js");
+  const put = (url) => mirror.v.own.keep(mirror, cardEdits(b, url, { title: url.replace(/^https?:\/\//i, "").replace(/\/$/, ""), about: "" }, { column: mirror.v.ed.columnOf(b, mirror) })).catch(fail);
+  if (linkIn(b)) { put(linkIn(b)); return; }
+  askLink(mirror.v.ed.rowOf(b.id), { label: "Embed", done: (to) => to && put(to) });
+}
+// the website in the card's place, from the person's press until they leave the page or
+// put it away. It goes along when the lines are drawn again, as a table does; with
+// another address in the line it is a card again
+function liveCard(b, mirror, frame, to) {
+  const { insets } = mirror.v, key = `live ${b.id}`, url = b.spans[0].link, had = insets.get(key);
+  if (had && had.url === url) { had.says(b, mirror); return had.row; }
+  insets.delete(key);
+  if (!frame) return null;
+  let now = b, on = mirror;
+  const away = () => { insets.delete(key); on.v.ed.redraw(on); };
+  // (its address was good once: where the line was moved the frame begins anew, with nothing)
+  let begun = false;
+  frame.addEventListener("load", () => { if (begun) away(); begun = true; });
+  const row = el("div", { className: "blk pweb live", dataset: { id: b.id } },
+    el("div", { className: "pwhead" }, el("span", { className: "pwsite", text: siteOf(url), title: siteOf(url) }),
+      el("c-button", { variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: () => ask({ do: "open_link", url }).catch(fail) }),
+      el("c-iconbutton", { icon: "minus", size: "small", label: "Show as a card", onclick: away }),
+      el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => { insets.delete(key); on.v.ed.takeOut(now, on); } })),
+    el("div", { className: "pwlive", dataset: { shape: shapeOf(to) } }, frame),
+    el("span", { className: "pwabout", text: "Nothing to see? Some websites can only be opened in the browser." }));
+  insets.set(key, { row, url, draw() {}, says: (x, m) => { now = x; on = m; row.dataset.id = x.id; } });
+  return row;
+}
 function previewCard(b, mirror, beside) {
-  const url = b.spans[0].link, open = () => ask({ do: "open_link", url }).catch(fail);
+  const url = b.spans[0].link, open = () => ask({ do: "open_link", url }).catch(fail), to = showing(url);
+  const live = liveCard(b, mirror);
+  if (live) return live;
   const row = el("div", { className: "blk pweb", dataset: { id: b.id }, onkeydown: beside },
     el("button", { type: "button", className: "pwcard", title: url, onclick: open }, // the whole card opens it
       el("span", { className: "pwsays" }, el("b", { text: b.text }), b.preview ? el("span", { className: "pwabout", text: b.preview }) : null, el("span", { className: "pwsite", text: siteOf(url) }))),
+    !showsHere() ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: open })
+    : to ? showButton({ url: to, title: `${b.text} (${siteOf(url)})`, ask: (url) => ask({ do: "live", url }).then((r) => r.src), fail,
+        put: (frame) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, frame, to); mirror.v.ed.redraw(mirror); },
+        className: "pwshow", variant: "quiet", size: "small", label: "Show here" }) : null,
     el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   if (isOwn(b.name)) mirror.v.own.src(b.name).then((src) => { if (src) row.firstChild.append(el("img", { alt: "", decoding: "async", src })); });
   return row;
@@ -2067,6 +2144,7 @@ async function linesUnder(b, all, mirror, at = -1, own = false) {
 
 // ---- people (people.js) ----
 
+const who = writers((a) => ask(a));
 const people = crowd((id) => invoke("org", { action: { do: "read", id } }));
 // the organisations and families the person is in
 const spacesOf = () => spaceList().map((s) => s.id).filter(Boolean);
@@ -2082,9 +2160,10 @@ const shut = new Set((() => { try { return JSON.parse(localStorage.getItem(SHUT)
 function linkEl(sp, words, v) {
   const now = `${sp.icon ? `${sp.icon} ` : ""}${(sp.gone ? sp.text : sp.title) || "Untitled"}`;
   const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
-    title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
+    title: sp.gone ? "This page is deleted" : sp.line ? "To one line of this page" : "", onclick: (e) => {
       if (sp.gone) return;
-      stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id);
+      if (sp.line && sp.page === v.mirror.id) { showLine(v.ed.body, sp.line, v.mirror); return; }
+      stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id, false, sp.line);
     } }, el("span", {}, words));
   // (nothing may stand in it but its text: the picture is behind it)
   if (sp.own && !sp.gone) pictureOf(ask, sp.own).then((src) => {
@@ -2208,6 +2287,9 @@ const hostOf = (v, aside) => ({
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
+  // the commands of "/", the one used last first: this device's own, only their names
+  used: usedLast,
+  uses(label) { try { localStorage.setItem(USED, JSON.stringify([label, ...usedLast().filter((l) => l !== label)].slice(0, 8))); } catch { /* not kept */ } },
   // (a line made in this window has its lasting name at the next read)
   folded(now) {
     const kept = [...now].filter((id) => !id.startsWith("new-")).slice(-500);
@@ -2287,15 +2369,18 @@ const hostOf = (v, aside) => ({
     get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
+    live: (b, mirror) => askLive(b, mirror).catch(fail),
     show: (b, mirror) => showTable(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
+    lineaddress: (b, mirror) => (b.type === "page" ? copyAddress(b.page) : flush().then(() => ask({ do: "line_name", page: mirror.id, block: b.id })).then((r) => copyAddress(mirror.id, r.line)).catch(fail)),
   },
   // a page's link, or files
   pasted(e, into, at, mirror) {
+    if (addressAlone(e, into, at, mirror)) return true;
     const to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
-    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end); return true; }
+    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end, lineIn(e.clipboardData.getData("text/plain"))); return true; }
     if (syncs.paste(e.clipboardData?.getData("text/plain") ?? "", into, mirror)) return true;
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return false;
@@ -2424,6 +2509,7 @@ export const pages = {
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+    wrap.firstChild.after(sideEdge(wrap));
     view = beside = redrawTable = null; parts = [];
     composing = late = false;
     // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
@@ -2462,14 +2548,8 @@ export const pages = {
       if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
         putList(wrap, sidebar(null, spaces));
-        const r = await ask({ do: "search", query: p.query });
-        // in a shared space, only that space's pages are found
-        if (inSpace) r.hits = r.hits.filter((h) => h.section === currentSpace().id);
-        wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
-          el("h1", { text: `Pages matching "${p.query}"` }),
-          ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
-            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
-            : [el("div", { className: "empty", text: "No page matches" })])));
+        const { searched } = await import("./searched.js");
+        if (wrap.isConnected) await searched(wrap.querySelector(".pmain"), p.query, { ask, open: (page) => go("pages", { page }), only: inSpace ? currentSpace().id : null });
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
@@ -2510,6 +2590,7 @@ export const pages = {
         const { data, copy } = got;
         const whole = pageView(page, data), fixed = only || data.look?.lock, body = fixed ? await readEl(page, data) : whole;
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), tops.get(page).cover, body].filter(Boolean));
+        if (p.line) showLine(body, p.line, fixed ? null : view.mirror);
         if (fixed) return;
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken

@@ -173,7 +173,11 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
     let_go.join().unwrap();
     let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
-    assert_eq!(people["people"].as_array().unwrap().len(), 2);
+    assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"][0]["username"]), (1, &json!("ravi")));
+    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    let people = org(json!({ "do": "read", "id": family }));
+    assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"]), (2, &json!([])));
     let add = |d: &Device| d.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id] }));
 
     // ravi's first look: from it on he can be given the album's keys

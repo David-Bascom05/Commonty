@@ -161,6 +161,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        "walk_comment" => {
+            let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
+            return p.commented_elsewhere(page.as_str().ok_or("no page")?, [9; 32], action["text"].as_str().unwrap_or_default()).map(|_| json!({}));
+        }
         "walk_at_once" => {
             let of = |k: &str| action[k].as_str().unwrap_or_default();
             return p.written_at_once(of("page"), of("row"), of("prop"), &action["here"], [9; 32], &action["there"]).map(|_| json!({}));
@@ -174,6 +178,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // the browser and the system's dialog are not here: what would open, and what would be saved
         "open_link" => { return Ok(json!({ "ok": commonty_app_pages::web_address(action["url"].as_str().unwrap_or_default()) })); }
+        "live" => return crate::live::asked(action["url"].as_str().unwrap_or_default()).map(|url| json!({ "src": crate::frametest::live(url) })),
         // the system's dialog is a real one on Linux, answered as the step before it said
         // (`walk_export`: `to` a folder, "gone" one that goes meanwhile, "cancel"; `wait`: ms the work takes)
         "walk_export" => { *EXPORT.lock().unwrap_or_else(|e| e.into_inner()) = action.clone(); return Ok(json!({})); }
@@ -222,6 +227,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         "walk_unread" => { *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) = action["waits"].clone(); return Ok(Value::Null); }
         "share" | "share_ready" if !UNREAD.lock().unwrap_or_else(|e| e.into_inner()).is_null() => return Ok(json!({ "waits": *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) })),
         "share_ready" => return Ok(json!({ "waits": null })),
+        // every other device is ravi's
+        "writers" => {
+            let of = |k: &str| action[k].as_array().into_iter().flatten().map(|x| (x.as_str().map_or_else(|| x.to_string(), String::from), json!({ "name": "ravi", "me": false }))).collect::<serde_json::Map<_, _>>();
+            return Ok(json!({ "devices": of("devices"), "peers": of("peers") }));
+        }
         "people" | "share" | "unshare" => {
             let page = id(&json!({ "id": action["page"] }));
             let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());

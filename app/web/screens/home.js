@@ -5,8 +5,8 @@
 import { el, icon } from "../kit/dom.js";
 import { watchSizes } from "../kit/sizes.js";
 import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
-import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
-import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
+import { currentSpace, inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, inSpace, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
 import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
@@ -70,7 +70,8 @@ export const home = {
     // app is the person's own and has nothing in an organisation's space
     const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (SPACE_APPS.includes(a.key) ? hasService(a.key) && (org || status.account || !own.includes(a.key)) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
+      && (org ? inSpace(a.key, currentSpace().sections)
+        : (a.key === "pages" || !SPACE_APPS.includes(a.key) || hasService(a.key)) && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     const asking = el("span", { className: "count", hidden: true });
@@ -123,10 +124,11 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
-    // an organisation somebody added this person to waits for their own yes
-    const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
+    // an organisation somebody invited or added this person to waits for their own yes
+    const invite = !warn && !askNote ? invitations().find((i) => !i.accepted) : null;
+    const added = invite ?? (!warn && !askNote ? spaceList().find((s) => s.asked) : null);
     const addedNote = added
-      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
+      ? el("div", { className: "home-check" }, el("c-notice", { text: invite ? `${invite.by ?? "Somebody"} invites you to ${invite.title}.` : `You were added to ${added.title}. It waits for your answer.` }),
         el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
       : null;
     // and so does a server somebody who is no friend invited them to: this

@@ -69,6 +69,8 @@ pkgs.stdenv.mkDerivation {
   ];
   dontUseCmakeConfigure = true;
   dontStrip = true;
+  # main keeps it for every run (.github/translate-kept.py): not the whole SDK with it
+  allowedReferences = [ ];
   dontPatchELF = true;
   buildPhase = ''
     runHook preBuild
@@ -90,6 +92,8 @@ pkgs.stdenv.mkDerivation {
   installPhase = ''
     mkdir -p $out/lib $out/include
     find $NIX_BUILD_TOP/out -name '*.a' -exec cp {} $out/lib/ \;
+    # 1.5 GB of it, and the SDK's paths; the library for a phone is linked without
+    ${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-debug $out/lib/*.a
     cp include/onnxruntime/core/session/*.{h,inc} $out/include/
     cp LICENSE ThirdPartyNotices.txt $out/
   '';
