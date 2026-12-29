@@ -1343,7 +1343,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 let place = |r: &OpRef| rules::Place { log: u128::from_le_bytes(r.log), n: r.n, index: r.index };
                 let before: Vec<rules::Place> = op.replaces.iter().map(place).collect();
                 let own = u128::from_le_bytes(self.log);
+                // one that takes out goes on naming what it took out, though that
+                // counts no more: who wrote it may be about to write it again
+                let unseen = |r: &OpRef| r.log != self.log && r.n >= count(&self.fold.applied, &r.log).max(self.base.checkpoint.floor.get(&r.log).copied().unwrap_or(0));
+                let named: Vec<OpRef> = if op.value.is_none() && !again { op.replaces.iter().filter(|r| unseen(r)).copied().collect() } else { Vec::new() };
                 op.replaces = self.fold.cells.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).filter(|at| !again || rules::replaces_again(own, place(at), &before)).collect());
+                for r in named {
+                    if !op.replaces.contains(&r) {
+                        op.replaces.push(r);
+                    }
+                }
             }
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
@@ -1716,6 +1725,23 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         };
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
+        // what another took out having seen it is not put back: a removal names
+        // what it removes. Whether that one counted or not, here or in the new log
+        // The cell too: another copy may have written another thing at that place
+        let mut taken: BTreeMap<crate::batch::OpRef, Vec<Op>> = BTreeMap::new();
+        for from in [self, now] {
+            for ((log, n), v) in from.held.iter().filter(|x| x.0 .0 != self.log) {
+                for h in v {
+                    for o in from.ops(log, *n, h).iter().filter(|o| o.value.is_none()) {
+                        for at in o.replaces.iter().filter(|r| r.log == self.log) {
+                            taken.entry(*at).or_default().push(o.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // unless another copy of this device wrote under the same number
+        let alone = |n: u64, h: &Held| now.held.get(&(self.log, n)).is_none_or(|v| v.iter().all(|x| x.hash == h.hash));
         let now = now.cells();
         let own = || self.held.range((self.log, first)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
         let mut created = std::collections::BTreeSet::new();
@@ -1770,8 +1796,18 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // its own there is the same cell: another copy may have written another
             // thing at that place
             let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
-            for mut op in left(n, h) {
+            let before = if n == first { skip as u32 } else { 0 };
+            for (index, mut op) in (before..).zip(left(n, h)) {
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
+                let out = taken.get(&crate::batch::OpRef { log: self.log, n, index }).is_some_and(|by| by.iter().any(|o| in_cell(o, &key)));
+                if op.value.is_some() && out {
+                    // a member of a set is the same whoever wrote it; of
+                    // another value it is not told whether that one was seen
+                    if !alone(n, h) || op.kind != Kind::Member {
+                        unsure.push(op);
+                    }
+                    continue;
+                }
                 // another part of the counter is written whole each time
                 if op.kind == Kind::Counter && op.member == self.log {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);

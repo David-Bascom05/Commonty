@@ -6225,7 +6225,7 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
     const TAGS: Set = Set::new("tags");
     let id = [1; 16];
     let mut wrong = Vec::new();
-    for way in 0..32 {
+    for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
         let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
@@ -6257,6 +6257,15 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
             sync(&mut a, &boxes, days(190));
             assert!(a.members(&T, id, TAGS).is_empty(), "taken out here too");
         }
+        // a checkpoint of those without the keys leaves nothing to tell it by
+        if on(5) {
+            for _ in 0..4 {
+                sync(&mut a, &boxes, days(190));
+                sync(&mut c, &boxes, days(190));
+                a.checkpoint(&boxes).unwrap();
+                c.checkpoint(&boxes).unwrap();
+            }
+        }
         drop((a, c));
         let (mut a, mut c) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("c"), 13, 1));
         for _ in 0..5 {
@@ -6273,7 +6282,7 @@ fn a_tag_taken_out_stays_out_though_its_log_was_closed() {
         }
         let shown = [&a, &c, &e].map(|db| db.members(&T, id, TAGS).len());
         if shown != [0; 3] && a.unsent().is_empty() && c.unsent().is_empty() {
-            wrong.push(format!("way {way:05b}: the tag is back at a, c, e: {shown:?}, not asked"));
+            wrong.push(format!("way {way:06b}: the tag is back at a, c, e: {shown:?}, not asked"));
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());

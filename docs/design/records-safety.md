@@ -622,6 +622,7 @@ Each was red before its mend.
 | 122 | E1 | Only the second box answered as a tag was sent, its log was closed unheard, and its folder was put back from before the tag. All of that log was noted as made again before the device had read what that box had: the tag was gone everywhere |
 | 123 | E1 | A folder was put back twice. What it wrote in between went out under a log that the others' checkpoint then shut out. That log was still open, and only closed ones were looked at: the note showed nowhere, at least until the log would be closed for silence |
 | 124 | C1 | A folder was put back from before a password it had sent. It counted a play, then set another password: a play of its own stood at the place of the first password, which was taken for one it had seen. Only the second was left |
+| 125 | C1 | A log was closed unheard for want of new keys. A tag added in it was seen and taken out by another, and its writer, moved to a new log, added it again: the tag was back everywhere. A removal now keeps naming what it took out, and what one names is not made again |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

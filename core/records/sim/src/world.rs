@@ -216,7 +216,9 @@ impl World {
             for op in b.ops.iter().filter(|o| o.record == record) {
                 let name = (op.table.clone(), op.record, op.field.clone(), op.member.clone(), op.kind);
                 let mut had: Vec<OpRef> = if op.kind.replaces() { view.get(&name).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).collect()) } else { Vec::new() };
-                let mut replaces = op.replaces.clone();
+                // one that takes out, made again, still names what it took out,
+                // though it had not seen that count: it takes out nothing else
+                let mut replaces: Vec<OpRef> = op.replaces.iter().filter(|r| op.value.is_some() || r.log == b.log || r.n < b.saw(&r.log)).copied().collect();
                 had.sort_unstable();
                 replaces.sort_unstable();
                 if had != replaces || op.creates == there {
