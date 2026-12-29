@@ -23,7 +23,6 @@ const APP = `(() => {
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
-      // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -38,15 +37,23 @@ const APP = `(() => {
       // the first word of its password is what comes of it
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
-      look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
-        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
+        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
       send: a.do === "send" && ((window.__waits = Boolean(window.__away)) ? { ok: true, waits: true } : { ok: true }),
       sendWaiting: a.do === "sendWaiting" && (a.but.includes("d1") ? { sent: 0, waiting: 1, problems: [] } : { sent: window.__waits && !window.__away ? 1 : 0, waiting: 0, problems: [], done: (window.__waits = Boolean(window.__waits && window.__away)) }),
       forward: a.do === "forward" && files.map((f) => ({ ...f, hash: "" })) })[a.do],
+  };
+  // the picture's bytes by its address: a dot, thirty of its bytes at a time
+  const bytes = Uint8Array.from(atob(DOT), (c) => c.charCodeAt(0)), was = window.fetch;
+  window.__parts = [];
+  window.fetch = async (url, how) => {
+    if (!String(url).includes("tok/ev/mail/")) return was(url, how);
+    const at = Number(/\\d+/.exec(how.headers.Range)[0]), end = Math.min(at + 30, bytes.length);
+    window.__parts.push([String(url).split("/").pop(), at].join(" "));
+    return new Response(bytes.slice(at, end), { status: 206, headers: { "content-range": "bytes " + at + "-" + (end - 1) + "/" + bytes.length } });
   };
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
@@ -56,13 +63,16 @@ const APP = `(() => {
   answers.mail = ((was) => (a) => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
-      return { ...l, folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
+      window.__listed = true;
+      return { ...l, ...(window.__labels ? { labels: window.__labels, colours: { ...window.__colours } } : {}), folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
     }
     if (a.do === "move") return { was: a.moves.flatMap((m) => all.filter((e) => m.ids.includes(e.id) && !e.sent).map((e) => {
       const from = filed(e) ?? (e.labels.includes(" archived") ? " archived" : "");
       e.labels = [...e.labels.filter((l) => l !== " archived" && !folders.includes(l)), ...(m.to ? [" archived"] : []), ...(folders.includes(m.to) ? [m.to] : [])];
       return { ids: [e.id], to: from };
     })) };
+    if (a.do === "labelColour") { window.__mail.push(a); window.__colours = { ...window.__colours, [a.label]: a.colour ?? undefined }; return { ok: true }; }
+    if (a.do === "labelPut") { window.__mail.push(a); const o = window.__labels.filter((l) => l !== a.label); o.splice(a.before ? o.indexOf(a.before) : o.length, 0, a.label); window.__labels = o; return { ok: true }; }
     if (a.do === "folderMake") { const folder = a.within ? a.within + "/" + a.name : a.name; folders = [...folders, folder].sort(); return { folder }; }
     if (a.do === "folderRemove") {
       const gone = folders.filter((f) => f === a.folder || f.startsWith(a.folder + "/")), out = all.filter((e) => gone.includes(filed(e))).map((e) => ({ ids: [e.id], to: filed(e) }));
@@ -211,21 +221,28 @@ await look({
       await drops(`"dropped"`);
       await see(`document.querySelectorAll(".reply .attached button").length === 2`, "a second drop does not add to the first");
       await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Discard").click()`);
-      // a file with a viewer is looked at in place, a PDF over the mail; one without is only saved
+      // a file with a viewer is looked at over the mail; one without is only saved
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
       await see(`${views} === "View,View"`, "the PDF and the picture, and only they, do not offer View");
-      const look = `[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("roof.png")).querySelector("c-button").button.click()`;
-      await p.run(look);
-      await see(`document.querySelector(".looked c-preview")?.dataset.state === "done" && ${views} === "View,Hide"`, "an attached picture is not shown");
-      if (await p.run(`window.__mail.filter((a) => a.do === "look").map((a) => a.from).join()`) !== "0,30") found.push("a file is not read in its pieces");
-      await p.run(look);
-      if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View,View"`)) found.push("the picture does not close");
+      const over = `Boolean(document.querySelector(".file-over"))`, bar = (l) => `document.querySelector('.fv-bar [aria-label="${l}"]')`;
+      const view = (name) => p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("${name}")).querySelector("c-button button").click()`);
+      await view("roof.png");
+      await see(`document.querySelector(".file-over c-preview")?.dataset.state === "done" && document.querySelector(".fv-bar .name").textContent === "roof.png" && document.querySelector(".fv-bar .count").textContent === "2 of 2"`, "an attached picture is not shown");
+      if (await p.run(`window.__parts.splice(0).join()`) !== ["0", "30", "60"].map((at) => `322031 ${at}`).join()) found.push("a file is not read in its parts, by its message and place");
+      if (!await p.run(`${bar("Next")}.disabled && !${bar("Previous")}.disabled`)) found.push("the last file offers a next one, or no way to the one before");
+      await p.run(`${bar("Save")}.click()`);
+      await see(`window.__mail.some((a) => a.do === "save" && a.id === "2" && a.index === 1)`, "Save over a file does not save that one");
+      await p.run(`${bar("Back")}.click()`);
+      if (!await p.run(`!${over} && ${shows("A subject that", "2")}`)) found.push("Back does not close the file and leave the message");
+      // Back of the phone and of the header too, and another screen
+      await view("roof.png");
+      await p.run(`import("./app.js").then(async (m) => { window.__took = (await import("./screens/mail/mail.js")).mail.back(); })`);
+      await see(`window.__took === true && !${over} && ${shows("A subject that", "2")}`, "the device's Back does not close the file alone");
       // a PDF covers the mail: no key acts on what is behind it, Esc closes it
       if (width >= 1000) {
-        const over = `Boolean(document.querySelector(".pdf-over"))`;
-        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" ? { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
-        await p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
+        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" && a.action.do === "close" ? void (window.__shutPdf = (window.__shutPdf ?? 0) + 1) : c === "pdf" ? window.__lockedPdf && a.action.do === "info" ? { locked: true } : a.action.do === "unlock" ? { open: false } : { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
+        await view("plan.pdf");
         await see(over, "a PDF does not open over the mail");
         const press = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
         const acts = `window.__mail.filter((a) => !["list", "takeIn", "sendWaiting"].includes(a.do)).length`;
@@ -236,6 +253,64 @@ await look({
           await press("Escape");
           await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
         }
+        // one with a password asks for it over the mail, and can be closed without it
+        await p.run(`window.__lockedPdf = true`);
+        await view("plan.pdf");
+        const tools = `[...document.querySelectorAll(".pdfv-tools button")].filter((b) => b.checkVisibility()).map((b) => b.ariaLabel).join()`;
+        await see(`Boolean(document.querySelector(".pdfv-locked input")) && !${tools}`, "a PDF with a password does not ask for it over the mail");
+        await p.run(`(() => { const f = document.querySelector(".pdfv-locked c-field"); f.value = "tulip-42"; document.querySelector(".pdfv-locked c-button button").click(); })()`);
+        await see(`document.querySelector(".pdfv-locked .wrong")?.textContent.includes("not the password") && !document.querySelector(".pdfv-locked input").value`, "a wrong password is not said, or stays in the field");
+        await p.run(`${bar("Back")}.click()`);
+        await see(`!${over} && window.__shutPdf >= 2`, "a PDF with a password does not close");
+      }
+      // the labels: a colour given to one is on its rows and in its message, and they stand as they are put
+      {
+        const again = () => p.run(`window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+        const inMenu = async (name) => { await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "${name}")`, `no ${name} in the menu`); await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`); await see(`!document.querySelector(".c-menu")`, `${name} leaves the menu open`); };
+        const RED = "rgb(192, 57, 43)", asked = (a) => `JSON.stringify(window.__mail.findLast((x) => x.do.startsWith("label"))) === ${JSON.stringify(JSON.stringify(a))}`;
+        await p.run(`window.__labels = ["house", "tax", "trips"]; window.__colours = { tax: "a colour of later" }; window.__listed = false`);
+        await mail();
+        await see("window.__listed", "the list is not asked for");
+        await pause();
+        const lines = `[...document.querySelectorAll(".label-lines .folder-line")].map((l) => l.dataset.key).join()`;
+        if (width > 720) {
+          await see(`${lines} === "house,tax,trips"`, "the labels are not in the column");
+          const more = (l) => p.run(`document.querySelector('.label-lines [data-key="${l}"] c-iconbutton button').click()`);
+          await more("house");
+          await inMenu("Red");
+          await see(`getComputedStyle(document.querySelector('.label-lines [data-key="house"] .icon')).color === "${RED}"`, "the column does not show a label's colour");
+          await more("trips");
+          await inMenu("Move up");
+          await see(`${lines} === "house,trips,tax" && ${asked({ do: "labelPut", label: "trips", before: "tax" })}`, "Move up does not move a label");
+          // dragged to the end, and what the app then says is no other order
+          await p.run(`(() => { const row = document.querySelector(".label-lines"), a = row.querySelector('[data-key="house"]'), r = a.getBoundingClientRect(), b = [...row.querySelectorAll(".folder-line")].at(-1).getBoundingClientRect(); const ev = (t, on, x, y) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: x, clientY: y })); ev("pointerdown", a.querySelector(".folder"), r.left + 40, r.top + 10); ev("pointermove", row, r.left + 40, r.top + 30); ev("pointermove", row, r.left + 40, b.bottom + 2); ev("pointerup", row, r.left + 40, b.bottom + 2); })()`);
+          await see(`${lines} === "trips,tax,house" && ${asked({ do: "labelPut", label: "house", before: null })}`, "a label is not dragged to the end");
+          await p.run(`document.querySelector('.label-lines [data-key="tax"] .folder').focus(); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }))`);
+          await see(`${lines} === "tax,trips,house" && document.activeElement.textContent === "tax"`, "Alt with an arrow does not move a label");
+          await again();
+          await pause();
+          if (!await p.run(`${lines} === "tax,trips,house"`)) found.push("the labels are in another order once they are read again");
+        } else {
+          const over = () => p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+          await over();
+          await inMenu("house");
+          await see(`document.querySelector(".list-head h1").textContent === "house"`, "a label does not open on a phone");
+          await over();
+          await see(`document.querySelector(".c-menu")`, "the menu over a label's list does not open");
+          // (another menu opens in its place)
+          await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "Colour and place")?.click()`);
+          await inMenu("Red");
+          await mail();
+        }
+        await see(`document.querySelector('.msg[data-id="2"] .label-dot') && getComputedStyle(document.querySelector('.msg[data-id="2"] .label-dot')).backgroundColor === "${RED}" && document.querySelectorAll(".msg .label-dot").length === 1`, "a message's row does not show its label's colour");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/labels-${width}.png`, await p.shot());
+        await row("2");
+        await see(`[...document.querySelectorAll(".tags .chip")].map((c) => Boolean(c.querySelector(".label-dot"))).join() === "false,true"`, "an open message does not show its label's colour");
+        await p.run(`window.__labels = []; window.__colours = {}`);
+        await mail();
+        await see(`!document.querySelector(".label-lines")`, "labels that are gone stay in the column");
+        if (width > 720 && await p.run(`[...document.querySelectorAll(".folders .folder")].some((f) => f.offsetHeight < 34)`)) found.push("the folders are squeezed in a low window");
+        await p.run("window.__labels = null");
       }
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
       const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
@@ -384,6 +459,16 @@ await look({
       const offered = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
       const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
       const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return offered(); };
+      // pressed the moment it is drawn, a button's menu opens all the same
+      if (width < 720) {
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        await p.run(`new MutationObserver((_, o) => { const b = document.querySelector(".phone-acts c-iconbutton button"); if (b) { o.disconnect(); b.click(); } }).observe(document.body, { childList: true, subtree: true })`);
+        await row("1");
+        await see(`document.querySelector(".c-menu")`, "a press as the message is drawn opens no menu");
+        await p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        await see(`!document.querySelector(".c-menu")`, "Esc leaves the menu open");
+      }
       // several at once: picked by their boxes (a held finger on a phone), one
       // act for all of them, one Undo
       await mail();

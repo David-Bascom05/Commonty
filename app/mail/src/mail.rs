@@ -22,13 +22,15 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
+use commonty_app_device::played::Played;
 use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
-use crate::{old, opened};
+use crate::labels::{self, Labels, LABELS};
+use crate::{old, opened, records};
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
@@ -223,6 +225,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
     let folders = crate::folders::here(d).names();
+    let looks = records::here::<Labels>(d, LABELS);
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -248,6 +251,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             found = words::in_short(read.iter().filter(|(id, _)| !words.words.contains_key(*id)));
             deleted = page.deleted.into_iter().filter(|id| words.words.contains_key(id)).collect();
         }
+        let labels = looks.ordered(lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect());
         let list = MailList {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
@@ -256,7 +260,8 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             }).collect(),
             unread: lists::unread(c, &all),
             addresses: Vec::new(),
-            labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
+            colours: looks.colours(&labels),
+            labels,
             folders: crate::folders::shown(&folders, &all),
             not_opened: d.this_sitting().and_then(|s| s.memory(|n: &mut NotOpened| n.0.clone())).unwrap_or_default(),
             next: page.next,
@@ -293,7 +298,7 @@ fn ids_of(whole: &[&Entry]) -> Vec<String> {
 // takes an answer in
 const PIECE: usize = 3 << 20;
 
-/// The attachment being handed to a viewer, between its pieces
+/// The attachment being handed to the file viewer, between its parts
 #[derive(Default)]
 struct Looked(Option<(String, Arc<Vec<u8>>)>);
 impl commonty_app_device::sitting::OfSitting for Looked {
@@ -392,7 +397,7 @@ pub trait MailExt {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
-    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>;
+    fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
@@ -845,7 +850,8 @@ impl MailExt for Device {
                     eprintln!("mail: the folders are looked at later: {e}");
                     false
                 });
-                let changed = filed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                let looks = records::settled::<Labels>(self, LABELS);
+                let changed = filed || looks || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
@@ -890,6 +896,7 @@ impl MailExt for Device {
                     parts: shown.parts,
                     emoji: shown.emoji,
                     attachments: shown.attachments,
+                    token: self.files_token()?,
                     blocked: shown.blocked,
                     note: shown.note,
                     people,
@@ -935,6 +942,14 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
+            Mail::LabelColour { label, colour } => {
+                labels::colour(self, label, colour.as_deref())?;
+                json!({ "ok": true })
+            }
+            Mail::LabelPut { label, before } => {
+                labels::put(self, label, before.as_deref())?;
+                json!({ "ok": true })
+            }
             Mail::Send { to, cc, bcc, subject, body, confirm, files, draft } | Mail::CheckSend { to, cc, bcc, subject, body, confirm, files, draft } => {
                 let attached = crate::drafts::attached(self, files)?;
                 let letter = Letter { to, cc, bcc, subject, body, confirm, files: &attached };
@@ -942,7 +957,7 @@ impl MailExt for Device {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::Aliases(whose) => json!({ "ok": false, "aliases": whose }),
-                    Sent::Later => json!({ "ok": true, "waits": true }),
+                    Sent::Later | Sent::Full => json!({ "ok": true, "waits": true }),
                     Sent::Stopped => return Err("This was changed meanwhile: not sent".into()),
                 }
             }
@@ -993,7 +1008,10 @@ impl MailExt for Device {
             }
             Mail::DraftLastOpen => crate::drafts::last_open(&self.dir)?,
             Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
-            Mail::Look { id, index, from } => self.look(id, *index, *from)?,
+            Mail::Look { id, index } => {
+                let (name, bytes) = self.attachment(id, *index)?;
+                json!(commonty_app_core::commands::view(&name, &bytes))
+            }
             Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
@@ -1018,7 +1036,7 @@ impl MailExt for Device {
         Ok(match send::send(self, &letter, None, false)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
-            Sent::Later | Sent::Stopped => return Err("The mail service did not answer: not sent".into()),
+            Sent::Later | Sent::Full | Sent::Stopped => return Err("The mail service did not answer: not sent".into()),
             Sent::Aliases(whose) => json!({ "ok": false, "aliasOf": whose.into_values().next() }),
         })
     }
@@ -1105,23 +1123,22 @@ impl MailExt for Device {
         self.with_message(id, |raw| message::attachment(raw, index).map(|a| (a.0, a.2)).ok_or_else(|| "no such attachment".into()))
     }
 
-    /// A piece of one attachment for the page's viewer. The message is opened
-    /// once for all of them, and the file held no longer than its last one
-    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String> {
-        use base64::Engine;
+    /// A part of one attachment for the file viewer, at most PIECE. The message
+    /// is opened once for all of them, and the file let go with its last one;
+    /// nothing is given once locked
+    fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String> {
         let sitting = self.this_sitting().ok_or("locked")?;
         let which = format!("{id} {index}");
-        let held = sitting.memory(|l: &mut Looked| l.0.take()).flatten().filter(|(w, _)| *w == which);
-        let bytes = match held.filter(|_| from > 0) {
+        let held = sitting.memory(|l: &mut Looked| l.0.take()).ok_or("locked")?.filter(|(w, _)| *w == which);
+        let all = match held {
             Some((_, b)) => b,
             None => Arc::new(self.attachment(id, index)?.1),
         };
-        let at = from.min(bytes.len());
-        let end = bytes.len().min(at + PIECE);
-        if end < bytes.len() {
-            sitting.memory(|l: &mut Looked| l.0 = Some((which.clone(), bytes.clone())));
-        }
-        Ok(json!({ "size": bytes.len(), "id": which, "data": base64::engine::general_purpose::STANDARD.encode(&bytes[at..end]) }))
+        let at = usize::try_from(start).ok().filter(|at| *at < all.len()).ok_or("past the file's end")?;
+        let end = all.len().min(at + PIECE.min(usize::try_from(len).unwrap_or(PIECE)));
+        let (bytes, total) = (all[at..end].to_vec(), all.len() as u64);
+        sitting.memory(|l: &mut Looked| if end < all.len() { l.0 = Some((which, all)); }).ok_or("locked")?;
+        Ok(Played { bytes, start, total })
     }
 
     /// A link of a message, as listed with it, for the system browser
@@ -1129,19 +1146,32 @@ impl MailExt for Device {
         self.with_message(id, |raw| message::link(raw, index))
     }
 
-    // the newest member mail keys seen, kept in the app's data folder
+    // the member mail keys last seen, kept in the app's data folder and
+    // nowhere else
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
-        let row = |(k, s, g): (String, u64, u64)| Some((commonty_accounts::users::hex32(&k).ok()?, s, g));
-        users.remember_mail_keys(&trust::read(&self.dir, trust::MAIL_KEYS, row)?);
+        use commonty_accounts::users::hex32;
+        let row = |(k, s, g): (String, u64, u64)| Some((hex32(&k).ok()?, s, g));
+        let seen = trust::read(&self.dir, trust::MAIL_KEYS, row)?;
+        // the keys only let more through: without them a count that began
+        // again is refused, as before. An earlier version may have moved the
+        // counts on since, and a key of another count says nothing
+        let row = |(k, s, g, key): (String, u64, u64, String)| Some(((hex32(&k).ok()?, s, g), hex32(&key).ok()?));
+        let keys: std::collections::HashMap<_, _> = trust::read(&self.dir, trust::MAIL_KEYS_WHOLE, row).unwrap_or_default().into_iter().collect();
+        users.remember_mail_keys(&seen.into_iter().map(|at| (at.0, at.1, at.2, keys.get(&at).copied())).collect::<Vec<_>>());
         Ok(())
     }
 
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
-        let v: Vec<(String, u64, u64)> = users
-            .mail_keys_seen()
-            .into_iter()
-            .map(|(k, s, g)| (hex::encode(k), s, g))
-            .collect();
-        trust::write(&self.dir, trust::MAIL_KEYS, &v)
+        let seen = users.mail_keys_seen();
+        let v: Vec<(String, u64, u64)> = seen.iter().map(|(k, s, g, _)| (hex::encode(k), *s, *g)).collect();
+        trust::write(&self.dir, trust::MAIL_KEYS, &v)?;
+        let keys: Vec<(String, u64, u64, String)> = seen.iter().filter_map(|(k, s, g, key)| Some((hex::encode(k), *s, *g, hex::encode((*key)?)))).collect();
+        // one that is damaged begins anew, and a mail goes without it
+        let kept = trust::write(&self.dir, trust::MAIL_KEYS_WHOLE, &keys)
+            .or_else(|_| commonty_storage::kept::write_twice(&self.dir.join(trust::MAIL_KEYS_WHOLE), &serde_json::to_vec(&keys).unwrap_or_default()).map_err(|e| e.to_string()));
+        if let Err(e) = kept {
+            eprintln!("mail: the keys seen are not kept: {e}");
+        }
+        Ok(())
     }
 }

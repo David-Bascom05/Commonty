@@ -13,6 +13,7 @@ mod old;
 mod opened;
 mod outside;
 mod folders;
+mod labels;
 mod rules;
 mod server;
 mod records;
