@@ -264,7 +264,13 @@ fn no_screens_css_reaches_outside_its_screen() {
                         if depth == 0 { break; }
                     }
                     if !p.starts_with('@') {
-                        out.extend(p.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+                        // a comma in brackets, as in `:is(.a, .b)`, ends no selector
+                        let mut inside = 0;
+                        let parts = p.split(|c| {
+                            inside += i32::from("([".contains(c)) - i32::from(")]".contains(c));
+                            c == ',' && inside == 0
+                        });
+                        out.extend(parts.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
                     }
                 }
                 '}' => prelude.clear(),

@@ -215,9 +215,15 @@ pub fn unlocked(now: bool) {
 }
 
 /// What a mail's notice was pressed for (Notify.kt): the message, and to open
-/// it, archive it or answer it. Once
+/// it, archive it or answer it. It stays until `note_taken`
 pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
     commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
+}
+
+/// `note` goes to the window now. False: another ask had it, or another
+/// notice was pressed since
+pub fn note_taken(note: &commonty_app_core::commands::Noted) -> bool {
+    call("noteTaken", &format!("{} {}", note.id, note.act)).is_ok_and(|said| commonty_app_core::commands::noted(&said).is_some())
 }
 
 /// The message whose notice said Archive while the app was unlocked, once

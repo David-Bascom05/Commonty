@@ -985,8 +985,10 @@ await look({
       await see(`document.querySelector(".c-menu")?.innerText.includes("Tomorrow")`, "Send later offers no times");
       await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Tomorrow")).click()`);
       await see(`(() => { const d = new Date(), a = window.__mail.slice(window.__from).find((x) => x.do === "sendLater"); return a?.when === new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8) / 1000; })() && [...document.querySelectorAll(".c-toast")].some((t) => /Sends tomorrow.*when one of your devices is open/u.test(t.textContent))`, "a mail sent later does not say when, and from where");
-      // this one: a mail of before may go meanwhile, its time to Undo over
-      if (await p.run(`window.__mail.slice(window.__from).some((a) => a.do === "send" && a.body.includes("for tomorrow"))`)) found.push("a mail sent later goes at once");
+      // every held mail goes now, so a send of this one would be seen; only this mail
+      // counts, as the forward before it may go out after its Undo too
+      await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
+      if (await p.run(`window.__mail.slice(window.__from).some((a) => a.do === "send" && a.body?.includes("for tomorrow"))`)) found.push("a mail sent later goes at once");
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-${width}.png`, await p.shot());
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       await mail();

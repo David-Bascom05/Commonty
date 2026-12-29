@@ -1,16 +1,22 @@
 # commonty-voice-portal: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Keyboard
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Declined
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Ended
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoPortal
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotBound
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Silent
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Unknown
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
 crate: impl Drop for Closer
+crate: impl Drop for FirstLayout
 crate: impl Drop for Sign
 crate: impl Keyboard
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
+crate: impl Keyboard :: pub fn press(&self, keysym: i32, first: Option<&FirstLayout>, still: &dyn Fn() -> bool) -> Result<(), Error>
 crate: impl Presses
 crate: impl Presses :: pub fn wait(&mut self) -> bool
 crate: impl Shortcut
@@ -24,14 +30,16 @@ crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub const DICTATION: &str
 crate: pub const DICTATION_PATH: &str
-crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
-crate: pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
+crate: pub const LONGEST: Duration
+crate: pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
+crate: pub fn first_layout(address: Option<&str>, still: &dyn Fn() -> bool) -> Result<FirstLayout, Error>
+crate: pub fn keyboard(address: Option<&str>, app_id: &str, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
 crate: pub fn keysym(c: char) -> i32
+crate: pub fn kwin(address: Option<&str>) -> Option<(u32, u32)>
 crate: pub fn press(address: Option<&str>) -> Result<bool, Error>
 crate: pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error>
-crate: pub fn register(address: Option<&str>, app_id: &str)
 crate: pub struct Closer(Option<Connection>)
-crate: pub struct Keyboard
+crate: pub struct FirstLayout
 crate: pub struct Presses
 crate: pub struct Shortcut
 crate: pub struct Shortcut :: pub trigger: Option<String>

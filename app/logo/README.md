@@ -33,6 +33,7 @@ heavier arc and dot, without the tile.
 |---|---|
 | Android launcher, round, splash, themed, the Files drive's root | `res/mipmap-anydpi-v26/`, `res/drawable/ic_logo_*.xml`, `res/values/ic_logo_tile.xml` |
 | Android notifications | `res/drawable/ic_stat_logo.xml` |
+| A TV's home screen: the banner, with the name | `res/drawable-xhdpi/tv_banner.png` |
 | Windows: exe, taskbar, tray, Explorer's drive, installers | `app/tauri/icons/icon.ico`, `nsis-*.bmp`, `wix-*.bmp` |
 | macOS: app, menu bar | `app/tauri/icons/icon.icns`, `tray-template.png` |
 | Linux: launcher, tray, deb, rpm, AppImage | `app/tauri/icons/linux/hicolor/`, `app/tauri/icons/*.png` |

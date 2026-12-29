@@ -245,12 +245,16 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies,Pages' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && !document.querySelector('.fs c-sidebar c-button button').disabled"),
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
     ("SpaceWho", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Who has it'), 300)", "=[...document.querySelectorAll('.fs-pane .fs-past .fact')].map((f) => f.textContent).join() === 'davidCan open and change,samCan only open'"),
     ("SpaceMenu", "document.querySelector('.fs-pane header button').click(); document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 }))",
-     "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Rename,Move,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
+     "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Keep on this device,Rename,Move,Move to ourfamily,Move to garden-club,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
+    // out of it: asked first, with who reads it there
+    ("SpaceAcross", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Move to ourfamily'), 300)",
+     "=document.querySelector('.c-popup')?.textContent.includes('Move overview.txt to ourfamily?') && document.querySelector('.c-popup').textContent.includes('Can open and change: david, ann') && !document.querySelector('.c-popup .c-btn.primary').disabled"),
+    ("SpaceAcrossNot", "document.querySelector('.c-popup .c-btn.quiet').click()", "=!document.querySelector('.c-popup')"),
     ("SpaceRename", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Rename'), 300)", "=document.querySelector('.fs-row .fs-name')?.value === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),
     ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
