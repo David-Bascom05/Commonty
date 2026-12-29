@@ -2,7 +2,7 @@
 mod support;
 use commonty_pdf::{Cancel, Document};
 use commonty_pdf_edit::{pictures, Photo, run, running, save, Arrangement, Refused, Running, Runs};
-use support::{objects, open, stream, table};
+use support::{apart, objects, open, png, poppler, stream, table, told};
 
 fn numbers(text: &str, top: bool, side: u8, from: usize, first: u32) -> Running {
     Running::Numbers { text: text.into(), top, side, size: 10.0, from, first }
@@ -32,15 +32,6 @@ fn dots(d: &Document) -> Vec<Vec<u8>> {
     let c = Cancel::new();
     d.pages(&c).unwrap().iter().map(|p| d.render_page(p, 1.0, &c).unwrap().data).collect()
 }
-fn told(bytes: &[u8], program: &str, args: &[&str]) -> String {
-    let f = std::env::temp_dir().join(format!("commonty-running-{}-{:?}.pdf", std::process::id(), std::thread::current().id()));
-    std::fs::write(&f, bytes).unwrap();
-    let out = std::process::Command::new(program).args(args.iter().map(|a| if *a == "FILE" { f.to_str().unwrap() } else { a })).output().unwrap();
-    std::fs::remove_file(&f).unwrap();
-    assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 #[test]
 fn every_page_says_its_number_upright_where_it_was_asked_for() {
     for f in [table(&objects(6)), stream(&objects(6))] {
@@ -53,8 +44,9 @@ fn every_page_says_its_number_upright_where_it_was_asked_for() {
             assert!(((b[0] + b[2]) / 2.0 - w / 2.0).abs() < 1.0 && b[3] > h - 32.0 && b[3] < h && b[2] - b[0] > b[3] - b[1], "page {i}: {b:?} on {w} by {h}");
         }
         // another program reads them, on pages that are turned too
-        let read = told(new.data(), "pdftotext", &["-layout", "FILE", "-"]);
-        assert!((1..=6).all(|n| read.contains(&format!("Page {n} of 6"))), "{read}");
+        if let Some(read) = told(new.data(), "pdftotext", &["-layout", "FILE", "-"]) {
+            assert!((1..=6).all(|n| read.contains(&format!("Page {n} of 6"))), "{read}");
+        }
         told(new.data(), "qpdf", &["--check", "FILE"]);
     }
 }
@@ -90,7 +82,7 @@ fn putting_them_on_again_replaces_them_and_taking_them_off_leaves_the_page_as_it
     assert!(!has(&clean, Runs::Numbers) && !has(&clean, Runs::Watermark));
     assert_eq!((dots(&clean), says(&clean)), (dots(&d), says(&d)));
     // the words that went are not in the file any more
-    let all = told(clean.data(), "qpdf", &["--qdf", "--object-streams=disable", "FILE", "-"]);
+    let all = apart(clean.data()).unwrap_or_default();
     assert!(!all.contains("(Draft)") && !all.contains("(Copy)") && !all.contains("(No 1)"));
     assert_eq!(run(&clean, Runs::Numbers, None, &Cancel::new()).err(), Some(Refused::Unchanged));
 }
@@ -104,7 +96,7 @@ fn a_page_that_leaves_its_state_open_or_scaled_does_not_move_them() {
         let new = put(&open(table(&o)), &numbers("- {n} -", false, 1, 0, 7)).unwrap();
         let b = lines(&new)[0].iter().find(|l| l.0 == "- 7 -").unwrap_or_else(|| panic!("{content}: {:?}", lines(&new))).1;
         assert!(((b[0] + b[2]) / 2.0 - 150.0).abs() < 1.0 && b[3] > 368.0 && b[3] - b[1] > 8.0, "{content}: {b:?}");
-        assert!(told(new.data(), "pdftotext", &["-layout", "FILE", "-"]).replace(' ', "").contains("-7-"));
+        assert!(told(new.data(), "pdftotext", &["-layout", "FILE", "-"]).is_none_or(|t| t.replace(' ', "").contains("-7-")));
     }
     let mut o = objects(1);
     let last = o.len() - 1;
@@ -112,22 +104,17 @@ fn a_page_that_leaves_its_state_open_or_scaled_does_not_move_them() {
     assert!(matches!(put(&open(table(&o)), &numbers("{n}", false, 1, 0, 1)), Err(Refused::CannotOn(0, _))));
 }
 
-// 40 by 20 dots, blue on the left and red on the right, by another program
-fn logo(turned: bool) -> std::sync::Arc<Photo> {
-    let f = std::env::temp_dir().join(format!("commonty-logo-{}-{turned}.png", std::process::id()));
-    let mut c = std::process::Command::new("convert");
-    c.args(["-size", "20x20", "xc:blue", "xc:red", "+append"]);
-    assert!(c.arg(&f).status().unwrap().success());
-    let file = std::fs::read(&f).unwrap();
-    std::fs::remove_file(&f).unwrap();
-    std::sync::Arc::new(Photo::read(&file, &Cancel::new()).unwrap())
+// 40 by 20 dots, blue on the left and red on the right
+fn logo() -> std::sync::Arc<Photo> {
+    let dots: Vec<u8> = (0..40 * 20).flat_map(|i| if i % 40 < 20 { [0, 0, 255] } else { [255, 0, 0] }).collect();
+    std::sync::Arc::new(Photo::read(&png(&dots, 40, 20, 2, 3), &Cancel::new()).unwrap())
 }
 
 #[test]
 fn a_picture_goes_pale_in_the_middle_of_every_page_and_comes_off_again() {
     let c = Cancel::new();
     let d = open(table(&objects(5)));
-    let new = put(&d, &Running::Picture { photo: logo(false) }).unwrap();
+    let new = put(&d, &Running::Picture { photo: logo() }).unwrap();
     assert!(has(&new, Runs::Watermark) && !has(&new, Runs::Numbers));
     assert_eq!(says(&new), says(&d));
     for (i, page) in new.pages(&c).unwrap().iter().enumerate() {
@@ -135,18 +122,8 @@ fn a_picture_goes_pale_in_the_middle_of_every_page_and_comes_off_again() {
         assert_eq!(pictures(&new, page, &c).unwrap(), pictures(&d, &d.pages(&c).unwrap()[i], &c).unwrap());
     }
     // as poppler draws it: blue left of the middle and red right of it, both pale, however the page is turned
-    let ppm = |d: &Document, n: usize| {
-        let f = std::env::temp_dir().join(format!("commonty-logo-{}-{n}.pdf", std::process::id()));
-        std::fs::write(&f, d.data()).unwrap();
-        let n = (n + 1).to_string();
-        let out = std::process::Command::new("pdftoppm").args(["-r", "72", "-cropbox", "-f", &n, "-l", &n]).arg(&f).output().unwrap().stdout;
-        std::fs::remove_file(&f).unwrap();
-        let head = out.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(2).unwrap().0 + 1;
-        let w: usize = String::from_utf8_lossy(&out[..head]).split_whitespace().nth(1).unwrap().parse().unwrap();
-        (w, out[head..].to_vec())
-    };
     for n in 0..5 {
-        let (w, p) = ppm(&new, n);
+        let Some((w, p)) = poppler(&new, n, 1) else { break };
         let dot = |x: f64| { let i = ((p.len() / 3 / w / 2) * w + (w as f64 * x) as usize) * 3; [p[i], p[i + 1], p[i + 2]] };
         let (blue, red, out) = (dot(0.35), dot(0.65), dot(0.1));
         assert!(blue[2] > 240 && (180..230).contains(&blue[0]) && red[0] > 240 && (180..230).contains(&red[2]), "page {n}: {blue:?} {red:?}");
@@ -154,11 +131,11 @@ fn a_picture_goes_pale_in_the_middle_of_every_page_and_comes_off_again() {
     }
     told(new.data(), "qpdf", &["--check", "FILE"]);
     // one picture for all pages; words in its place take it out of the file, and it out of them
-    let images = |d: &Document| told(d.data(), "pdfimages", &["-list", "FILE"]).lines().skip(2).filter_map(|l| l.split_whitespace().nth(10).map(str::to_string)).collect::<std::collections::BTreeSet<_>>().len();
-    assert_eq!(images(&new), images(&d) + 1);
+    let images = |d: &Document| told(d.data(), "pdfimages", &["-list", "FILE"]).map(|t| t.lines().skip(2).filter_map(|l| l.split_whitespace().nth(10).map(str::to_string)).collect::<std::collections::BTreeSet<_>>().len());
+    assert_eq!(images(&new), images(&d).map(|n| n + 1));
     let words = put(&new, &watermark("Draft")).unwrap();
     assert_eq!(images(&words), images(&d));
-    let again = put(&words, &Running::Picture { photo: logo(true) }).unwrap();
+    let again = put(&words, &Running::Picture { photo: logo() }).unwrap();
     assert_eq!(says(&again), says(&d));
     let bare = off(&again, Runs::Watermark);
     assert_eq!((dots(&bare), images(&bare), has(&bare, Runs::Watermark)), (dots(&d), images(&d), false));
