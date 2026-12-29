@@ -135,8 +135,10 @@ appears. Replies to outside addresses are not built yet; the message says so.
   then. A deleted message's words go with it. The file lost, it is made again.
 - Several selected messages are labelled at once, and a label is a whole
   conversation's.
-- A search looks through the inbox, the archive and the sent mail at once, and
-  through spam from there. Each word typed has to be said somewhere in a
+- A search looks through the inbox, the archive, the folders and the sent mail
+  at once, and each message found says where it is when that is not the inbox.
+  Begun in a folder, a label or the like, it is a press away in that alone, and
+  ends there again. Spam and the Trash are searched from there. Each word typed has to be said somewhere in a
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
   `label:`, `has:attachment`, `is:unread`, `is:read` and `is:starred` mean what

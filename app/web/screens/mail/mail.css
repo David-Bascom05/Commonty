@@ -81,6 +81,7 @@
 .msg .start { font-size: var(--t-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .msg .below .subj { flex: 1; min-width: 0; }
+.msg .stands-in { flex: 0 1 auto; max-width: 45%; padding: 0 6px; border-radius: 4px; background: var(--line-soft); color: var(--ink-2); font-size: var(--t-xs); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a row's box: under the mouse, and on every row while some are picked */
 .msg .star { display: flex; flex: none; position: relative; color: var(--ink-3); }
 .msg .star::after { content: ""; position: absolute; inset: -8px -6px; }
@@ -265,7 +266,7 @@
   .phone-tabs c-tabs { flex: 1; min-width: 0; }
   .mail.narrowed .list-head { display: flex; height: auto; min-height: 52px; background: var(--ground); order: 1; border-bottom: 0; }
   .list-head h1 { white-space: normal; overflow-wrap: anywhere; }
-  .list > c-notice, .not-opened { order: 2; }
+  .list > c-notice, .not-opened, .pick-rest.of-one { order: 2; }
   .items { order: 3; }
   .items { margin-top: 8px; }
   .items .day { display: none; }

@@ -67,6 +67,8 @@ const APP = `(() => {
   answers.mail = ((was) => (a) => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
+      // a search finds what is out of the inbox too
+      if (a.filter.text && !a.filter.archived && !a.filter.folder && !a.filter.spam && !a.filter.trash) l.entries = [...l.entries, ...was({ ...a, filter: { ...a.filter, archived: true } }).entries.filter((e) => !l.entries.some((x) => x.id === e.id))];
       window.__listed = true;
       // on a row, a star is its whole conversation's
       const lit = (e) => [e, ...older.filter((o) => e.conversation?.includes(o.id))].some((x) => x.starred);
@@ -512,6 +514,23 @@ await look({
       await see(`!${there("1")} && ${tells("Moved to Work")}`, "a message moved to a folder stays in the inbox");
       await inFolder("Work");
       await see(`${here} === "1"`, "a message moved to a folder is not in it");
+      // searched from there: all mail, each saying where it stands, or that folder alone
+      const search = (text) => p.run(`(() => { window.__mail = window.__mail.filter((a) => a.do !== "list"); document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "${text}" })); })()`);
+      const last = (is) => `(({ filter: f }) => ${is})(window.__mail.findLast((a) => a.do === "list") ?? { filter: {} })`;
+      const only = (words) => `[...document.querySelectorAll(".pick-rest button")].filter((b) => b.checkVisibility() && b.textContent === "${words}")`;
+      await search("boiler");
+      await see(`${last("f.text === 'boiler' && !f.folder")} && ${only("Only in Work")}.length === 1`, "a search from a folder does not offer that folder alone");
+      await see(`document.querySelector('.msg[data-id="1"] .stands-in')?.textContent === "Work"`, "a message found does not say which folder it is in");
+      if (await p.run(`(() => { const r = document.querySelector('.msg[data-id="1"]'), b = r.querySelector(".stands-in").getBoundingClientRect(); return b.width < 10 || b.right > r.getBoundingClientRect().right; })()`)) found.push("the folder of a message found is cut off");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/found-${width}.png`, await p.shot());
+      await p.run(`${only("Only in Work")}[0].click()`);
+      await see(`${last("f.text === 'boiler' && f.folder === 'Work'")} && ${only("In all mail")}.length === 1 && ${here} === "1" && !document.querySelector(".stands-in")`, "a search is not of the folder alone");
+      await search("boiler loud");
+      await see(last("f.text === 'boiler loud' && f.folder === 'Work'"), "a search typed on leaves its folder");
+      await p.run(`${only("In all mail")}[0].click()`);
+      await see(last("f.text === 'boiler loud' && !f.folder"), "a search does not go back to all mail");
+      await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
+      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length`, "a search that ends does not go back to its folder");
       await row("1");
       await see(shows("About the boiler", "1"), "a message in a folder does not open");
       if (await p.run(`document.querySelector(".reader .tags")?.innerText.includes("Work")`)) found.push("a folder's name stands at its mail as a label");
