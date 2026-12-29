@@ -264,9 +264,10 @@ impl Device {
 
     /// The public half of a key made for the box: one the account has for it
     /// already, so a claim whose answer was lost is made again with the same,
-    /// or a new one, kept before the claim
+    /// or a new one, kept before the claim. Never one taken off the list: the
+    /// box added again is on it
     fn key_for(&self, box_key: &str, from_stick: bool) -> Result<String, String> {
-        if let Some((public, _)) = self.box_keys()?.0.keys_of(box_key).into_iter().next() {
+        if let Some(public) = self.box_keys()?.0.to_claim_with(box_key) {
             return Ok(public);
         }
         self.new_key_for(box_key, from_stick).map(|(public, _)| public)
