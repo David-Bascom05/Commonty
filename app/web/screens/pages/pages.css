@@ -583,5 +583,5 @@
 .pages-screen .pedge.right { right: 0; }
 .pages-screen .pedge::after { content: ""; width: 6px; height: min(48px, 50%); border: 1px solid var(--paper); border-radius: 3px; background: var(--navy); }
 .pages-screen .pthen .stands > :is(.pstand, .pedge) { display: none; }
-@media (hover: hover) { .pages-screen .stands:not(:hover, :focus-within, .drawn) > :is(.pstand, .pedge) { opacity: 0; } }
+@media (hover: hover) { .pages-screen .stands:not(:hover):not(:focus-within):not(.drawn) > :is(.pstand, .pedge) { opacity: 0; } }
 @media (forced-colors: active) { .pages-screen .pedge::after { background: ButtonText; } }
