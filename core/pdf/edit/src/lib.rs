@@ -7,29 +7,69 @@
 //! the caller gets it: nothing here touches a disk.
 //!
 //! A file is only changed when it reads without guessing. One that was
-//! repaired, whose page tree has holes, or that is encrypted is refused.
+//! repaired or whose page tree has holes is refused. One with a password keeps it: whatever is
+//! written into it is locked with its own key.
 #![forbid(unsafe_code)]
 
 mod anew;
 mod append;
 mod arrange;
+mod contents;
+mod details;
+mod crop;
 mod cut;
+mod album;
+mod attached;
+mod blank;
+mod flat;
 mod forms;
 mod join;
+mod layered;
 pub mod lines;
+mod lighter;
+mod linked;
+mod lock;
+mod made;
 mod marks;
+mod mended;
+mod parted;
+mod photo;
 mod redact;
 mod retype;
+mod rewrap;
 mod rewrite;
+mod sheets;
+mod shifted;
+mod running;
+mod totals;
 mod write;
 
+pub use shifted::{pictures, shift, LEAST_PICTURE};
+pub use sheets::{sheets, Sheets};
 pub use arrange::{may_save, save, Arrangement, Placed};
-pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
+pub use contents::{contents, Entry, To, DEEPEST, MOST_LINES, MOST_TITLE};
+pub use details::{bared, details, tell, Details, MOST_SAID};
+pub use crop::{crop, LEAST_PAGE};
+pub use album::{album, MOST_ALBUM};
+pub use attached::{attach, attached, attachment, detach, Attached, MOST_ATTACHED};
+pub use blank::{blanks, is_blank, seen_part, MOST_BLANK};
+pub use flat::flat;
+pub use forms::{fields, fill, has_form, has_sums, totals, Field, Kind};
 pub use join::join;
-pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use layered::keep_layers;
+pub use lighter::{lighter, Detail};
+pub use linked::{link, Linked, LEAST_LINK};
+pub use lock::{lock, unlock, MOST_PASSWORD, SEAL_RANDOM};
+pub use made::{make, Letters, Made, Making, Of, LEAST_FIELD, SIZES};
+pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use mended::{is_damaged, mended, Lost};
+pub use parted::{parted, Part};
+pub use photo::{pictured, Photo, MOST_FILE};
 pub use redact::{redact, Redacted};
 pub use retype::{retype, typed, Typed};
 pub use rewrite::may_delete;
+pub use running::{run, running, Running, Runs, MOST_RUNNING};
+pub use totals::{How, Total};
 
 use std::fmt;
 
@@ -38,7 +78,7 @@ use std::fmt;
 pub enum Refused {
     /// the file has a fault that adding to it could make worse: which
     Damaged(&'static str),
-    /// encrypted: what is added would have to be too
+    /// locked in a way that what is added could not be, or a locked PDF whose pages would go into another
     Encrypted,
     /// the arrangement is the file's own
     Unchanged,
@@ -48,6 +88,8 @@ pub enum Refused {
     TooMuch,
     /// a mark that is nowhere on its page
     OffPage,
+    /// a paragraph that would be longer than there is room for
+    NoRoom,
     /// a letter that text put on a page cannot have yet
     Letter(char),
     /// what is under a box cannot be taken out: why
@@ -63,11 +105,12 @@ impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refused::Damaged(what) => write!(f, "the file is damaged: {what}"),
-            Refused::Encrypted => write!(f, "the file is encrypted"),
+            Refused::Encrypted => write!(f, "its lock cannot be kept"),
             Refused::Unchanged => write!(f, "nothing was changed"),
             Refused::OtherFile => write!(f, "these changes are not for this file"),
             Refused::TooMuch => write!(f, "more than one save takes"),
             Refused::OffPage => write!(f, "the mark is not on the page"),
+            Refused::NoRoom => write!(f, "there is no room for so many words"),
             Refused::Letter(c) => write!(f, "the font has no {c:?}"),
             Refused::Cannot(why) => write!(f, "{why}"),
             Refused::CannotOn(page, why) => write!(f, "page {}: {why}", page + 1),

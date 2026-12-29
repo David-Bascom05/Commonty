@@ -5,10 +5,11 @@
 //! written to the person's own file, never to a team's records (P12)
 use crate::links::{self, From, Link, To};
 use crate::model::*;
-use crate::notify::{NoteKind, Reach, Scope, KINDS};
-use crate::store::{Entity, Key};
+use crate::notify::{Note, NoteKind, NoteState, Reach, Say, Scope, KINDS};
+use crate::store::{Entity, Key, NOW};
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 fn s(v: &Value, k: &str) -> String {
@@ -19,11 +20,44 @@ fn on(v: &Value) -> bool {
     v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)
 }
 
+// a note of the inbox in words, as the inbox itself says it (inbox.js)
+fn say_of(n: &Value) -> Option<Say> {
+    let kind: NoteKind = serde_json::from_value(n["kind"].clone()).ok()?;
+    let (by, key, title, detail) = (s(n, "byName"), s(n, "key"), s(n, "title"), s(n, "detail"));
+    let project = s(n, "projectName");
+    let (said, text) = match s(n, "what").as_str() {
+        "assigned" => (format!("{by} assigned you {key}"), title),
+        "unassigned" => (format!("{by} took you off {key}"), title),
+        "mentioned" => (format!("{by} mentioned you in {}", if key.is_empty() { &project } else { &key }), detail),
+        "comment" => (format!("{by} commented on {key}"), detail),
+        "status" if !detail.is_empty() => (format!("{by} set {key} to {detail}"), title),
+        "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
+        "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
+        "reminder" => (format!("Reminder: {key}"), title),
+        "triage" => (format!("{by} filed {key} for triage"), title),
+        "update" => (format!("{by} posted an update on {project}"), detail),
+        "answered" => (format!("{by} answered an update on {project}"), detail),
+        _ => (format!("{by} changed {key}"), title),
+    };
+    let from = json!({ "kind": "inbox" });
+    let place = match (n["issue"].as_str(), n["project"].as_str()) {
+        (Some(i), _) => json!({ "kind": "issue", "id": i, "from": from }),
+        (None, Some(p)) => json!({ "kind": "project", "team": n["team"], "project": p, "from": from }),
+        (None, None) => from,
+    };
+    // one line for an issue: the newest said of it
+    let about = n["issue"].as_str().map_or_else(|| s(n, "id"), String::from);
+    Some(Say { kind, about, title: said, text, place })
+}
+
 impl Workspace {
     pub(crate) fn handle_more(&mut self, what: &str, a: &Value, now: i64) -> Result<Value, String> {
         match what {
             "inbox" => {
                 self.tick(now);
+                if self.said.is_some() {
+                    self.remind(now);
+                }
                 Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
             }
             "note" => self.note(a, now),
@@ -64,7 +98,35 @@ impl Workspace {
                 }
                 let hide = of.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| h.len() <= 40).take(20).map(String::from).collect();
                 let shape = crate::model::View { layout: word("layout")?, group: word("group")?, swimlane: word("lanes")?, order: word("order")?, filter, hide, ..Default::default() };
+                // the groups folded to their heads, by what the list is grouped by
+                let mut shape = shape;
+                let folded: serde_json::Map<String, Value> = of.get("folded").and_then(|f| f.as_object()).into_iter().flatten().filter(|(by, _)| by.len() <= 40).take(20).filter_map(|(by, keys)| {
+                    let keys: Vec<&str> = keys.as_array()?.iter().filter_map(|k| k.as_str()).filter(|k| k.len() <= 200).take(200).collect();
+                    (!keys.is_empty()).then(|| (by.clone(), json!(keys)))
+                }).collect();
+                shape.more.insert(crate::notify::FOLDED.into(), folded.into());
                 let at = self.personal.set_shape(&place, shape, now);
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
+            // words begun and not sent, kept until they are
+            "draft" => {
+                let (of, words) = (s(a, "of"), a.get("words").cloned().unwrap_or(Value::Null));
+                if of.is_empty() || of.len() > 200 || !(words.is_null() || words.is_string() || words.is_object()) {
+                    return Err("not a draft".into());
+                }
+                let at = self.personal.set_draft(&of, words, now)?;
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
+            // told of an issue again at a time, or not any more
+            "remind" => {
+                let (id, at) = (s(a, "id"), a.get("at").and_then(|t| t.as_i64()));
+                self.find(&id)?;
+                if at.is_some_and(|t| t <= now || t > now + 5 * 366 * 86_400) {
+                    return Err("Choose a time that is still to come".into());
+                }
+                self.personal.set_reminder(&id, at, now);
                 self.save_personal()?;
                 Ok(json!({ "at": at }))
             }
@@ -73,7 +135,7 @@ impl Workspace {
                 let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;
                 let reach: Reach = serde_json::from_value(a.get("reach").cloned().unwrap_or(Value::Null)).map_err(|_| "off, inbox or popup")?;
                 self.personal.settings.reach.insert(kind, reach);
-                self.personal.settings.at = now;
+                self.personal.settings.changed(now);
                 self.save_personal()?;
                 Ok(self.notify_settings())
             }
@@ -106,8 +168,9 @@ impl Workspace {
                 }
                 Ok(json!({ "issues": out }))
             }
-            "library" => Ok(json!({ "items": self.library.offer().into_iter().map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
+            "library" => Ok(json!({ "items": self.library.offer().into_iter().filter(|x| x.1.to_lowercase().contains(&s(a, "text").to_lowercase())).map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
             "pickIssues" => Ok(self.pick_issues(&s(a, "text"))),
+            "linkedFromGit" => Ok(self.linked_from_git(a)),
             "linkFromGit" => self.link_from_git(a, now),
             "gitFollow" => {
                 let t = self.at(&s(a, "team"))?;
@@ -191,20 +254,85 @@ impl Workspace {
         self.teams.iter().position(|e| e.team.projects().iter().any(|p| p.id == id)).ok_or_else(|| "no such project".to_string())
     }
 
+    /// `teams` were just shared with the person: the first look at one of them
+    /// says what they were given in it
+    pub fn given(&mut self, teams: impl IntoIterator<Item = String>) {
+        for t in teams {
+            self.seen.entry(t).or_default().given = true;
+        }
+    }
+
     /// What every team's merged changes tell the person since last looked
     pub fn notice(&mut self) {
-        let me = self.me.clone();
         let mut changed = false;
-        for e in &self.teams {
+        let mut away: Vec<HashSet<String>> = self.teams.iter().map(|e| e.team.moved().filter(|i| self.leads(i) != **i).map(String::from).collect()).collect();
+        for (t, e) in self.teams.iter().enumerate() {
             let seen = self.seen.entry(e.team.id.clone()).or_default();
+            seen.away = std::mem::take(&mut away[t]);
             let before = self.personal.inbox.len();
             let subs = self.personal.subs.len();
-            crate::notify::scan(&e.team, &me, seen, &mut self.personal);
+            crate::notify::scan(&e.team, &e.me, seen, &mut self.personal);
             changed |= self.personal.inbox.len() != before || self.personal.subs.len() != subs;
         }
         if changed || self.personal_unsaved {
             let _ = self.save_personal();
         }
+    }
+
+    /// What came into the inbox since the last look and is to be told outside
+    /// the app too, each once. The first look tells nothing: what was there
+    /// waits in the inbox
+    pub fn to_say(&mut self, now: i64) -> Vec<Say> {
+        let ids = |w: &Workspace| w.personal.inbox.iter().map(|n| n.id.clone()).collect::<HashSet<String>>();
+        if self.said.is_none() {
+            self.said = Some(ids(self));
+        }
+        self.notice();
+        self.remind(now);
+        let held = ids(self);
+        let before = self.said.replace(held).unwrap_or_default();
+        if self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
+            return vec![];
+        }
+        let inbox = self.inbox(now, false);
+        let new = |n: &&Value| n["popup"] == true && n["read"] == false && !before.contains(&s(n, "id"));
+        // the oldest first: of one issue's the last said stands
+        inbox["notes"].as_array().into_iter().flatten().rev().filter(new).filter_map(say_of).collect()
+    }
+
+    // a reminder whose time has come goes into the inbox, on each device as the
+    // same note. Not before the first look for what is to be told: it is new
+    fn remind(&mut self, now: i64) {
+        let me = self.me.clone();
+        let mut some = false;
+        for (id, at) in self.personal.due_reminders(now) {
+            let Some((t, i)) = self.issue_ref(&id).filter(|(_, i)| !i.deleted) else { continue };
+            self.personal.add(Note {
+                id: crate::notify::reminder_id(&id, at), kind: NoteKind::Due, what: "reminder".into(), team: self.teams[t].team.id.clone(), project: i.project,
+                issue: Some(id), by: me.clone(), at, detail: String::new(), popup: true, more: Default::default(),
+            });
+            some = true;
+        }
+        if some {
+            let _ = self.save_personal();
+        }
+    }
+
+    /// The next time a reminder is to be told
+    pub fn next_reminder(&self, now: i64) -> Option<i64> {
+        self.personal.reminders().map(|r| r.1).filter(|t| *t > now).min()
+    }
+
+    /// The person's open issues due on `day`, to be told that day
+    pub fn due_on(&self, day: crate::date::Date, now: i64) -> Vec<(String, Say)> {
+        let alarms = self.alarms(now);
+        let day = json!(day);
+        let of = |a: &Value| {
+            let id = s(a, "issue");
+            let title = format!("{} is due today", s(a, "key"));
+            (id.clone(), Say { kind: NoteKind::Due, about: id.clone(), title, text: s(a, "title"), place: json!({ "kind": "issue", "id": id }) })
+        };
+        alarms["alarms"].as_array().into_iter().flatten().filter(|a| a["due"] == day && a["popup"] == true).map(of).collect()
     }
 
     /// Git's records this device holds, followed: links for the issues
@@ -216,8 +344,8 @@ impl Workspace {
             if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
                 self.teams[t].team.set_git(git.clone());
             }
-            let (rung, _) = self.teams[t].team.rung_of(&self.me, 0);
-            if rung < Rung::Write || self.access_kind() == Kind::Guest {
+            let (rung, _) = self.teams[t].team.rung_of(&self.teams[t].me, NOW);
+            if rung < Rung::Write || self.teams[t].team.access().kind(&self.teams[t].me) == Kind::Guest {
                 continue;
             }
             // links first; the statuses of what they link on the second pass
@@ -231,38 +359,40 @@ impl Workspace {
         }
     }
 
-    fn access_kind(&self) -> Kind {
-        self.teams.first().map_or(Kind::Person, |e| e.team.access().kind(&self.me))
-    }
-
     fn issue_ref(&self, issue: &str) -> Option<(usize, Issue)> {
         let t = self.find(issue).ok()?;
         Some((t, self.teams[t].team.issue(issue)?))
     }
 
+    // an issue's status as its list shows it: `later` for a started one past
+    // the first of them
+    fn standing(&self, t: usize, i: &Issue) -> Value {
+        let all = self.teams[t].team.statuses();
+        let first = all.iter().find(|x| x.kind == StatusKind::Started).map(|x| &x.id);
+        all.iter().find(|x| x.id == i.status).map_or(Value::Null, |x| json!({ "name": x.name, "kind": x.kind, "later": x.kind == StatusKind::Started && first != Some(&x.id) }))
+    }
+
     fn inbox(&self, now: i64, archived: bool) -> Value {
-        let notes: Vec<Value> = self
-            .personal
-            .shown(now, archived)
-            .into_iter()
-            .map(|(n, st)| {
-                let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
-                let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
-                let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
-                let detail = match n.what.as_str() {
-                    "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
-                    "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
-                    _ => n.detail.clone(),
-                };
-                json!({
-                    "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
-                    "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
-                    "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
-                    "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
-                })
+        let told = |(n, st): (&Note, NoteState)| {
+            let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
+            let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
+            let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
+            let detail = match n.what.as_str() {
+                "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
+                "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
+                _ => n.detail.clone(),
+            };
+            json!({
+                "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
+                "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
+                "status": issue.as_ref().map(|(t, i)| self.standing(*t, i)),
+                "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
+                "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
             })
-            .collect();
-        json!({ "notes": notes, "unread": self.personal.unread(now) })
+        };
+        let notes: Vec<Value> = self.personal.shown(now, archived).into_iter().map(told).collect();
+        let later: Vec<Value> = if archived { vec![] } else { self.personal.snoozed(now).into_iter().map(told).collect() };
+        json!({ "notes": notes, "later": later, "unread": self.personal.unread(now) })
     }
 
     fn note(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -323,7 +453,7 @@ impl Workspace {
                 st.off.remove(&(scope, k));
             }
         }
-        st.at = now;
+        st.changed(now);
         self.save_personal()?;
         Ok(self.notify_settings())
     }
@@ -344,7 +474,7 @@ impl Workspace {
             "off": st.off.iter().map(|(sc, k)| json!({ "scope": sc, "kind": k, "name": self.scope_name(sc) })).collect::<Vec<_>>(),
             "teams": self.teams.iter().map(|e| json!({ "id": e.team.id, "name": e.team.settings().name,
                 "projects": e.team.projects().into_iter().map(|p| json!({ "id": p.id, "name": p.name,
-                    "subscribed": self.personal.projects.get(&p.id).map(|s| s.on).unwrap_or(p.lead.as_deref() == Some(self.me.as_str())) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+                    "subscribed": self.personal.projects.get(&p.id).map(|s| s.on).unwrap_or(p.lead.as_deref() == Some(e.me.as_str())) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         })
     }
 
@@ -357,14 +487,15 @@ impl Workspace {
         for (t, e) in self.teams.iter().enumerate() {
             for i in e.team.issues() {
                 let Some(due) = i.due else { continue };
-                let mine = i.assignee.as_deref() == Some(self.me.as_str()) || self.personal.subscribed(&i.id);
+                let mine = i.assignee.as_deref() == Some(e.me.as_str()) || self.personal.subscribed(&i.id);
                 if !mine || i.archived.is_some() || e.team.status_kind(&i.status).is_some_and(|k| k.closed()) || due > today.add_days(7) {
                     continue;
                 }
                 if self.personal.settings.decide(NoteKind::Due, &e.team.id, i.project.as_deref(), Some(&i.id)) == Reach::Off {
                     continue;
                 }
-                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today,
+                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today, "status": self.standing(t, &i), "teamName": e.team.settings().name,
+                                       "projectName": i.project.as_ref().and_then(|p| e.team.projects().into_iter().find(|x| &x.id == p)).map(|p| p.name),
                                        "popup": self.personal.settings.reach_of(NoteKind::Due) == Reach::Popup })));
             }
         }
@@ -394,7 +525,7 @@ impl Workspace {
         Ok(json!({
             "links": self.links_json(&mine), "repos": acting, "subscribed": self.personal.subscribed(id),
             "muted": st.muted.contains(&Scope::Issue(id.into())),
-            "rung": team.rung_of(&self.me, 0).0,
+            "rung": team.rung_of(&self.teams[t].me, NOW).0,
         }))
     }
 
@@ -423,9 +554,9 @@ impl Workspace {
         let lead = project.and_then(|p| p.lead);
         Ok(json!({
             "links": shown, "pulls": pulls,
-            "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.me.as_str())),
+            "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.teams[t].me.as_str())),
             "muted": self.personal.settings.muted.contains(&Scope::Project(id.into())),
-            "rung": team.rung_of(&self.me, 0).0,
+            "rung": team.rung_of(&self.teams[t].me, NOW).0,
         }))
     }
 
@@ -465,7 +596,7 @@ impl Workspace {
             From::Issue(i) => self.find(i)?,
         };
         let need = links::needs(&from, &to);
-        if self.teams[t].team.rung_of(&self.me, 0).0 < need {
+        if self.teams[t].team.rung_of(&self.teams[t].me, NOW).0 < need {
             return Err(if need == Rung::Manage { "linking a repository takes Manage on the team".into() } else { "linking takes Write on the team".into() });
         }
         let closes = a.get("closes").and_then(|c| c.as_bool()).unwrap_or(false);
@@ -510,16 +641,44 @@ impl Workspace {
         json!({ "issues": rows })
     }
 
-    /// "Link issue" from a pull request's page in Git, named there by
-    /// `owner/name`
-    fn link_from_git(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+    // a pull request's or a Git issue's end of a link, as Git's page names it
+    fn git_end(&self, a: &Value) -> Result<To, String> {
         let name = s(a, "repo");
-        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?;
-        let pull = a.get("pull").and_then(|p| p.as_u64()).ok_or("which pull request")?;
+        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?.id;
+        let number = |k: &str| a.get(k).and_then(|p| p.as_u64());
+        match (number("pull"), number("gitIssue")) {
+            (Some(pull), None) => Ok(To::Pull { repo, pull }),
+            (None, Some(number)) => Ok(To::GitIssue { repo, number }),
+            _ => Err("which pull request or issue".into()),
+        }
+    }
+
+    /// The issues linked to a pull request or a Git issue, for its page in Git
+    fn linked_from_git(&self, a: &Value) -> Value {
+        let mut out = vec![];
+        if let Ok(to) = self.git_end(a) {
+            for (t, e) in self.teams.iter().enumerate() {
+                let write = e.team.rung_of(&e.me, NOW).0 >= Rung::Write;
+                for l in links::links(&e.team).into_iter().filter(|l| l.to == to) {
+                    let From::Issue(id) = &l.from else { continue };
+                    let Some(i) = e.team.issue(id) else { continue };
+                    out.push(json!({ "link": l.id, "id": i.id, "key": self.key(t, &i), "title": i.title, "closes": l.closes, "write": write,
+                        "done": e.team.status_kind(&i.status).is_some_and(|k| k.closed()) }));
+                }
+            }
+        }
+        json!({ "issues": out })
+    }
+
+    /// "Link issue" from a pull request's or an issue's page in Git, named
+    /// there by `owner/name`
+    fn link_from_git(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let to = self.git_end(a)?;
+        let repo = to.repo().unwrap_or_default().to_string();
         let issue = s(a, "issue");
-        let r = self.link(&json!({ "from": { "on": "issue", "id": issue }, "to": { "kind": "pull", "repo": repo.id, "pull": pull }, "closes": a.get("closes") }), now)?;
+        let r = self.link(&json!({ "from": { "on": "issue", "id": issue }, "to": to, "closes": a.get("closes") }), now)?;
         let (t, i) = self.issue_ref(&issue).ok_or("no such issue")?;
-        let acting = links::acting(&links::links(&self.teams[t].team), &i).contains(&repo.id);
+        let acting = links::acting(&links::links(&self.teams[t].team), &i).contains(&repo);
         Ok(json!({ "id": r["id"], "key": self.key(t, &i), "acting": acting }))
     }
 
@@ -535,7 +694,7 @@ impl Workspace {
             if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
                 self.teams[t].team.set_git(git.clone());
             }
-            if self.teams[t].team.rung_of(&self.me, 0).0 < Rung::Write {
+            if self.teams[t].team.rung_of(&self.teams[t].me, NOW).0 < Rung::Write {
                 continue;
             }
             for _ in 0..2 {
@@ -555,7 +714,7 @@ impl Workspace {
     pub fn database_rows(&self, team: &str) -> Vec<Value> {
         let Ok(t) = self.at(team) else { return vec![] };
         let e = &self.teams[t].team;
-        let write = e.rung_of(&self.me, 0).0 >= Rung::Write;
+        let write = e.rung_of(&self.teams[t].me, NOW).0 >= Rung::Write;
         e.issues().into_iter().filter(|i| i.archived.is_none()).map(|i| json!({ "id": i.id, "key": self.key(t, &i), "title": i.title, "status": i.status, "readOnly": !write })).collect()
     }
 }
