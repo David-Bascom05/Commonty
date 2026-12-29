@@ -85,6 +85,8 @@ fn hostile_shapes() {
     let csv = format!("name,url,username,password\n{long},https://x.example,{long},{long}\n");
     let p = import::parse_any(csv.as_bytes(), None, None, None).unwrap();
     assert!(p.items[0].record["login"]["password"].as_str().unwrap().len() <= 40_000);
+    // and each cut is said
+    assert_eq!(p.skipped.len(), 3, "{:?}", p.skipped);
     // an organisation's export with an item that carries keys, a type that is not one
     let v = br#"{"items":[{"type":1,"name":"x","privateKey":"k"},{"type":9,"name":"y"},{"type":1}]}"#;
     assert_eq!(import::parse_any(v, None, None, None).unwrap().items.len(), 0);

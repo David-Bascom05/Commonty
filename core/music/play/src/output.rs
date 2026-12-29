@@ -78,6 +78,14 @@ impl NullClock {
         }
     }
 
+    /// What a real output's thread does beside the samples; ends with the player.
+    pub fn attend(&self) {
+        let feed = self.feed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(f) = feed {
+            f.attend();
+        }
+    }
+
     pub fn frames_in(&self, ms: u64) -> usize {
         (ms * u64::from(self.format.rate) / 1000) as usize
     }
@@ -124,7 +132,8 @@ impl Drop for CpalOutput {
     fn drop(&mut self) {
         // closing the channel ends the thread, and the stream with it
         self.feed = None;
-        if let Some(t) = self.thread.take() {
+        // whoever looks on was the last with the player: it ends by itself
+        if let Some(t) = self.thread.take().filter(|t| t.thread().id() != std::thread::current().id()) {
             let _ = t.join();
         }
     }
@@ -150,6 +159,7 @@ fn cpal_thread(format: mpsc::Sender<Result<OutFormat, String>>, feeds: mpsc::Rec
     }
     let Ok(feed) = feeds.recv() else { return };
     let sc = config.config();
+    let player = feed.clone();
     let stream = match config.sample_format() {
         cpal::SampleFormat::I16 => build::<i16>(&device, sc, feed),
         cpal::SampleFormat::U16 => build::<u16>(&device, sc, feed),
@@ -160,8 +170,8 @@ fn cpal_thread(format: mpsc::Sender<Result<OutFormat, String>>, feeds: mpsc::Rec
     if stream.play().is_err() {
         return;
     }
-    // hold the stream until the output is dropped
-    while feeds.recv().is_ok() {}
+    // hold the stream until the player is gone, and tell what plays meanwhile
+    player.attend();
     drop(stream);
 }
 

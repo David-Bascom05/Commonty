@@ -144,11 +144,10 @@ async fn next_change(rx: &mut mpsc::UnboundedReceiver<(Instant, Event)>, within:
     }
 }
 
-async fn connected(f: &Follower) {
-    for _ in 0..200 {
-        if f.connected().is_some() {
-            // the box has taken the follow once its answer is in
-            tokio::time::sleep(Duration::from_millis(30)).await;
+// the box has taken the follow once its answer moved the cursor
+async fn connected(f: &Follower, prefix: &str) {
+    for _ in 0..1000 {
+        if f.connected().is_some() && f.cursor(prefix).is_some() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -166,8 +165,8 @@ async fn a_change_reaches_a_follower_at_once_and_only_one_that_follows() {
     w.rules.allow(&bob, &theirs);
     let (fa, mut ra) = follow(w.device(&alice), &alice, &[&b], own(&mine), b"");
     let (fb, mut rb) = follow(w.device(&bob), &bob, &[&b], own(&theirs), b"");
-    connected(&fa).await;
-    connected(&fb).await;
+    connected(&fa, &mine).await;
+    connected(&fb, &theirs).await;
     let t0 = Instant::now();
     assert!(b.hub.stored(&format!("{mine}index/laptop.7"), b"x"));
     let (t, e) = next_change(&mut ra, Duration::from_secs(1)).await.expect("the follower heard");
@@ -192,8 +191,8 @@ async fn a_device_is_not_told_of_its_own_change() {
     w.rules.allow(&phone, &mine);
     let (fl, mut rl) = follow(w.device(&laptop), &laptop, &[&b], own(&mine), b"");
     let (fp, mut rp) = follow(w.device(&phone), &phone, &[&b], own(&mine), b"");
-    connected(&fl).await;
-    connected(&fp).await;
+    connected(&fl, &mine).await;
+    connected(&fp, &mine).await;
     assert!(b.hub.stored_by(&format!("{mine}index/laptop.1"), b"x", &laptop.verifying_key().to_bytes()));
     assert!(next_change(&mut rp, Duration::from_secs(1)).await.is_some(), "the other device heard");
     assert!(next_change(&mut rl, Duration::from_millis(300)).await.is_none(), "told of its own change");
@@ -228,7 +227,7 @@ async fn a_revoked_device_hears_nothing_more_and_is_not_woken() {
     let mine = space(1);
     w.rules.allow(&alice, &mine);
     let (fa, mut ra) = follow(w.device(&alice), &alice, &[&b], own(&mine), b"push-handle");
-    connected(&fa).await;
+    connected(&fa, &mine).await;
     b.hub.stored(&format!("{mine}index/a.1"), b"1");
     assert!(next_change(&mut ra, Duration::from_secs(1)).await.is_some());
     w.rules.revoke(&alice);
@@ -253,7 +252,7 @@ async fn a_phone_away_is_woken_once_and_not_after_revocation() {
     let mine = space(1);
     w.rules.allow(&phone, &mine);
     let (f, _r) = follow(w.device(&phone), &phone, &[&b], own(&mine), b"push-handle");
-    connected(&f).await;
+    connected(&f, &mine).await;
     // the app closed: the connection goes, the phone is parked here
     drop(f);
     for _ in 0..100 {
@@ -290,7 +289,7 @@ async fn a_change_on_another_box_reaches_followers_here_once() {
     let mine = space(1);
     w.rules.allow(&alice, &mine);
     let (f, mut r) = follow(w.device(&alice), &alice, &[&z], own(&mine), b"");
-    connected(&f).await;
+    connected(&f, &mine).await;
     // z links to x and says what it is interested in
     tokio::time::sleep(Duration::from_millis(300)).await;
     let t0 = Instant::now();
@@ -319,7 +318,7 @@ async fn a_follower_moves_to_the_next_box_and_looks_once() {
     let mine = space(1);
     w.rules.allow(&alice, &mine);
     let (f, mut r) = follow(w.device(&alice), &alice, &[&b1, &b2], own(&mine), b"");
-    connected(&f).await;
+    connected(&f, &mine).await;
     assert_eq!(f.connected(), Some(nk(&k1)));
     b1.hub.stored(&format!("{mine}index/a.1"), b"1");
     assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
@@ -360,7 +359,7 @@ async fn a_shared_space_needs_its_current_reader_key() {
             let _ = tx.send((Instant::now(), e));
         }),
     );
-    connected(&f).await;
+    connected(&f, &album).await;
     b.hub.stored(&format!("{album}head"), b"h");
     assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
     // a member taken out: a new reader key the device does not hold
@@ -400,7 +399,7 @@ async fn a_preview_rides_the_wake_of_a_phone_that_reads_the_album() {
             let _ = tx.send((Instant::now(), e));
         }),
     );
-    connected(&f).await;
+    connected(&f, &album).await;
     // a follower online hears nothing of a note: it reads the change itself
     let (g, mut gr) = {
         let rk = reader.clone();
@@ -418,7 +417,7 @@ async fn a_preview_rides_the_wake_of_a_phone_that_reads_the_album() {
             Arc::new(move |e| { let _ = tx.send((Instant::now(), e)); }));
         (g, rx)
     };
-    connected(&g).await;
+    connected(&g, &album).await;
     drop(f);
     for _ in 0..100 {
         if !b.hub.parked().is_empty() {
@@ -489,7 +488,7 @@ async fn over_iroh_a_signal_takes_milliseconds() {
     let f = Follower::start(&tokio::runtime::Handle::current(), ta, vec![tb.addr()], own(&mine), cfg, Arc::new(move |e| {
         let _ = tx.send((Instant::now(), e));
     }));
-    connected(&f).await;
+    connected(&f, &mine).await;
     let mut worst = Duration::ZERO;
     for i in 0..20 {
         let t0 = Instant::now();
@@ -690,7 +689,9 @@ async fn a_box_that_got_a_record_too_early_asks_for_everything_again() {
 }
 
 /// UDP between a device and a box, which can be made to drop every packet:
-/// a cable out or a box without power, nothing refused or closed
+/// a cable out or a box without power, nothing refused or closed. The device
+/// must have no other way to the box: a box tells each device its addresses,
+/// and one that is faster than this by 5 ms takes its place
 struct Wire {
     at: std::net::SocketAddr,
     cut: Arc<std::sync::atomic::AtomicBool>,
@@ -701,7 +702,7 @@ struct Wire {
 async fn wire_to(to: std::net::SocketAddr) -> Wire {
     use std::sync::atomic::Ordering;
     let near = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    let far = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let far = Arc::new(tokio::net::UdpSocket::bind(if to.is_ipv6() { "[::1]:0" } else { "127.0.0.1:0" }).await.unwrap());
     let at = near.local_addr().unwrap();
     let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let from: Arc<Mutex<Option<std::net::SocketAddr>>> = Arc::default();
@@ -747,10 +748,11 @@ async fn a_box_that_goes_silent_is_left_for_another_within_seconds() {
     let mine = space(1);
     rules.allow(&alice, &mine);
     let mut boxes = Vec::new();
-    for k in [&k1, &k2] {
+    // the phone has IPv4 only, so the first box is reached by the wire alone
+    for (k, bind) in [(&k1, "[::1]:0"), (&k2, "127.0.0.1:0")] {
         let mut c = Config::new(k.to_bytes(), roster.clone());
         c.alpns = vec![ALPN.to_vec()];
-        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        c.bind = vec![bind.parse().unwrap()];
         let t = IrohTransport::bind(c).await.unwrap();
         let hub = Hub::new(nk(k), rules.clone(), None, None);
         let (h, t2) = (hub.clone(), t.clone());
@@ -779,13 +781,13 @@ async fn a_box_that_goes_silent_is_left_for_another_within_seconds() {
     let f = Follower::start(&tokio::runtime::Handle::current(), phone, vec![first, boxes[1].0.addr()], own(&mine), cfg, Arc::new(move |e| {
         let _ = tx.send((Instant::now(), e));
     }));
-    connected(&f).await;
+    connected(&f, &mine).await;
     assert_eq!(f.connected(), Some(nk(&k1)));
     // quiet, one datagram of the box's lost on the way: still on it
     tokio::time::sleep(Duration::from_secs(2)).await;
     wire.lose.store(1, std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_secs(14)).await;
-    assert_eq!(wire.lose.load(std::sync::atomic::Ordering::SeqCst), 0, "one was lost");
+    assert_eq!(wire.lose.load(std::sync::atomic::Ordering::SeqCst), 0, "none of the box's datagrams came by the wire");
     while let Ok((_, e)) = r.try_recv() {
         assert_ne!(e, Event::Lost, "left a box that was only quiet");
     }
