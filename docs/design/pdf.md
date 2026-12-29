@@ -153,7 +153,13 @@ colours, Undo, Done and Save. Only the Pages view takes the bar's place.
 Reading: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
 Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under the pointer kept; the search (Ctrl+F,
 Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves. It shows the first match while the rest is looked
-for, a few pages at a time, and keeps at most 20,000.
+for, a few pages at a time, and keeps at most 20,000. Where no page has any text, as in a scan, it says "No text to search".
+
+A scan of 300 pages, 200 MB, each page 2480 by 3508 dots, in the app's window (an optimised build, 4 cores, no graphics
+card): the first page after 0.2 s, of which 0.08 s is reading the file from disk (0.12 s from the app's own storage); a
+page jumped to after 0.10 to 0.16 s; the next page is there already; a new size drawn sharp after 0.10 to 0.15 s. With the
+text a scanner puts under it, the first match on a page near shows after 0.04 s, and all 300 pages are looked through in
+0.3 s. A file of more than 256 MB is not opened, and is told so: all of an open one is in memory.
 The pages take the focus at opening, so the arrows, Page Down, Home and End scroll them. A window made wider or
 narrower keeps what was at the top.
 

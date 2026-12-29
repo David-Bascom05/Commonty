@@ -256,6 +256,7 @@ impl Viewer {
             Error::NotPdf => Failure::NotPdf,
             Error::Encrypted => Failure::Encrypted,
             Error::Cancelled => Failure::Stopped,
+            Error::Limit("file size") => Failure::Fixed("This PDF is larger than 256 MB, the most that can be shown."),
             e => Failure::Unreadable(e.to_string()),
         })?;
         Viewer::of(doc, cancel)
@@ -290,26 +291,29 @@ impl Viewer {
 
     /// The lines that hold `query` (every word of it, in any case) from page `from` on, page by page, as far as
     /// `SEARCH_MS` or `MAX_HITS` goes, and the page to go on from: none when the last was looked through.
+    /// Then how many of the pages have no text at all, as a scan has none.
     /// A search of hundreds of pages is many of these, so that the first match is not kept waiting for the last
-    pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure> {
+    pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>, usize), Failure> {
         let words: Vec<String> = query.chars().take(MAX_QUERY).collect::<String>().split_whitespace().map(str::to_lowercase).collect();
-        let mut hits = vec![];
+        let (mut hits, mut mute) = (vec![], 0);
         if words.is_empty() {
-            return Ok((hits, None));
+            return Ok((hits, None, mute));
         }
         let begun = std::time::Instant::now();
         for n in from..self.pages.len() {
             if n > from && (hits.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
-                return Ok((hits, Some(n)));
+                return Ok((hits, Some(n), mute));
             }
-            for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
+            let lines = self.text(n, cancel)?;
+            mute += usize::from(lines.is_empty());
+            for (i, l) in lines.into_iter().enumerate() {
                 let low = l.text.to_lowercase();
                 if words.iter().all(|w| low.contains(w.as_str())) {
                     hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
                 }
             }
         }
-        Ok((hits, None))
+        Ok((hits, None, mute))
     }
 
     /// The first page's picture for a window `room` wide, in its own dots and how many of the screen's each has:
@@ -1281,8 +1285,8 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let q = action["query"].as_str().ok_or("no query")?;
                 let from = action["page"].as_u64().unwrap_or(0) as usize;
-                let (hits, next) = v.search(q, from, &Cancel::new()).map_err(|e| e.to_string())?;
-                Ok(json!({ "next": next, "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
+                let (hits, next, mute) = v.search(q, from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "next": next, "mute": mute, "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
             }
             Some(what @ ("marks" | "words")) => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
