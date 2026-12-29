@@ -25,7 +25,7 @@ export const PLACES = {
   "mail.sent": ["mail", { folder: "sent" }],
   "mail.spam": ["mail", { folder: "spam" }],
   "mail.compose": ["compose", {}],
-  "mail.aliases": ["addresses", {}],
+  "mail.aliases": ["mailSettings", {}],
   "git.repos": ["git", { to: "/" }],
   "git.new-repo": ["git", { to: "/new" }],
   "passwords.browse": ["passwords", { list: "all" }],
