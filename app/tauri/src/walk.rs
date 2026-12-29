@@ -1816,6 +1816,8 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
 // the walk's device runs, resting the pointer on the bar, jumping, opening the film again
 const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
+  async until(f, most) { const t0 = performance.now(); while (!await f() && performance.now() - t0 < most) await this.wait(30); },\
+  resting(n) { return this.until(async () => (await this.counts()).running >= n, 1500); },\
   ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
   counts() { return this.ask({ do: 'convertCounts' }); },\
   bar: () => document.querySelector('.mv-player .mv-seek'),\
@@ -1823,7 +1825,11 @@ const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTi
   rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
   go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
   async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\
-  async reopen() { document.querySelector('.mv-player .mv-p-top button')?.click(); await this.wait(700); __mv.card('.mv-shelf').click(); await this.wait(900); [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(); await this.wait(3000); } };";
+  async reopen() { document.querySelector('.mv-player .mv-p-top button')?.click(); await this.until(() => !document.querySelector('.mv-player') && __mv.card('.mv-shelf'), 5000); __mv.card('.mv-shelf').click();\
+    const play = () => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')); await this.until(play, 5000); play().click();\
+    await this.until(async () => { const v = __mv.v(); return v && !v.paused && !v.seeking && v.readyState >= 3 && v.currentTime > 0 && (await this.counts()).running === 1; }, 10000);\
+    /* its own stream half a minute ahead, as far as it loads: what is not here then stays away */\
+    await this.until(() => { const v = __mv.v(); for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime && v.buffered.end(i) - v.currentTime > 30) return true; }, 3000); } };";
 const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
   reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
     const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
@@ -2729,19 +2735,19 @@ fn desktop() -> Vec<Step> {
         s("PlayerPreparedPace", r#"(async () => { const p = __prep, c0 = await p.counts(); let most = 0; for (let i = 1; i <= 10; i++) { p.rest(i * 17); await p.wait(330); most = Math.max(most, (await p.counts()).running); } await p.wait(1500); const c1 = await p.counts(); window.__pace = { asked: c1.asked - c0.asked, most: most - c0.running, after: c1.running - c0.running }; })()"#,
             r#"=(() => { const x = window.__pace; if (!x) return false; window.__note = JSON.stringify(x); return x.asked <= 2 && x.most <= 1 && x.after <= 1; })()"#),
         // an error lets the one asked for ahead go at once
-        s("PlayerPreparedGoesError", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; await __w.world({ convertFails: 1 }); p.go(p.away(to)); await p.wait(1000); window.__pg = { base, resting, after: (await p.counts()).running, said: document.querySelector('.mv-player .mv-note')?.textContent }; await __w.world({ convertFails: 0 }); })()"#,
+        s("PlayerPreparedGoesError", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.resting(base + 1); const resting = (await p.counts()).running; await __w.world({ convertFails: 1 }); p.go(p.away(to)); await p.wait(1000); window.__pg = { base, resting, after: (await p.counts()).running, said: document.querySelector('.mv-player .mv-note')?.textContent }; await __w.world({ convertFails: 0 }); })()"#,
             r#"=(() => { const g = window.__pg; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base && !!g.said; })()"#),
         // casting lets it go at once
-        s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
+        s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.resting(base + 1); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
             r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
         // the window is the TV's remote: a jump, a pause and a subtitle chosen go there, a pause made
         // with the TV's own remote shows here, and the film goes on here where the TV left it
         s("PlayerCasts", r#"(async () => { const p = __prep, st = () => p.ask({ do: 'castState' }), until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return true; await p.wait(100); } return false; }; const c = window.__cast = {}; c.here = await until(() => __mv.v().paused && __mv.b('Play on a TV').ariaPressed === 'true'); p.go(100); c.jump = await until(async () => (await st()).at === 100); __mv.b('Subtitles').click(); await p.wait(300); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); c.sub = await until(async () => typeof (await st()).sub === 'number'); c.none = !document.querySelector('.mv-subs').textContent; __mv.b('Pause').click(); c.pause = await until(async () => !(await st()).playing); await p.wait(2300); await p.ask({ do: 'castControl', what: 'play' }); c.remote = await until(() => __mv.b('Pause')); __mv.b('Play on a TV').click(); c.back = await until(() => !__mv.v().paused && !__mv.v().seeking && __mv.v().currentTime >= 100 && __mv.v().currentTime < 115); c.off = (await st()).on === null; c.kept = __mv.b('Subtitles').ariaPressed === 'true'; c.done = true; })().catch((e) => window.__errors.push('walk: ' + e))"#,
             r#"=(() => { const c = window.__cast; window.__note = JSON.stringify(c); return c?.done && c.here && c.jump && c.sub && c.none && c.pause && c.remote && c.back && c.off && c.kept; })()"#),
         // closing the player, and next the lock (which ends the player), let it go at once
-        s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+        s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.resting(2); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
-        s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+        s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.resting(2); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "window.__left = false; document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => { a.go('home'); window.__left = !document.querySelector('.mv-card'); a.go('movies'); })", "=window.__left && document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-player')"),
         // an iPhone's HEVC video plays in this window too
@@ -3628,7 +3634,7 @@ fn desktop() -> Vec<Step> {
         // a model on this computer is in its settings: the quick one first
         s("AiModels", "__w.click('.ai-side c-sidenav button', 'Settings')", "=[...document.querySelectorAll('.ai-model c-row .title')].map((t) => t.firstChild.textContent).join() === 'Qwen3.5 2B,Qwen3.5 4B' && [...document.querySelectorAll('.ai-model .meta')].map((t) => t.textContent).join() === '1.3 GB · 2 min at 100 Mbit/s · Apache-2.0,2.7 GB · 4 min at 100 Mbit/s · Apache-2.0 · Better answers, half as fast · 1.5 GB more free space needed'"),
         s("AiDownload", "__w.click('.ai-model .act', 'Download')", "=document.querySelector('.ai-model .ai-progress')?.value > 0 && [...document.querySelectorAll('.ai-model .act')].map((b) => b.textContent).join() === 'Pause' && / of 1\\.3 GB/.test(document.querySelector('.ai-model .meta').textContent) && document.querySelector('c-toggle button[aria-label=\"Use AI\"]').ariaChecked === 'true'"),
-        s("AiPaused", "setTimeout(() => __w.click('.ai-model .act', 'Pause'), 600)", "=[...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Remove,Resume' && document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB of 1.3 GB')"),
+        s("AiPaused", "(() => { const t = setInterval(() => { if (document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB')) { clearInterval(t); __w.click('.ai-model .act', 'Pause'); } }, 50); })()", "=[...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Remove,Resume' && document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB of 1.3 GB')"),
         // what came of it is the person's to free, and it can be asked for again
         s("AiPartRemoveAsk", "__w.click('.ai-model .act', 'Remove')", "=document.querySelector('.c-popup h2')?.textContent === 'Remove Qwen3.5 2B?' && document.querySelector('.c-popup').textContent.includes('640.4 MB on this device is freed.')"),
         s("AiPartRemoved", "__w.click('.c-popup .c-btn', 'Remove')", "=!document.querySelector('.c-popup') && document.querySelector('.ai-model .meta').textContent === '1.3 GB · 2 min at 100 Mbit/s · Apache-2.0' && [...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Download'"),
@@ -4293,7 +4299,7 @@ fn desktop() -> Vec<Step> {
         // again: what is typed before that goes to the `cat` it was pasted at
         s("ComputerTerminalCopied", "(() => { __t.say(\"clear; echo 'mark-me/中文.txt beside'\\n\"); setTimeout(() => { const v = document.querySelector('.cp-terminal .c-term .view'), l = [...v.querySelectorAll('.line')].find((x) => x.textContent === 'mark-me/中文.txt beside').getBoundingClientRect(); const at = { button: 0, pointerId: 1, clientX: l.left + 20, clientY: l.top + 5, bubbles: true, cancelable: true }; v.setPointerCapture = () => {}; for (const what of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(what, at)); delete v.setPointerCapture; const i = document.querySelector('.cp-terminal .c-term textarea'); const held = new DataTransfer(); i.dispatchEvent(new ClipboardEvent('copy', { clipboardData: held, bubbles: true, cancelable: true })); window.__copied = held.getData('text/plain'); __t.say('cat\\n'); setTimeout(() => { const from = new DataTransfer(); from.setData('text/plain', `one ${window.__copied}\\ntwo\\n`); i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: from, bubbles: true, cancelable: true })); setTimeout(() => __t.say('\\u0004'), 500); }, 400); }, 1200); })()", "=(window.__note = JSON.stringify([window.__copied, __t.lines().filter(Boolean)])) && __t.lines().filter(Boolean).at(-1) !== 'two' && window.__copied === 'mark-me/中文.txt' && __t.lines().filter((x) => x === 'one mark-me/中文.txt').length === 2 && __t.lines().filter((x) => x === 'two').length === 2"),
         s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood, l = __t.lines(), over = l.includes('flood is over'); if (over) f.done ??= performance.now(); window.__note = `${over ? '5 MB in' : 'not over after'} ${Math.round((f.done ?? performance.now()) - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms${over ? '' : `; at the end: ${JSON.stringify(l.filter(Boolean).slice(-4))}`}`; return over && l.length < 120; })()"),
-        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__left = false; m.go('computers'); setTimeout(() => { window.__left = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__left && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
+        s("ComputerTerminalBack", "import('./app.js').then((m) => { window.__termLeft = false; m.go('computers'); setTimeout(() => { window.__termLeft = !document.querySelector('.cp-terminal .c-term'); m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }); }, 300); })", "=window.__termLeft && [...document.querySelectorAll('.cp-terminal .c-term .line')].some((x) => x.textContent === 'flood is over')"),
         // a lock: what was on it is gone, and opened again it is a new one
         s("ComputerTerminalLocked", "(() => { window.dispatchEvent(new CustomEvent('commonty-locked')); window.__termGone = !document.querySelector('.cp-term').childElementCount; import('./app.js').then((m) => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' })); })()", "=window.__termGone && document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$') && !document.querySelector('.cp-terminal .c-term').textContent.includes('flood is over')"),
         s("ComputerTerminalOver", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = 'exit\\n'; i.dispatchEvent(new Event('input')); })()", "=document.querySelector('.cp-term-over:not([hidden])')?.textContent === 'The connection was closed'"),
@@ -5311,7 +5317,8 @@ fn desktop() -> Vec<Step> {
 
 fn phone() -> Vec<Step> {
     vec![
-        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
+        // from wherever the section before it ended: inside a screen the arrow is the screen's own way back
+        s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => import('./app.js')).then((m) => { m.go('home'); __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
@@ -5379,6 +5386,11 @@ fn phone() -> Vec<Step> {
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        // left inside a page stepped into and opened again, Back leads to the list, not along the way of last time
+        s("PhonePagesLeft", "(async () => { const until = async (f) => { while (!f()) await new Promise((done) => setTimeout(done, 20)); }; window.__stepped = false; __w.click('.pages-side .leaf .name', 'Welcome'); await until(() => document.querySelector('.pline .pinside')); document.querySelector('.pline .pinside').click(); await until(() => !['Welcome', undefined].includes(document.querySelector('.ptitle')?.textContent)); window.__stepped = true; (await import('./app.js')).go('home'); })()", "=window.__stepped && !!document.querySelector('.home-page .apps')"),
+        s("PhonePagesAgain", "__w.home('Pages')", "=document.querySelector('.pages-side .leaf')?.checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none'"),
+        s("PhonePagesAgainOpen", "__w.click('.pages-side .leaf .name', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePagesAgainBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf')?.checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
         s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
         // a phone's screen may be 392.73 wide, of which innerWidth says 392
@@ -5550,16 +5562,20 @@ const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
-/// shell (signing up, Home, locking) and one section a service. A step is
+/// shell every walk has (signing up to Home; after its sections every app with
+/// no network, a lock, an unlock and what is drawn then), "home" (what no
+/// section changes: the help, the offline banner, Friends, "Forgot PIN?") and
+/// one section a service. A step is
 /// in the section of the last of these at or before it; the organisation
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
+pub const SECTIONS: &[&str] = &["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Login", "shell"),
+    ("Docs", "home"),
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
@@ -5568,7 +5584,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("VideoHevc", "photos"),
     ("Files", "files"),
     ("GitHome", "git"),
-    ("StateOffline", "shell"),
+    ("StateOffline", "home"),
     ("SettingsAccount", "settings"),
     ("AiHome", "ai"),
     ("GamesLibrary", "games"),
@@ -5577,7 +5593,11 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("BackupsPage", "backups"),
+    // on every machine, with what its own sections left open: every app with
+    // no network, a lock and an unlock, and what is drawn after it
     ("OfflineLast", "shell"),
+    ("ForgotPin", "home"),
+    ("UnlockSlowNetwork", "shell"),
     ("TranslateHome", "translate"),
 ];
 
@@ -5594,12 +5614,14 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePages", "pages"),
     ("PhoneTranslate", "translate"),
     ("PhoneLocked", "shell"),
+    ("PhoneFriends", "home"),
 ];
 
 /// What a section's steps find left by another's: walked with it, in the
 /// walk's order. The organisations' steps start from Settings (the phone's
-/// from its side list) and expect Home as Settings' steps arranged it
-const NEEDS: &[(&str, &str)] = &[("org", "settings")];
+/// from its side list) and expect Home as Settings' steps arranged it, and
+/// offer the friend that home's steps found, as a game server does
+const NEEDS: &[(&str, &str)] = &[("org", "settings"), ("org", "home"), ("games", "home")];
 
 /// The sections WALK_SECTIONS asks for, with what they need; None for all
 fn chosen() -> Option<Vec<&'static str>> {
@@ -5832,7 +5854,7 @@ pub fn run(app: tauri::AppHandle) {
         let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
             "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
-             window.__where = () => ', in ' + (window.__step ?? 'the start') + ', ' + innerWidth + ' wide';\
+             window.__where = () => ', in ' + (window.__step ?? 'the start') + ', ' + innerWidth + ' wide, after ' + (window.__steps.at(-1)?.[0] ?? 'the start');\
              window.addEventListener('error', (e) => {{ window.__loop = /ResizeObserver/.test(e.message) ? window.__errors.length : null;\
                window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno + window.__where()); }});\
              {{ const Sizes = window.ResizeObserver; window.ResizeObserver = class extends Sizes {{ constructor(f) {{ super((all, me) => {{\
@@ -6566,7 +6588,7 @@ mod sections {
     // the build does not list; Backups is a page of the account menu, not an app
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
-        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org", "backups"].contains(s)).collect();
+        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org", "backups"].contains(s)).collect();
         // (the walk's build lists the translator on a computer too)
         let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);

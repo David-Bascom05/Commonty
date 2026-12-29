@@ -2532,6 +2532,9 @@ export const pages = {
   leave() {
     for (const v of [view, beside]) { v?.ed.closeMenu(); v?.ed.shutBar(); }
     saveCell();
+    // Pages left, the way back in it ends: opened again, Back leads to the
+    // list, not to a page of last time
+    queueMicrotask(() => { if (here() !== "pages") came.length = 0; });
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
   },

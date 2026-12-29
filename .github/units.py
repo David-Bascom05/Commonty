@@ -13,8 +13,9 @@ import tomllib
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-# The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
+# The walk's sections (app/tauri/src/walk.rs, SECTIONS). Whatever walks, the
+# shell is walked too, on every machine, and "home" on one
+SECTIONS = ["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -280,7 +281,7 @@ def plan(files, names, deps, walked=None):
             sections.update(walked.get(f, SECTIONS))
     walk = bool(sections)
     if walk:
-        sections.add("shell")
+        sections.update({"shell", "home"})
     every = set(SECTIONS) <= sections
     return {
         "all": False,
@@ -296,18 +297,19 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies
-# with its player's own window); ai's and translate's in a cloud session
+# these. Measured on GitHub's machines, 2026-12-28, nine whole walks (Movies
+# with its player's own window); org's is from 2026-12-26,
+# dictation's and translate's from another machine
 SHARDS = 5
-SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
-           "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
-           "dictation": 50, "ai": 90, "backups": 20, "translate": 30}
+SECONDS = {"home": 52, "mail": 37, "photos": 230, "movies": 234, "files": 93, "git": 102, "settings": 81, "games": 115,
+           "computers": 66, "org": 10, "passwords": 211, "pages": 140, "projects": 184, "music": 162,
+           "ai": 38, "dictation": 50, "backups": 20, "translate": 30}
 # (Dictation's: from a walk on another machine, not measured there yet.)
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301
-# organisations' steps start from Settings (walk.rs, NEEDS)
-TOGETHER = {"org": "settings"}
+# organisations' steps start from Settings and offer a friend of home's, as Games' do (walk.rs, NEEDS)
+TOGETHER = {"org": "settings", "home": "settings", "games": "settings"}
 
 
 def shards(sections, n=SHARDS):
