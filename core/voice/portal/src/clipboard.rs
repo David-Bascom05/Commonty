@@ -380,5 +380,5 @@ pub fn paste(socket: Option<&Path>, text: &str, press: &mut dyn FnMut() -> Resul
 }
 
 #[cfg(test)]
-#[path = "clipboard_tests.rs"]
+#[path = "clipboard_test.rs"]
 mod tests;
