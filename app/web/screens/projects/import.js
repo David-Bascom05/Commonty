@@ -9,7 +9,8 @@
 import { el } from "../../kit/dom.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, bar } from "./extras.js";
-import { field } from "./parts.js";
+import { choice, field } from "./parts.js";
+import { dot, face, markOfStatus, projectIcon } from "./symbols.js";
 
 const SOURCES = [["linear", "Linear", "its CSV or JSON export"], ["github", "GitHub", "issues JSON, or a token"], ["gitlab", "GitLab", "issues JSON, or a token"],
   ["jira", "Jira", "its CSV export"], ["trello", "Trello", "the board's JSON"], ["asana", "Asana", "its JSON export"], ["csv", "CSV", "any file, columns mapped by hand"]];
@@ -83,15 +84,15 @@ function mapping(p, s) {
   const m = x.meta(p.team);
   const f = s.found;
   const map = s.map;
-  const sel = (label, value, options, onchange) => el("select", { ariaLabel: label, onchange: (e) => onchange(e.target.value) }, ...options.map(([v, t]) => el("option", { value: v, text: t, selected: v === value })));
+  const sel = (label, value, options, onchange) => choice(label, value, options, onchange);
   const part = (title, names, opts, obj) => names.length ? [el("div", { className: "pj-map-head", text: title }),
     ...names.flatMap((n) => [el("span", { className: "theirs", text: n, title: n }), el("span", { className: "arrow", ariaHidden: "true", text: "→" }), sel(`${title}: ${n}`, obj[n] ?? "", opts, (v) => { obj[n] = v; })])] : [];
-  const people = [["", "Keep the name as text"], ...m.people.filter((q) => q.kind !== "guest").map((q) => [q.account, q.name])];
-  const statuses = [["", "The team's first Todo status"], ...m.statuses.map((q) => [q.id, q.name])];
-  const labels = [["new", "Make it"], ["", "Leave it out"], ...m.labels.map((l) => [l.id, l.name])];
-  const projects = [["new", "Make it"], ["", "Leave it out"], ...m.projects.map((q) => [q.id, q.name])];
-  const cycles = [["", "No cycle"], ...m.cycles.map((c) => [c.id, `Cycle ${c.number}`])];
-  const fields = [["", "Keep it in the description"], ...(m.fields ?? []).map((q) => [q.id, q.name])];
+  const people = [["", "Keep the name as text", "text"], ...m.people.filter((q) => q.kind !== "guest").map((q) => [q.account, q.name, () => face(q.name)])];
+  const statuses = [["", "The team's first Todo status", "status-todo"], ...m.statuses.map((q) => [q.id, q.name, () => markOfStatus(m, q)])];
+  const labels = [["new", "Make it", "plus"], ["", "Leave it out", "minus"], ...m.labels.map((l) => [l.id, l.name, () => dot(l.color)])];
+  const projects = [["new", "Make it", "plus"], ["", "Leave it out", "minus"], ...m.projects.map((q) => [q.id, q.name, projectIcon(q)])];
+  const cycles = [["", "No cycle", "minus"], ...m.cycles.map((c) => [c.id, `Cycle ${c.number}`, "cycle"])];
+  const fields = [["", "Keep it in the description", "text"], ...(m.fields ?? []).map((q) => [q.id, q.name, "label"])];
   const targets = f.targets.map((t) => [t, t ? t[0].toUpperCase() + t.slice(1) : "Leave out"]);
   const go = async () => {
     s.busy = `Importing ${f.issues} issue${f.issues === 1 ? "" : "s"}`;

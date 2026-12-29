@@ -63,6 +63,9 @@ crate::dns: impl Names :: pub fn for_node(nets: &[Network], net: &NetId, node: &
 crate::dns: impl Names :: pub fn lookup(&self, name: &str) -> Option<&(Vec<Ipv4Addr>, Vec<Ipv6Addr>)>
 crate::dns: pub const SUFFIX: &str
 crate::dns: pub fn answer(names: &Names, q: &[u8]) -> Option<Vec<u8>>
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a>
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a> :: Org(&'a Org)
+crate::kept: #[derive(Clone, Copy)] pub enum Joining<'a> :: Thing(&'a crate::records::Hosted)
 crate::kept: #[derive(Clone, Debug)] pub struct Signers
 crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub admins: Vec<String>
 crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub controller: Key
@@ -114,11 +117,13 @@ crate::kept: impl Keeper :: pub fn guest_devices(&self, now: u64) -> std::collec
 crate::kept: impl Keeper :: pub fn guest_servers(&self, device: &Key, now: u64) -> Vec<GuestServer>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
 crate::kept: impl Keeper :: pub fn is_guests(&self, chain: &Account) -> bool
+crate::kept: impl Keeper :: pub fn join_only(&self, joins: Joins)
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
 crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>
 crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules::Network>
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
+crate::kept: impl Keeper :: pub fn rule_changed(&self)
 crate::kept: impl Keeper :: pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)>
 crate::kept: impl Keeper :: pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
@@ -162,6 +167,7 @@ crate::kept: pub struct GuestServer :: pub server: crate::rules::Node
 crate::kept: pub struct GuestServer :: pub thing: String
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
+crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Facts, Joining) -> bool + Send + Sync>
 crate::kept: pub type Sender = Key
 crate::marks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Marks<K: Ord>(BTreeMap<K, u64>)
 crate::marks: impl<K: Ord> Default for Marks<K>
@@ -198,8 +204,10 @@ crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub owner: Key
 crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub thing: String
 crate::records: #[derive(Clone, Debug)] pub struct Org
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub access: Access
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub founder: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub key: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub name: String
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub record: Key
 crate::records: #[derive(Clone, Debug)] pub struct Person
 crate::records: #[derive(Clone, Debug)] pub struct Person :: pub account: Key
 crate::records: #[derive(Clone, Debug)] pub struct Person :: pub devices: Vec<(String, NodeKey)>
