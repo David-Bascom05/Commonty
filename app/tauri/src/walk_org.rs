@@ -101,7 +101,7 @@ impl Records for Mem {
     fn read(&self, id: &Key) -> Result<Read, String> {
         with(|w| {
             let (_, a, whose) = w.records.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
-            Ok(Read { access: a.clone(), whose: *whose, next: 0 })
+            Ok(Read { access: a.clone(), whose: *whose, next: 0, unknown: vec![] })
         })
     }
     fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {

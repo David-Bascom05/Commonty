@@ -728,6 +728,7 @@ crate::orgs: pub fn snapshot_key(id: &Key) -> String
 crate::orgs: pub fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32]
 crate::orgs: pub fn stored_key(id: &Key, index: u64) -> String
 crate::orgs: pub fn takes_back(op: &Op) -> bool
+crate::orgs: pub fn unknown_hidden<'a>(ops: impl DoubleEndedIterator<Item = &'a str>) -> Vec<String>
 crate::orgs: pub fn where_from(v: &Value) -> Result<Where, Failure>
 crate::orgs: pub fn where_json(w: &Where) -> Value
 crate::orgs: pub fn who_from(v: &Value) -> Result<Who, Failure>

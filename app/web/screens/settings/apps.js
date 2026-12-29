@@ -19,28 +19,31 @@ function section(title, body) {
   return el("section", { className: "sect" }, el("h2", { text: title }), body);
 }
 
-// one app's row, its switch, and the ask under it when it is turned off
-function item(a, on, ask, change) {
+// one app's row, its switch, and the ask under it when it is turned off. `note`
+// stands under it while it is off
+function item(a, on, ask, change, note = null) {
   const toggle = el("c-toggle", { label: a.name, checked: on });
   const row = el("c-row", { icon: a.icon, title: a.name, meta: a.about, end: toggle });
   row.dataset.app = a.key;
+  const said = note ? el("p", { className: "app-note", text: note, hidden: on }) : null;
+  const turned = (now) => { toggle.checked = now; if (said) said.hidden = now; };
   const asking = el("div", { className: "app-ask", hidden: true });
   const close = () => { asking.hidden = true; asking.replaceChildren(); toggle.checked = true; };
   toggle.addEventListener("change", async (e) => {
-    if (e.detail) { change(true).catch(() => { toggle.checked = false; }); return; }
+    if (e.detail) { turned(true); change(true).catch(() => turned(false)); return; }
     // off is asked first; the switch stays on until it is
     toggle.checked = true;
     for (const other of document.querySelectorAll(".apps-tab .app-ask:not([hidden])")) other.closeAsk?.();
     asking.closeAsk = close;
     asking.replaceChildren(...await ask(a, async (how) => {
       asking.hidden = true;
-      toggle.checked = false;
-      await change(false, how).catch(() => { toggle.checked = true; });
+      turned(false);
+      await change(false, how).catch(() => turned(true));
     }, close));
     asking.hidden = false;
     asking.querySelector("c-button.keep button")?.focus();
   });
-  return el("div", { className: "app-item" }, row, asking);
+  return el("div", { className: "app-item" }, row, said, asking);
 }
 
 const buttons = (...b) => el("div", { className: "buttons" }, ...b);
@@ -99,6 +102,6 @@ export function appsTab() {
       item(a, !hiddenIn(s).includes(a.key), askSpace(s.title), async (on) => {
         try { await setHidden(s, a.key, !on); toast(`${a.name} is ${on ? "on" : "off"} in ${s.title}`); }
         catch (e) { fail(e); throw e; }
-      })))));
+      }, a.key === "pages" ? "Older versions of Commonty still show it." : null)))));
   return el("div", { className: "tab apps-tab", dataset: { monty: "settings.apps-list" } }, mine, ...spaces);
 }
