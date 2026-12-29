@@ -55,9 +55,12 @@ const said = {};
 const check = (what, ok) => { if (!ok) bad.push(what); };
 const all = (q) => [...document.querySelectorAll(q)];
 const frame = () => new Promise((d) => requestAnimationFrame(() => setTimeout(d, 0)));
+// waited for in frames, not by the clock: a busy machine draws fewer of them.
+// It says where it is, and lists-test.sh gives up on a page that says no more
 async function until(what, ready) {
-  for (const end = performance.now() + 60_000; !ready();) {
-    if (performance.now() > end) throw new Error(`never: ${what}`);
+  for (let frames = 0; !ready(); frames++) {
+    if (frames % 60 === 0) console.log(`AT ${what}, frame ${frames}`);
+    if (frames === 3600) throw new Error(`never: ${what}`);
     await frame();
   }
 }
