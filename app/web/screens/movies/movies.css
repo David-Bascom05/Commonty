@@ -140,6 +140,19 @@
 .mv-now .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; pointer-events: auto; width: fit-content; }
 .mv-now .acts .mv-btn { display: flex; align-items: center; gap: 10px; text-shadow: none; }
 @media (max-height: 520px) { .mv-now .about { display: none; } .mv-controls .mv-now { margin-bottom: 14px; } .mv-now .acts { margin-top: 12px; } }
+/* an episode's last seconds: the next one in the corner, over the bar while that shows */
+.mv-coming { position: absolute; z-index: 2; right: 48px; bottom: 136px; display: flex; gap: 16px; align-items: center; padding: 14px; border-radius: var(--r); background: var(--glass); box-shadow: 0 18px 40px var(--soft); animation: mv-veil .3s ease; transition: bottom .25s ease; }
+.mv-player.idle .mv-coming { bottom: 48px; }
+.mv-coming .mv-still { width: 168px; flex: none; }
+.mv-coming p { margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-coming .in { font: 500 var(--t-sm)/1.3 var(--sans); font-variant-numeric: tabular-nums; color: var(--over-2); }
+.mv-coming .name { margin-top: 2px; font: 700 var(--t-md)/1.3 var(--sans); }
+.mv-coming .acts { display: flex; gap: 8px; margin-top: 12px; }
+.mv-coming .mv-btn { display: flex; align-items: center; gap: 8px; }
+/* the captions keep clear of it */
+.mv-player.ending .mv-subs { right: 500px; }
+@media (max-width: 900px) { .mv-player.ending .mv-subs { right: 8%; bottom: 290px; } }
+@media (max-width: 560px) { .mv-coming { left: 12px; right: 12px; bottom: 140px; } .mv-player.idle .mv-coming { bottom: 16px; } .mv-coming .mv-still { width: 96px; } .mv-coming .mv-btn { padding: 0 12px; } }
 /* its icons, not their round places, stand under the bar's ends */
 .mv-c-row { display: flex; align-items: center; gap: 8px; margin: 0 -12px; }
 .mv-ic { position: relative; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--over); cursor: pointer; transition: background .12s ease, transform .12s ease; }
@@ -176,6 +189,10 @@
   .mv-c-row > .mv-ic:first-child { flex: 0 1 48px; width: 48px; height: 48px; }
   .mv-time { order: -1; flex: 0 0 100%; box-sizing: border-box; min-width: 0; margin: 0; padding-left: 4px; font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mv-c-row .grow { min-width: 0; }
+  /* the list of episodes has the next one too */
+  .mv-c-row .mv-ic.next { display: none; }
+  .mv-menu.mv-pick { left: 12px; right: 12px; width: auto; }
+  .mv-pick .mv-ep { grid-template-columns: 20px 84px minmax(0, 1fr); gap: 10px; } .mv-pick .mv-still { width: 84px; } .mv-pick .mv-ep .len { display: none; }
   .mv-sound:hover .mv-volume, .mv-sound:focus-within .mv-volume { width: 64px; margin: 0 4px; }
 }
 /* the bar: what has played, and lighter, what is here ahead of it */
@@ -213,6 +230,9 @@
 .mv-menu .item.unread { color: #AEB9C6; cursor: default; font-size: 13px; max-width: 300px; }
 .mv-menu .item.unread::before { border-style: dashed; }
 .mv-menu .item.unread:hover { background: none; }
+/* the show's episodes, in the player */
+.mv-pick { display: flex; flex-direction: column; width: min(560px, 100% - 80px); box-sizing: border-box; padding: 14px; overflow: hidden; }
+.mv-pick .mv-eps { padding: 0; }
 .mv-menu .none { padding: 8px 12px; font: 500 var(--t-sm)/1.4 var(--sans); }
 .mv-menu .sizes { display: flex; align-items: center; gap: 4px; margin-top: 4px; padding: 8px 12px 4px; border-top: 1px solid rgba(255, 255, 255, .12); font-size: 13px; color: #AEB9C6; }
 .mv-menu .sizes span { flex: 1; }
@@ -248,13 +268,13 @@
 .mv-t-left .mv-progress { width: 240px; background: rgba(255, 255, 255, .2); }
 .mv-t-text { margin: 4px 0 0; max-width: 680px; font-size: 15px; line-height: 1.55; color: #DCE4EE; }
 .mv-t-eps { padding: 0 40px 32px; }
-.mv-title .mv-seasons button { color: #fff; border-color: rgba(255, 255, 255, .3); }
-.mv-title .mv-seasons button[aria-pressed="true"] { background: #fff; border-color: #fff; color: var(--navy-deep); }
+.mv-title .mv-seasons button, .mv-pick .mv-seasons button { color: #fff; border-color: rgba(255, 255, 255, .3); }
+.mv-title .mv-seasons button[aria-pressed="true"], .mv-pick .mv-seasons button[aria-pressed="true"] { background: #fff; border-color: #fff; color: var(--navy-deep); }
 .mv-title .mv-eps { padding: 0; overflow: visible; }
-.mv-title .mv-ep { color: #fff; }
-.mv-title .mv-ep:hover { background: rgba(255, 255, 255, .08); }
-.mv-title .mv-ep[aria-current="true"] { background: rgba(255, 255, 255, .14); }
-.mv-title .mv-ep .n, .mv-title .mv-ep .d, .mv-title .mv-ep .len { color: #C9D7E6; }
+.mv-title .mv-ep, .mv-pick .mv-ep { color: #fff; }
+.mv-title .mv-ep:hover, .mv-pick .mv-ep:hover { background: rgba(255, 255, 255, .08); }
+.mv-title .mv-ep[aria-current="true"], .mv-pick .mv-ep[aria-current="true"] { background: rgba(255, 255, 255, .14); }
+.mv-title .mv-ep .n, .mv-title .mv-ep .d, .mv-title .mv-ep .len, .mv-pick .mv-ep .n, .mv-pick .mv-ep .d, .mv-pick .mv-ep .len { color: #C9D7E6; }
 @media (max-width: 900px) {
   .mv-ribbon-wrap.mv-layer { padding: 0; }
   .mv-title { width: 100%; height: 100%; max-height: none; border-radius: 0; }
@@ -292,6 +312,7 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 
 
 /* the downloads */
+.mv-apart { margin-top: var(--s3); }
 .mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
