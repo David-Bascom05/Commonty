@@ -10,6 +10,12 @@ Code, tests and OS use the same areas.
     `shared/` is what both use.
   - `storage/`: the storage layer, three crates: `core` (pure, proved in
     `proofs/code/`), `store` and `net`.
+  - `backup/`: device backups' engine (`commonty-backup`): the snapshot
+    record, trees, image streams and the extent map, used-block maps read
+    from each filesystem's own records, putting files back (`files.rs`),
+    restore planning, retention, the checks and the installer's erase permit.
+    Storage is reached through its `BackupStore` trait.
+    [Device backups](../design/device-backups.md).
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
     `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
@@ -121,6 +127,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `scripts`          | The shell scripts lint                        |
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
+| `backup`           | Device backups' engine, used-block maps against each filesystem's own tools |
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
 | `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
@@ -144,11 +151,15 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
+| `popups-window`    | Popups, menus and lists beside a button in Chromium, from a phone's size to a wide window: inside the window, as large as what is in them, and put right when it grows |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
 | `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `widths-window`    | Every app's settings in Chromium at five widths: they reach across the window, sections side by side where two fit |
+| `tv-window`        | The app on a TV in Chromium: let in, gone through and played by a remote's keys alone; nothing left once it is removed |
 | `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
+| `extension-window` | The browser extension in Chromium, the small set: offered, filled, saved, refused elsewhere, locked, eight pages like real ones; its finder on every form |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
@@ -160,4 +171,4 @@ on GitHub's runners, and its `vm-required` job is a required check
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md)
+[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md) · [The scheduled restore test](restore-test.md)

@@ -1,11 +1,11 @@
 //! Projects (docs/design/projects.md) on the device: the person's teams, read
 //! from core's saves at the first look of a sitting, held in the device's
 //! memory until the lock, and every change back in the saves before the
-//! window hears it is done (log.rs, you.rs). For now the teams are the
-//! account's own, on all its devices: a team shared with others waits for
-//! Records.
+//! window hears it is done (log.rs, you.rs). A team made in a family's or an
+//! organisation's space is shared with the people there (together.rs).
 //! An API import fetches from the service named, with the pasted token, here
 //! in Rust, never from the window, and forgets the token when it ends
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::Stamp;
@@ -21,18 +21,31 @@ use log::{Name, Part, SavedLog};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use together::{Known, Seats, Theirs};
 use you::You;
 use zeroize::Zeroizing;
 
+mod beside;
 mod pictures;
+mod projects_here;
 mod log;
+mod tell;
+mod together;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+#[cfg(all(test, unix))]
+mod e2e_beside;
+#[cfg(all(test, unix))]
+mod e2e_together;
+#[cfg(all(test, unix))]
+mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod tests;
 mod you;
+
+pub use beside::{beside, git_changed, Beside, Repository, RepositoryHolds, Thing};
 
 const APP: &str = "projects";
 
@@ -48,6 +61,17 @@ struct Open {
     // numbers this device gave that the storage had when a sync ended: said
     // so at the end of the next, when what that one brought is read
     landed: Vec<(String, u64)>,
+    // shared teams' files are being carried, and there is more since
+    carrying: bool,
+    again: bool,
+    // what the links lead to, by its title, as last read (beside.rs)
+    titles: beside::Titles,
+    // the linked repositories' records
+    followed: beside::Followed,
+    // the people of each shared team
+    seats: BTreeMap<String, Arc<Seats>>,
+    // the day and the teams' state that what is due was last looked at
+    due_seen: Option<(commonty_projects::date::Date, u64)>,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
@@ -64,8 +88,16 @@ impl Open {
     }
 }
 
-/// Each file of a team's, and its stored versions
-type Files = BTreeMap<Name, Vec<VersionId>>;
+/// Each file of a team's, and what of it was read
+type Files = BTreeMap<Name, Read>;
+
+#[derive(Clone, PartialEq, Eq)]
+enum Read {
+    /// the account's own, its stored versions
+    Own(Vec<VersionId>),
+    /// another person's, of a shared team
+    Theirs(Theirs),
+}
 
 /// The account's own teams: it alone is in them, by any of its devices (what
 /// is in its storage only its devices wrote)
@@ -118,9 +150,13 @@ fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
         Some(Block { team: team.into(), first: last + 1, last: last + BLOCK, device: to.clone(), sig: "local".into() })
     });
     w.block_ahead = false;
+    if beside::here() {
+        w.library = Arc::new(beside::Titles::default());
+        w.git = Arc::new(beside::Records::default());
+    }
     let (d, me) = (device.clone(), me.to_string());
     w.new_log = Box::new(move |team, space, money| {
-        Box::new(log_of(&d, &me, team, space, money))
+        Box::new(log_of(&d, &me, team, space, money, !money && together::is_space(space)))
     });
     w
 }
@@ -129,7 +165,7 @@ fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
 fn files(device: &Device) -> Result<(String, Files), String> {
     let (me, mut all) = device.with_client(|c| {
         let me = c.devices().into_iter().find(|d| d.3).ok_or("this device is not in its storage")?.0;
-        let all: Files = c.list().iter().filter_map(|l| Name::parse(&l.name)).map(|n| (c.heads_of(&n.to_string()).iter().map(|v| v.id).collect(), n)).map(|(v, n)| (n, v)).collect();
+        let all: BTreeMap<Name, Vec<VersionId>> = c.list().iter().filter_map(|l| Name::parse(&l.name)).map(|n| (c.heads_of(&n.to_string()).iter().map(|v| v.id).collect(), n)).map(|(v, n)| (n, v)).collect();
         Ok((format!("{me:016x}"), all))
     })?;
     for w in device.saves(APP).waiting() {
@@ -139,7 +175,7 @@ fn files(device: &Device) -> Result<(String, Files), String> {
             all.entry(n).or_default();
         }
     }
-    Ok((me, all))
+    Ok((me, all.into_iter().map(|(n, v)| (n, Read::Own(v))).collect()))
 }
 
 /// The texts of one file, the newest first, and what to write on with when
@@ -164,17 +200,26 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
             return Ok(());
         }
         let got = (|| {
-            let (me, files) = files(device)?;
+            let (me, mut files) = files(device)?;
+            let shared = Known::read(device);
+            files.extend(shared.theirs().map(|(n, f)| (n, Read::Theirs(f.clone()))));
             let mut new = vec![];
             for (name, versions) in &files {
                 // this device's own are in memory since it read or wrote them
                 if first || (known.get(name) != Some(versions) && name.peer != peer_of(&me, &name.team)) {
-                    new.push((name.clone(), parts(device, name)?));
+                    match versions {
+                        Read::Own(_) => new.push((name.clone(), parts(device, name)?)),
+                        // what another person wrote hides nothing of anyone else's
+                        Read::Theirs(_) => match together::read(device, name).and_then(|b| Part::read(name, &b)) {
+                            Ok(p) => new.push((name.clone(), (vec![Part { changes: shared.judged(name, p.changes), ..p }], None))),
+                            Err(e) => eprintln!("projects: not taken: {e}"),
+                        },
+                    }
                 }
             }
-            Ok((me, files, new))
+            Ok((me, files, new, shared))
         })();
-        let (me, files, new) = got.inspect_err(|_: &String| {
+        let (me, files, new, shared) = got.inspect_err(|_: &String| {
             let _ = sitting.memory(|o: &mut Open| o.stale = true);
         })?;
         let you = You::read(device.saves(APP));
@@ -185,12 +230,16 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
                     return false;
                 }
                 let ws = o.ws.get_or_insert_with(|| workspace(device, who, &me));
-                take(device, ws, new, who, &me);
+                for (team, s) in &o.seats {
+                    s.put(&shared, team);
+                }
+                take(device, ws, new, who, &me, &shared, &mut o.seats);
                 ws.personal_file = Box::new(you);
                 if let Err(e) = ws.merge_personal() {
                     // left as it is, and nothing of it written over
                     eprintln!("projects: your own file: {e}");
                 }
+                ws.settle_moved(now());
                 o.read = files;
                 true
             })
@@ -201,17 +250,17 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
     }
 }
 
-type Read = (Name, (Vec<Part>, Option<Stamp>));
+type New = (Name, (Vec<Part>, Option<Stamp>));
 
 /// Files' changes into the teams they are of; a team not held yet is opened
-fn take(device: &Device, ws: &mut Workspace, new: Vec<Read>, who: &str, me: &str) {
+fn take(device: &Device, ws: &mut Workspace, new: Vec<New>, who: &str, me: &str, known: &Known, seats: &mut BTreeMap<String, Arc<Seats>>) {
     let now = now();
-    let mut teams: BTreeMap<String, Vec<Read>> = BTreeMap::new();
+    let mut teams: BTreeMap<String, Vec<New>> = BTreeMap::new();
     for r in new {
         teams.entry(r.0.team.clone()).or_default().push(r);
     }
     for (team, files) in teams {
-        if ws.teams.iter().any(|e| e.team.id == team) {
+        if ws.holds(&team) {
             for (name, (parts, _)) in files {
                 let changes = parts.into_iter().flat_map(|p| p.changes);
                 if !name.money {
@@ -222,20 +271,36 @@ fn take(device: &Device, ws: &mut Workspace, new: Vec<Read>, who: &str, me: &str
             }
             continue;
         }
+        let shared = files.iter().any(|f| f.0.shared).then(|| known.seats(&team));
+        // a shared team whose people this device has not read yet opens when
+        // it has (together::carry)
+        if matches!(shared, Some(None)) {
+            continue;
+        }
+        let shared = shared.flatten();
         let space = files.iter().find_map(|f| f.1 .0.first()).map(|p| p.space.clone()).unwrap_or_default();
-        let (mut log, mut money) = (log_of(device, me, &team, &space, false), log_of(device, me, &team, &space, true));
+        let (mut log, mut money) = (log_of(device, me, &team, &space, false, shared.is_some()), log_of(device, me, &team, &space, true, false));
         for (name, (parts, on)) in files {
             for p in parts {
                 if name.money { &mut money } else { &mut log }.take(&name, p, on);
             }
         }
-        ws.open_team(&team, &space, Box::new(log), now);
-        ws.open_money(&team, Box::new(money), mine(who), now);
+        match shared {
+            Some((i, space, access)) => {
+                ws.open_team_as(&team, &space, &i, access.clone(), Box::new(log), now);
+                ws.open_money(&team, Box::new(money), mine(&i), now);
+                seats.insert(team, access);
+            }
+            None => {
+                ws.open_team(&team, &space, Box::new(log), now);
+                ws.open_money(&team, Box::new(money), mine(who), now);
+            }
+        }
     }
 }
 
-fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool) -> SavedLog {
-    SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, peer: peer_of(me, team), n: 0 })
+fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool, shared: bool) -> SavedLog {
+    SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, shared, given: None, peer: peer_of(me, team), n: 0 })
 }
 
 /// What other devices wrote since the first look, one reading at a time.
@@ -263,12 +328,15 @@ fn catch_up(sitting: &Sitting, who: &str) -> bool {
 /// Numbers)
 fn say_landed(sitting: &Sitting) {
     let sent = sitting.device().saves(APP).waiting().is_empty();
+    // a shared team's are in its namespace, not only in the account's storage
+    let Ok(uncarried) = together::waiting(sitting.device()) else { return };
     let said = sitting.memory(|o: &mut Open| {
         if o.stale || o.reading {
             return None;
         }
         let before = std::mem::take(&mut o.landed);
-        let unsaid = o.ws.as_ref()?.numbers_unsaid();
+        let mut unsaid = o.ws.as_ref()?.numbers_unsaid();
+        unsaid.retain(|u| !uncarried.contains(&u.0));
         let (say, wait): (Vec<_>, Vec<_>) = unsaid.into_iter().partition(|u| before.contains(u));
         if sent {
             o.landed = wait;
@@ -311,10 +379,100 @@ fn who(device: &Device) -> Result<String, String> {
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     match action["do"].as_str() {
         Some("picture") => return pictures::add(device, &who(device)?, action),
+        Some("library") if beside::here() => return beside::offer(device, action["text"].as_str().unwrap_or("")),
+        Some("gitRepos") if beside::here() => return beside::repositories(device),
         Some("pictureShow") => return pictures::show(device, action),
+        Some("guests") => {
+            with(device, &who(device)?, |_| ())?;
+            let s = device.this_sitting().ok_or("locked")?;
+            let got = together::given::guests(&s, action["project"].as_str().unwrap_or(""), action["make"] == true)?;
+            // whoever was just added or taken out is known behind the window
+            carry(device);
+            return Ok(got);
+        }
         _ => {}
     }
-    with(device, &who(device)?, |w| w.handle(action, now()))?
+    let who = who(device)?;
+    let action = &*beside::before(device, &who, action)?;
+    let space = action["space"].as_str().filter(|s| matches!(action["do"].as_str(), Some("newTeam" | "moveTeam")) && together::is_space(s));
+    let Some(space) = space else {
+        let done = with(device, &who, |w| {
+            let held = w.teams.iter().map(|e| e.team.version).sum::<u64>();
+            let done = w.handle(action, now());
+            (done, w.teams.iter().any(|e| together::is_space(&e.space)) && w.teams.iter().map(|e| e.team.version).sum::<u64>() != held)
+        })?;
+        if done.1 {
+            carry(device);
+        }
+        beside::after(device, action);
+        return done.0;
+    };
+    let (me, seats) = together::begin(device, &who, space)?;
+    let given = seats.clone();
+    let made = with(device, &who, |w| {
+        w.in_space = Box::new(move |_| Some((me.clone(), given.clone())));
+        let made = w.handle(action, now());
+        w.in_space = Box::new(|_| None);
+        made
+    })??;
+    if let Some(team) = made["id"].as_str() {
+        if let Some(s) = device.this_sitting() {
+            let _ = s.memory(|o: &mut Open| o.seats.insert(team.into(), seats.clone()));
+        }
+        together::made(device, team, &seats)?;
+    }
+    carry(device);
+    Ok(made)
+}
+
+/// Shared teams' files carried and brought, behind the window: one round at
+/// a time, and another when something was written meanwhile
+fn carry(device: &Device) {
+    let Some(s) = device.this_sitting() else { return };
+    let begin = |o: &mut Open| {
+        o.again = o.carrying;
+        !std::mem::replace(&mut o.carrying, true)
+    };
+    if !s.memory(begin).unwrap_or(false) {
+        return;
+    }
+    let began = device.behind(APP, |s| {
+        let more = |o: &mut Open| {
+            o.carrying = std::mem::take(&mut o.again);
+            o.carrying
+        };
+        loop {
+            carry_now(s);
+            if !s.memory(more).unwrap_or(false) {
+                return;
+            }
+        }
+    });
+    if !began {
+        let _ = s.memory(|o: &mut Open| o.carrying = false);
+    }
+}
+
+fn carry_now(s: &Sitting) {
+    match together::carry(s) {
+        Ok(false) => {}
+        came => {
+            if let Err(e) = &came {
+                // what was not carried waits on this device for the next round
+                eprintln!("projects: shared teams: {e}");
+            }
+            let _ = s.memory(|o: &mut Open| o.stale = true);
+            if let Ok(who) = who(s.device()) {
+                if catch_up(s, &who) {
+                    s.device().tell_page(APP);
+                    tell::news(s);
+                }
+            }
+        }
+    }
+    if let Err(e) = who(s.device()).and_then(|w| tell::shared(s, &w)) {
+        eprintln!("projects: a team shared with this person is not told of yet: {e}");
+    }
 }
 
 /// GitHub's or GitLab's issues read with the token the person pasted:
@@ -349,6 +507,9 @@ struct Hooks;
 impl Service for Hooks {
     // nothing is held outside the device's memory
     fn forget(&self, _device: &Device, _ended: u64) {}
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        projects_here::kept_files(device, id)
+    }
     // read before the person looks: the first screen is drawn at once
     fn after_unlock(&self, device: &Device) {
         pictures::kept(device).tidy();
@@ -357,19 +518,35 @@ impl Service for Hooks {
                 eprintln!("projects: not read yet: {e}");
             }
         }
+        if let Some(s) = device.this_sitting() {
+            tell::news(&s);
+        }
+        beside::git_changed(device);
     }
     fn after_sync(&self, device: &Device) {
         pictures::kept(device).give_now(device);
         if let Some(s) = device.this_sitting() {
             say_landed(&s);
+            tell::news(&s);
         }
+        carry(device);
+    }
+    fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
+        together::ours(ns).then(|| {
+            carry(device);
+            Ok(())
+        })
     }
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
+        if services.contains("git") {
+            beside::git_changed(device);
+        }
         if let Some(s) = device.this_sitting().filter(|_| services.contains(APP)) {
             let _ = s.memory(|o: &mut Open| o.stale = true);
             // on the sync's own thread: the page is told when this is done
             if let Ok(who) = who(device) {
                 catch_up(&s, &who);
+                tell::news(&s);
             }
         }
     }

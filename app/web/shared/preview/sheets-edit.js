@@ -1,0 +1,348 @@
+// Cells changed in a spreadsheet shown (sheets.js): one is chosen by a press or
+// the arrows, typed in where it stands or in the line above, and goes to the app,
+// which holds the file (docs/design/sheets-edit.md). Nothing is written before Save.
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import "../../kit/button.js";
+import "../../kit/iconbutton.js";
+import "../../kit/notice.js";
+import { adopt } from "../../kit/style.js";
+import { regional } from "./read/format.js";
+
+const COPIED = 50_000, FILLED = 100_000; // cells taken to the clipboard at once; put in at once
+const PAGE = 0.9; // of what is in view, for Page Down
+
+adopt("preview-sheets-edit", `
+.pv-line { flex: none; display: flex; align-items: flex-start; gap: var(--s2); padding: 6px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); color: var(--ink); }
+.pv-line .name { flex: none; min-width: 52px; padding: 6px 0; font: 500 var(--t-sm)/20px var(--mono); text-align: center; color: var(--ink-3); }
+.pv-line textarea { flex: 1; min-width: 0; box-sizing: border-box; height: 34px; max-height: 120px; padding: 6px 10px; resize: none; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: var(--t-sm)/20px var(--sans); }
+.pv-line textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+.pv-line textarea:read-only { color: var(--ink-3); background: none; }
+.pv-line-said:not(:empty) { flex: none; padding: 8px var(--s3); border-bottom: 1px solid var(--line); background: var(--paper); font-size: var(--t-sm); }
+.pv-sheet.may .over { cursor: cell; user-select: none; -webkit-user-select: none; }
+.pv-sheet .sel { pointer-events: none; z-index: 2; border: 1px solid var(--focus); }
+.pv-sheet .sel::before { content: ""; position: absolute; inset: 0; background: var(--focus); opacity: .1; }
+.pv-sheet .cur { pointer-events: none; z-index: 2; border: 2px solid var(--focus); }
+.pv-sheet .room { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: hidden; }
+.pv-sheet .room > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+.pv-sheet .room > textarea { place-self: start; position: relative; z-index: 4; box-sizing: border-box; margin: 0; padding: 1px 2px; resize: none; overflow: hidden; border: 2px solid var(--focus); border-radius: 0; outline: 0; background: #fff; color: #000; line-height: 1.25; user-select: text; -webkit-user-select: text; }
+@media (pointer: coarse) { .pv-line textarea { font-size: 16px; height: 44px; padding: 11px 10px; } .pv-line .name { padding: 12px 0; } }
+`);
+
+// the order this region writes a day in
+const ORDER = (() => { const s = regional().replace(/[^mdy]/g, "").replace(/(.)\1+/g, "$1"); return ["mdy", "dmy"].includes(s) ? s : "ymd"; })();
+// this moment here, in days from 1900 as Excel counts them
+const moment = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) / 864e5 + 25_569; };
+
+/// Cells as programs put them on the clipboard: lines and tabs, one with either in quotes
+export function cellsOf(text) {
+  const rows = [[]], s = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  for (let i = 0; ;) {
+    let cell = "";
+    if (s[i] === '"' && /^"(?:[^"]|"")*"(?=[\t\n]|$)/.test(s.slice(i))) {
+      const m = /^"((?:[^"]|"")*)"/.exec(s.slice(i));
+      cell = m[1].replaceAll('""', '"');
+      i += m[0].length;
+    } else { const m = /^[^\t\n]*/.exec(s.slice(i, i + 40_000)); cell = m[0]; i += cell.length; }
+    rows[rows.length - 1].push(cell);
+    if (i >= s.length) return rows;
+    if (s[i] === "\n") rows.push([]); else if (s[i] !== "\t") continue;
+    i++;
+  }
+}
+
+/// `of.edit(ask)` asks the app; `ask` the worker. Of the sheet drawn `view` tells: `sheet()` what is
+/// shown, `name()`, `letters(c)`, `hit(e)` the cell under the pointer, `rect(r, c, r2, c2)` where cells stand in
+/// `over`, `reveal(r, c)`, `redraw()`, `font(r, c)`, `go(name)` another sheet
+export function editing({ of, ask, body, root, tools, over, view }) {
+  let at = null, session = null, summed = null, ended = false; // at: { r, c, r2, c2 }, chosen from and to
+  let now = null; // what is being typed: { was, bar, moves }
+  let known = { text: "", fixed: null, key: "" }, state = { undo: false, redo: false, unsaved: false, stale: 0, kept: 0 };
+  let busy = 0, asked = 0, words = null, dragging = false, then = null; // then: chosen once its sheet is there
+  let taken = null; // copied here: { text, rows, columns }; the app holds the cells themselves
+
+  const icon = (label, sign, f) => el("c-iconbutton", { label, icon: sign, onclick: f, disabled: true });
+  const undoes = icon("Undo", "undo", () => step("undo")), redoes = icon("Redo", "redo", () => step("redo"));
+  const saves = el("c-button", { label: "Save", variant: "primary", size: "small", disabled: true, onclick: save });
+  tools.append(undoes, redoes, saves);
+  const name = el("span", { className: "name" });
+  // a cell holds several lines and grows with them, which no field of the kit does
+  const line = el("textarea", { rows: 1, ariaLabel: "Contents of the cell", readOnly: true, spellcheck: false }); // the kit has none that grows with its lines
+  const cell = el("textarea", { rows: 1, ariaLabel: "Cell", hidden: true, spellcheck: false }); // stands in the sheet itself, as the cell looks
+  const said = el("div", { className: "pv-line-said" });
+  const bar = el("div", { className: "pv-line" }, name, line);
+
+  const tell = (failure) => said.replaceChildren(...(failure ? [el("c-notice", { failure: String(failure.message ?? failure) })] : []));
+  const note = (text) => said.replaceChildren(el("c-notice", { text }));
+  const results = (n) => (n === 1 ? "1 result is" : `${n.toLocaleString("en")} results are`);
+  function buttons() {
+    undoes.disabled = !state.undo || !!now;
+    redoes.disabled = !state.redo || !!now;
+    saves.disabled = !(state.unsaved || (now && typed() !== now.was)) || busy > 0;
+  }
+
+  // one after the other, as they were asked
+  let last = Promise.resolve();
+  const turn = (f) => { busy++; buttons(); last = last.then(f).catch((e) => { if (!ended) tell(e); }).finally(() => { busy--; if (!ended) buttons(); }); return last; };
+  const summing = () => new Promise((got) => { summed = got; ask({ sum: true }); });
+  async function opened() {
+    session ??= (async () => (await of.edit({ do: "open", sum: await summing() })).session)();
+    const id = await session;
+    if (ended) throw new Error("closed");
+    return id;
+  }
+  async function asks(what) { const session = await opened(); return of.edit({ ...what, session }); }
+
+  function heard(out, go) {
+    if (ended) return;
+    state = out;
+    if (Object.keys(out.sheets).length) ask({ no: view.sheet().no, put: { sheets: out.sheets, styles: out.styles } });
+    words = null;
+    known.key = "";
+    if (go && out.at) { const [sheet, r, c] = out.at; if (view.go(sheet)) choose(r, c); else then = [r, c]; }
+    look();
+    note_stale();
+  }
+  function note_stale() {
+    const kept = state.kept ?? 0, none = state.stale - kept;
+    if (state.stale) note(`${none ? `${results(none)} not worked out here, shown as “?”. ` : ""}${kept ? `${results(kept)} not worked out here, shown in gray as last saved. ` : ""}Excel works ${state.stale === 1 ? "it" : "them"} out when it opens the file.`);
+    else said.replaceChildren();
+  }
+
+  // what is chosen
+  const top = () => Math.min(at.r, at.r2), left = () => Math.min(at.c, at.c2), bottom = () => Math.max(at.r, at.r2), right = () => Math.max(at.c, at.c2);
+  const merged = (r, c) => view.sheet().merged.find((m) => r >= m[0] && r <= m[2] && c >= m[1] && c <= m[3]);
+  function choose(r, c, on = false) {
+    const s = view.sheet(), k = (n, most) => Math.max(0, Math.min(most - 1, n));
+    r = k(r, s.shown); c = k(c, s.lefts.length - 1);
+    if (on && at) Object.assign(at, { r2: r, c2: c });
+    else { const m = merged(r, c); if (m) [r, c] = m; at = { r, c, r2: r, c2: c }; }
+    view.reveal(r, c);
+    view.redraw();
+    look();
+  }
+  function look() {
+    if (!at) { name.textContent = ""; return; }
+    const { r, c } = at, one = `${view.letters(c)}${r + 1}`, sheet = view.name(), key = `${sheet} ${r} ${c}`;
+    name.textContent = top() === bottom() && left() === right() ? one : `${view.letters(left())}${top() + 1}:${view.letters(right())}${bottom() + 1}`;
+    const cells = (bottom() - top() + 1) * (right() - left() + 1), wants = [top(), left(), bottom(), right()];
+    if (cells <= COPIED && words?.of !== wants.join()) { words = { of: wants.join(), text: null }; ask({ no: view.sheet().no, words: wants }); } else if (cells > COPIED) words = null;
+    if (key === known.key) return;
+    known = { key, text: "", fixed: null, wait: true };
+    if (!now) { line.value = ""; line.readOnly = true; }
+    const mine = ++asked;
+    turn(async () => {
+      if (mine !== asked) return;
+      const got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, now: moment() });
+      if (mine !== asked || ended) return;
+      known = { key, text: got.text, fixed: got.fixed };
+      if (now) return;
+      line.value = got.text;
+      line.readOnly = Boolean(got.fixed);
+      line.title = got.fixed ?? "";
+      grows();
+    });
+  }
+  const grows = () => { line.style.height = ""; if (line.scrollHeight > line.offsetHeight) line.style.height = `${line.scrollHeight + 2}px`; };
+
+  // typing. `moves`: the arrows go on to the next cell, as after a letter typed on a chosen one
+  const typed = () => (now.bar ? line.value : cell.value);
+  function begin(text, moves) {
+    if (now || !at || known.fixed) { if (known.fixed) tell(known.fixed); return; }
+    now = { was: known.text, bar: false, moves };
+    Object.assign(at, { r2: at.r, c2: at.c });
+    cell.value = line.value = text;
+    cell.hidden = false;
+    view.redraw();
+    place();
+    cell.focus({ preventScroll: true });
+    cell.setSelectionRange(text.length, text.length);
+    buttons();
+  }
+  const change = () => { if (!at || now) return; if (known.wait) last.then(() => { if (at && !now && !ended) begin(known.text, false); }); else begin(known.text, false); };
+  function place() {
+    if (!now || now.bar || !at) return;
+    const m = merged(at.r, at.c), { x, y, w, h } = view.rect(at.r, at.c, m?.[2] ?? at.r, m?.[3] ?? at.c), font = view.font(at.r, at.c), s = cell.style;
+    s.font = font.css;
+    const lines = cell.value.split("\n"), wide = Math.max(...lines.map((l) => font.wide(l))) + 12;
+    s.left = `${x - 1}px`; s.top = `${y - 1}px`;
+    s.width = `${Math.max(w + 1, Math.min(wide, over.clientWidth - x))}px`;
+    s.height = "0"; // to know how high its lines are
+    s.height = `${Math.max(h + 1, cell.scrollHeight + 4)}px`;
+  }
+  function end(keep) {
+    if (!now) return;
+    const text = typed(), { was } = now, back = now.bar ? line : cell;
+    now = null;
+    cell.hidden = true;
+    view.redraw();
+    if (document.activeElement === back || document.activeElement === document.body) over.focus({ preventScroll: true });
+    if (keep && text !== was) set([[at.r, at.c, text]]); else line.value = known.text;
+    grows();
+    buttons();
+  }
+  function set(cells) {
+    if (cells.length) changes({ do: "set", cells, order: ORDER }, cells.length === 1 && cells[0][2].startsWith("=") ? cells[0] : null);
+  }
+  // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
+  function changes(what, sum = null) {
+    const sheet = view.name();
+    tell(null);
+    turn(async () => {
+      try { heard(await asks({ do: what.do, sheet, ...what, now: moment() })); } catch (e) {
+        known.key = "";
+        if (sum && !now && !ended && at && view.name() === sheet) { choose(sum[0], sum[1]); last.then(() => { if (!now && !ended && at && at.r === sum[0] && at.c === sum[1]) begin(sum[2], false); }); } else look();
+        throw e;
+      }
+    });
+  }
+  const area = () => [top(), left(), bottom(), right()];
+  // the first row chosen into the others, or the row above into the one; or columns so
+  function fill(across) {
+    const [t, l, b, r] = area(), one = across ? l === r : t === b, from = across ? [t, one ? l - 1 : l, b, r] : [one ? t - 1 : t, l, b, r];
+    if (from[0] >= 0 && from[1] >= 0) changes({ do: "fill", area: from, across });
+  }
+  function step(way) { end(true); tell(null); turn(async () => heard(await asks({ do: way }), true)); }
+  function save() {
+    end(true);
+    turn(async () => {
+      if (!state.unsaved) return;
+      let out;
+      try { out = await asks({ do: "save" }); } catch (e) { throw new Error(`Not saved. ${e.message ?? e}`); }
+      state = { ...state, unsaved: false };
+      if (ended) return;
+      if (out.beside) note("Another device changed this file too. Both versions are kept in Files."); else note_stale();
+    });
+  }
+
+  // each cell chosen that can be typed in: of those made one, the first
+  function chosen(f) {
+    const out = [], s = view.sheet(), rows = Math.min(bottom(), s.rows - 1), columns = Math.min(right(), s.columns - 1);
+    for (let r = top(); r <= rows; r++) for (let c = left(); c <= columns; c++) { const m = merged(r, c); if ((!m || (m[0] === r && m[1] === c)) && out.push(f(r, c)) > FILLED) return null; }
+    return out;
+  }
+  function clear() { const all = chosen((r, c) => [r, c, ""]); if (all) set(all); else tell("That is more cells than can be changed at once."); }
+  const plain = (text) => text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  function paste(text) {
+    // copied here, and nothing since: the cells themselves, with their formulas and looks
+    if (taken && plain(text) === plain(taken.text)) {
+      const times = (all, one) => (all % one || taken.cut ? 1 : all / one), [t, l, b, r] = area(), s = view.sheet();
+      changes({ do: "paste", area: [t, l, b, r] });
+      at = { r: t, c: l, r2: Math.min(s.shown - 1, t + taken.rows * times(b - t + 1, taken.rows) - 1), c2: Math.min(s.lefts.length - 2, l + taken.columns * times(r - l + 1, taken.columns) - 1) };
+      view.redraw();
+      return;
+    }
+    let rows = cellsOf(text);
+    const s = view.sheet(), out = [];
+    // one is put into every cell chosen
+    if (rows.length === 1 && rows[0].length === 1) rows = Array.from({ length: Math.min(bottom() - top() + 1, FILLED) }, () => Array(right() - left() + 1).fill(rows[0][0]));
+    const wide = Math.max(...rows.map((l) => l.length));
+    if (rows.length * wide > FILLED) { tell("That is more cells than can be changed at once."); return; }
+    rows.forEach((l, i) => l.forEach((t, j) => { const r = top() + i, c = left() + j, m = merged(r, c); if (!m || (m[0] === r && m[1] === c)) out.push([r, c, t]); }));
+    at = { r: top(), c: left(), r2: Math.min(s.shown - 1, top() + rows.length - 1), c2: Math.min(s.lefts.length - 2, left() + wide - 1) };
+    set(out);
+    view.redraw();
+  }
+
+  // the arrows go over cells made one, and over rows and columns that are hidden
+  function move(dr, dc, on) {
+    const s = view.sheet();
+    let r = on ? at.r2 : at.r, c = on ? at.c2 : at.c;
+    const m = merged(r, c);
+    if (m && !on) { if (dr > 0) r = m[2]; if (dc > 0) c = m[3]; }
+    const hidden = () => s.tops[r + 1] === s.tops[r] || s.lefts[c + 1] === s.lefts[c];
+    do { r += dr; c += dc; } while (r > 0 && c > 0 && r < s.shown - 1 && c < s.lefts.length - 2 && hidden());
+    choose(r, c, on);
+  }
+  const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+  function keys(e) {
+    const { key } = e, mod = e.ctrlKey || e.metaKey, s = view.sheet();
+    if (e.isComposing || !s) return;
+    const done = () => { e.preventDefault(); e.stopPropagation(); };
+    if (mod && !e.altKey && /^[zys]$/i.test(key)) { done(); if (key.toLowerCase() === "s") save(); else step(key.toLowerCase() === "y" || e.shiftKey ? "redo" : "undo"); return; }
+    if (now) {
+      if (key === "Escape") { done(); end(false); }
+      else if (key === "Enter" && e.altKey) { done(); const t = now.bar ? line : cell; t.setRangeText("\n", t.selectionStart, t.selectionEnd, "end"); t.dispatchEvent(new Event("input", { bubbles: true })); }
+      else if (key === "Enter") { done(); end(true); move(e.shiftKey ? -1 : 1, 0); }
+      else if (key === "Tab") { done(); end(true); move(0, e.shiftKey ? -1 : 1); }
+      else if (ARROWS[key] && now.moves && !mod && !e.shiftKey) { done(); end(true); move(...ARROWS[key]); }
+      else e.stopPropagation();
+      return;
+    }
+    if (e.target !== over) return;
+    if (!at) { if (ARROWS[key] && !mod) { done(); choose(...view.first()); } return; }
+    const pages = Math.max(1, Math.floor((over.clientHeight / 20) * PAGE));
+    if (ARROWS[key] && !mod) { done(); move(...ARROWS[key], e.shiftKey); }
+    else if (key === "Enter") { done(); move(e.shiftKey ? -1 : 1, 0); }
+    else if (key === "Tab") { if (e.shiftKey ? at.c > 0 : at.c < s.lefts.length - 2) { done(); move(0, e.shiftKey ? -1 : 1); } }
+    else if (key === "PageDown" || key === "PageUp") { done(); choose((e.shiftKey ? at.r2 : at.r) + (key === "PageDown" ? pages : -pages), e.shiftKey ? at.c2 : at.c, e.shiftKey); }
+    else if (key === "Home") { done(); choose(mod ? 0 : e.shiftKey ? at.r2 : at.r, 0, e.shiftKey); }
+    else if (key === "End") { done(); choose(mod ? s.rows - 1 : e.shiftKey ? at.r2 : at.r, s.columns - 1, e.shiftKey); }
+    else if (key === "F2") { done(); change(); }
+    else if (key === "Delete" || key === "Backspace") { done(); clear(); }
+    else if (mod && !e.shiftKey && !e.altKey && /^[dr]$/i.test(key)) { done(); fill(key.toLowerCase() === "r"); }
+    else if (mod && key.toLowerCase() === "a") { done(); choose(0, 0); choose(s.rows - 1, s.columns - 1, true); }
+    // the letter itself goes into the cell
+    else if (key.length === 1 && !mod && !e.altKey) { e.stopPropagation(); begin("", true); if (!now) e.preventDefault(); }
+  }
+
+  const press = (e) => {
+    if (e.button || e.target.closest?.(".room > textarea")) return;
+    const hit = view.hit(e);
+    if (!hit) return;
+    end(true);
+    choose(...hit, e.shiftKey);
+    dragging = e.pointerType === "mouse";
+    if (dragging) over.setPointerCapture?.(e.pointerId);
+  };
+  // a finger scrolls: what it taps is chosen
+  let tapped = "";
+  over.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" && !e.target.closest("a")) press(e); });
+  over.addEventListener("pointermove", (e) => { if (dragging) { const hit = view.hit(e); if (hit && (hit[0] !== at.r2 || hit[1] !== at.c2)) choose(...hit, true); } });
+  for (const kind of ["pointerup", "pointercancel"]) over.addEventListener(kind, () => { dragging = false; });
+  over.addEventListener("click", (e) => { if (e.pointerType !== "touch" || e.target.closest("a")) return; press(e); const key = `${at?.r} ${at?.c}`; if (tapped === key) change(); tapped = key; });
+  over.addEventListener("dblclick", (e) => { if (view.hit(e)) change(); });
+  over.addEventListener("copy", (e) => lift(e, false));
+  over.addEventListener("cut", (e) => lift(e, true));
+  over.addEventListener("paste", (e) => { if (!at || now) return; e.preventDefault(); const t = e.clipboardData.getData("text/plain"); if (t) paste(t); });
+  function lift(e, gone) {
+    if (!at || now) return;
+    e.preventDefault();
+    if (!words?.text && words?.text !== "") { tell(words ? "One moment: these cells are still being read." : "That is more cells than can be copied at once."); return; }
+    e.clipboardData.setData("text/plain", words.text);
+    const mine = taken = { text: words.text, rows: bottom() - top() + 1, columns: right() - left() + 1, cut: gone }, what = { do: "copy", sheet: view.name(), area: area(), cut: gone };
+    turn(async () => { try { await asks(what); } catch (e) { if (taken === mine) taken = null; throw e; } });
+    if (gone) clear();
+  }
+  body.addEventListener("keydown", keys);
+  line.addEventListener("focus", () => { if (now || line.readOnly || !at) return; now = { was: known.text, bar: true, moves: false }; buttons(); });
+  line.addEventListener("input", () => { grows(); buttons(); });
+  cell.addEventListener("input", () => { line.value = cell.value; place(); grows(); buttons(); });
+  for (const t of [line, cell]) t.addEventListener("blur", () => { if (now && (now.bar ? line : cell) === t && document.hasFocus()) end(true); });
+  root.holds = () => state.unsaved || Boolean(now && typed() !== now.was);
+
+  return {
+    bar, said, cell, place,
+    /// what of the choice is drawn: [class, r, c, r2, c2]
+    typing: (r, c) => Boolean(now && !now.bar && at?.r === r && at.c === c),
+    marks() {
+      if (!at) return [];
+      const m = merged(at.r, at.c), one = ["cur", at.r, at.c, m?.[2] ?? at.r, m?.[3] ?? at.c];
+      return top() === bottom() && left() === right() ? [one] : [["sel", top(), left(), bottom(), right()], one];
+    },
+    /// what the worker says: true where it was for this
+    heard(data) {
+      if (data.is === "sum") { summed?.(data.sum); return true; }
+      if (data.is === "words") { if (words?.of === data.of) words.text = data.text; return true; }
+      return false;
+    },
+    /// a sheet is laid out
+    laid() { if (then) { const [r, c] = then; then = null; choose(r, c); } },
+    /// another sheet: nothing is chosen on it
+    left() { end(true); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; },
+    /// not saved: the page is not to be given up for one slow answer
+    holds: () => root.holds?.() ?? false,
+    leave() { ended = true; session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
+  };
+}

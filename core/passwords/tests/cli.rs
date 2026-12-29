@@ -225,7 +225,10 @@ fn command_line_client() {
     cli.run(&["get", "attachment", &att, "--itemid", &id, "--output", out.to_str().unwrap()], session);
     assert_eq!(std::fs::read(&out).unwrap(), b"attachment through the real client");
     cli.run(&["delete", "attachment", &att, "--itemid", &id], session);
-    assert!(host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    // off the entry; its file waits for what other devices say of it
+    let without: Value = serde_json::from_str(&cli.run(&["get", "item", &id], session)).unwrap();
+    assert!(without["attachments"].as_array().is_none_or(|a| a.is_empty()));
+    assert!(host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
     // a file over what was once the limit (50 MB), the same way: streamed up into the store and back
     let big: Vec<u8> = (0..70 * 1024 * 1024u64 + 3).map(|i| (i % 251) as u8).collect();
     let file = dir.path().join("big.bin");

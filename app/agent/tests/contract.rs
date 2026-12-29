@@ -90,8 +90,9 @@ fn a_browsers_request_is_one_site_and_one_login() {
         v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         parse(v)
     };
+    assert!(keep(json!({ "folder": "0a-1b" })).is_ok());
     assert!(keep(json!({})).unwrap().writes(), "a program that may only read keeps nothing");
-    for bad in [json!({ "password": "" }), json!({ "id": "../x" }), json!({ "origin": "a.example" }), json!({ "name": "a\u{202e}b" }), json!({ "user": "a\nb" }), json!({ "item": {} })] {
+    for bad in [json!({ "password": "" }), json!({ "id": "../x" }), json!({ "folder": "../x" }), json!({ "id": "a", "folder": "b" }), json!({ "origin": "a.example" }), json!({ "name": "a\u{202e}b" }), json!({ "user": "a\nb" }), json!({ "item": {} })] {
         assert!(keep(bad.clone()).is_err(), "{bad}");
     }
     for v in [json!({ "do": "passwords.list" }), json!({ "do": "passwords.fits" }), json!({ "do": "passwords.fits", "origin": "https://a", "all": true })] {
