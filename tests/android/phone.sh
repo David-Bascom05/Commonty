@@ -123,6 +123,17 @@ middle() {
     sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
     awk '$3 > $1 && $4 > $2 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }'
 }
+# one slide up within the app's page as it stands now: an open keyboard makes
+# it shorter, and a slide over the keyboard types a word and scrolls nothing
+scroll_down() {
+  local box
+  box=$(dump | grep -F 'class="android.webkit.WebView"' | tail -1 |
+    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
+    awk '$3 > $1 && $4 > $2 { x = int(($1 + $3) / 2); h = $4 - $2; print x, int($2 + h * 0.8), x, int($2 + h * 0.3) }') || true
+  # slowly, so that it does not run on past what is looked for
+  # shellcheck disable=SC2086
+  if [ -n "$box" ]; then $adb shell input swipe $box 600; fi
+}
 # tapped once it is on screen, scrolled to if it is further down; not
 # scrolled before the page is there, where a swipe can land as a tap
 touch_at() {
@@ -130,9 +141,7 @@ touch_at() {
   end=$(( $(date +%s) + 60 * ${SLOW:-1} ))
   until at=$(middle "$1" "$2" "${3:-1}") && [ -n "$at" ]; do
     if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: nothing to tap: $1 $2"; dump >&2; return 1; fi
-    # within what an open keyboard leaves of the page (to 1639): a swipe over
-    # the keyboard types a word and scrolls nothing
-    if [ -n "$(middle Button '')" ]; then $adb shell input swipe 540 1400 540 700 200; fi
+    if [ -n "$(middle Button '')" ]; then scroll_down; fi
     sleep 0.5
   done
   # shellcheck disable=SC2086
