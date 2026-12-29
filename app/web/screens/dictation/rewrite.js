@@ -5,6 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
+import { learning } from "./learn.js";
 import { canTalk, talk } from "./talk.js";
 import { over, selected } from "./over.js";
 
@@ -19,6 +20,9 @@ export function rewritePage() {
   const text = el("textarea", { className: "dic-edit dic-try", ariaLabel: "Text", placeholder: "Write or paste a text here and select a part of it", spellcheck: true }); // a page to write on, its spelling checked: c-field's is not
   const small = (label, onclick, variant = "secondary") => el("c-button", { label, size: "small", variant, onclick });
   const buttons = COMMANDS.map(([say, label]) => small(label, () => change(say)));
+  // nobody is asked for this: the words are compared with the last dictations, on this device
+  const teach = small("Learn this", () => learn());
+  const taught = el("div");
   const mic = el("c-iconbutton", { icon: "mic", label: "Say what to do", size: "small", className: "talk", hidden: true, onclick: () => speak() });
   const stop = small("Stop", () => { turn++; waits(false); tell(""); ask({ do: "stop" }).catch(fail); });
   const said = el("p", { className: "dic-hint", role: "status" });
@@ -50,7 +54,7 @@ export function rewritePage() {
   undo.hidden = stop.hidden = true;
   const words = el("p", { className: "dic-say" }), app = el("span", { className: "dic-meta" });
   const given = el("div", { className: "dic-row", hidden: true }, el("div", { className: "dic-text" }, app, words),
-    small("Close", () => { there({ do: "leaveTaken", id: from.id }).catch(fail); turn++; waits(false); from = null; show(""); tell(""); again.replaceChildren(); undo.hidden = given.hidden = true; text.hidden = false; paint(); }));
+    small("Close", () => { there({ do: "leaveTaken", id: from.id }).catch(fail); turn++; waits(false); from = null; show(""); tell(""); again.replaceChildren(); taught.replaceChildren(); undo.hidden = given.hidden = true; text.hidden = false; paint(); }));
   // does it in the other app; what goes wrong is said here, and this window comes back for it
   async function inThere(button, action, done, not) {
     button.update({ disabled: true });
@@ -106,12 +110,25 @@ export function rewritePage() {
     who.textContent = !name ? "Choose who answers as Monty in the settings of AI" : `Answered by ${name}${w.away ? ", which gets the selected text" : ""}`;
     return name && name[0].toUpperCase() + name.slice(1);
   };
-  const paint = () => { const none = !by || from?.written || !chosen().text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); };
+  const paint = () => { const none = !by || from?.written || !chosen().text.trim() || !stop.hidden; for (const b of [...buttons, mic]) b.update({ disabled: none && !(b === mic && going) }); teach.update({ disabled: !chosen().text.trim() || !stop.hidden }); };
   const waits = (on) => { stop.hidden = !on; paint(); };
+
+  // what was said: false, it is something else that is to be done
+  async function learn(say) {
+    const mine = ++turn, words = chosen().text;
+    let r;
+    try { r = await there({ do: "learnFrom", text: words, ...(say ? { say } : {}) }); } catch (e) { tell(String(e?.message ?? e)); return true; }
+    if (r.other) return false;
+    if (mine !== turn) return true;
+    tell(r.why ?? "");
+    taught.replaceChildren(...(r.ask ?? []).map((p) => learning(r.id, p)));
+    return true;
+  }
 
   async function change(say) {
     const mine = ++turn;
     was = chosen();
+    taught.replaceChildren();
     show("");
     undo.hidden = true;
     again.replaceChildren();
@@ -138,7 +155,7 @@ export function rewritePage() {
     if (going) { const g = going; tell("Writing…"); await g.stop(); return; }
     try {
       going = await talk({ here: () => mic.isConnected && !document.hidden, gone: quiet, heard: tell, failed: (e) => { quiet(); tell(""); fail(e); },
-        done: (words) => { quiet(); if (words) change(words); else tell("Nothing was heard"); } });
+        done: (words) => { quiet(); if (words) learn(words).then((did) => did || change(words)); else tell("Nothing was heard"); } });
       tell("");
       mic.update({ label: "Stop speaking" });
       mic.classList.add("live");
@@ -151,7 +168,7 @@ export function rewritePage() {
   paint();
   canTalk().then((yes) => { mic.hidden = !yes; });
   // named before anything is sent. A text from an app that is known goes with its command at once; any other is read here first
-  Promise.all([ask({ do: "who" }), there({ do: "taken" })]).then(([{ who: w }, t]) => {
+  Promise.all([ask({ do: "who" }), there({ do: "taken" })]).then(async ([{ who: w }, t]) => {
     const name = named(w);
     if (t?.why) tell(t.why);
     else if (t) {
@@ -161,12 +178,14 @@ export function rewritePage() {
       given.hidden = false;
       text.hidden = true;
       undo.hidden = !t.written;
+      paint();
       if (!t.say) tell("Nothing was heard");
+      else if (!t.written && await learn(t.say)) return;
       else if (!t.written && name && t.send) change(t.say);
       else if (!t.written && name) again.replaceChildren(small(`Ask ${asked}`, () => change(t.say)));
     }
     paint();
   }).catch(fail);
   return el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Selected text" }), text, given,
-    el("div", { className: "dic-tools" }, ...buttons, mic, stop, again, undo, el("span", { className: "grow" }), who), said, card);
+    el("div", { className: "dic-tools" }, ...buttons, teach, mic, stop, again, undo, el("span", { className: "grow" }), who), said, taught, card);
 }

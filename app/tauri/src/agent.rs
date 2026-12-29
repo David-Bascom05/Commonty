@@ -13,7 +13,7 @@ use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_agent::{install, ipc};
 use commonty_app_core::commands::{Mail, MailFilter};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,8 @@ struct Asking {
     // program until the door keeps it with the Allow (Backend::level_for)
     levels: BTreeMap<u64, commonty_agent::proto::Level>,
     leveled: BTreeMap<String, commonty_agent::proto::Level>,
+    // the programs whose last question ran out of time, until told so
+    unanswered: BTreeSet<String>,
 }
 
 /// The app's agent: the door while it is on, and the questions waiting
@@ -235,17 +237,8 @@ impl Backend for AppBackend {
             show(&self.app);
         }
         tell(&self.app);
-        let started = Instant::now();
+        let answer = agent.wait(id, &q.program().key(), ASK_FOR, || device.session() == Some(session));
         let mut a = guard(&agent.asking);
-        let answer = loop {
-            if let Some(yes) = a.answers.remove(&id) {
-                break yes;
-            }
-            if started.elapsed() > ASK_FOR || device.session() != Some(session) {
-                break false;
-            }
-            a = agent.answered.wait_timeout(a, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
-        };
         a.queue.retain(|(i, _)| *i != id);
         if let Some(g) = a.chosen.remove(&id) {
             a.granted.insert(q.program().key(), g);
@@ -258,6 +251,10 @@ impl Backend for AppBackend {
         drop(a);
         tell(&self.app);
         answer
+    }
+
+    fn unanswered(&self, q: &Question) -> bool {
+        self.app.state::<Agent>().ran_out(&q.program().key())
     }
 
     fn grant_for(&self, q: &Question) -> Grant {
@@ -521,6 +518,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             return Ok(Reply::Json(Value::Null));
         }
         Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+        Request::PasswordsFolders { origin } => json!({ "do": "folders", "origin": origin }),
         Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
@@ -744,6 +742,31 @@ impl Agent {
         guard(&self.history).clone()
     }
 
+    // the answer to question `id`; a no when the sitting ends meanwhile, or
+    // when nobody answers for `most`, which is kept for `unanswered`
+    fn wait(&self, id: u64, program: &str, most: Duration, here: impl Fn() -> bool) -> bool {
+        let started = Instant::now();
+        let mut a = guard(&self.asking);
+        loop {
+            if let Some(yes) = a.answers.remove(&id) {
+                return yes;
+            }
+            if !here() {
+                return false;
+            }
+            if started.elapsed() > most {
+                a.unanswered.insert(program.into());
+                return false;
+            }
+            a = self.answered.wait_timeout(a, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    // whether `program`'s last question ran out of time, told once
+    fn ran_out(&self, program: &str) -> bool {
+        guard(&self.asking).unanswered.remove(program)
+    }
+
     /// Whether an Allow of question `id` is the person's PIN
     pub fn proof(&self, id: u64) -> bool {
         guard(&self.asking).queue.iter().any(|(i, q)| *i == id && matches!(q, Question::Risk { risk, .. } if risk.proof()))
@@ -916,6 +939,17 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_time_running_out_is_nobody_answering() {
+        let agent = Agent::default();
+        guard(&agent.asking).answers.extend([(1, false), (2, true)]);
+        assert!(!agent.wait(1, "p", Duration::ZERO, || true) && !agent.ran_out("p"), "a no");
+        assert!(agent.wait(2, "p", Duration::ZERO, || true) && !agent.ran_out("p"), "a yes");
+        assert!(!agent.wait(3, "p", Duration::ZERO, || false) && !agent.ran_out("p"), "locked meanwhile");
+        assert!(!agent.wait(4, "p", Duration::ZERO, || true), "nobody");
+        assert!(!agent.ran_out("q") && agent.ran_out("p") && !agent.ran_out("p"), "this program's, told once");
+    }
 
     // a program reaches a person's own projects/ folder, and never Projects' files
     // (the device stand-in is Unix-only: commonty_app_device::testing)

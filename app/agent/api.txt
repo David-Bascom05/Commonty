@@ -99,11 +99,13 @@ crate::gate: impl Gate :: pub fn forget_ended(&mut self, alive: impl Fn(&Program
 crate::gate: impl Gate :: pub fn grant(&mut self, p: &Program, g: Grant)
 crate::gate: impl Gate :: pub fn grant_of(&self, p: &Program, s: Service) -> Option<Grant>
 crate::gate: impl Gate :: pub fn lock(&mut self)
+crate::gate: impl Gate :: pub fn nobody(&mut self, p: &Program, s: Service)
 crate::gate: impl Gate :: pub fn program(&self, key: &str) -> Option<Program>
 crate::gate: impl Gate :: pub fn revision(&self, p: &Program) -> Option<u64>
 crate::gate: impl Gate :: pub fn rows(&self) -> Vec<Row>
 crate::gate: impl Gate :: pub fn session(&mut self, epoch: Option<u64>)
 crate::gate: impl Gate :: pub fn stop(&mut self, key: &str) -> Option<Program>
+crate::gate: impl Gate :: pub fn unanswered(&self, p: &Program, s: Service) -> bool
 crate::gate: impl Gate :: pub fn used(&mut self, p: &Program, s: Service, now: u64)
 crate::gate: pub use commonty_accounts_limited::asks::
 crate::install: #[derive(Debug, Default, PartialEq, Eq)] pub struct Installed
@@ -298,6 +300,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFill { origin: String, id: String, near: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFind { text: String, origin: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFits { origin: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFolders { origin: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKeep { origin: String, user: String, password: String, name: String, id: Option<String>, folder: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKnown { origin: String, user: String, password: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMake { length: u32, symbols: bool, digits: bool, words: Option<u32>}
@@ -423,6 +426,7 @@ crate::server: impl Server :: pub fn start(backend: Arc<dyn Backend>, listener: 
 crate::server: impl Server :: pub fn stop(&self)
 crate::server: impl Server :: pub fn stop_program(&self, key: &str) -> Result<bool, String>
 crate::server: pub const LOCKED: &str
+crate::server: pub const UNANSWERED: &str
 crate::server: pub const UNLOCK: &str
 crate::server: pub const WAITING: &str
 crate::server: pub enum Reply
@@ -450,6 +454,7 @@ crate::server: pub trait Backend: Send + Sync + 'static :: fn serve_photos(&self
 crate::server: pub trait Backend: Send + Sync + 'static :: fn service_on(&self, _s: Service) -> Result<(), String>
 crate::server: pub trait Backend: Send + Sync + 'static :: fn session(&self) -> Option<u64>
 crate::server: pub trait Backend: Send + Sync + 'static :: fn show_unlock(&self)
+crate::server: pub trait Backend: Send + Sync + 'static :: fn unanswered(&self, _q: &Question) -> bool
 crate::server: pub trait Backend: Send + Sync + 'static :: fn username(&self) -> Option<String>
 crate::server: pub type Carry = Box<dyn FnOnce(Box<dyn Read + Send>, Box<dyn Write + Send>) + Send>
 crate::sshagent: pub const FAILURE: u8

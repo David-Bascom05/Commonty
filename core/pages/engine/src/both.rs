@@ -23,6 +23,13 @@ pub struct Write {
     pub lost: bool,
 }
 
+/// Who wrote something, and when (seconds)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stamp {
+    pub peer: u64,
+    pub at: i64,
+}
+
 struct Op {
     write: Write,
     lamport: u64,
@@ -183,6 +190,33 @@ impl Doc {
         }
         out.sort_by_key(|(l, w)| std::cmp::Reverse((w.at, *l, w.peer)));
         Ok(out.into_iter().map(|(_, w)| w).collect())
+    }
+
+    /// For each row, when it was made and when something in it was written last, but for
+    /// the columns `beside`. None for a row this copy has no history of
+    pub fn stamps(&self, beside: &[String]) -> Result<BTreeMap<String, (Stamp, Stamp)>, Error> {
+        const ROWS: &str = "cid:root-rows:Map";
+        self.commit();
+        let mut maps = HashMap::new();
+        self.doc.get_map("rows").for_each(|k, v| if let ValueOrContainer::Container(Container::Map(m)) = v { maps.insert(m.id().to_string(), k.to_string()); });
+        let all = self.doc.export_json_updates_without_peer_compression(&self.doc.shallow_since_vv().to_vv(), &self.doc.oplog_vv()).map_err(corrupt)?;
+        let all = serde_json::to_value(&all).map_err(corrupt)?;
+        let mut made: BTreeMap<String, Stamp> = BTreeMap::new();
+        // (with what was written: `settle` puts a value there again at its own time, which is no new one)
+        let mut last: BTreeMap<String, (i64, u64, u64)> = BTreeMap::new();
+        for c in all["changes"].as_array().into_iter().flatten() {
+            let Some(peer) = c["id"].as_str().and_then(|i| i.split_once('@')).and_then(|(_, p)| p.parse::<u64>().ok()) else { continue };
+            let (at, lamport) = (c["timestamp"].as_i64().unwrap_or(0), c["lamport"].as_u64().unwrap_or(0));
+            for op in c["ops"].as_array().into_iter().flatten() {
+                let (Some(map), Some(key)) = (op["container"].as_str(), op["content"]["key"].as_str()) else { continue };
+                let row = if map == ROWS { key } else if beside.iter().any(|b| b == key) { continue } else if let Some(r) = maps.get(map) { r } else { continue };
+                if map == ROWS && made.get(row).is_none_or(|m| at < m.at) { made.insert(row.to_string(), Stamp { peer, at }); }
+                // of two at one time the first stands for both
+                let now = (at, u64::MAX - lamport, peer);
+                if last.get(row).is_none_or(|l| now > *l) { last.insert(row.to_string(), now); }
+            }
+        }
+        Ok(made.into_iter().filter_map(|(row, m)| { let l = last.get(&row)?; Some((row, (m, Stamp { peer: l.2, at: l.0 }))) }).collect())
     }
 
     /// One of them put back, as a new edit

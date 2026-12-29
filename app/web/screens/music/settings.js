@@ -24,8 +24,10 @@ export const musicSettings = appSettings({ app: "music", label: "Music", load: a
     section("Playing", el("c-row", { icon: "music", title: "Play the original on mobile data", meta: "Off, the small copy of a song plays where the network is metered",
       end: toggle("Play the original on mobile data", p.originalOnData === true, (on) => save("originalOnData", on)) }), sound.failed ? null : fadeRow(sound)),
     sound.failed ? block("Sound", says(el("div", { className: "empty" }), `The sound settings of this device could not be read: ${sound.failed}`)) : equalizerSection(sound),
-    section("Look-ups", el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
-      end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) })),
+    section("Look-ups", el("c-row", { icon: "globe", title: "Look up missing covers", meta: "Asks MusicBrainz and the Cover Art Archive with an album's title and artist; off, nothing is asked",
+      end: toggle("Look up missing covers", p.covers === true, (on) => save("covers", on)) }),
+    el("c-row", { icon: "globe", title: "Look up lyrics", meta: "Asks LRCLIB with a song's title, artist, album and length; off, nothing is asked",
+      end: toggle("Look up lyrics", p.lookups === true, (on) => save("lookups", on)) })),
     section("What you listen to", el("c-row", { icon: "clock", title: "Remember what you listen to", meta: "For your most played songs and your year; kept with your own things, for no one else",
       end: toggle("Remember what you listen to", p.history !== false, (on) => save("history", on)) }),
     el("c-row", { icon: "trash", title: "Forget what you listened to", meta: "On all your devices",
@@ -44,13 +46,11 @@ export const screens = { musicSettings };
 // this computer's folders whose new songs come in by themselves (music_folders.rs)
 function foldersSection() {
   const does = { view: "foldersView", add: "foldersAdd", remove: "foldersRemove", now: "foldersNow" };
-  const folders = watched({ look: "mu-watched", when, fail,
-    button: (text, onclick, { ariaLabel }) => el("button", { type: "button", className: "link-back", text, onclick, ariaLabel }),
-    stopping: (name) => `Stop watching ${name}`, words: { going: "Adding", missed: "not added", now: "Look now" },
-    ask: (what, more) => ask({ do: does[what], ...more }) });
+  const folders = watched({ title: "Folders whose new songs are added", when, fail, stopping: (name) => `Stop watching ${name}`,
+    words: { going: "Adding", missed: "not added", now: "Look now", act: "Look" }, ask: (what, more) => ask({ do: does[what], ...more }) });
   leave = folders.leave;
   folders.start();
-  return block("Folders whose new songs are added", el("div", { className: "card mu-watched" }, ...folders.parts));
+  return folders.section;
 }
 
 // one song into the next, on this device
@@ -99,24 +99,24 @@ function serverSection() {
     }
     const pin = el("c-pin", { id: "sub-pin", label: "Device PIN" });
     const act = (op, then) => invoke("music", { action: { do: "subsonic", op }, pin: take("sub-pin") }).then(then, fail);
+    const button = (label, op) => el("c-button", { label, variant: "secondary", size: "small", onclick: () => act(op, draw) });
     if (!st.on) {
       box.replaceChildren(
         el("p", { className: "sub-note", text: "Apps you connect can read your music and keep their own copies, outside Commonty's encryption. The server answers on this computer only." }),
         el("div", { className: "card rows" }, el("c-row", { icon: "globe", title: "Let Subsonic apps connect", meta: "Off", end: el("div", { className: "sub-pin" }, pin,
-          el("button", { type: "button", className: "link-back", text: "Turn on", onclick: () => act("enable", draw) })) })));
+          button("Turn on", "enable")) })));
       return;
     }
-    const copy = (text) => el("button", { type: "button", className: "link-back", text: "Copy", onclick: () => navigator.clipboard.writeText(text).catch(() => fail("Could not copy")) });
-    const row = (title, value) => el("c-row", { icon: "key", title, meta: value, end: copy(value) });
-    const button = (text, op) => el("button", { type: "button", className: "link-back", text, onclick: () => act(op, draw) });
+    const copy = (text) => el("c-button", { label: "Copy", variant: "secondary", size: "small", onclick: () => navigator.clipboard.writeText(text).catch(() => fail("Could not copy")) });
+    const row = (icon, title, value) => el("c-row", { icon, title, meta: value, end: copy(value) });
     const trusted = st.trust?.some((t) => t.trust === "trusted");
     box.replaceChildren(
-      el("div", { className: "card rows" }, row("Address", st.address), row("User name", st.user), row("Password", st.password), row("API key", st.apiKey)),
+      el("div", { className: "card rows" }, row("globe", "Address", st.address), row("person", "User name", st.user), row("password", "Password", st.password), row("recovery", "API key", st.apiKey)),
       el("div", { className: "card rows" },
-        el("c-row", { icon: "lock", title: "Device PIN", meta: "Asked for the changes below", end: pin }),
+        el("c-row", { icon: "password", title: "Device PIN", meta: "Asked for the changes below", end: pin }),
         st.hasCertificate && !trusted ? el("c-row", { icon: "lock", title: "Trust this computer's certificate", meta: "Apps that check certificates need it once", end: button("Trust", "trust") }) : null,
-        el("c-row", { icon: "key", title: "New address and login", meta: "Ends every app's access", end: button("Replace", "replace") }),
-        el("c-row", { icon: "x", title: "Turn off", meta: "Stops the server", end: el("button", { type: "button", className: "link-back", text: "Turn off", onclick: () => ask({ do: "subsonic", op: "disable" }).then(draw, fail) }) })));
+        el("c-row", { icon: "recovery", title: "New address and login", meta: "Ends every app's access", end: button("Replace", "replace") }),
+        el("c-row", { icon: "x", title: "Turn off", meta: "Stops the server", end: el("c-button", { label: "Turn off", variant: "secondary", size: "small", onclick: () => ask({ do: "subsonic", op: "disable" }).then(draw, fail) }) })));
   };
   ask({ do: "subsonic", op: "state" }).then(draw, () => box.replaceChildren(el("div", { className: "empty", text: "The Subsonic server could not be read" })));
   return block("Subsonic apps", box);

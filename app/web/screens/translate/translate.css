@@ -28,6 +28,9 @@
 .tr-row + .tr-row { border-top: 1px solid var(--line); }
 .tr-row span + span { color: var(--ink-2); }
 .tr-means.turned { transform: rotate(180deg); }
+/* that again in the language of who typed it */
+.tr-back { min-height: 2.6em; margin: 0; font-size: var(--t); line-height: 1.35; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tr-back[hidden] { display: none; }
 /* what the typed text means: its lines as typed */
 .tr-means { min-height: 44px; font-size: var(--tr-text); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tr-means .grey { color: var(--ink-3); }
@@ -43,6 +46,9 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-newest { position: sticky; bottom: 0; height: 0; }
 .tr-newest c-button { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
 .tr-between { flex: none; display: flex; flex-direction: column; }
+.tr-tell { flex: none; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.tr-tell[hidden] { display: none; }
+.tr-tell .tr-acts { justify-content: flex-end; }
 .tr-pane.theirs { transform: rotate(180deg); }
 .tr-pane.theirs.beside { transform: none; }
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }
@@ -54,6 +60,8 @@ body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body
 .tr-acts.mine { justify-content: flex-end; }
 .tr-listening { color: var(--ink-3); font-size: var(--tr-text); }
 .tr-between > .tr-allow { align-self: center; margin-bottom: 8px; }
+.tr-speaking { visibility: hidden; color: var(--ink-3); font-size: var(--t); text-align: center; }
+.tr-speaking.on { visibility: visible; }
 .tr-original { display: block; font-size: .7em; color: var(--ink-3); margin-top: 2px; } /* smaller than its line, whatever size is chosen */
 .tr-screen.size-0 { --tr-text: 17px; }
 .tr-screen.size-1 { --tr-text: 22px; }

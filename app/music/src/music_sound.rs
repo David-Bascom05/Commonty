@@ -4,6 +4,7 @@
 use commonty_app_device::device::Device;
 use commonty_music_play::equalizer::{Curve, BANDS, MOST};
 use commonty_music_play::player::FADE_MOST_MS;
+use commonty_music_play::stretch::{SPEED_LEAST, SPEED_MOST};
 use commonty_music_play::Player;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,6 +20,8 @@ struct Sound {
     on: bool,
     /// tenths of a decibel, kept while it is off
     bands: Curve,
+    /// how fast an episode is said, in hundredths, 0: as it was recorded
+    speed: u32,
 }
 
 /// Changed by one at a time
@@ -40,6 +43,7 @@ fn kept(device: &Device) -> Result<Sound, String> {
 }
 
 fn tell(p: &Player, s: &Sound) {
+    p.set_speed(crate::music_podcast::SPACE, if s.speed == 0 { 100 } else { s.speed });
     p.set_fade(u64::from(s.fade) * 1000);
     p.set_equalizer(if s.on { s.bands } else { Curve::default() });
 }
@@ -64,6 +68,10 @@ pub(crate) fn sound(device: &Device, action: &Value, player: Option<Arc<Player>>
     }
     if let Some(on) = action["on"].as_bool() {
         s.on = on;
+        changed = true;
+    }
+    if let Some(f) = action["speed"].as_u64() {
+        s.speed = (f.min(1000) as u32).clamp(SPEED_LEAST, SPEED_MOST);
         changed = true;
     }
     if !action["bands"].is_null() {
@@ -93,6 +101,8 @@ mod tests {
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(sound(&d, &json!({}), None).unwrap()["fade"], 0);
         assert!(!d.dir.join("music").join(FILE).exists(), "asked only: nothing is written");
+        sound(&d, &json!({ "speed": 150 }), None).unwrap();
+        assert_eq!(kept(&d).unwrap().speed, 150);
         sound(&d, &json!({ "fade": 99, "on": true, "bands": [500, -30, 0, 0, 0, 0, 0, 0, 0, 0] }), None).unwrap();
         let s = sound(&d, &json!({}), None).unwrap();
         assert_eq!((&s["fade"], &s["on"], &s["bands"][0], &s["bands"][1]), (&json!(12), &json!(true), &json!(MOST), &json!(-30)), "no more than there is");

@@ -715,6 +715,66 @@ mod tests {
         assert!(olds(&dir).unwrap().is_empty());
     }
 
+    // a file added while a sync had the storage (held.rs), and Forgot PIN before
+    // it was free: nothing of it is sealed to the key that goes
+    #[test]
+    fn a_file_kept_beside_the_storage_comes_along() {
+        crate::example_app::register_mail();
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        unlock(&d, OLD_PIN).unwrap();
+        crate::held::keep(&d, "mail", "mail/files/1", &mut &b"file"[..]).unwrap();
+        let k = crate::held::of(&d, "mail");
+        assert!(k.open("mail/files/1", d.read_copy().unwrap().device_key()).is_err());
+        d.lock(Why::Asked);
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        take(&d, NEW_PIN).unwrap();
+        d.lock(Why::Asked);
+        unlock(&d, NEW_PIN).unwrap();
+        let began = std::time::Instant::now();
+        while crate::held::waits(&d) {
+            assert!(began.elapsed().as_secs() < 20, "it is left behind");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(d.get_file("mail/files/1").unwrap(), b"file");
+    }
+
+    // the same once storage had taken it in, and no box yet: the new storage
+    // gets it, and nothing a person deleted since
+    #[test]
+    fn a_file_only_the_storage_set_aside_has_comes_along() {
+        crate::example_app::register_mail();
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        unlock(&d, OLD_PIN).unwrap();
+        let stored = |d: &Device| {
+            crate::held::give_all(d);
+            let began = std::time::Instant::now();
+            while crate::held::waits(d) {
+                assert!(began.elapsed().as_secs() < 20, "it is left behind");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        for n in ["mail/files/1", "mail/files/2"] {
+            crate::held::keep(&d, "mail", n, &mut &b"file"[..]).unwrap();
+        }
+        stored(&d);
+        d.saves("mail").delete("mail/files/2").unwrap();
+        d.lock(Why::Asked);
+        // the new storage is a copy here; a real one has a number of its own
+        let k = crate::held::of(&d, "mail");
+        for (file, storage) in k.all_stored().unwrap() {
+            assert!(k.stored_in(&file, storage + 1).unwrap());
+        }
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        take(&d, NEW_PIN).unwrap();
+        d.lock(Why::Asked);
+        unlock(&d, NEW_PIN).unwrap();
+        stored(&d);
+        assert_eq!(d.get_file("mail/files/1").unwrap(), b"file");
+        assert!(d.get_file("mail/files/2").is_err(), "a deleted one came back");
+    }
+
     // what does not read is set aside, whichever of the two it is
     #[test]
     fn what_an_app_keeps_here_and_does_not_read_is_set_aside() {

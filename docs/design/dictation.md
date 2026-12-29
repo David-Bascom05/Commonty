@@ -124,8 +124,8 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 
 | | Built | Not built |
 |---|---|---|
-| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from a correction in another app: Flow notices a word typed over. In Commonty's own history it is built: after a correction it asks whether to always write it so |
-| Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
+| Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Flow notices by itself when a word is typed over in another app. Here the person says so: after a correction in the history, or with the corrected word selected in another app and "learn this", it asks whether to always write it so |
+| Tone per app | Full sentences, no full stop at the end, or small letters as well: one choice for all apps, and one of its own for each app dictated into lately (A tone per app). Also per app: cleaned up, as heard, code, or never | By kind of app (Flow: personal, work, email), small letters in other languages than English, and a tone on Android. On Wayland only the one choice for all apps holds |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-words learnt from corrections made in other apps, a tone per app, and the command shortcut on macOS.
+words learnt from corrections in other apps without a word being said, and the command shortcut on macOS.
 
 ## Engines
 
@@ -542,6 +542,21 @@ all of them.
   "Cleaned version looked wrong". Tested with injection-style dictations.
 - Clean-up off: no model is loaded at all.
 
+### A tone per app
+
+Dictation settings, Tone (`core/voice/src/tone.rs`): "See you at five.", "See you at five" or "see you at five", for all other apps
+and for each app dictated into lately. Kept in the account's settings, beside the line breaks.
+
+- By rule, on this device, before the text is typed: no model is asked, so it is the same with none on the device, costs no
+  wait, and the text goes to nobody. No word is changed; the history has the text as it was typed, and as it was heard.
+- Only the full stop at the very end goes, never "?", "!", "..." or the dot of "p.m." and "etc.". Where the next dictation is
+  known to follow right behind (X11), the stop comes back between the two.
+- Small letters in English only (German writes its nouns with capitals), and only for everyday words at the beginning of a
+  sentence. "I", what may be a name ("Will", "New York"), the person's own words, and any word not known here keep theirs.
+- Never in a terminal, where it is known for one. Wayland does not say which app it is: the choice for all other apps holds there,
+  a terminal included, since no word changes and nothing is run by it.
+- Only for text typed into other apps: not for the Record page, notes, meetings, or what is spoken to AI and Monty.
+
 ## Languages
 
 - Automatic by default: the recogniser detects the language per utterance
@@ -598,7 +613,13 @@ Synced through storage, in the member's own space (What is kept, and where).
     where it is not known here whether two words sound alike; a text written anew.
   - Kept of it: the two words and the time. Not learnt from: an app the person has Dictation stay out of, also since, and what is in no
     history (Android's password fields and those that ask not to be learnt from).
-- Not built: learning from a text in another app. There, "learn this" of the selected words will ask the same. When the member edits the
+- "Learn this", said of words selected in another app (the command shortcut), or pressed on the page Selected text, asks the same. The
+  words, put right there, are compared on this device with its last five dictations in the history, a few words with those that sound like
+  them; no model is asked, and the text is sent nowhere and not kept. Nothing is learnt from what no command can read (a password field, a
+  terminal, an app the person said never for), nor from a dictation into an app they have Dictation stay out of. Where the app is not
+  known (Wayland) the page shows the words, and the question, before anything is learnt, as everywhere. Without a history there is
+  nothing to compare with, and the page says so.
+- Not built: when the member edits the
   text in the pill before it is typed, or uses "Correct last dictation" (a menu entry and a hotkey), the
   changed words are offered as a correction ("Always write 'common tea' as
   'Commonty'?"). Nothing is learnt silently from what the member types in
@@ -706,7 +727,9 @@ Not built: the command shortcut on GNOME 48 and newer, KDE Plasma before 6.6 and
 ## Speaking into a message
 
 AI's composer and Monty's have a microphone button (`app/web/screens/dictation/talk.js`),
-there only where Dictation is on and its speech model is on this computer.
+there where Dictation is on and its speech model is on this computer. Where only
+one of the two is missing, AI's button is "Set up speaking" and goes to it: the
+speech models with their sizes, or Settings, Apps.
 
 - The words come into the field where the cursor is, while they are said, and are
   corrected there. What the person writes meanwhile stays.
@@ -948,9 +971,14 @@ Dictation: the ggml engine linked into the app, `core/voice`).
     marks skip it; others may record it. Off for a mode by a switch.
   - Nothing else: no local server, no file of text or audio; the CLI
     command can start and stop, never read.
-- Password fields: refused where the system says so (Android input types,
-  macOS Secure Event Input). Windows and Linux do not tell; the pill shows
-  the app's name, and a per-app "never dictate here" list starts with the
+- Password fields: refused where nothing can be typed there or the keyboard has to refuse (Android
+  input types; macOS Secure Event Input, asked before the microphone opens and five times a second while it is open: a
+  password field that gets the keyboard meanwhile ends the recording there, and nothing of it is kept). Windows is asked through UI
+  Automation as the shortcut is pressed and again before the text is typed: with one yes the words are typed
+  and kept nowhere, neither in the history nor for "Try again", so nothing is learnt from them either. Where a
+  field gives no answer in 0.7 s the words are kept once they are typed, and not at all if the app refuses them (a
+  window run as administrator). Linux does not tell (neither X nor a portal);
+  Dictation's settings say so in one line there, and a per-app "never dictate here" list starts with the
   common password managers.
 - History is sealed in the member's space and holds the app's name, never
   window titles or page addresses.
@@ -973,7 +1001,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
 | Text typed into the wrong app | Typed only into the window that had the focus at the hotkey; if focus changed, shown in the pill instead | Focus moved during recognition (scripted on each system): nothing typed |
 | Another local program starts a dictation to listen | The local socket only from the same user; start shows the pill and the system's microphone indicator; the text never goes back to the caller | A second program calls start: the pill shows, Esc cancels, the caller gets no text |
 | Another local program reads the text | Clipboard used only as a fallback, with the systems' concealed marks, and restored; no file, no server | Clipboard manager test on KDE and Windows: the concealed text is not in its history |
-| Dictating into a password field | Refused where the system says so; per-app "never dictate here" | Android password field: button disabled; macOS with Secure Event Input: refused with the reason |
+| Dictating into a password field | Refused on Android and macOS, kept nowhere on Windows, said in the settings on Linux; per-app "never dictate here" | Android password field: button disabled; `kept_tests`: where typing is refused nothing is recorded, and what is said into a password field is in no history |
 | History kept longer than the member chose | Every device deletes expired records at sync; written without storage history | A record older than the period is gone from every device and from storage's listings after one sync of any device |
 | A lost phone reveals history | History sealed like every file; device revoked as for any device (storage.md, Revoking) | The existing revocation tests cover the folder |
 | A model change makes recognition worse silently | The list changes only by a signed, logged entry; the benchmark set runs in CI on CPU with the listed models | The accuracy check fails when error rises more than a point on the fixed set |

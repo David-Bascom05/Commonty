@@ -56,6 +56,8 @@ pub struct Gate {
     revisions: BTreeMap<Program, Option<u64>>,
     allowed: BTreeMap<Program, BTreeSet<Service>>,
     denied: BTreeMap<Program, BTreeSet<Service>>,
+    // of those denied, the ones nobody answered: refused alike, told apart in words
+    unanswered: BTreeSet<(Program, Service)>,
     // what each program allowed in Photos may do there, as the person chose
     grants: BTreeMap<Program, Grant>,
     // counted by the program's path, not its bytes: a file rewritten again
@@ -112,12 +114,24 @@ impl Gate {
     pub fn answer(&mut self, p: &Program, s: Service, allow: bool) {
         let (to, from) = if allow { (&mut self.allowed, &mut self.denied) } else { (&mut self.denied, &mut self.allowed) };
         to.entry(p.clone()).or_default().insert(s);
+        self.unanswered.remove(&(p.clone(), s));
         if let Some(f) = from.get_mut(p) {
             f.remove(&s);
         }
         if s == Service::Photos {
             self.grants.remove(p);
         }
+    }
+
+    /// The question's time ran out: refused as by a no
+    pub fn nobody(&mut self, p: &Program, s: Service) {
+        self.answer(p, s, false);
+        self.unanswered.insert((p.clone(), s));
+    }
+
+    /// Whether what refuses `p` is that nobody answered, not a no
+    pub fn unanswered(&self, p: &Program, s: Service) -> bool {
+        self.unanswered.contains(&(p.clone(), s))
     }
 
     /// Allowed in Photos with this much (an Allow's own choice). Only for a
@@ -149,6 +163,7 @@ impl Gate {
         self.revisions.clear();
         self.allowed.clear();
         self.denied.clear();
+        self.unanswered.clear();
         self.grants.clear();
         self.asks.forget();
     }
@@ -161,6 +176,7 @@ impl Gate {
             .find(|p| p.key() == key).cloned()?;
         self.allowed.remove(&p);
         self.denied.remove(&p);
+        self.unanswered.retain(|(q, _)| *q != p);
         self.grants.remove(&p);
         self.revisions.insert(p.clone(), self.revision(&p).and_then(|n| n.checked_add(1)));
         Some(p)
@@ -181,6 +197,7 @@ impl Gate {
     pub fn forget_ended(&mut self, alive: impl Fn(&Program) -> bool) {
         self.allowed.retain(|p, _| alive(p));
         self.denied.retain(|p, _| alive(p));
+        self.unanswered.retain(|(p, _)| alive(p));
         self.grants.retain(|p, _| alive(p));
     }
 

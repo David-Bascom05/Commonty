@@ -477,12 +477,19 @@ fn what_the_first_version_wrote_is_read_whole_and_written_on() {
         put(&d, name, &serde_json::to_vec(text).unwrap());
     }
     let made: Vec<&str> = first["issues"].as_array().unwrap().iter().map(|v| v["issue"]["id"].as_str().unwrap()).collect();
+    // what they chose stands; of two kinds they chose nothing for, more is told since
+    assert_eq!(files.values().filter_map(|f| f["settings"]["reach"].as_object()).flatten().collect::<Vec<_>>(), [(&"assigned".to_string(), &json!("off"))]);
+    let mut kinds = first["kinds"].clone();
+    for k in kinds.as_array_mut().unwrap().iter_mut().filter(|k| k["kind"] == "comments" || k["kind"] == "status") {
+        assert_eq!(k["reach"], "inbox");
+        k["reach"] = json!("popup");
+    }
     let same = || {
         for (i, then) in made.iter().zip(first["issues"].as_array().unwrap()) {
             says_as_much(&ask(&d, json!({ "do": "issue", "id": i })).unwrap(), then, i);
         }
         says_as_much(&ask(&d, json!({ "do": "money", "team": team })).unwrap()["costs"], &first["costs"], "costs");
-        says_as_much(&ask(&d, json!({ "do": "notifySettings" })).unwrap()["kinds"], &first["kinds"], "kinds");
+        says_as_much(&ask(&d, json!({ "do": "notifySettings" })).unwrap()["kinds"], &kinds, "kinds");
     };
     same();
     again(&d);
@@ -602,4 +609,31 @@ fn a_due_date_is_told_of_once_that_day() {
     drop((d, rx));
     let (d, rx) = start(commonty_app_device::testing::again(tmp.path()));
     assert!(!told(&d, &rx), "told of again after a new start");
+}
+
+#[test]
+fn a_reminder_is_told_at_its_time_with_nothing_else_happening() {
+    use commonty_shared_notify::{Board, Shown, System};
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            let _ = self.0.send(n.clone());
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+    let team = ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap()["id"].clone();
+    let door = ask(&d, json!({ "do": "create", "team": team, "title": "Paint the door" })).unwrap()["id"].clone();
+    tell::news(&d.this_sitting().unwrap());
+    let at = now() + 3;
+    ask(&d, json!({ "do": "remind", "id": door, "at": at })).unwrap();
+    tell::wait(&d);
+    rx.recv_timeout(std::time::Duration::from_secs(60)).expect("told by itself");
+    assert!(now() >= at);
+    assert_eq!(ask(&d, json!({ "do": "inbox" })).unwrap()["notes"][0]["what"], "reminder");
 }

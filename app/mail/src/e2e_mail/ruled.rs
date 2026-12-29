@@ -76,10 +76,28 @@ fn a_filter_is_done_once_with_mail_as_it_comes_in() {
     let rule = MailRule { folder: Some("Yard".into()), ..rule };
     let look = ann.mail(&Mail::RuleLook { rule: rule.clone() }).unwrap();
     assert_eq!((look["count"].as_u64(), look["unsure"].as_u64()), (Some(2), Some(1)));
-    assert_eq!(ann.mail(&Mail::RuleRun { rule }).unwrap()["count"], 2);
-    assert_eq!(folder(ann, "Yard").len(), 3);
+    // and taken back: each is where it was and as it was, but for what the
+    // person did with one since
+    let marks = |d: &Device| {
+        let all = |f| list(d, f)["entries"].as_array().unwrap().iter().map(|e| (e["id"].to_string(), e["labels"].clone(), e["read"].clone())).collect::<Vec<_>>();
+        (all(MailFilter::default()), all(MailFilter { folder: Some("Yard".into()), ..MailFilter::default() }))
+    };
+    let before = marks(ann);
+    let ran = ann.mail(&Mail::RuleRun { rule: rule.clone() }).unwrap();
+    assert_eq!((ran["count"].as_u64(), folder(ann, "Yard").len()), (Some(2), 3));
+    let undo = |r: &Value| ann.mail(&Mail::RuleUndo { run: r["run"].as_u64().unwrap() });
+    assert_eq!(undo(&ran).unwrap()["count"], 2);
+    assert_eq!(marks(ann), before);
+    let again = ann.mail(&Mail::RuleRun { rule }).unwrap();
+    assert!(undo(&ran).is_err(), "an earlier run takes back a later one");
+    let moved = list(ann, MailFilter { folder: Some("Yard".into()), ..MailFilter::default() })["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "beds").unwrap()["id"].as_str().unwrap().to_string();
+    ann.mail(&Mail::MarkAll { ids: vec![moved.clone()], read: None, spam: None, archived: None, trashed: Some(true) }).unwrap();
+    undo(&again).unwrap();
+    assert!(list(ann, MailFilter { trash: true, ..MailFilter::default() })["entries"].as_array().unwrap().iter().any(|e| e["id"] == moved.as_str()), "what was deleted since comes back");
+    ann.mail(&Mail::MarkAll { ids: vec![moved], read: None, spam: None, archived: None, trashed: Some(false) }).unwrap();
+    assert_eq!(folder(ann, "Yard").len(), 2);
     ann.mail(&Mail::RuleRemove { id }).unwrap();
     send("fence", "garden");
     ann.mail(&Mail::TakeIn).unwrap();
-    assert_eq!(at(ann, MailFilter::default()), ["fence", "lunch"]);
+    assert_eq!(at(ann, MailFilter::default()), ["before", "fence", "lunch"]);
 }
