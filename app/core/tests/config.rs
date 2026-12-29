@@ -98,8 +98,8 @@ fn the_isolation_hook_passes_the_commands_only() {
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
     // and one thing that is none: Tauri's fetch of a large answer, without
     // which a phone's long lists stay empty
-    assert!(text.contains("const ANSWER = \"plugin:__TAURI_CHANNEL__|fetch\";"));
-    assert!(text.contains("if (!payload || !(allowed.has(payload.cmd) || payload.cmd === ANSWER)) {"));
+    assert!(text.contains("const largeAnswer = \"plugin:__TAURI_CHANNEL__|fetch\";"));
+    assert!(text.contains("if (!payload || !(allowed.has(payload.cmd) || payload.cmd === largeAnswer)) {"));
     assert_eq!(text.matches("plugin:").count(), 1, "no other plugin");
 }
 

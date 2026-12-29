@@ -3,7 +3,7 @@
 //! part of its bytes, a page's file too, and "/<token>/fs/..." what the app
 //! makes of a 3D file or a DWG (core/shapes), whole. "mv" is a movie's, so a
 //! mail's attachment has "ev" and "es", named "<message> <which>". A file of one of
-//! the member's repositories has "gv" and "gs", named by the repository, the
+//! the member's repositories has "rv" and "rs", named by the repository, the
 //! commit and the path: another version never answers at the same address.
 use commonty_app_device::{device::Device, played::Played, sitting::OfSitting};
 use commonty_app_git::git::GitExt;
@@ -85,9 +85,9 @@ pub fn part(device: &Device, path: &str, start: u64, len: u64) -> Result<Played,
         let (id, index) = attached(&name)?;
         return device.attachment_part(id, index, start, len);
     }
-    if kind == "gv" || kind == "gs" {
+    if kind == "rv" || kind == "rs" {
         let sitting = device.this_sitting().ok_or("locked")?;
-        let p = git_part(&|a| device.git(commonty_app_git::git::action(a)?), &name, kind == "gs", start, len)?;
+        let p = git_part(&|a| device.git(commonty_app_git::git::action(a)?), &name, kind == "rs", start, len)?;
         return if sitting.now() { Ok(p) } else { Err("locked".into()) };
     }
     if !is_page_file(&name) { return device.file_part(&name, start, len); }
@@ -170,7 +170,7 @@ mod tests {
     fn nothing_is_read_or_drawn_without_this_sittings_address() {
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::again(tmp.path());
-        for path in ["/walk/fv/1-2/61", "/x/fs/1-2/61", "/x/ev/mail/612030", "/x/es/mail/612030", "/x/gv/at/610062", "/", ""] {
+        for path in ["/walk/fv/1-2/61", "/x/fs/1-2/61", "/x/ev/mail/612030", "/x/es/mail/612030", "/x/rv/at/610062", "/", ""] {
             assert!(part(&d, path, 0, 10).is_err() && shapes(&d, path).is_err(), "{path}");
         }
     }
