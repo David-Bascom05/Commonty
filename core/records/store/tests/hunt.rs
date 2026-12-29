@@ -5619,3 +5619,77 @@ fn a_note_that_missed_a_clean_up_outlasts_a_second_putting_back() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A checkpoint under the new keys counts a batch of a later self of this folder,
+/// and the box holds it no more. Put back from before that batch, and without
+/// those keys, the folder writes a note under the same number and syncs without
+/// an error. With the keys it does not take the note for the batch counted
+#[test]
+fn a_note_under_a_number_already_counted_is_not_taken_for_that_batch() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(0));
+        if on(0) {
+            add(&mut a, "early");
+        }
+        sync(&mut a, &boxes, days(0));
+        b.checkpoint(&boxes).unwrap();
+        if on(1) {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        // the later self sends one thing more
+        match on(2) {
+            true => a.checkpoint(&boxes).unwrap(),
+            false => {
+                add(&mut a, "later");
+                sync(&mut a, &boxes, days(0));
+            }
+        }
+        drop(b);
+        let mut b = open_with_keys(&home("b"), 12, 1);
+        // which is counted once this folder has been silent for long
+        for n in [1, 50, 100, 150, 200, 250] {
+            // one more joins, who never had other keys
+            let mut c = open_with_keys(&home("c"), 13, 1);
+            c.checkpoint(&boxes).unwrap();
+            b.checkpoint(&boxes).unwrap();
+            sync(&mut c, &boxes, days(n));
+            sync(&mut b, &boxes, days(n));
+            if on(3) && n == 1 {
+                sync(&mut a, &boxes, days(n));
+            }
+        }
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        for text in if on(4) { &["new"][..] } else { &["new", "newer"] } {
+            add(&mut a, text);
+        }
+        let done = a.syncer().unwrap().sync_at(&boxes, days(251)).is_ok();
+        if on(5) {
+            sync(&mut b, &boxes, days(251));
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..5 {
+            sync(&mut a, &boxes, days(252));
+            sync(&mut b, &boxes, days(252));
+        }
+        let shown = [&a, &b].map(|db| db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some("new")));
+        if shown != [true; 2] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(b"new")) {
+            wrong.push(format!("way {way:06b}: shown {shown:?}, not asked; synced without an error: {done}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
