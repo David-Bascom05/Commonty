@@ -26,7 +26,8 @@ for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
     --user-data-dir="$HOME/profile-$run" --enable-logging=stderr --v=0 http://127.0.0.1:8773/index.html > chromium.log 2>&1 &
   browser=$!
   for _ in $(seq 1800); do [ -f results.json ] && break; sleep 0.1; done
-  [ -f results.json ] || { tail -30 chromium.log; echo "no results from the page" >&2; exit 1; }
+  # no result: what the page said before it stopped, and chromium's last lines
+  [ -f results.json ] || { grep -E 'CONSOLE|Uncaught' chromium.log | tail -20 >&2; tail -30 chromium.log >&2; echo "no results from the page (${run%:*}, $size)" >&2; exit 1; }
   python3 - results.json <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))

@@ -458,6 +458,19 @@ fn no_files_or_no_microphone_means_no_start() {
 }
 
 #[test]
+fn the_languages_are_named_in_both_and_how_the_two_sit_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    let s = state(&t);
+    assert_eq!(s["choices"]["beside"], false);
+    assert!(s["typed"]["tongues"].as_array().unwrap().contains(&json!(["es", "Español", "Spanish"])));
+    ask(&t, json!({ "do": "set", "beside": true }));
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["choices"]["beside"], true);
+}
+
+#[test]
 fn deleting_the_files_leaves_the_choices_and_the_voice_is_off_at_first() {
     let dir = tempfile::tempdir().unwrap();
     with_files(dir.path());
