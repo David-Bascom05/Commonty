@@ -147,8 +147,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   discarded, or has two versions. A device that has not synced since shortly
   before the time waits for that first, 3 minutes at most, so that it knows what
   the others did. Two that send it all the same send the same ids, and it
-  arrives once. An older app shows an ordinary draft; saved there unchanged it
-  still goes, once.
+  arrives once. A version that does not know of the time does not open the
+  draft (Drafts, below).
   Of Send with no line, a time given and a time taken back, the later choice
   stands, on whichever device it was made: a draft that waits and is given a
   time does not go before it, and Send ends the time.
