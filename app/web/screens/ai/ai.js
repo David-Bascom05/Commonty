@@ -205,8 +205,8 @@ function composer(chatId, meta, project = null) {
     const pin = where.pin(), name = whom(pin), c = ai.opened.get(chatId), before = c ? path(c) : [];
     const some = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`, both = (all) => all.filter(Boolean).join(" and ");
     const had = before.reduce((n, r) => n + (r.parts ?? []).filter((p) => p.type === "image").length, 0), told = before.reduce((n, r) => n + (r.files ?? []).length, 0);
-    // who answered here already has what was given before
-    const knows = before.some((r) => r.provenance?.route === "provider" && r.provenance.name === name);
+    // who answered here already has what was given before. (All servers of the person's own are named alike there)
+    const knows = !providerOf(pin.provider)?.custom && before.some((r) => r.provenance?.route === "provider" && r.provenance.name === name);
     const now = name ? both([images.length && some(images.length, "picture"), files.length && `the words of ${some(files.length, "file")}`]) : "";
     const then = name && !knows ? both([looks(pin) && had && some(had, "earlier picture"), told && `the words of ${some(told, "earlier file")}`]) : "";
     const text = both([now, then]) ? `Goes to ${name}, now and with later questions: ${both([now, then])}` : "";
