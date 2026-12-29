@@ -45,10 +45,6 @@ pub trait Shared: Send + Sync {
     /// One of the member's own (`own`: its id, and its `mark`) made an entry of a
     /// folder, as `put` makes one
     fn share(&self, folder: &str, record: &Value, own: &Value) -> Result<Value, String>;
-    /// The own ones whose shared ones are in their folders by now, and that one of
-    /// them was seen to
-    fn moved(&self) -> Vec<Value>;
-    fn settled(&self, own: &Value);
     /// One of the member's own written into a folder, there when this returns:
     /// only then is the own one let go
     fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String>;

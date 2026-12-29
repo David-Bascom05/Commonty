@@ -505,10 +505,10 @@ Commonty decides; Bitwarden displays.
   back once as an unfinished entry that says why, and so does what it did not take
   in a day for another reason than that nobody answered or it is not ready
   (`away::for_now`); one that waits because the entry there cannot be read is among
-  them. With Passwords turned off a change is sent and the folder not read. So does an entry of one's own put into a folder: a new entry
-  there at once, and the own one in Trash until the shared one is on a box; then it
-  goes for good, unless it was brought back or changed since. Refused, it comes back
-  out of Trash. A Bitwarden app that moves one is told when it is there.
+  them. With Passwords turned off a change is sent and the folder not read. An
+  entry of one's own put into a folder goes the same way: a new entry there at
+  once, and the own one in Trash, which lets it go after its usual time, so that a
+  person taken off the folder has theirs still. Refused, it comes back out of Trash. A Bitwarden app that moves one is told when it is there.
 - A change says which version it was made on (`revisionDate`, as with one's own
   entries). Where somebody else changed the entry since, theirs stays and this
   one goes beside it, named "(changed at the same time)"; deleted for good is

@@ -125,7 +125,7 @@ await step("somebody added and taken off where the people cannot be read again: 
 await step("a change its folder refused: said once, and what was typed is there", FAMILY, async (p, { section, until }) => {
   await p.run(`window.__drafts = [{ name: "refused-1", item: { type: 1, name: "Gate", login: { username: "ana", password: "typed here", uris: [] }, _shared: { folder: "f-ours" }, _why: "this folder is full" } }]; window.__said = ["this folder is full"]; window.dispatchEvent(new Event("commonty-passwords-shared"))`);
   await until(`[...document.querySelectorAll(".pw c-listitem")].some((x) => x.textContent.includes("Gate") && x.textContent.includes("Unfinished"))`, "the unfinished entry");
-  assert.equal(await p.run(`document.body.textContent.includes("this folder is full")`), true);
+  await until(`document.body.textContent.includes("this folder is full")`, "said");
   await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Gate")).click()`);
   await until(`document.querySelector(".pw-note")?.textContent === "Not saved: this folder is full"`, "why, in the form");
   assert.equal(await p.run(`document.querySelector(".pw-name-input").value`), "Gate");
@@ -174,7 +174,7 @@ await step("one's own entry put into a shared folder", FAMILY, async (p, { press
   await until(`document.querySelector(".pw-it h1")?.textContent === "Alarm" || document.querySelector(".pw-it h1")`, "an entry");
   await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Bank")).click()`);
   await press("Share");
-  assert.match(await p.run(`document.querySelector(".c-popup").textContent`), /Everyone in the folder sees it, with its password/);
+  assert.match(await p.run(`document.querySelector(".c-popup").textContent`), /Everyone in the folder sees it, with its password.*Your own one goes to Trash/);
   await press("Move it there");
   assert.deepEqual(await sent("sharedMove"), { do: "sharedMove", id: "a", folder: "f-new" });
   await until(`document.querySelector(".pw-side [aria-selected=true]")?.textContent.includes("House") && document.querySelector(".pw-it h1")?.textContent === "Bank"`, "it there");

@@ -296,7 +296,6 @@ MAY = {
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema star"},
     "core/passwords/src/api.rs": {
-        "one's own entry a person put into a shared folder: a box took the shared one, written down then, and the own one still lies in Trash as it was shared; brought back, changed or not read keeps it": "settle_moves",
         ASKED: "api screen shared_screen",
         OWN: "upload",
         "thirty days in Trash by a time another computer confirmed": "empty_trash",

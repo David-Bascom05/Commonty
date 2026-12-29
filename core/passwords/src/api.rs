@@ -215,7 +215,7 @@ fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
     Ok(())
 }
 
-/// What an entry says, wherever it lies: its folder, its star, its dates in and out of Trash left out
+/// What an entry says, wherever it lies: not its folder, its star or its dates
 pub fn mark(r: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut r = r.clone();
@@ -490,24 +490,6 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
-    // The own entries whose shared ones are in their folders by now go for good: out of
-    // Trash, and as they were shared. One brought back or changed since is the person's again
-    fn settle_moves(&self, o: &mut Open) {
-        let Some(sh) = self.host.shared() else { return };
-        for own in sh.moved() {
-            let id = own["id"].as_str().unwrap_or_default();
-            if moved_from(o, &own) {
-                let store = o.store.clone();
-                if let Err(e) = o.vault.purge(store.as_ref(), id) {
-                    eprintln!("passwords: an entry that was moved stays in Trash for now: {e}");
-                    continue;
-                }
-                self.hub.sync_vault(&o.keys.user);
-            }
-            sh.settled(&own);
-        }
-    }
-
     /// An entry its shared folder refused comes back out of Trash, if it is there as it
     /// was shared
     pub fn move_back(&self, own: &Value) -> bool {
@@ -564,8 +546,8 @@ impl Api {
                 r["revisionDate"] = after(&r["revisionDate"]);
                 sh.put(&f.id, &r, Some(&action["revisionDate"]))?
             }
-            // one of the member's own put into a shared folder: a new entry there, and the own one in
-            // Trash until the shared one is in its folder (`settle_moves`)
+            // one of the member's own put into a shared folder: a new entry there, and the
+            // own one in Trash, which alone lets it go: a folder can be taken from its member
             Some("sharedMove") => {
                 let id = id()?;
                 let r = self.inner().open.as_ref().ok_or("Passwords is closed")?.vault.items.get(&id).filter(|r| !r["deletedDate"].is_string()).cloned().ok_or("no such item")?;
@@ -627,7 +609,6 @@ impl Api {
         let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
         let out = match action["do"].as_str() {
             Some("items") => {
-                self.settle_moves(o);
                 let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
                     r["editable"] = editable.into();
                     // a form opened from it says so when it is saved

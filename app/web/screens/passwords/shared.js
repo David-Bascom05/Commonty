@@ -76,7 +76,7 @@ export function people(folder) {
 export function moveInto(item, folders, done) {
   const to = el("c-select", { label: "Folder", options: folders.map((f) => ({ value: f.id, label: f.name })), value: folders[0].id });
   const p = popup({ title: `Share ${item.name}`, className: "small",
-    body: el("div", { className: "pw-sharing" }, to, el("p", { className: "c-popup-text", text: `Everyone in the folder sees it, ${movesAlong(item)}, and can use them. It moves there from your own entries.` })),
+    body: el("div", { className: "pw-sharing" }, to, el("p", { className: "c-popup-text", text: `Everyone in the folder sees it, ${movesAlong(item)}, and can use them. Your own one goes to Trash.` })),
     foot: [button("Cancel", () => p.close(), "quiet"), once(el("c-button", { label: "Move it there" }), async () => {
       await ask({ do: "sharedMove", id: item.id, folder: to.value });
       p.close();
