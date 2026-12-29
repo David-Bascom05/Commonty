@@ -11,7 +11,7 @@
 :is(.home-page, .aset, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .addresses, .compose-form, .ph-info, .results, .flow, .licences, .friends),
 .settings > .page, .pages-screen .psearch,
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
-:is(.items, .pdfv-sheet, .fs-body, .fv-page, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main)::after,
+:is(.items, .pdfv-sheet, .fs-body, .fs-pane, .fv-page, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main, .dic-column)::after,
 .viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h);
   /* the view is held by what is in the list, never by the room under it: more rows would come in over the reader */
   overflow-anchor: none; }

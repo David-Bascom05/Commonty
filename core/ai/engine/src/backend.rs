@@ -1,16 +1,18 @@
 //! The ggml engine as a `core/ai/runtime` backend: a loaded whisper model
 //! answers `Transcribe` jobs, a loaded GGUF chat model answers `Generate`
 //! jobs. One job at a time; the runtime's scheduler decides who goes next.
-use crate::{Ended, Held, Llama, Sampling, Told, Whisper};
+use crate::{Asr, Ended, Held, Llama, Sampling, Told, Whisper};
 use commonty_ai_runtime::backend::{
     Backend, Described, Done, Error, Event, Finish, Flow, Job, LoadSpec, Message, Role, Usage,
 };
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 enum Loaded {
     Whisper(Whisper),
     Llama(Llama),
+    Asr(Asr),
 }
 
 struct State {
@@ -22,6 +24,8 @@ struct State {
 #[derive(Default)]
 pub struct Ggml {
     state: Mutex<Option<State>>,
+    /// not 0: the recognition that runs is to be given up
+    hurry: AtomicI32,
 }
 
 impl Ggml {
@@ -85,20 +89,34 @@ impl Backend for Ggml {
     }
 
     fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error> {
-        if projector.is_some() {
-            return Err(Error::Unsupported("a second model file"));
-        }
-        let chat = kind(path)?;
         let threads = spec.threads as usize;
         let threads = if threads == 0 { std::thread::available_parallelism().map_or(4, |n| n.get()) } else { threads };
-        let gpu = spec.gpu_layers.unwrap_or(0) > 0;
         // the one held goes first: two at once may not fit
         *self.state.lock().unwrap() = None;
+        if let Some(projector) = projector {
+            // a speech model that takes sound through its projector (Qwen3-ASR): the processor if the device fails
+            if !kind(path)? {
+                return Err(Error::Unsupported("a second file for a model that is not a GGUF"));
+            }
+            let want_gpu = spec.gpu_layers.is_none_or(|l| l > 0);
+            let asr = match Asr::open(path, projector, want_gpu, threads) {
+                Ok(a) => a,
+                Err(first) if want_gpu => Asr::open(path, projector, false, threads).map_err(|e| Error::Engine(format!("{first}; and without the graphics card: {e}")))?,
+                Err(e) => return Err(Error::Engine(e)),
+            };
+            *self.state.lock().unwrap() = Some(State { model: Loaded::Asr(asr), sha256: spec.sha256.clone(), context: spec.context });
+            return Ok(());
+        }
+        let chat = kind(path)?;
+        let gpu = spec.gpu_layers.unwrap_or(0) > 0;
         let model = if chat {
             let layers = spec.gpu_layers.unwrap_or(999) as usize;
             Loaded::Llama(Llama::open(path, spec.context as usize, layers, threads).map_err(|e| Error::Engine(e.to_string()))?)
         } else {
-            Loaded::Whisper(Whisper::open(path, gpu || spec.gpu_layers.is_none()).map_err(|e| Error::Engine(e.to_string()))?)
+            let gpu = gpu || spec.gpu_layers.is_none();
+            // the processor if the graphics card fails
+            let w = Whisper::open(path, gpu).or_else(|e| if gpu { Whisper::open(path, false) } else { Err(e) });
+            Loaded::Whisper(w.map_err(|e| Error::Engine(e.to_string()))?)
         };
         *self.state.lock().unwrap() = Some(State { model, sha256: spec.sha256.clone(), context: spec.context });
         Ok(())
@@ -111,15 +129,16 @@ impl Backend for Ggml {
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
         let mut guard = self.state.lock().unwrap();
         let state = guard.as_mut().ok_or(Error::NotLoaded)?;
+        self.hurry.store(0, Relaxed);
         match (job, &mut state.model) {
             (Job::Transcribe { pcm, languages, .. }, Loaded::Whisper(w)) => {
                 // one pinned language is passed on; several or none are detected
                 let language = if languages.len() == 1 { Some(languages[0].as_str()) } else { None };
-                let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-                let r = w.transcribe(pcm, language, threads).map_err(|e| match e {
+                let r = w.transcribe_while(pcm, language, commonty_ai_runtime::cores() as usize, &self.hurry).map_err(|e| match e {
                     crate::Error::Audio => Error::TooLong,
                     e => Error::Engine(e.to_string()),
                 })?;
+                let Some(r) = r else { return Ok(Done { usage: Usage::default(), finish: Finish::Stopped }) };
                 let mut finish = Finish::Stop;
                 let mut words = 0;
                 for s in r.segments {
@@ -136,6 +155,38 @@ impl Backend for Ggml {
                     }
                 }
                 Ok(Done { usage: Usage { prompt: 0, output: words }, finish })
+            }
+            (Job::Transcribe { pcm, languages, context }, Loaded::Asr(a)) => {
+                // one pinned language that the model has is told to it; several or none, it says which
+                let language = if languages.len() == 1 { crate::asr_lang::name_of(&languages[0]) } else { None };
+                let words = context.join(", ");
+                let mut finish = Finish::Stop;
+                let mut count = 0;
+                for (start, end) in crate::asr_lang::windows(pcm) {
+                    let said = a.recognise(&pcm[start..end], &words, language, &self.hurry).map_err(|e| match e {
+                        crate::Error::Audio => Error::TooLong,
+                        e => Error::Engine(e.to_string()),
+                    })?;
+                    let Some(said) = said else {
+                        finish = Finish::Stopped;
+                        break;
+                    };
+                    if said.text.is_empty() {
+                        continue;
+                    }
+                    count += said.text.split_whitespace().count() as u32;
+                    let e = Event::Segment {
+                        start: start as f32 / 16_000.0,
+                        end: end as f32 / 16_000.0,
+                        text: said.text,
+                        lang: crate::asr_lang::code_of(&said.language).map(String::from).or_else(|| languages.first().cloned()),
+                    };
+                    if out(e) == Flow::Stop {
+                        finish = Finish::Stopped;
+                        break;
+                    }
+                }
+                Ok(Done { usage: Usage { prompt: 0, output: count }, finish })
             }
             (Job::Generate { messages, limits, .. } | Job::Read { messages, limits }, Loaded::Llama(l)) => {
                 let (only_read, remember, held) = match job {
@@ -189,9 +240,16 @@ impl Backend for Ggml {
         }
     }
 
+    fn hurry(&self) {
+        self.hurry.store(1, Relaxed);
+    }
+
     fn clear(&self, _slot: u32) -> Result<(), Error> {
-        if let Some(State { model: Loaded::Llama(l), .. }) = self.state.lock().unwrap().as_mut() {
-            l.forget();
+        // what is kept between jobs: the recording that is being spoken, or the chat
+        match self.state.lock().unwrap().as_mut().map(|s| &mut s.model) {
+            Some(Loaded::Asr(a)) => a.forget(),
+            Some(Loaded::Llama(l)) => l.forget(),
+            _ => {}
         }
         Ok(())
     }

@@ -789,11 +789,33 @@ Built:
 
 Not yet: everything from the library on.
 
+## Kept on this device
+
+"Keep on this device" is the shared piece (storage.md, Kept on this device);
+Photos only says which stored files a thing is (`app/photos/src/photos_here.rs`,
+`Photos::files_of`).
+
+- What can be kept, by ids that outlive a rename: one photo (`p/<id>`), an album
+  (`a/<album>`), all photos (`timeline`) and the favourites (`favourites`). What
+  is added to an album or a view later comes by itself.
+- A photo is its original, its two pictures for the screen and the packs its
+  tiles are in. So it opens, zooms, is edited and downloads with no box, on a
+  phone too. A pack brings its month's other tiles with it.
+- The viewer has the button. All photos and the favourites are on Photos' own
+  page. An album is kept by the device already; its button comes with the page
+  of an album. A shared album is another account's to give, and not kept yet.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A hidden photo lies on the device, or is named in Settings | it is no file of any album or view, and cannot be kept itself; one kept before is let go of once hidden; the name kept is the day alone | `an_album_follows_and_a_hidden_photo_is_not_kept` |
+| A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+| A photo in Trash stays on the disk | it is no file of what is kept until it is back | `all_photos_kept_are_those_added_later_too` |
+
 ## What a device keeps
 
 The rule (David, 2026-12-10): a device keeps no copy of data beyond small
 catalogs and the capped recent cache, unless the person chooses to keep
-something offline (Movies' downloads). Per service, as built:
+something offline (Kept on this device, Movies' downloads). Per service, as built:
 
 ```
 Photos      records (index, entries, albums, the import's list)   small

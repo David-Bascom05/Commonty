@@ -11,6 +11,8 @@ commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-power = { path = "../../core/power" }
 commonty-storage = { path = "../../core/storage/store" }
+# Excel's files changed (sheets.rs)
+commonty-sheets = { path = "../../core/sheets" }
 # the words in a file, for the search (search.rs)
 commonty-words = { path = "../../core/words" }
 hex = "0.4"
