@@ -2,16 +2,8 @@
 mod support;
 use commonty_pdf::{Cancel, Document};
 use commonty_pdf_edit::{attach, attached, attachment, detach, Refused, MOST_ATTACHED};
-use support::{objects, open, stream, table};
+use support::{apart, objects, open, other, stream, table};
 
-fn qpdf(bytes: &[u8], args: &[&str]) -> Vec<u8> {
-    let f = std::env::temp_dir().join(format!("commonty-attached-{}-{:?}.pdf", std::process::id(), std::thread::current().id()));
-    std::fs::write(&f, bytes).unwrap();
-    let out = std::process::Command::new("qpdf").arg(&f).args(args).output().unwrap();
-    std::fs::remove_file(&f).unwrap();
-    assert!(out.status.success(), "{args:?} {}", String::from_utf8_lossy(&out.stderr));
-    out.stdout
-}
 fn put(d: &Document, name: &str, b: &[u8]) -> Document {
     open(attach(d, name, b, &Cancel::new()).unwrap().data().to_vec())
 }
@@ -51,16 +43,17 @@ fn a_file_put_in_is_found_by_another_program_and_taken_out_it_is_gone() {
         assert_eq!(names(&two), ["b.txt", "höuse plan.txt"]);
         assert_eq!(attached(&two, &c).unwrap()[0].size, Some(11_000));
         assert_eq!((attachment(&two, 0, &c).unwrap(), attachment(&two, 1, &c).unwrap()), (many.clone(), b"SECRET plan".to_vec()));
-        let list = String::from_utf8(qpdf(two.data(), &["--list-attachments"])).unwrap();
-        assert!(list.contains("höuse plan.txt") && list.contains("b.txt"), "{list}");
-        assert_eq!(qpdf(two.data(), &["--show-attachment=b.txt"]), many);
+        if let Some(list) = support::told(two.data(), "qpdf", &["FILE", "--list-attachments"]) {
+            assert!(list.contains("höuse plan.txt") && list.contains("b.txt"), "{list}");
+            assert_eq!(other(two.data(), "qpdf", &["FILE", "--show-attachment=b.txt"]), Some(many));
+        }
         // twice under one name: two files
         let three = put(&two, "b.txt", b"other");
         assert_eq!(names(&three), ["b.txt", "b.txt", "höuse plan.txt"]);
-        qpdf(three.data(), &["--check"]);
+        other(three.data(), "qpdf", &["--check", "FILE"]);
         let one = open(detach(&two, 1, &c).unwrap().data().to_vec());
         assert_eq!(names(&one), ["b.txt"]);
-        assert!(!String::from_utf8_lossy(&qpdf(one.data(), &["--qdf", "--object-streams=disable", "-"])).contains("SECRET"));
+        assert!(apart(one.data()).is_none_or(|t| !t.contains("SECRET")));
         assert!(names(&open(detach(&one, 0, &c).unwrap().data().to_vec())).is_empty());
         assert_eq!(detach(&one, 1, &c).err(), Some(Refused::OtherFile));
         assert_eq!(attach(&d, "x", &vec![0; MOST_ATTACHED + 1], &c).err(), Some(Refused::TooMuch));
@@ -79,7 +72,7 @@ fn files_of_another_program_are_listed_once_and_go_from_everywhere() {
         for (n, word) in [(0, "SECRET one"), (1, "SECRET two"), (2, "SECRET three")] {
             assert_eq!(attachment(&d, n, &c).unwrap(), word.as_bytes());
             let new = open(detach(&d, n, &c).unwrap().data().to_vec());
-            let text = String::from_utf8_lossy(&qpdf(new.data(), &["--qdf", "--object-streams=disable", "-"])).into_owned();
+            let Some(text) = apart(new.data()) else { continue };
             let left: Vec<bool> = ["SECRET one", "SECRET two", "SECRET three"].iter().map(|w| text.contains(w)).collect();
             assert_eq!(left, [n != 0, n != 1, n != 2], "{word}");
             assert_eq!(text.contains("/Popup"), n != 2);

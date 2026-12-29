@@ -89,23 +89,7 @@ pub fn ram() -> u64 {
     text.lines().find_map(|l| l.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) * 1024
 }
 
-/// The processor's cores, not its threads: a model is slower on two threads
-/// of one core than on one
-pub fn cores() -> u32 {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let text = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut package = "";
-    for l in text.lines() {
-        let Some((k, v)) = l.split_once(':') else { continue };
-        match k.trim() {
-            "physical id" => package = v,
-            "core id" => drop(seen.insert((package, v))),
-            _ => {}
-        }
-    }
-    if seen.is_empty() { threads as u32 } else { seen.len().min(threads) as u32 }
-}
+pub use commonty_ai_runtime::cores;
 
 #[cfg(test)]
 mod tests {
