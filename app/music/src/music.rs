@@ -2129,7 +2129,8 @@ pub(crate) mod tests {
             let done = adds.join().unwrap();
             assert!(!waited, "it waited for the sync");
             assert_eq!((done.added.len(), done.failed.len()), (1, 0), "{done:?}");
-            let kept = || std::fs::read_dir(d.dir.join("held/music/files")).unwrap().count();
+            // (the copy of one storage has stays until a box has it too)
+            let kept = || std::fs::read_dir(d.dir.join("held/music/files")).unwrap().filter(|f| !f.as_ref().unwrap().file_name().to_string_lossy().contains(".in-")).count();
             while kept() > 0 {
                 assert!(began.elapsed().as_secs() < 60, "it did not go into storage");
                 std::thread::sleep(std::time::Duration::from_millis(20));

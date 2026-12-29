@@ -119,7 +119,8 @@ fn a_film_is_added_while_a_sync_holds_the_storage() {
     };
     assert!(whole(&d).ends_with(&std::fs::read(&file).unwrap()));
     drop(sync);
-    let kept = || std::fs::read_dir(d.dir.join("held/movies/files")).unwrap().count();
+    // (the copy of one storage has stays until a box has it too)
+    let kept = || std::fs::read_dir(d.dir.join("held/movies/files")).unwrap().filter(|f| !f.as_ref().unwrap().file_name().to_string_lossy().contains(".in-")).count();
     let began = std::time::Instant::now();
     while kept() > 0 {
         assert!(began.elapsed().as_secs() < 30, "it did not go into storage");
