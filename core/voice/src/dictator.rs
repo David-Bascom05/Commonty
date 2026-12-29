@@ -437,6 +437,16 @@ mod tests {
 
     // a meeting recorded in the window: the shortcut's `start` answers "Already recording"
     #[test]
+    fn a_press_said_twice_while_it_is_down_still_ends_what_a_tap_began() {
+        let mut f = Fake { app: vec![app("Firefox")], said: "hello".into(), ..Default::default() };
+        let mut d = Dictator::default();
+        for (e, at) in [(Edge::Down, 0), (Edge::Up, 0), (Edge::Down, 5), (Edge::Down, 5), (Edge::Up, 5)] {
+            d.edge_at(&mut f, e, S * at);
+        }
+        assert_eq!((f.recording, f.typed.len()), (false, 1));
+    }
+
+    #[test]
     fn the_shortcut_leaves_a_meeting_alone() {
         let mut f = Fake { app: vec![app("Firefox")], recording: true, refuse_start: true, said: "the whole meeting".into(), ..Default::default() };
         press_release(&mut f);
