@@ -1,0 +1,105 @@
+/* The app on a TV: read from across a room, so large, light on dark, and what
+   has the focus always marked. A TV's page is 960 by 540; its picture's edge
+   may be cut off, so nothing stands within a twentieth of it */
+.tv {
+  --edge-x: 48px; --edge-y: 27px; --focus: var(--amber);
+  /* the kit's sizes of type, for reading from across a room */
+  --t: 17px; --t-md: 20px; --t-lg: 26px; --t-xl: 32px; --digits: 64px;
+  --under: linear-gradient(transparent, color-mix(in srgb, black 85%, transparent));
+  --shade: 0 0 4px black, 0 2px 4px black;
+  --rest: color-mix(in srgb, white 35%, transparent);
+}
+.tv, .tv body { background: var(--navy-deep); overflow: hidden; cursor: none; }
+.tv body { font-size: var(--t); }
+.tv #view { height: 100%; }
+.tv h1 { font-size: var(--t-xl); line-height: 1.15; }
+.tv h2 { font-size: var(--t); font-weight: 600; color: var(--ink-3); }
+.tv button:focus, .tv button:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+
+.tv-gate { height: 100%; padding: var(--edge-y) var(--edge-x); display: flex; align-items: center; justify-content: space-between; gap: var(--s14); }
+.tv-words { max-width: 560px; display: grid; gap: var(--s4); justify-items: start; }
+.tv-words p { margin: 0; font-size: var(--t-md); color: var(--ink-2); }
+.tv-words .tv-small { font-size: var(--t); color: var(--ink-3); }
+.tv-words .tv-said { color: var(--amber); }
+.tv-words code { font: 600 var(--t-xl) var(--mono); white-space: nowrap; }
+.tv-words .tv-digits { font-size: var(--digits); letter-spacing: .12em; }
+.tv-gate canvas { width: 260px; height: 260px; flex-shrink: 0; border-radius: var(--r); }
+
+.tv-pad { display: grid; gap: var(--s3); flex-shrink: 0; }
+.tv-pad .tv-row > c-button { width: 84px; }
+.tv-pad .tv-row > c-button.wide { width: calc(2 * 84px + var(--s4)); }
+.tv-pad button { width: 100%; height: 58px; font-size: var(--t-lg); }
+.tv-pad .wide button { font-size: var(--t); }
+.tv-dots { display: flex; gap: var(--s4); margin: var(--s2) 0; }
+.tv-dots i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--ink-3); }
+.tv-dots i.on { background: var(--amber); border-color: var(--amber); }
+
+.tv-library { height: 100%; display: flex; flex-direction: column; }
+.tv-top { position: relative; flex: 0 0 230px; }
+.tv-back { position: absolute; inset: 0; overflow: hidden; }
+.tv-back img { position: absolute; right: 0; top: 0; width: 62%; height: 100%; object-fit: cover; -webkit-mask: linear-gradient(90deg, transparent, black 45%); mask: linear-gradient(90deg, transparent, black 45%); opacity: .8; }
+.tv-about { position: relative; max-width: 560px; padding: var(--edge-y) 0 0 var(--edge-x); display: grid; gap: var(--s2); }
+.tv-about h1 { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tv-about p { margin: 0; }
+.tv-meta { color: var(--ink-3); }
+.tv-text { color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+
+.tv-lines { flex: 1; overflow: hidden; padding: 0 0 var(--edge-y); }
+.tv-line { padding: var(--s2) var(--edge-x) var(--s3); scroll-margin: var(--s3); }
+.tv-line h2 { margin-bottom: var(--s2); }
+.tv-row { display: flex; gap: var(--s4); }
+.tv-card { position: relative; flex: 0 0 109px; height: 164px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--navy-2); overflow: hidden; scroll-margin: 44px var(--edge-x) var(--s4); }
+.tv-card > b { position: absolute; inset: 0; padding: var(--s2); display: flex; align-items: center; justify-content: center; text-align: center; overflow-wrap: anywhere; }
+.tv-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tv-bar { display: block; height: 6px; border-radius: 3px; background: var(--rest); overflow: hidden; }
+.tv-bar i { display: block; height: 100%; background: var(--accent); }
+.tv-card .tv-bar { position: absolute; left: var(--s2); right: var(--s2); bottom: var(--s2); }
+
+.tv-title { position: relative; height: 100%; overflow: hidden; }
+.tv-title > .tv-back { height: 300px; }
+.tv-title > .tv-about { min-height: 270px; align-content: start; scroll-margin: var(--edge-y); }
+.tv-acts { display: flex; gap: var(--s4); margin-top: var(--s3); }
+.tv-acts button { font-size: var(--t); }
+.tv-title .tv-row { overflow: hidden; padding: 7px; margin: -7px; }
+.tv-card.wide { flex: 0 0 200px; min-width: 0; height: auto; background: none; text-align: left; overflow: visible; scroll-margin: 44px var(--edge-x) var(--edge-y); }
+.tv-still { position: relative; display: flex; align-items: center; justify-content: center; height: 112px; border-radius: var(--r-sm); background: var(--navy-2); overflow: hidden; }
+.tv-name { display: block; padding: var(--s2) var(--s1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tv-player { position: fixed; inset: 0; background: black; }
+.tv-video { width: 100%; height: 100%; object-fit: contain; }
+.tv-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--s14) var(--edge-x) var(--edge-y); display: grid; gap: var(--s3); background: var(--under); }
+.tv .tv-controls h1 { font-size: var(--t-lg); }
+.tv-player.idle .tv-controls { visibility: hidden; }
+.tv-seek { display: flex; align-items: center; gap: var(--s4); }
+.tv-seek .tv-bar { flex: 1; }
+.tv-time { font-variant-numeric: tabular-nums; }
+.tv-state { display: flex; }
+.tv-hint { margin: 0; display: flex; align-items: center; gap: var(--s2); min-height: 25px; color: var(--ink-3); }
+.tv-cue { position: absolute; left: 10%; right: 10%; bottom: 40px; margin: 0; text-align: center; white-space: pre-line; font-size: var(--t-lg); font-weight: 600; line-height: 1.3; text-shadow: var(--shade); }
+.tv-player:not(.idle) .tv-cue { bottom: 170px; }
+.tv-wait { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; font-size: var(--t-md); text-shadow: var(--shade); }
+.tv-wait[hidden] { display: none; }
+.tv-player.refused .tv-controls { inset: 0; align-content: center; justify-items: start; background: var(--navy-deep); }
+.tv-player.refused p { margin: 0; max-width: 620px; font-size: var(--t-md); }
+.tv-menu { position: absolute; right: var(--edge-x); bottom: 120px; width: 280px; max-height: 340px; overflow: hidden; padding: var(--s3); border-radius: var(--r-md); background: var(--navy); }
+.tv-choice { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: var(--s3); border: 0; border-radius: var(--r-sm); background: none; font-size: var(--t-md); text-align: left; }
+.tv-menu .tv-choice:focus { outline-offset: -4px; }
+
+.tv-tabs { display: flex; gap: var(--s3); padding: var(--edge-y) var(--edge-x) 0; }
+.tv-tab { padding: var(--s1) var(--s4); border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font-size: var(--t); font-weight: 600; }
+.tv-tab[aria-pressed="true"] { background: var(--navy-2); color: var(--ink); }
+.tv-tabs + .tv-top { flex-basis: 200px; }
+.tv-tabs + .tv-top .tv-about { padding-top: var(--s3); }
+.tv-head, .tv-album h1 { padding: var(--edge-y) var(--edge-x) 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-albums { padding-top: var(--s4); }
+.tv-albums .tv-meta { padding-top: 0; }
+.tv-album { height: 100%; display: flex; flex-direction: column; }
+.tv-album h1 { flex-shrink: 0; padding-bottom: var(--s3); }
+.tv-tile { position: relative; flex: 0 0 130px; height: 130px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--navy-2); display: flex; align-items: center; justify-content: center; overflow: hidden; scroll-margin: var(--s4) var(--edge-x) var(--edge-y); }
+.tv-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tv-tile .icon, .tv-tile svg { position: relative; filter: drop-shadow(0 0 4px black); }
+.tv-photo { position: relative; height: 100%; background: black; }
+.tv-photo > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.tv-plays { position: absolute; inset: 0; display: grid; place-content: center; }
+.tv-plays button { font-size: var(--t-md); }
+.tv-day { position: absolute; left: var(--edge-x); bottom: var(--edge-y); margin: 0; text-shadow: var(--shade); }

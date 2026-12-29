@@ -172,6 +172,11 @@ const TESTS = {
     const lines = Array.from({ length: 200 }, (_, i) => line("add", null, i + 1, "a bed"));
     const changes = [{ ...FILES[0], path: "long.txt", hunks: [{ header: "@@ -0,0 +1,200 @@", lines }] }, ...many];
     box.style.cssText = "height: 400px; overflow: auto";
+    // the page scrolls in the next frame. Here time is made up and frames are not
+    // (crawl-test.sh): on a busy machine all of it is over before one comes
+    const asked = [], real = window.requestAnimationFrame;
+    window.requestAnimationFrame = (f) => asked.push(f);
+    const frame = () => { while (asked.length) asked.shift()(performance.now()); };
     try {
       const p = await page(files, { changes });
       box.addEventListener("go", (e) => p.went.push(e.detail), { once: true });
@@ -180,11 +185,13 @@ const TESTS = {
       must(p.went[0] === at, `to ${p.went}`);
       const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
       await page(at, { changes });
+      frame();
       must(top() === 12, `${top()} from the top`);
       box.scrollTop = 0;
       await page(at, { changes });
+      frame();
       must(box.scrollTop === 0, "drawn again it moved");
-    } finally { box.style.cssText = ""; }
+    } finally { box.style.cssText = ""; window.requestAnimationFrame = real; }
   },
   async "another member's files are not read for a viewer"() {
     let called = 0;

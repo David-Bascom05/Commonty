@@ -17,7 +17,7 @@ port.onMessage.addListener((v) => {
     const where = el("p", { textContent: v.into ? `Kept in “${v.into}”` : "Kept as a new login" });
     const end = foot();
     end.append(el("button", { className: "go", textContent: "Save passkey", onclick: press(() => { if (v.verify) where.textContent = "Enter your PIN in Commonty"; port.postMessage({ do: "make" }); }) }));
-    at.replaceChildren(head(`Save a passkey for ${v.host}?`), v.user ? el("p", { className: "name", textContent: v.user }) : "", where, end);
+    at.replaceChildren(head(`Save a passkey for ${v.host}?`), v.by === v.host ? "" : el("p", { textContent: `Asked by ${v.by}` }), v.user ? el("p", { className: "name", textContent: v.user }) : "", where, end);
   } else {
     const rows = v.logins.map((l, i) => {
       const sub = el("span", { className: "sub", textContent: [l.user, (v.verify || l.asks) && "Asks for your PIN"].filter(Boolean).join(" · ") });

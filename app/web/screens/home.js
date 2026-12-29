@@ -64,11 +64,12 @@ export const home = {
       return b;
     };
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
-    // Movies are a space's services, where the person has them; every other
+    // Movies are a space's services, where the person has them, and its pages are
+    // among its files; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
+      && (SPACE_APPS.includes(a.key) ? hasService(a.key) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     const asking = el("span", { className: "count", hidden: true });
@@ -128,6 +129,19 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: invite ? `${invite.by ?? "Somebody"} invites you to ${invite.title}.` : `You were added to ${added.title}. It waits for your answer.` }),
         el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
       : null;
+    // and so does a server somebody who is no friend invited them to: this
+    // device is on none of those before a yes (games.md)
+    const servers = el("div", { className: "home-check", hidden: true });
+    let said = "";
+    const waiting = (l) => {
+      const words = l.length === 1 ? `${l[0].owner} invited you to the game server ${l[0].name}. It waits for your answer.` : `${l.length} game servers wait for your answer.`;
+      servers.hidden = !l.length;
+      if (l.length && words !== said) servers.replaceChildren(el("c-notice", { text: words }), el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("games") }));
+      said = l.length ? words : "";
+    };
+    const lookServers = () => import("./games/games.js").then((g) => g.offered()).then((l) => { if (servers.isConnected) waiting(l); }).catch(() => {}) // asked again below; Games says what is wrong
+      .finally(() => setTimeout(() => { if (servers.isConnected) lookServers(); }, 30000));
+    if (!warn && !askNote && shown.some((a) => a.key === "games")) lookServers();
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -140,7 +154,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check, addedNote,
+      unstored, damaged, warn, askNote, check, addedNote, servers,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
@@ -249,7 +263,7 @@ export const search = {
         const things = invoke("list_things", { space: space.id ?? "" });
         const rows = (some) => some.slice(0, 50).map((t) => {
           const cut = t.name.lastIndexOf("/");
-          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
             await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
           });
           if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }

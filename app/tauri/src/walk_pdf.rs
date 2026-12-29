@@ -50,8 +50,28 @@ pub fn file(n: usize) -> Vec<u8> {
 }
 
 // one page with one paragraph of three lines, and a line under it
+// a plan: its walls, and two layers, the pipes shown and the wires not
+fn plan() -> Vec<u8> {
+    let text = "0 g 40 100 220 4 re f /OC /P BDC 0 0 1 rg 60 200 60 60 re f BT /F1 12 Tf 60 180 Td (Pipes here) Tj ET EMC /OC /W BDC 1 0 0 rg 180 200 60 60 re f BT /F1 12 Tf 180 180 Td (Wires here) Tj ET EMC";
+    written(&["<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [7 0 R] /Order [[(House) 6 0 R 7 0 R]] >> >> >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> /Properties << /P 6 0 R /W 7 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /OCG /Name (Pipes) >>".into(),
+        "<< /Type /OCG /Name (Wires) >>".into()])
+}
+
 fn paragraph() -> Vec<u8> {
-    let text = "BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET";
+    said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET")
+}
+
+// the same before: another rent, not signed, and with a mark on the page that went
+fn earlier() -> Vec<u8> {
+    said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 800 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET 0.7 0.2 0.1 rg 200 60 60 40 re f")
+}
+
+fn said(text: &str) -> Vec<u8> {
     written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
         "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
@@ -137,6 +157,13 @@ fn beach() -> Result<Vec<u8>, String> {
     b.to_png().map_err(|e| e.to_string())
 }
 
+/// The PDF of four pages, cut off in what the last one says
+fn torn() -> Vec<u8> {
+    let mut f = file(4);
+    f.truncate(f.windows(8).position(|w| w == b"(Page 4)").unwrap_or(f.len()));
+    f
+}
+
 /// How many pages were drawn since the walk began
 static DRAWN: AtomicUsize = AtomicUsize::new(0);
 
@@ -145,7 +172,10 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("scans.pdf") => scans(),
         Some("photo.pdf") => photo(),
         Some("text.pdf") => paragraph(),
+        Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
+        Some("torn.pdf") => torn(),
+        Some("torn (mended).pdf") => Viewer::open(torn(), &commonty_pdf::Cancel::new()).and_then(|v| v.made_mended(&commonty_pdf::Cancel::new())).map_err(|e| e.to_string())?.0,
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
     };
@@ -192,7 +222,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         if action["replace"] != true {
             return Ok(json!({ "name": "lease (redacted).pdf" }));
         }
-        let new = Viewer::open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let new = sessions().get(id).ok_or("this PDF is not open")?.made(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
@@ -206,13 +236,71 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         made.map_err(|e| e.to_string())?;
         return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
     }
+    if action["do"] == "bared" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        viewer.made_bare(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "text (no hidden information).pdf", "signed": false }));
+    }
+    if action["do"] == "mended" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let (_, lost, signed) = viewer.made_mended(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "torn (mended).pdf", "signed": signed, "lost": lost }));
+    }
+    if action["do"] == "flat" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        viewer.made_flat(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "lease (form fixed).pdf", "signed": false }));
+    }
+    if action["do"] == "sheets" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let made = viewer.made_sheets(action["each"].as_u64().and_then(commonty_shared_pdf::Sheets::each).ok_or("no such sheet")?, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let pages = Viewer::open(made, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?.info().sizes();
+        return Ok(json!({ "name": format!("lease (booklet, {} sides).pdf", pages.as_array().map_or(0, Vec::len)), "signed": false }));
+    }
+    if action["do"] == "album" {
+        commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
+        return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));
+    }
+    if action["do"] == "numberable" || action["do"] == "numbered" {
+        let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
+        let viewer = Viewer::open(file(if name.ends_with("receipt.pdf") { 2 } else { 4 }), &cancel).map_err(|e| e.to_string())?;
+        if action["do"] == "numberable" {
+            return Ok(json!({ "pages": viewer.numberable(&cancel).map_err(|e| e.to_string())? }));
+        }
+        let next = viewer.numbered(action, &cancel).map_err(|e| e.to_string())?.1;
+        return Ok(json!({ "name": name.replace(".pdf", " (numbered).pdf"), "next": next }));
+    }
+    if action["do"] == "asPicture" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let page = action["page"].as_u64().ok_or("no page")?;
+        let made = viewer.as_picture(page as usize, action["dots"].as_f64().ok_or("no size")?, action["jpeg"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": format!("lease (page {}).{}", page + 1, if made.starts_with(&[0xff, 0xd8]) { "jpg" } else { "png" }) }));
+    }
     if action["do"] == "lighter" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
         let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "photo (smaller).pdf", "was": photo().len(), "now": made.len(), "signed": false }));
     }
+    if action["do"] == "attach" || action["do"] == "detach" {
+        let id = action["session"].as_u64().ok_or("no session")?;
+        let (viewer, cancel) = (sessions().get(id).ok_or("this PDF is not open")?, commonty_pdf::Cancel::new());
+        let new = if action["do"] == "detach" { viewer.changed(&json!({ "detach": action["n"] }), &Default::default(), &cancel) } else { viewer.with_file("receipt.pdf", &file(2), &cancel) }.map_err(|e| e.to_string())?;
+        let (pages, files) = (new.info().sizes(), new.files(&cancel).map_err(|e| e.to_string())?);
+        return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false, "files": files }));
+    }
+    if action["do"] == "attachment" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        return Ok(json!({ "name": viewer.file(action["n"].as_u64().ok_or("no such file")? as usize, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?.0 }));
+    }
     if action["do"] == "addable" {
-        return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
+        let mut all = vec!["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"];
+        if action["pictures"] == true {
+            all.push("Holiday/beach.png");
+        }
+        return Ok(json!(all));
+    }
+    if action["do"] == "past" {
+        return Ok(json!([{ "version": "1.2", "time": 1_764_770_700 }]));
     }
     if action["do"] == "pictures" {
         return Ok(json!(["Holiday/beach.png", "Holiday/lake.JPG", "film.png"]));
@@ -227,7 +315,9 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         if action["name"] == "torn.pdf" {
             return Err("“torn.pdf” cannot be added: this PDF is damaged.".into());
         }
-        let id = sessions().open(file(2), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        // the paragraph as it was before a word and a line were changed
+        let bytes = if action["name"] == "Holiday/beach.png" { commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())? } else if action["version"].is_null() { file(2) } else { earlier() };
+        let id = sessions().open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "session": id, "pages": sessions().get(id).map(|v| v.info().sizes()) }));
     }
     if action["do"] == "extract" {

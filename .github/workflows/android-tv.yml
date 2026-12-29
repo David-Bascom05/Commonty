@@ -1,0 +1,31 @@
+# The app for a TV whose Android is 32-bit, built once a day from main as a
+# release builds it (app/android.nix, `tv`), so that code no 32-bit processor
+# takes is known the next day: no change builds it. Not signed here: the APK
+# key is on no server, a release signs its own build (docs/internal/releases.md)
+name: android-tv
+
+on:
+  schedule:
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-tv
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix build --no-link --print-out-paths -L .#android-tv-apk

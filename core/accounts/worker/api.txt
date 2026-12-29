@@ -736,6 +736,7 @@ crate::orgs: pub const NAMES_BEHIND: u64
 crate::orgs: pub const OP_MAX: usize
 crate::orgs: pub const PAGE: u64
 crate::orgs: pub const PAGE_DOMAIN: &[u8]
+crate::orgs: pub const PASSWORDS: Service
 crate::orgs: pub const READ_DOMAIN: &[u8]
 crate::orgs: pub const RECORD_CHANGES: u64
 crate::orgs: pub const RECORD_DOMAIN: &[u8]

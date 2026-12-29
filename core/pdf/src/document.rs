@@ -1,5 +1,6 @@
 //! A PDF as it was read: its bytes, its header, its revisions and a way to
 //! each object by number. The editor starts here.
+use crate::layers::Layers;
 use crate::cancel::Cancel;
 use crate::error::{Error, Result};
 use crate::limits::Limits;
@@ -75,6 +76,8 @@ pub struct Document {
     compressed: Mutex<HashMap<u32, Arc<Object>>>,
     // fonts, read once for all pages, and how many bytes of font programs they hold
     fonts: Mutex<(HashMap<ObjId, Arc<Font>>, usize)>,
+    // the layers that are off since the person switched some; none: as the file says
+    switched: Mutex<Option<Layers>>,
 }
 
 // what the kept fonts may hold together; past either, they are let go and read again as pages ask for them
@@ -107,6 +110,12 @@ fn header_of(data: &[u8]) -> Result<Header> {
     Ok(Header { at, major, minor, span: Span::new(at, end) })
 }
 
+// what a locked file is opened with: a password, or the key a file with this very lock was opened with
+enum Key<'a> {
+    Password(&'a str),
+    Held(&'a crate::crypt::Crypt, Dict),
+}
+
 impl Document {
     /// Reads `data` as a PDF, to the limits and stopping when `cancel` says.
     /// A file with a damaged cross-reference is read by scanning it
@@ -117,8 +126,32 @@ impl Document {
 
     /// The same of a file that wants a password (`Error::Encrypted`), the user's or the owner's. It is not kept
     pub fn open_with(data: impl Into<Arc<Vec<u8>>>, password: &str, limits: Limits, cancel: &Cancel) -> Result<Document> {
-        // as they came: a copy of a large file takes as long as reading it
-        let data = data.into();
+        Self::open_by(data.into(), Key::Password(password), limits, cancel)
+    }
+
+    /// This file as it was changed: opened with the key this one was opened with, if it has the same lock
+    pub fn changed(&self, data: impl Into<Arc<Vec<u8>>>, cancel: &Cancel) -> Result<Document> {
+        let key = match &self.crypt {
+            Some(c) => Key::Held(c, self.lock_dict().ok_or(Error::Cipher)?),
+            None => Key::Password(""),
+        };
+        let new = Self::open_by(data.into(), key, self.limits.clone(), cancel)?;
+        // after an update its layers have the numbers they had, and stay as the person has them
+        if let Some(l) = self.switched().filter(|_| new.data.starts_with(&self.data)) {
+            new.switch(Some(l));
+        }
+        Ok(new)
+    }
+
+    pub(crate) fn switched(&self) -> Option<Layers> {
+        self.switched.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub(crate) fn switch(&self, to: Option<Layers>) {
+        *self.switched.lock().unwrap_or_else(|e| e.into_inner()) = to;
+    }
+
+    // `data` as it came: a copy of a large file takes as long as reading it
+    fn open_by(data: Arc<Vec<u8>>, key: Key, limits: Limits, cancel: &Cancel) -> Result<Document> {
         cancel.check()?;
         if data.len() > limits.file_bytes {
             return Err(Error::Limit("file size"));
@@ -136,8 +169,12 @@ impl Document {
         };
         doc.warnings = warnings;
         if let Some(enc) = doc.trailer.get(&Name::new("Encrypt")).cloned() {
-            doc.unlock(&enc, password)?;
+            doc.unlock(&enc, key)?;
         }
+        if doc.revisions.iter().any(|r| r.kind == RevisionKind::Repaired) {
+            doc.gather(cancel)?;
+        }
+        doc.crown();
         if doc.root().is_none() {
             return Err(Error::Syntax { at: 0, what: "the file has no document catalog" });
         }
@@ -147,7 +184,7 @@ impl Document {
     fn empty(data: Arc<Vec<u8>>, header: Header, limits: Limits) -> Document {
         Document {
             data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
-            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(),
+            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(), switched: Mutex::default(),
         }
     }
 
@@ -315,38 +352,68 @@ impl Document {
         let view = entries.iter().map(|(n, e)| (*n, (0usize, *e))).collect();
         doc.revisions = vec![Revision {
             kind: RevisionKind::Repaired, startxref: 0, startxref_span: Span::default(), xref_span: Span::default(),
-            trailer: trailer.clone(), trailer_span: Span::default(), prev: None, entries: entries.clone(), end: data.len(),
+            trailer: trailer.clone(), trailer_span: Span::default(), prev: None, entries, end: data.len(),
         }];
         doc.locate_all(view, cancel, warnings, false)?;
-        // objects in object streams: each stream found in the scan says which it holds
-        let streams: Vec<u32> = doc.index.iter().filter(|(n, _)| doc.parsed.get(n).and_then(|o| o.as_dict()).and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == "ObjStm")).map(|(n, _)| *n).collect();
-        for sn in streams {
-            cancel.check()?;
-            let Ok(os) = doc.open_objstm(sn) else { continue };
-            for (i, (n, _)) in os.items.iter().enumerate() {
-                // an object of the file itself of the same number stands (it may be newer)
-                if !doc.index.contains_key(n) {
-                    entries.insert(*n, Entry::InStream { stream: sn, index: i as u32 });
-                    doc.index.insert(*n, Located { id: ObjId::new(*n, 0), location: Location::InStream { stream: sn, index: i as u32 }, revision: 0 });
-                }
-            }
-        }
-        doc.revisions[0].entries = entries;
-        if let std::collections::btree_map::Entry::Vacant(slot) = trailer.entry(Name::new("Root")) {
-            // the catalog is the object that says so
-            let root = doc.index.keys().copied().find(|n| doc.get(ObjId::new(*n, 0)).ok().and_then(|o| o.as_dict().and_then(|d| d.get(&Name::new("Type")).and_then(Object::as_name).map(|t| t == "Catalog"))).unwrap_or(false));
-            if let Some(n) = root {
-                slot.insert(Object::Ref(ObjId::new(n, 0)));
-            }
-        }
         doc.trailer = trailer;
         doc.trailing = Span::new(data.len(), data.len());
         Ok(doc)
     }
 
+    // after a scan, and with the lock open: the objects in object streams, each of which says what it holds. Of two of a number the one further on in the file is the newer
+    fn gather(&mut self, cancel: &Cancel) -> Result<()> {
+        let is = |o: &Object, kind: &str| o.as_dict().and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == kind);
+        let start = |l: &Located| match l.location { Location::File { span } => span.start, Location::InStream { .. } => 0 };
+        let mut streams: Vec<(usize, u32)> = self.index.iter().filter(|(n, _)| self.parsed.get(n).is_some_and(|o| is(o, "ObjStm"))).map(|(n, l)| (start(l), *n)).collect();
+        streams.sort_unstable();
+        for (at, sn) in streams {
+            cancel.check()?;
+            let Ok(os) = self.open_objstm(sn) else { continue };
+            for (i, (n, _)) in os.items.iter().enumerate() {
+                if self.index.get(n).is_some_and(|l| start(l) >= at && !matches!(l.location, Location::InStream { .. })) {
+                    continue;
+                }
+                if self.index.len() >= self.limits.objects {
+                    return Err(Error::Limit("objects"));
+                }
+                self.revisions[0].entries.insert(*n, Entry::InStream { stream: sn, index: i as u32 });
+                self.index.insert(*n, Located { id: ObjId::new(*n, 0), location: Location::InStream { stream: sn, index: i as u32 }, revision: 0 });
+            }
+        }
+        Ok(())
+    }
+
+    // a catalog where the one the file names is not to be read: another of it, or one of our own
+    fn crown(&mut self) {
+        if self.catalog().is_ok_and(|c| matches!(&*c, Object::Dict(_))) {
+            return;
+        }
+        let is = |o: &Object, kind: &str| o.as_dict().and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == kind);
+        // the catalog is the object that says so
+        let of_kind = |kind: &str| self.index.keys().copied().find(|n| self.get(ObjId::new(*n, 0)).is_ok_and(|o| is(&o, kind)));
+        let root = match of_kind("Catalog") {
+            Some(n) => n,
+            None => {
+                let new = self.index.keys().next_back().and_then(|n| n.checked_add(1)).filter(|_| of_kind("Page").is_some());
+                let Some(new) = new else { return };
+                let mut catalog = Dict::from([(Name::new("Type"), Object::Name(Name::new("Catalog")))]);
+                // the node over all pages, where it is plain which that is
+                let mut tops = self.index.values().filter(|l| self.get(l.id).is_ok_and(|o| is(&o, "Pages") && o.as_dict().is_some_and(|d| d.contains_key(&Name::new("Kids")) && !d.contains_key(&Name::new("Parent")))));
+                if let (Some(top), None) = (tops.next(), tops.next()) {
+                    catalog.insert(Name::new("Pages"), Object::Ref(top.id));
+                }
+                self.parsed.insert(new, Arc::new(Object::Dict(catalog)));
+                self.index.insert(new, Located { id: ObjId::new(new, 0), location: Location::File { span: Span::default() }, revision: 0 });
+                self.warnings.push(Warning { at: 0, what: "the document catalog is missing".into() });
+                new
+            }
+        };
+        self.trailer.insert(Name::new("Root"), Object::Ref(ObjId::new(root, 0)));
+    }
+
     // an encrypted file: the key from the password, every string opened where it lies, and each stream's
     // owner noted for when its bytes are asked for. A file that wants another password stays `Encrypted`
-    fn unlock(&mut self, enc: &Object, password: &str) -> Result<()> {
+    fn unlock(&mut self, enc: &Object, key: Key) -> Result<()> {
         let enc_id = enc.as_ref();
         let dict = match &*self.resolve(enc) {
             Object::Dict(d) => d.clone(),
@@ -359,10 +426,14 @@ impl Document {
             },
             _ => vec![],
         };
-        let c = crate::crypt::Crypt::open(&dict, &id0, enc_id, password).map_err(|e| match e {
-            crate::crypt::Locked::Password => Error::Encrypted,
-            crate::crypt::Locked::Unknown => Error::Cipher,
-        })?;
+        let c = match key {
+            Key::Password(password) => crate::crypt::Crypt::open(&dict, &id0, enc_id, password).map_err(|e| match e {
+                crate::crypt::Locked::Password => Error::Encrypted,
+                crate::crypt::Locked::Unknown => Error::Cipher,
+            })?,
+            Key::Held(c, of) if of == dict => c.clone().of(enc_id),
+            Key::Held(..) => return Err(Error::Encrypted),
+        };
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         for (num, obj) in &self.parsed {
             let id = self.index.get(num).map_or(ObjId::new(*num, 0), |l| l.id);
@@ -395,6 +466,37 @@ impl Document {
             _ => false,
         };
         !has_crypt
+    }
+
+    /// Whether the file has a lock, one that any password opens or none
+    pub fn has_lock(&self) -> bool {
+        self.crypt.is_some()
+    }
+
+    /// Whether what is added to the file can be locked as the rest is
+    pub fn may_seal(&self) -> bool {
+        self.crypt.as_ref().is_none_or(|c| c.may_seal())
+    }
+
+    /// The dictionary that says how the file is locked
+    pub fn lock_dict(&self) -> Option<Dict> {
+        self.resolve(self.trailer.get(&Name::new("Encrypt"))?).as_dict().cloned()
+    }
+
+    /// `o` as it is written into this file as object `id`: locked, if the file is. A stream's bytes are given open
+    /// in it (`Owned`), and its length is set. None: it cannot be
+    pub fn sealed<'a>(&self, id: ObjId, o: &'a Object) -> Option<Cow<'a, Object>> {
+        let Some(c) = &self.crypt else { return Some(Cow::Borrowed(o)) };
+        let mut new = c.seal_strings(id, o)?;
+        if let (Object::Stream(new), Object::Stream(was)) = (&mut new, o) {
+            let StreamData::Owned(data) = &was.data else { return None };
+            if self.stream_is_encrypted(&was.dict) {
+                let data = c.seal_stream(id, data)?;
+                new.dict.insert(Name::new("Length"), Object::Int(data.len() as i64));
+                new.data = StreamData::Owned(data);
+            }
+        }
+        Some(Cow::Owned(new))
     }
 
     fn open_objstm(&self, num: u32) -> Result<Arc<ObjStm>> {

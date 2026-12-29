@@ -1,22 +1,41 @@
 //! The ggml engine (docs/design/dictation.md, Engines and Dependencies):
-//! whisper.cpp, vendored at one pinned release, behind our own thin C layer
-//! (`native/shim.cpp`). This crate is the only place with `unsafe` for it.
+//! whisper.cpp and llama.cpp, vendored at one pinned release each, behind our
+//! own thin C layer (`native/`), for Dictation, AI and Monty. This crate is the only place with `unsafe` for it.
 //! Nothing here reaches the network or the disk beyond opening the model
 //! file it is given, and it never translates.
+pub mod asr_lang;
 pub mod backend;
 pub use backend::Ggml;
+use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
 use std::path::Path;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 #[repr(C)]
 struct Raw {
     _private: [u8; 0],
 }
 
-unsafe extern "C" {
+// The C layer's functions. The phone's app has no engine (build.rs builds none for it): there each of them is one that is
+// never reached, since `cpu_supported` says no before a model is opened.
+macro_rules! native {
+    ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
+        #[cfg(not(target_os = "android"))]
+        unsafe extern "C" {
+            $(#[allow(clippy::too_many_arguments)] fn $name($($arg: $of),*) $(-> $back)?;)*
+        }
+        $(#[cfg(target_os = "android")]
+        #[allow(clippy::too_many_arguments)]
+        unsafe fn $name($(_: $of),*) $(-> $back)? {
+            unreachable!("the phone's app has no engine")
+        })*
+    };
+}
+
+native! {
     fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;
     fn ce_whisper_close(w: *mut Raw);
-    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int, narrow: c_int) -> c_int;
+    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int, narrow: c_int, hurry: *const c_int) -> c_int;
     fn ce_whisper_segments(w: *mut Raw) -> c_int;
     fn ce_whisper_t0(w: *mut Raw, i: c_int) -> c_longlong;
     fn ce_whisper_t1(w: *mut Raw, i: c_int) -> c_longlong;
@@ -25,20 +44,26 @@ unsafe extern "C" {
     fn ce_whisper_lang(w: *mut Raw) -> *const c_char;
     fn ce_vad_open(path: *const c_char, threads: c_int) -> *mut Raw;
     fn ce_vad_close(v: *mut Raw);
-    #[allow(clippy::too_many_arguments)]
     fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
+    fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, why: *mut c_char, room: usize) -> *mut Raw;
+    fn ce_asr_close(a: *mut Raw);
+    fn ce_asr_begin(a: *mut Raw, context: *const c_char) -> c_int;
+    fn ce_asr_back(a: *mut Raw, seconds: c_int);
+    fn ce_asr_hear(a: *mut Raw, pcm: *const c_float, n: c_int, skip: c_int, keep: c_int, hurry: *const c_int) -> c_int;
+    fn ce_asr_write(a: *mut Raw, language: *const c_char, max_new: c_int, hurry: *const c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int) -> c_int;
+    fn ce_asr_forget(a: *mut Raw);
+    fn ce_gpu_report_c(out: *mut c_char, cap: usize);
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
     fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn ce_llama_forget(l: *mut Raw);
     fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
     fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
-    #[allow(clippy::too_many_arguments)]
-    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Said, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Tells, to: *mut c_void, done: *mut RawDone) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
-type Said = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> c_int;
+type Tells = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> c_int;
 
 type Chose = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *const *const c_char, *const c_float);
 
@@ -57,6 +82,7 @@ struct RawDone {
     reused: c_int,
     output: c_int,
 }
+
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -123,6 +149,11 @@ impl Whisper {
     /// Recognises 16 kHz mono samples in [-1, 1]. `language` is a code
     /// ("en", "zh") or `None` to detect it. Never translates.
     pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>, threads: usize) -> Result<Recognised, Error> {
+        self.transcribe_while(pcm, language, threads, &AtomicI32::new(0))?.ok_or(Error::Engine)
+    }
+
+    /// The same, given up as soon as `hurry` is set: None.
+    pub fn transcribe_while(&mut self, pcm: &[f32], language: Option<&str>, threads: usize, hurry: &AtomicI32) -> Result<Option<Recognised>, Error> {
         if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
             return Err(Error::Audio);
         }
@@ -136,16 +167,19 @@ impl Whisper {
         let lp = lang.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         // the short way first (a window as long as the speech), and the whole window if what it said looks wrong
         let seconds = pcm.len() as f32 / 16_000.0;
-        let mut recognised = self.pass(pcm, lp, threads, true)?;
-        if seconds < 25.0 && looks_wrong(&recognised, seconds) {
-            recognised = self.pass(pcm, lp, threads, false)?;
+        let first = self.pass(pcm, lp, threads, true, hurry)?;
+        if seconds < 25.0 && first.as_ref().is_some_and(|r| looks_wrong(r, seconds)) {
+            return self.pass(pcm, lp, threads, false, hurry);
         }
-        Ok(recognised)
+        Ok(first)
     }
 
-    fn pass(&mut self, pcm: &[f32], lp: *const c_char, threads: usize, narrow: bool) -> Result<Recognised, Error> {
-        // SAFETY: pcm is valid for its length; raw is live while self is.
-        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int, narrow as c_int) };
+    fn pass(&mut self, pcm: &[f32], lp: *const c_char, threads: usize, narrow: bool, hurry: &AtomicI32) -> Result<Option<Recognised>, Error> {
+        // SAFETY: pcm is valid for its length, and `hurry` for the call; raw is live while self is.
+        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int, narrow as c_int, hurry.as_ptr()) };
+        if hurry.load(Relaxed) != 0 {
+            return Ok(None);
+        }
         if rc != 0 {
             return Err(Error::Engine);
         }
@@ -165,14 +199,209 @@ impl Whisper {
             }
             let l = ce_whisper_lang(self.raw);
             let language = if l.is_null() { String::new() } else { CStr::from_ptr(l).to_string_lossy().into_owned() };
-            Ok(Recognised { language, segments })
+            Ok(Some(Recognised { language, segments }))
         }
     }
+}
+
+/// Qwen3-ASR: a small language model that is given the sound's encoding (llama.cpp's audio input, `mtmd`) and writes what was
+/// said, with its punctuation and capitals, in 30 languages and 22 Chinese dialects. The same words every time.
+pub struct Asr {
+    raw: *mut Raw,
+    heard: Option<Heard>,
+}
+
+/// What the model has taken in of the recording that is being spoken: whole seconds, each known again by the hash of all up to it.
+struct Heard {
+    context: String,
+    seconds: Vec<u64>,
+    hash: DefaultHasher,
+}
+
+impl Heard {
+    fn samples(&self) -> usize {
+        self.seconds.len() * SAMPLE_RATE
+    }
+
+    /// `pcm` up to `samples` is taken in.
+    fn stays(&mut self, pcm: &[f32], samples: usize) {
+        for second in pcm[self.samples()..samples].as_chunks::<SAMPLE_RATE>().0 {
+            second.iter().for_each(|s| self.hash.write_u32(s.to_bits()));
+            self.seconds.push(self.hash.finish());
+        }
+    }
+
+    /// How many seconds of `pcm` are what was taken in, and their hash. Never all of it: its end is heard again, as the end.
+    fn same(&self, pcm: &[f32]) -> Heard {
+        let pcm = &pcm[..pcm.len().saturating_sub(1)];
+        let mut same = Heard { context: self.context.clone(), seconds: Vec::new(), hash: DefaultHasher::new() };
+        for (known, second) in self.seconds.iter().zip(pcm.as_chunks::<SAMPLE_RATE>().0) {
+            let before = same.hash.clone();
+            second.iter().for_each(|s| same.hash.write_u32(s.to_bits()));
+            if same.hash.finish() != *known {
+                same.hash = before;
+                break;
+            }
+            same.seconds.push(*known);
+        }
+        same
+    }
+}
+
+// SAFETY: as Whisper: one thread at a time through `&mut self`.
+unsafe impl Send for Asr {}
+
+impl Drop for Asr {
+    fn drop(&mut self) {
+        // SAFETY: raw came from ce_asr_open and is closed once.
+        unsafe { ce_asr_close(self.raw) }
+    }
+}
+
+/// What the model said: the words, and the language it named ("English").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub language: String,
+}
+
+impl Asr {
+    /// `use_gpu`: the strongest device this build can use, if there is one; the caller opens again without it if that fails.
+    pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String> {
+        let m = CString::new(model.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
+        let p = CString::new(mmproj.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
+        let mut why = vec![0u8; 256];
+        // SAFETY: both are NUL-terminated strings, and `why` has the room it is told.
+        let raw = unsafe { ce_asr_open(m.as_ptr(), p.as_ptr(), use_gpu as c_int, threads.clamp(1, 64) as c_int, why.as_mut_ptr().cast(), why.len()) };
+        if raw.is_null() {
+            return Err(CStr::from_bytes_until_nul(&why).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+        Ok(Asr { raw, heard: None })
+    }
+
+    /// Recognises 16 kHz mono samples (at most about thirty seconds at once). `context`: words to expect; `language`:
+    /// the language's English name, or None to let the model say. A recording that begins as the last one did, with the same
+    /// words to expect, goes on from there (or from where the two part): only what is new is taken in, so it can be asked for again and again while it is
+    /// spoken. None: `hurry` was set, and the writing given up; what was taken in is not lost.
+    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, hurry: &AtomicI32) -> Result<Option<Said>, Error> {
+        if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
+            return Err(Error::Audio);
+        }
+        let result = match self.listen(pcm, context, hurry) {
+            Ok(true) => self.write(pcm.len(), language, hurry),
+            Ok(false) => Ok(None),
+            Err(e) => Err(e),
+        };
+        if result.is_err() {
+            self.forget();
+        }
+        result
+    }
+
+    /// Forgets the last recording: its sound and its words are zeroed in the model's memory.
+    pub fn forget(&mut self) {
+        if self.heard.take().is_some() {
+            // SAFETY: raw is live while self is.
+            unsafe { ce_asr_forget(self.raw) }
+        }
+    }
+
+    /// Takes in what is new; false: `hurry` was set, and the rest of it is still to be taken in
+    fn listen(&mut self, pcm: &[f32], context: &str, hurry: &AtomicI32) -> Result<bool, Error> {
+        let mut heard = match self.heard.take() {
+            Some(h) if h.context == context && !h.same(pcm).seconds.is_empty() => {
+                let same = h.same(pcm);
+                // SAFETY: raw is live while self is.
+                unsafe { ce_asr_back(self.raw, same.seconds.len() as c_int) };
+                same
+            }
+            _ => {
+                let c = CString::new(context.replace('\0', " ")).map_err(|_| Error::Language)?;
+                // SAFETY: `c` is a NUL-terminated string for the call.
+                if unsafe { ce_asr_begin(self.raw, c.as_ptr()) } != 0 {
+                    return Err(Error::Engine);
+                }
+                Heard { context: context.to_string(), seconds: Vec::new(), hash: DefaultHasher::new() }
+            }
+        };
+        loop {
+            let (from, end, keep) = stretch(heard.samples(), pcm.len());
+            let part = &pcm[from..end];
+            // SAFETY: `part` is valid for its length, and `hurry` for the call.
+            let rc = unsafe { ce_asr_hear(self.raw, part.as_ptr(), part.len() as c_int, (heard.samples() - from) as c_int, (keep - from) as c_int, hurry.as_ptr()) };
+            if rc == 0 {
+                heard.stays(pcm, keep);
+            }
+            if rc != 0 || end == pcm.len() {
+                self.heard = Some(heard);
+                return match rc {
+                    0 => Ok(true),
+                    GIVEN_UP => Ok(false),
+                    _ => Err(Error::Engine),
+                };
+            }
+        }
+    }
+
+    fn write(&mut self, samples: usize, language: Option<&str>, hurry: &AtomicI32) -> Result<Option<Said>, Error> {
+        let lang = CString::new(language.unwrap_or("").replace('\0', " ")).map_err(|_| Error::Language)?;
+        let mut out = vec![0u8; 16 * 1024];
+        let mut said = vec![0u8; 64];
+        // longest answer: a person says about 5 words, 12 tokens, a second; a model that runs on is stopped well before a minute of that
+        let max_new = ((samples as f32 / 16_000.0) * 14.0) as c_int + 48;
+        // SAFETY: the string and the flag are valid for the call; each out buffer has the room it is told.
+        let n = unsafe {
+            ce_asr_write(self.raw, lang.as_ptr(), max_new, hurry.as_ptr(), out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int)
+        };
+        if n == GIVEN_UP {
+            return Ok(None);
+        }
+        if n < 0 {
+            return Err(Error::Engine);
+        }
+        out.truncate(n as usize);
+        let text = String::from_utf8_lossy(&out).trim().to_string();
+        let language = CStr::from_bytes_until_nul(&said).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Some(Said { text, language }))
+    }
+}
+
+/// What the C layer answers when it was told to hurry
+const GIVEN_UP: c_int = -2;
+/// The encoder looks at eight seconds together
+const LOOK: usize = 8 * SAMPLE_RATE;
+/// A stretch that is shorter is given with what came before it, five seconds in all: as many word errors as with eight, in less time
+const AROUND: usize = 5 * SAMPLE_RATE;
+/// What is nearer to the end than this is heard again with what comes after it
+const UNSURE: usize = SAMPLE_RATE;
+
+/// The next stretch of a recording of `len` samples of which `kept` are taken in: where it begins (with what came before, for the
+/// encoder), where it ends, and up to where it stays. Whole seconds, but for the end.
+fn stretch(kept: usize, len: usize) -> (usize, usize, usize) {
+    if len - kept >= LOOK {
+        let end = kept + LOOK;
+        return (kept, end, if end == len { end - UNSURE } else { end });
+    }
+    let from = len.next_multiple_of(SAMPLE_RATE).saturating_sub(AROUND).min(kept);
+    let keep = (len.saturating_sub(UNSURE) / SAMPLE_RATE * SAMPLE_RATE).max(kept);
+    (from, len, keep)
+}
+
+/// What ggml found to compute on, one device a line, and which it uses ("[used]"): for the report a person can ask for when a
+/// graphics card seems not to be used. The engine's backends are set up by the first call (a few seconds the first time).
+pub fn gpu_report() -> String {
+    let mut out = vec![0u8; 4096];
+    // SAFETY: the buffer has the room it is told.
+    unsafe { ce_gpu_report_c(out.as_mut_ptr().cast(), out.len()) };
+    CStr::from_bytes_until_nul(&out).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Whether this computer's processor can run the engine: it is built for the instruction sets of every x86-64 computer
 /// since 2013 (AVX2, FMA, F16C), and without them it would stop with an illegal instruction. Other kinds of processor are built for themselves.
 pub fn cpu_supported() -> Result<(), String> {
+    if cfg!(target_os = "android") {
+        return Err("This phone cannot recognise speech itself yet.".into());
+    }
     #[cfg(target_arch = "x86_64")]
     {
         if !(std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("f16c")) {
@@ -379,7 +608,7 @@ impl Teller<'_> {
 
 unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int, read: c_int, all: c_int) -> c_int {
     // SAFETY: `to` is the Teller `answer` holds for the whole call, on this thread; bytes are valid for n.
-    let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes as *const u8, n.max(0) as usize)) };
+    let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes.cast::<u8>(), n.max(0) as usize)) };
     // a panic must not cross the C layer: it ends the answer
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if all > 0 { (t.out)(Told::Read(read as u32, all as u32)) } else { t.take(b) })).map_or(1, |go| c_int::from(!go))
 }

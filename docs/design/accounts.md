@@ -492,7 +492,7 @@ The 0.12 app, for one release:
   no single device silences the others: a stolen device asking to remove
   every other one leaves each of them using the account, contesting and
   disputing, and none goes before the day.
-- Every device shows each removal waiting (Settings, Removals waiting, and
+- Every device shows each removal waiting (Settings, Account, Removals waiting, and
   on Home when another way asked), with who asked and when it takes
   effect; the recovery key decides it there.
 - "Is this you?" Each ask is also mailed to the member's outside address,
@@ -649,8 +649,10 @@ used. Versions from before this rule refuse a record that holds such a kind, so
 nobody makes the first one while any of them is in use: an app says how many
 kinds it knows when it reads a record, the users service keeps that for each
 device (written when it changes and once a week, gone with the device) and
-answers with the least among the apps of the record's people, and a box says it
-in what it tells of itself. A screen offers a new kind once all of them know it
+answers with the least among the apps of the record's people. A device it has
+not heard from counts as an old app for the first 37 days it asks (30, and the
+week a kept answer may be old), as it may only have been off; after that only
+those heard from count. A box says it in what it tells of itself. A screen offers a new kind once all of them know it
 (`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
 one that takes somebody out: a device leaves that record alone and goes on with
 the others, and a box gives nobody anything by it, rather than by the record as
@@ -821,7 +823,8 @@ one, so the app and boxes that know it go out before the first is published.
   Organisations (work), each with its own heading and its own New; a group
   with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
-  owner's or shared), and what happens to a leaver's things.
+  owner's or shared). A leaver's things stay with it; taking them along
+  comes later, as a feature of its own (2026-12-26).
 
 ## Closing an account
 

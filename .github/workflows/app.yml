@@ -155,10 +155,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
@@ -170,7 +167,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb x11-utils x11-apps libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin fdisk
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -256,9 +253,9 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
-          # the tests' own code is not optimised, what they test is
-          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); keystore=
           for u in $UNITS; do
             case $u in
@@ -341,9 +338,7 @@ jobs:
       - name: No live service
         shell: bash
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -396,10 +391,8 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         if: needs.walk-build.result == 'skipped'
-        with:
-          toolchain: stable
       - uses: ./.github/actions/cargo-unify
         if: needs.walk-build.result == 'skipped'
       - uses: ./.github/actions/cargo-cache
@@ -447,7 +440,7 @@ jobs:
         timeout-minutes: 30
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
-          UI_AGENT: ${{ matrix.agent && '1' || '0' }}
+          UI_BESIDE: ${{ matrix.beside }}
         run: ./check-native-ui.sh
       - name: Native window test logs
         if: always()
@@ -482,10 +475,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
@@ -523,9 +513,8 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
-          # the tests' own code is not optimised, what they test is (a script
-          # cargo cannot start on Windows)
-          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER=$("$GITHUB_WORKSPACE/.github/test-rustc.sh"); export RUSTC_WRAPPER
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
@@ -553,6 +542,22 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
+      # the browser extension with the app's own command, which Windows' browsers
+      # find by the registry; Chromium starts it through a shell there
+      # (docs/design/extension.md). One browser of each kind, no live site
+      - name: The browser extension on Windows
+        if: env.MODE == 'test' && matrix.os == 'windows-latest' && contains(matrix.units, 'commonty-app-passwords')
+        timeout-minutes: 10
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          cargo build -p commonty-agent --bin commonty-cli -p commonty-app-passwords --example passwords_stand_in
+          FIREFOX="$PROGRAMFILES/Mozilla Firefox/firefox.exe" node tests/extension/firefox.mjs
+          npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts playwright@1.63.0
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium
+          for one in "chosen, pressed, filled" "a new login is saved" "other_site_gets_nothing"; do
+            PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright" node tests/extension/fill.mjs --only "$one"
+          done
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -588,10 +593,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -630,11 +632,9 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
-          components: clippy
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -658,6 +658,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
+            -p commonty-app-translate \
             -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:

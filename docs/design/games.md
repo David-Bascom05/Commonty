@@ -70,7 +70,8 @@ opened on any router.
   not told, and the invite list is as it was.
 - Invitations from people who aren't friends (people.md) are asked about first:
   the server stands under Invitations in Games, with its name and whose it is,
-  until the person presses Join (`app/device/src/privnet.rs`, `LetIn`). A yes counts on all the person's
+  until the person presses Join (`app/device/src/privnet.rs`, `LetIn`), and Home
+  says that it waits (`tests/window/states/home.mjs`). A yes counts on all the person's
   devices, and for that server until its owner is blocked: unblocked, they are
   asked about anew. Lending a server memory is a yes. A guest said yes by
   opening the link. Nobody is asked about their own servers, nor about those of
@@ -131,9 +132,24 @@ The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.
   length, through the inbox on the boxes (people.md). At most 16 servers are
   shown at once. A friend is told again each week, since a box keeps an item for
   30 days, and what was said longer ago than that is not shown.
-- Two of the owner's devices that let in two friends in the same moment can
-  each sign a list without the other's friend. That friend asks again after 30
-  days, or is invited by username.
+- The box goes by the newest list, whole, so of two that the owner's devices
+  sign without knowing of each other the later wins. Each device therefore keeps
+  what it changed on a list, and which lists it knew of then, in a file of its own
+  (`.commonty/people-lists/`, sealed as every file). A device that finds the newest
+  list made without knowing of a change makes that change on it and signs again: a
+  removal always, somebody let in or made a manager unless a removal says otherwise
+  (`app/device/src/invites.rs`).
+- Of a list signed by an app from before these notes, or whose note has not
+  arrived, nobody can say whether whom it lacks was taken off. Nobody is let in
+  again past it: until the note is here, or the owner invites them. Whom it has on
+  it though they were taken off before goes after ten minutes, the time its note
+  has to come. So an owner who lets somebody in again does so with a current app.
+- Of its own changes to one server's list a device keeps 64. The first to go says
+  nothing any more, then one that lets somebody in; a removal goes last.
+- A deleted server's end is noted there too, and a first list says that it is one
+  where the notes know of an earlier server of that name. Who was let in without
+  knowing of that was let in on the earlier one, and is not on the new one's list.
+  A removal counts all the same.
 
 ## Guests
 
@@ -289,14 +305,17 @@ its config like any other setting.
   file is in the backup, and a server installed before there was such a note
   is backed up whole. What a failed install fetched counts as the install's
   if a try after it ends well, and as the server's own once the game has run
-  in between. Folders only tools write to (Steam's, Wine's and the like) are
-  left out; when the server has files of its own there, its console names
-  them.
+  in between. Folders only tools write to (Steam's and the like) are left out;
+  when the server has files of its own there, its console names them.
+  Of Wine's folder only Windows itself is left out, not what lies in a user's
+  AppData, Documents or Saved Games: some games keep their world there.
 - A backup also holds the server's mods and the settings files its recipe
   names. A roll back puts those back only where they are missing: it takes no
   mod away and changes none, on or off, whatever its version.
-- A backup of more than 2 GB is not taken into storage: the box can't hand it
-  out whole. It stays on the server, and the Worlds tab says so.
+- A backup of more than 2 GB is handed out, and so kept in storage, without its
+  mods' files, with a list of them (name, source, version) in it; the Worlds
+  tab says "without mods". Where the world and settings alone are more than
+  that, it stays on the server, and the Worlds tab says so.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed
@@ -307,6 +326,16 @@ its config like any other setting.
   default), and on "Back up now" on the server page: the runner asks the
   game to save first (its save command through the console or RCON),
   waits for it to finish, then copies.
+- A backup without the game's world (nothing in the first folder it names,
+  nothing but mods and settings files for a game without such folders) is
+  none: it fails, the server's page says so, asleep or not, and an empty one
+  of before is neither listed nor put back.
+- Project Zomboid names its world's folder after `-servername`: a new name in
+  the app changes only what is shown there. Its rules and mod list are in the
+  backup with the world, and so is which world was played: put on another
+  server, that one is played there, whatever that server's name. Rules without
+  a world are no backup. What a server without a world had of its own is kept
+  beside what is put back, in a folder ending in `.before-` and a number.
 - Roll back: pick any backup of the world; the server stops, the world is
   put back, and it starts again.
 - Keep old worlds: a new world, or deleting the server, keeps the old world
@@ -818,10 +847,21 @@ Built:
   checked settings, passwords made once and kept, update on start, auto-stop
   on or off and its delay, the backup interval, each with the game's
   default). The runner waits for its spec before installing, says `asleep`
-  when auto-stop stopped the game, and keeps its last three backups on the
-  VM's /home; the box lists them, takes one out and puts one back as a zip
-  archive, a piece at a time, and rolls back (the world as it was kept
-  first). An asleep server's VM is shut down by the box after its newest
+  when auto-stop stopped the game, and keeps backups on the VM's /home: the
+  last three, the newest of each of the last six hours and the first and
+  newest of each of the last seven days with one, a world nobody changed
+  once. Room for the next one stays free, and a tenth of the disk where
+  letting some go is enough for it: of the two closest in time the older
+  goes first, the last of another day after those, never the newest nor the
+  first of its day. Where only two fit, the new one takes the newer one's
+  place, so that a world broken since does not push out the one that was good
+  for longer; once the newer is a day old, or the older a week, the older goes
+  instead. The one that stays is read to its end before the other goes, and where a new one does not
+  fit beside one, none goes and the page says how much larger the disk must
+  be. The box lists them, takes one out and puts one back as a
+  zip archive, a piece at a time, and rolls back (the world as it was kept
+  first; a backup the disk has no room for, or that does not read to its
+  end, is refused before anything here is touched). An asleep server's VM is shut down by the box after its newest
   backup is copied out, and `wake.sock` starts it again. `games-vm` drives
   the runner over a real virtio-serial port, the spec first.
 - Wake on join from inside the game (David's decision of 2026-12-19): a
@@ -853,6 +893,10 @@ Built:
 
 Not yet:
 
+- Next: mods that did not change kept once on the server's disk, whatever
+  number of backups holds them, and the room counted that way: today every
+  backup has a copy of them, so on a small disk mods of a gigabyte leave
+  room for two or three.
 - A guest's device reaching the fleet. Its relay pass (the inviter's device
   signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
   a box lets in only devices of members it serves and network-only keys,

@@ -79,7 +79,7 @@ class Shared(unittest.TestCase):
                 mock.patch.object(changes, "between", lambda *a: [*edits, *more]), \
                 mock.patch.object(changes, "units_of", changes.units_of.__wrapped__):
             out = changes.app(BASE, NOW, "test", "workflow_dispatch")
-        walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")}
+        walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")} - {"shell"}
         return {**out, "linux": out["linux"].split(), "walk": walk, "platforms": json.loads(out["platforms"])}
 
     def everything(self, out):
@@ -101,7 +101,7 @@ class Shared(unittest.TestCase):
         self.assertEqual((android["walk"], android["linux"], android["platforms"], android["android"]), (set(), [], [], True))
         # with another change, both
         both = self.app({yml: ("commonty-app --smoke", "commonty-app --smoke x")}, ["app/web/screens/music/music.js"])
-        self.assertEqual((both["walk"], both["linux"]), ({"music"}, ["commonty-app-core"]))
+        self.assertEqual((both["walk"], both["linux"]), ({"home", "music"}, ["commonty-app-core"]))
         # what they share, the plan's own job, or one this does not know: all
         for edit in (("CARGO_TERM_COLOR: always", "CARGO_TERM_COLOR: never"), ("changes.py app\n", "changes.py app \n"),
                      ("\n  walk:\n", "\n  new:\n    runs-on: x\n  walk:\n")):
@@ -117,10 +117,10 @@ class Shared(unittest.TestCase):
 
     def test_a_step_of_the_walk_walks_its_section(self):
         rs = changes.WALK_RS
-        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "PhonePhotos": {"photos"},
+        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "Docs": set(), "ForgotPin": set(), "PhonePhotos": {"photos"},
                                "SettingsAccount": {"settings", "org"}}.items():
             out = self.app({rs: (f'        s("{step}", "', f'        s("{step}", " ')})
-            self.assertEqual(out["walk"], sections, step)
+            self.assertEqual(out["walk"], sections | {"home"}, step)
             self.assertEqual((out["linux"], out["platforms"]), (["commonty-app"], []), step)
         # the shell's steps, a table, a helper, the walk itself: all
         for edit in (('        s("Login", "', '        s("Login", " '), ('("Music", "music")', '("Music", "movies")'),
@@ -139,7 +139,7 @@ class Shared(unittest.TestCase):
         self.assertIn("commonty-app-music", one["linux"])
         self.assertIn("commonty-app", one["linux"])
         self.assertNotIn("commonty-app-mail", one["linux"])
-        self.assertEqual(one["walk"], {"music"})
+        self.assertEqual(one["walk"], {"home", "music"})
         self.assertEqual(one["platforms"][0]["os"], "windows-latest")
         # what they are all built from
         all_of = self.app({"Cargo.lock": (outside("serde_core"), outside("serde_core") + "0")})
@@ -153,7 +153,7 @@ class Shared(unittest.TestCase):
         for screen in ("passwords", "music", "photos"):
             out = self.app({}, [f"app/web/screens/{screen}/{screen}.js"])
             self.assertEqual((out["walk"], out["linux"], out["app_build"], out["platforms"], out["lint"], out["android"]),
-                             ({screen}, ["commonty-app-core"], False, [], "", False))
+                             ({"home", screen}, ["commonty-app-core"], False, [], "", False))
 
     def test_what_a_desktop_system_runs_starts_them(self):
         for f in ("app/tauri/tauri.conf.json", "app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/capabilities/main.json"):

@@ -2,12 +2,15 @@
 //! the person's own files as a folder, ~/Commonty, to open, play and copy
 //! from. It is mounted read-only, so the system itself refuses every change.
 //! Off until it is turned on in Files' own settings. And the search inside
-//! them (docs/design/search.md)
+//! them (docs/design/search.md), and Excel files changed (docs/design/sheets-edit.md)
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
 mod mount;
+#[cfg(all(test, unix))]
+mod here_test;
 mod search;
+mod sheets;
 #[cfg(all(test, target_os = "linux"))]
 mod folder_test;
 #[cfg(target_os = "linux")]
@@ -18,6 +21,7 @@ use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
 
 pub use search::search;
+pub use sheets::{of_book, sheet};
 
 pub(crate) const APP: &str = "files";
 
@@ -29,6 +33,13 @@ impl Service for Files {
     fn forget(&self, _: &Device, _: u64) {
         #[cfg(target_os = "linux")]
         mount::forget();
+    }
+
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        commonty_app_device::files::stored(device, id)
+    }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(hooks::Said<'_>) -> bool) -> Result<(), String> {
+        search::texts(device, wanted, take)
     }
 
     // what the search reads follows the files: behind the window, never here

@@ -5,7 +5,8 @@
 //! Worker, two boxes), the device that is lost, and the new one. Each app is
 //! asked what its screen asks, before the loss and after it.
 //!
-//! What is shared among several people: `shared`.
+//! What is shared among several people: `shared`. The new device an Android
+//! phone: `phone`.
 //!
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
@@ -18,6 +19,8 @@
 //! node with workers/mail, git
 #[cfg(target_os = "linux")]
 mod away;
+#[cfg(target_os = "linux")]
+mod phone;
 mod shared;
 
 use crate::services::prelude::*;
@@ -81,7 +84,10 @@ impl Fleet {
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         };
-        Arc::new(Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None))
+        let d = Arc::new(Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None));
+        // what is shared comes back once files may go into a space, too
+        commonty_app_device::testing::space_writing(&d, true);
+        d
     }
 }
 
@@ -142,7 +148,7 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     let public = key.verifying_key().to_bytes();
     (place_id(&public), spec(&public, &[Route::Direct(format!("http://{at}"))]), format!("r{n}"), format!("h{n}"), format!("box{n}"))
 }
@@ -381,7 +387,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     let several = vec![("notes.txt", b"ann's notes".to_vec()), ("films/one/film.mkv", noise(9 << 20)), ("empty", vec![]), ("old letter.txt", b"in Trash".to_vec())];
     for (name, bytes) in several {
         let (to, name) = name.rsplit_once('/').map_or(("".into(), name), |(f, n)| (format!("{f}/"), n));
-        d.upload_bytes(vec![(name.into(), bytes)], &to).unwrap();
+        d.upload_bytes(vec![(name.into(), bytes)], &to, None).unwrap();
     }
     until("not every file is in", || d.things().unwrap().len() == 4);
     files(d, json!({ "do": "delete", "names": ["old letter.txt"] }));
@@ -522,7 +528,7 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
     mail(d, json!({ "do": "mark", "id": of("Offer"), "spam": true }));
     mail(d, json!({ "do": "send", "to": "ann", "subject": "To myself", "body": "buy paint" }));
     let file: Vec<DraftFile> = serde_json::from_value(d.attach_files(&[], vec![("list.txt".into(), b"paint, brushes".to_vec())]).unwrap()).unwrap();
-    let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file };
+    let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file, ..Default::default() };
     d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None, now: true }).unwrap();
 }
 
@@ -568,10 +574,10 @@ impl commonty_storage::boxes::PieceStore for Space {
 
 // stock git, through the address the app gives a program with a key
 fn push(d: &Arc<Device>, at: &Path) {
-    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": ["garden"], "write": true, "force": false, "delete": false })).unwrap();
-    let view = commonty_app_git::keys::act(d, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let url = format!("http://{}:{}@{address}garden.git", view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": { "names": ["garden"], "write": true } })).unwrap();
+    let view = commonty_app_git::keys::act(d, 0, 0, key).unwrap();
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let url = format!("http://{}:{}@{address}garden.git", view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let work = at.join("work");
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
@@ -611,7 +617,7 @@ fn fill_released(d: &Device, at: &Path) {
         use sha2::Digest as _;
         let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
         std::fs::write(&file, bytes).unwrap();
-        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64, draft: false }, Some(&file));
         ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
     };
     up("aerial.tif", &noise(5_000_000));
@@ -645,9 +651,20 @@ fn screens(d: &Arc<Device>) -> Value {
             let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
             [("not shown".to_string(), json!(why))].into_iter().collect()
         });
-        all.insert(app.into(), got.into());
+        all.insert(app.into(), got.into_iter().map(|(what, v)| (what, lasting(v))).collect::<Map<_, _>>().into());
     }
     all.into()
+}
+
+// what an answer says of the sitting it was asked in, new at every unlock: the
+// token in the addresses of pictures and films. Of any app's answer
+const OF_THE_SITTING: &[&str] = &["token"];
+
+fn lasting(mut v: Value) -> Value {
+    if let Some(m) = v.as_object_mut() {
+        m.retain(|k, _| !OF_THE_SITTING.contains(&k.as_str()));
+    }
+    v
 }
 
 fn without(mut v: Value, keys: &[&str]) -> Value {
@@ -657,7 +674,7 @@ fn without(mut v: Value, keys: &[&str]) -> Value {
 
 fn of_files(d: &Arc<Device>) -> Map<String, Value> {
     let mut out = Map::new();
-    out.insert("list".into(), without(files(d, json!({ "do": "list" })), &["token"]));
+    out.insert("list".into(), files(d, json!({ "do": "list" })));
     out.insert("trash".into(), files(d, json!({ "do": "trash" })));
     for t in d.things().unwrap() {
         out.insert(t.name.clone(), hash(&d.get_file(&t.name).unwrap()).into());
@@ -718,7 +735,7 @@ fn of_movies(d: &Arc<Device>) -> Map<String, Value> {
         let path = format!("/{token}/mv/{}", video["id"].as_str().unwrap());
         out.insert(format!("played {title}"), played(|from| d.movie_bytes(&path, from, 1 << 20)).into());
     }
-    out.insert("home".into(), without(home, &["token"]));
+    out.insert("home".into(), home);
     out
 }
 
@@ -772,7 +789,7 @@ fn of_mail(d: &Arc<Device>) -> Map<String, Value> {
             let m = mail(d, json!({ "do": "open", "id": e["id"], "quietly": true }));
             let n = m["attachments"].as_array().map_or(0, Vec::len);
             let with: Vec<Value> = (0..n).map(|i| d.attachment(e["id"].as_str().unwrap(), i).map(|(name, b)| json!([name, hash(&b)])).unwrap()).collect();
-            out.insert(format!("{view} {}", e["subject"]), json!({ "message": without(m, &["token"]), "files": with }));
+            out.insert(format!("{view} {}", e["subject"]), json!({ "message": lasting(m), "files": with }));
         }
         out.insert(view.into(), list);
     }
@@ -868,7 +885,7 @@ fn of_music(d: &Arc<Device>) -> Map<String, Value> {
             out.insert(format!("cover {art}"), hash(&d.music_art(&format!("/{token}/mu/{art}")).unwrap()).into());
         }
     }
-    out.insert("library".into(), without(lib, &["token"]));
+    out.insert("library".into(), lib);
     out.insert("trash".into(), music(d, json!({ "do": "trash" })));
     // the songs themselves, as the player reads them
     let of: Vec<_> = d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with("music/")).map(|l| (l.name, l.size)).collect::<Vec<_>>())).unwrap();

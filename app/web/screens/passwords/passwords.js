@@ -20,20 +20,23 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import "../../kit/field.js";
 import { strength, ageWords, tileTone } from "../../kit/strength.js";
-import { sections, firstScreen, emptyList } from "./views.js";
+import { unreadLine, sections, firstScreen, emptyList, notHere, passwordCheck } from "./views.js";
+import { parts, kept, startsWith } from "./versions.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
-import { reconcile, toKeep, newName, inOrder } from "./draft.js";
+import { reconcile, toKeep, keyOf, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
+import { newFolder, people, moveInto } from "./shared.js";
 import { within } from "../../kit/within.js";
-import { lockCancel, escCancels } from "./settings.js";
+import { lockCancel, escCancels, sayRenewed, openWith } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
 
 // what the screen holds while open: drawn from it at once, refreshed behind
 let data = null;
+let places = []; // where a new shared folder can be made: the app says so by itself
 let failed = null; // why the entries could not be read, until they are
 let kind = "all";
-let picked = null;
+let picked = null; // an entry's key (draft.js, keyOf), never its id alone
 let editing = null;
 let shown = new Set();
 // Shared links (Sends), only where the link page exists
@@ -65,7 +68,7 @@ const fingerprint = (s) => {
 };
 const sorted = (k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 const snap = (x) => fingerprint(JSON.stringify(x, sorted));
-const startEditing = (r, name) => { editing = r; editBase = snap(r); editName = name ?? r.id ?? newName(); editWrote = false; };
+const startEditing = (r, name) => { editing = r; editBase = snap(r); editName = name ?? keyOf(r) ?? newName(); editWrote = false; };
 const startSend = (x) => { sendEditing = x; sendBase = snap(x); };
 // the one place an edit ends: what was typed and what it is compared with are let go together
 function endEdit(which = "both", locking = false) {
@@ -86,7 +89,7 @@ const here = () => document.querySelector(".pw");
 // a lock: nothing read from the vault stays in the page
 export function forgetSession() {
   document.querySelector(".locked.over")?.remove();
-  data = null; kind = "all"; picked = null; shown = new Set(); query = "";
+  data = checks = null; kind = "all"; picked = null; shown = new Set(); query = "";
   sends = null; sendPicked = null;
   drafts = []; draftsRead = false;
   endEdit("both", true);
@@ -145,7 +148,7 @@ function frame(side, list, view, showing, first, none) {
 }
 
 // every item the member can see: their own, and those of folders shared with them
-const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.account, write: f.write } })))];
+const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.accountName ?? f.account, write: f.write } })))];
 
 // what an item is of, for the sidebar's sections
 const inKind = (r) => ({
@@ -155,10 +158,33 @@ const inKind = (r) => ({
   card: () => r.type === 3,
   note: () => r.type === 2,
   identity: () => r.type === 4,
-})[kind]?.() ?? (kind.startsWith("folder:") ? r.folderId === kind.slice(7) : false);
+  weak: () => Boolean(checked(r)),
+})[kind]?.() ?? (kind.startsWith("folder:") ? !r._shared && r.folderId === kind.slice(7) : kind.startsWith("shared:") ? r._shared?.folder === kind.slice(7) : false);
 const live = () => everyItem().filter((r) => !r.deletedDate);
 const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
 let query = "";
+// which passwords are weak or used twice, as the app found them; read behind the list, never waited for
+let checks = null, looksForLeaks = false;
+const checked = (r) => (r.deletedDate || !r.editable && !r._shared ? null : passwordCheck(checks, keyOf(r), (key) => live().find((x) => keyOf(x) === key)?.name));
+async function readChecks(page) {
+  const of = data, found = await ask({ do: "checks" }).catch(() => null); // no marks: the entries are all there without
+  if (of !== data) return;
+  const show = (now) => {
+    const same = JSON.stringify(now) === JSON.stringify(checks);
+    checks = now;
+    if (!same && !editing && !sendEditing && page.isConnected) redraw(page);
+  };
+  show({ ...found, leaked: checks?.leaked ?? [] });
+  // an outside service, only where it was turned on: some at a time, until all are known
+  if (!looksForLeaks) return;
+  for (let more = true; more;) {
+    const r = await ask({ do: "leaks" }).catch((e) => ({ failed: e }));
+    if (of !== data) return;
+    if (r.leaked) show({ ...checks, leaked: r.leaked });
+    if (r.failed) return fail(`Leaked passwords could not be looked up: ${r.failed}`);
+    more = r.more;
+  }
+}
 // what the list shows: the section's entries, less those the search leaves out. The keys go along these too
 const found = () => {
   const q = query.trim().toLowerCase();
@@ -167,7 +193,7 @@ const found = () => {
 // the one shown when none is chosen: the first of the list, or of every entry while nothing is searched for
 // the entry shown without being pressed: only where it stands beside the list, never in its place (a phone)
 const wide = () => matchMedia("(min-width: 901px)").matches;
-const first = () => !wide() ? null : (query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0])?.id ?? null;
+const first = () => !wide() ? null : keyOf(query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0]);
 
 let sectionName = ""; // the open section's, for its search
 
@@ -181,32 +207,44 @@ function showList(page) {
 async function addNew(page) {
   if (kind === "trash" || !(await settleEdits())) return;
   if (kind === "links") startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false });
-  else { startEditing(fresh(typeOf(kind))); picked = null; }
+  else {
+    const f = openShared();
+    startEditing({ ...fresh(typeOf(kind)), ...(f?.write ? { _shared: { folder: f.id, name: f.name, account: f.accountName, write: true } } : {}) });
+    picked = null;
+  }
   redraw(page);
 }
 
 // the shared links the search finds
 const foundLinks = () => { const q = query.trim().toLowerCase(); return (sends?.sends ?? []).filter((x) => !q || [x.name, x.text, x.fileName].filter(Boolean).join(" ").toLowerCase().includes(q)); };
 
+// the shared folder that is open, if one is
+const openShared = () => (kind.startsWith("shared:") ? data?.shared?.find((f) => `shared:${f.id}` === kind) : null);
+
 function sidebar(page) {
   const items = live();
   const counts = { all: items.length, login: items.filter((r) => r.type === 1).length, passkey: items.filter((r) => (r.login?.fido2Credentials ?? []).length).length,
     card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
-  const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
+  const shared = (data?.shared ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r._shared?.folder === f.id).length }));
+  const sects = sections({ counts, folders, shared, weak: items.filter(checked).length, leaks: looksForLeaks, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
   // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
-  return [nav];
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : keyOf(inView()[0]); redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
+  // a folder one is no longer in: its section is gone, and what was open there with it
+  if (data && kind.startsWith("shared:") && !openShared()) { kind = "all"; return sidebar(page); }
+  return [nav, places.length && data ? el("c-button", { className: "pw-newshared", label: "New shared folder", variant: "quiet", size: "small", onclick: () => newFolder(places, async (id) => { kind = `shared:${id}`; picked = null; await load(page); toast("Shared folder made"); }) }) : null].filter(Boolean);
 }
 
 // the list: a search that is always on top, New, and the rows; or one line and its one action
 function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: kind !== "all" && sectionName ? `Search ${sectionName}` : wide() ? "Search (press /)" : "Search", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
-  const top = el("div", { className: "pw-top" }, search, kind === "trash" ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
-  return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))];
+  const top = el("div", { className: "pw-top" }, search, openShared() ? el("c-button", { label: "People", variant: "secondary", onclick: () => people(openShared()) }) : null, kind === "trash" || (openShared() && !openShared().write) ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
+  const left = openShared()?.unread ?? 0;
+  const away = notHere(data?.away, day);
+  return [top, away ? el("c-notice", { className: "pw-away", text: away }) : null, left ? el("c-notice", { className: "pw-unread", tone: "warn", text: unreadLine(left) }) : null, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))].filter(Boolean);
 }
 
 function listRows(page) {
@@ -224,8 +262,8 @@ function listRows(page) {
   }
   const open = (d) => el("c-listitem", { className: "pw-unfinished", title: d.item.name || "New item", meta: "Not saved yet", badge: "Unfinished", tone: "amber",
     onpick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } });
-  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? editing.id : picked) === r.id,
-    onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }))];
+  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [kind === "weak" ? checked(r)?.short : null, r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? keyOf(editing) : picked) === keyOf(r),
+    onpick: async () => { if (!(await settleEdits())) return; picked = keyOf(r); endEdit("item"); shown = new Set(); redraw(page); } }))];
 }
 
 // only the list again, while typing in the search (the search keeps its focus)
@@ -326,7 +364,7 @@ function dropDraft(name) {
 async function readDrafts(page) {
   let found;
   try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
-  const list = reconcile(found, everyItem());
+  const list = reconcile(found, everyItem(), data?.shared);
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
     openDraft(first, rest);
@@ -353,18 +391,23 @@ async function doSaveEntry(page, r) {
   let saved;
   try {
     const { _shared, _was, _gone, ...plain } = sent;
-    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
+    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
-  picked = saved.id;
-  if (editing === r && snap(r) !== snap(sent)) {
+  picked = keyOf({ id: saved.beside ?? saved.id, _shared: sent._shared });
+  if (editing === r && !saved.beside && snap(r) !== snap(sent)) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
     r.id = saved.id;
     delete r._was; delete r._gone;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
-    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
+    // the version it is now, which the next save is made on
+    if (saved.version) r.version = saved.version;
+    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate, ...(saved.version && { version: r.version }) });
   } else if (editing === r) endEdit("item");
-  toast("Saved");
+  // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
+  if (sent._shared && sent.id && saved.id !== sent.id) toast("Somebody else changed it meanwhile: yours is kept beside it");
+  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
 }
@@ -452,12 +495,15 @@ function detail(page, r) {
       try { await ask({ do: "attachmentAdd", id: r.id, name: f.name, data: await fileB64(f) }); await load(page); toast("Attached"); } catch (err) { fail(err); }
     } })) : null;
   const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
+  const weak = checked(r);
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" }, toList(page, () => { picked = null; }),
     el("div", { className: "pw-ihead" }, tile(r),
-      el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable && !r._shared && !trashed && (data.shared ?? []).some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = keyOf({ id: r.id, _shared: { folder: to } }); await load(page); toast("Moved to the shared folder"); }) }) : null,
+      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => keyOf(x.item) === keyOf(r)); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+    weak ? el("c-notice", { tone: "warn", text: weak.text }) : null,
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
     leaving(page, r));
@@ -465,18 +511,77 @@ function detail(page, r) {
 
 const day = (at) => (at ? new Date(at).toLocaleDateString() : "");
 
+// an entry beside another version of it: each part that differs is chosen, passkeys and attachments of both stay unless
+// unticked, and one entry is made of it. What is not chosen stays in the entry's earlier versions
+async function choose(page, id, version) {
+  let c;
+  try { c = await ask({ do: "compare", id, version }); } catch (e) { fail(e); return load(page).catch(fail); }
+  const theirs = `from ${c.device || day(c.at)}`;
+  const list = parts(c, data?.folders), all = kept(c, theirs), take = startsWith(list), out = new Set();
+  const rows = el("div", { className: "pw-parts" });
+  const draw = (open) => rows.replaceChildren(...list.map((p) => {
+    const line = (v) => p.secret && !open && v !== "Empty" && v !== "None" ? "•".repeat(8) : v;
+    const pick = el("c-choice", { options: [{ value: "now", label: "As it is now", line: line(p.now) }, { value: "other", label: `F${theirs.slice(1)}`, line: line(p.other) }], value: take.has(p.field) ? "other" : "now", cols: 2 });
+    pick.addEventListener("change", (e) => { if (e.detail === "other") take.add(p.field); else take.delete(p.field); });
+    return el("section", { ariaLabel: p.label }, el("h3", { text: p.label }), pick);
+  }));
+  draw(false);
+  const show = list.some((p) => p.secret) ? el("c-check", { label: "Show what is hidden" }) : null;
+  show?.addEventListener("change", (e) => draw(e.detail));
+  const tick = (x) => { const box = el("c-check", { label: x.label, line: x.line, checked: true }); box.addEventListener("change", (e) => { if (e.detail) out.delete(x.id); else out.add(x.id); }); return box; };
+  const both = [...all.passkeys, ...all.attachments].map(tick);
+  const ids = (of) => of.filter((x) => !out.has(x.id)).map((x) => x.id);
+  const save = el("c-button", { label: "Save this entry", onclick: async () => {
+    try {
+      const made = await ask({ do: "settle", id, version, take: [...take], passkeys: ids(all.passkeys), attachments: ids(all.attachments) });
+      box.close();
+      picked = keyOf(made);
+      toast("Saved. The other version stays under Earlier versions");
+    } catch (e) { box.close(); fail(e); }
+    await load(page).catch(fail);
+  } });
+  const box = popup({ title: `Which ${c.now.name}?`, className: "pw-choose",
+    body: el("div", {}, show, rows, both.length ? el("section", {}, el("h3", { text: "Kept from both" }), ...both) : null),
+    foot: el("div", { className: "pw-ask" }, el("c-button", { label: "Cancel", variant: "secondary", onclick: () => box.close() }), save) });
+}
+
+// what the entry was before, by day: one is compared and, if wanted, put back
+async function earlier(page, r) {
+  let versions;
+  try { ({ versions } = await ask({ do: "earlier", id: r.id })); } catch (e) { return fail(e); }
+  const box = popup({ title: `${r.name}, earlier`, body: versions.length
+    ? el("div", { className: "rows" }, ...versions.map((v) => { const row = el("c-row", { icon: "clock", title: new Date(v.at).toLocaleString(), action: "Compare" }); row.onaction = () => { box.close(); choose(page, r.id, v.version); }; return row; }))
+    : el("c-empty", { quiet: true, title: "There is no earlier version" }),
+    foot: el("div", { className: "pw-ask" }, el("c-button", { label: "Close", variant: "secondary", onclick: () => box.close() })) });
+}
+
 // an entry in Trash: back out of it, or gone for good (by itself on the day it says; not while another device's version
-// of it is there too). A second version of an entry, which another device wrote meanwhile: deleted by a person only,
-// once what is wanted of it is taken over
+// of it is there too). A second version of an entry, which another device wrote meanwhile: made into one with the
+// other, or deleted, by a person only. Any other entry: what it was before
 function leaving(page, r) {
-  if (r._shared || (r.editable && !r.deletedDate)) return null;
+  if (r._shared && !r.deletedDate) return null;
+  if (!r._shared && r.editable && !r.deletedDate) {
+    const row = el("c-row", { icon: "clock", title: "Earlier versions", action: "Show" });
+    row.onaction = () => earlier(page, r);
+    return el("div", { className: "rows" }, row);
+  }
   const does = (action, said) => async () => {
     // refused as it changed elsewhere meanwhile: said, and shown as it is now
     try { await ask(action); picked = null; toast(said); } catch (e) { fail(e); }
     try { await load(page); } catch (e) { fail(e); }
   };
-  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does({ do: "purge", id: r.id }, "Deleted"); return row; };
-  if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
+  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does(r._shared ? { do: "sharedDelete", folder: r._shared.folder, id: r.id, revisionDate: r.revisionDate ?? null } : { do: "purge", id: r.id }, "Deleted"); return row; };
+  // a shared folder's Trash is everybody's: whoever may change the folder brings back or deletes
+  if (r._shared) {
+    const kept = el("c-row", { icon: "clock", title: `In Trash · ${r._shared.name}`, meta: "Stays until somebody deletes it", action: r.editable ? "Restore" : undefined });
+    kept.onaction = does({ do: "sharedTrash", folder: r._shared.folder, id: r.id, on: false, revisionDate: r.revisionDate ?? null }, "Restored");
+    return el("div", { className: "rows" }, kept, r.editable ? gone("Delete now", "For everyone in the folder", "Delete forever", "It cannot be brought back.") : null);
+  }
+  if (!r.editable) {
+    const pick = el("c-row", { icon: "clock", title: "Two devices changed this entry", meta: "Choose what to keep of each", action: "Choose" });
+    pick.onaction = () => choose(page, r.id);
+    return el("div", { className: "rows" }, pick, gone("Keep only the other one", "", "Delete this version", "Delete this version? The other one stays."));
+  }
   const back = el("c-row", { icon: "clock", title: "In Trash", meta: r.goes ? `Deleted for good on ${day(r.goes)}` : "Stays until you delete it", action: "Restore" });
   back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
   return el("div", { className: "rows" }, back, gone("Delete now", "", "Delete forever", "It cannot be brought back."));
@@ -508,12 +613,25 @@ function editor(page, r) {
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
   generator.onclick = () => {
     if (panel.firstChild) { panel.replaceChildren(); return; }
-    const g = { len: 20, symbols: true, value: "" };
+    const g = { len: 20, symbols: true, words: false, many: 5, mixed: true, value: "" };
     const shown = el("div", { className: "pw-gen mono" });
     const bar = el("c-meter", {});
-    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const show = (v) => { g.value = v; shown.textContent = v; const s = strength(v); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    // the words are picked by the app, which has the list
+    let turn = 0;
+    const again = () => {
+      const n = ++turn;
+      if (!g.words) return show(generate(g.len, g.symbols));
+      ask({ do: "make", words: g.many, digits: g.mixed }).then(({ password }) => { if (n === turn) show(password); }).catch(fail);
+    };
     const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const many = el("c-slider", { label: "Words", min: 3, max: 8, step: 1, value: g.many });
+    many.addEventListener("input", (e) => { g.many = e.detail; again(); });
+    const mixed = el("c-toggle", { label: "Capital and digit", checked: true });
+    mixed.addEventListener("change", (e) => { g.mixed = e.detail; again(); });
+    const easy = el("c-toggle", { label: "Easy to say", checked: false });
+    const line = (word, t) => el("label", { className: "pw-line" }, el("span", { text: word }), t);
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
     // one made and used is kept on this device for a while: the form may never be saved
@@ -525,8 +643,11 @@ function editor(page, r) {
       before.append(el("c-button", { label: "Made before", variant: "quiet", size: "small", onclick: () => { list.hidden = !list.hidden; } }), list);
     }).catch(fail);
     const use = el("c-button", { label: "Use this", onclick: () => { ask({ do: "madeKeep", password: g.value }).catch(fail); pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
-    again();
-    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+    const ofLetters = [length, line("Symbols", symbols)], ofWords = [many, line("Capital and digit", mixed)];
+    const kind = () => { for (const [l, on] of [[ofLetters, !g.words], [ofWords, g.words]]) for (const x of l) x.hidden = !on; again(); };
+    easy.addEventListener("change", (e) => { g.words = e.detail; kind(); });
+    kind();
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, line("Easy to say, made of words", easy), ...ofLetters, ...ofWords,
       el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use), before));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
@@ -553,15 +674,15 @@ function editor(page, r) {
     folderChoice,
     notes);
   const save = () => saveEntry(page, r);
-  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Shared folder" : "Remove this item", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
+  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Remove it from the shared folder" : "Remove this item", action: "Move to Trash", danger: true, confirm: r._shared ? "Move to Trash for everyone in the folder?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
-    try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
+    try { if (r._shared) await ask({ do: "sharedTrash", folder: r._shared.folder, id: r.id, on: true, revisionDate: r.revisionDate ?? null }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast("Moved to Trash"); }
     catch (e) { fail(e); }
   };
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
   const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
   return el("div", { className: "pw-item", oninput: typed, onchange: typed },
-    r._gone ? el("div", { className: "pw-note", text: "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
     el("div", { className: "pw-ihead" }, tile(r), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
@@ -587,14 +708,14 @@ function firstView(page) {
 
 // nothing to list in this section, and nothing being typed
 const bare = () => data ? !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length)) : failed !== null && !editing && !sendEditing;
-const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
+const starts = () => Boolean(data) && !data.away?.length && !editing && !live().length && !query && kind === "all";
 
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
   // an entry kept while another app was shown is drawn when the vault is read again
   if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
   if (starts()) return firstView(page);
-  const r = everyItem().find((x) => x.id === picked);
+  const r = everyItem().find((x) => keyOf(x) === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
 }
@@ -619,7 +740,7 @@ function redraw(page) {
 function keepPlace(page, showing, draw) {
   const at = (sel) => page.querySelector(sel)?.scrollTop ?? 0;
   const key = JSON.stringify([kind, query]), was = page.__place;
-  const now = { key, showing, item: editing?.id ?? picked ?? sendPicked, list: at(".pw-list"), side: at(".pw-side"), view: at(".pw-view"), frame: was?.showing ? was.frame : at(".pw-page") };
+  const now = { key, showing, item: keyOf(editing) ?? picked ?? sendPicked, list: at(".pw-list"), side: at(".pw-side"), view: at(".pw-view"), frame: was?.showing ? was.frame : at(".pw-page") };
   draw();
   page.__place = now;
   const put = (sel, top) => { const e = page.querySelector(sel); if (e) e.scrollTop = top; };
@@ -641,6 +762,7 @@ function begin(page) {
   redraw(page);
   const not = (e) => { if (data) return fail(e); failed = e; redraw(page); };
   ask({ do: "status" }).then((s) => {
+    looksForLeaks = Boolean(s.leaks);
     // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
     if (s.open) return load(page).then(async () => { if (kind === "links") { sends = await ask({ do: "sends" }); redraw(page); } });
     unlockOver(page, !s.on);
@@ -656,6 +778,10 @@ async function load(page) {
   if (!picked && !editing) picked = first();
   redraw(page);
   await readDrafts(page);
+  await readChecks(page);
+  // behind everything else: a service or a box that does not answer keeps nothing waiting
+  const now = await ask({ do: "sharedPlaces" }).then((l) => l ?? [], () => places);
+  if (JSON.stringify(now) !== JSON.stringify(places)) { places = now; if (page.isConnected && !editing && !sendEditing) redraw(page); }
 }
 
 // ---- Sends: text shared by a link anyone can open ----
@@ -708,11 +834,10 @@ function unlockOver(page, first = false) {
     state: first ? "Set up Passwords" : "Passwords",
     action: first ? "Set up" : "Unlock",
     below: [cancel],
-    unlock: async (pin) => {
-      await ask({ do: first ? "start" : "unlock", pin });
-      veil.remove();
+    unlock: (pin) => openWith(veil, cancel, { do: first ? "start" : "unlock", pin }, async (s) => {
+      sayRenewed(s);
       await load(page);
-    },
+    }),
   }));
   if (isOpen()) { escCancels(veil, cancel); document.body.append(veil); }
 }
@@ -727,7 +852,7 @@ async function keys(e) {
   if (e.key === "Escape" && typing) { e.target.blur?.(); return; }
   if (typing) return;
   const rows = kind === "links" ? [] : found();
-  const at = rows.findIndex((r) => r.id === picked);
+  const at = rows.findIndex((r) => keyOf(r) === picked);
   const r = rows[at];
   if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
   else if (e.key === "n") await addNew(page);
@@ -735,10 +860,10 @@ async function keys(e) {
     if (!rows.length) return;
     e.preventDefault();
     if (!(await settleEdits())) return;
-    picked = rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1)].id;
+    picked = keyOf(rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1)]);
     endEdit("item");
     redraw(page);
-  } else if (e.key === "Enter" && !r && rows.length) { if (!(await settleEdits())) return; picked = rows[0].id; endEdit("item"); redraw(page); }
+  } else if (e.key === "Enter" && !r && rows.length) { if (!(await settleEdits())) return; picked = keyOf(rows[0]); endEdit("item"); redraw(page); }
   else if (e.key === "c" && r?.login?.password) copy(r.login.password, "Password");
   else if (e.key === "u" && r?.login?.username) copy(r.login.username, "Username");
 }
@@ -765,11 +890,13 @@ export const passwords = {
   },
   // going to another screen keeps an entry or a Send being typed (it is asked about when it would be lost:
   // at a lock, a close or a quit, or closing it); everything else is dropped
-  leave() { document.querySelector(".locked.over")?.remove(); data = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } kind = sendEditing ? "links" : "all"; query = ""; picked = null; if (!sendEditing) sends = null; document.removeEventListener("keydown", keys); },
+  leave() { document.querySelector(".locked.over")?.remove(); data = checks = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } kind = sendEditing ? "links" : "all"; query = ""; picked = null; if (!sendEditing) sends = null; document.removeEventListener("keydown", keys); },
   holds,
   settleEdits,
   drop,
 };
 
 export const screens = { passwords, passwordsSettings };
-window.addEventListener("commonty-passwords-closed", () => { data = null; drop(); if (document.querySelector(".pw")) go("home"); });
+// something in the shared folders is different
+window.addEventListener("commonty-passwords-shared", () => passwords.changed(["passwords"]));
+window.addEventListener("commonty-passwords-closed", () => { data = checks = null; drop(); if (document.querySelector(".pw")) go("home"); });

@@ -639,6 +639,8 @@ pub struct Service {
     // said so, by account and way (`kinds_known`): an app from before it said
     // so counts as the first four
     pub(crate) kinds: BTreeMap<(Key, Key), (u8, u64)>,
+    // the day the first of them said so
+    pub(crate) kinds_from: Option<u64>,
     // the names table must be published again (mailside.rs); the last seq
     pub(crate) dir_dirty: bool,
     pub(crate) dir_seq: u64,
@@ -733,6 +735,7 @@ impl Service {
             opaque: None,
             mail_keys: BTreeMap::new(),
             kinds: BTreeMap::new(),
+            kinds_from: None,
             dir_dirty: false,
             dir_seq: 0,
             dir_next_at: 0,
@@ -878,7 +881,9 @@ impl Service {
     // many kinds it knows, kept per device, written when it changes and once a
     // week. The answer carries the least any app of the record's people knows,
     // of those that still speak for them and read a record in the last 30 days
-    // (and the week a row may be old); somebody never heard of counts as an old app
+    // (and the week a row may be old); somebody never heard of counts as an old app,
+    // and so does each device never heard of while devices have been asked for less
+    // than that long: it may only have been off
     fn kinds_known(&mut self, mut reply: Reply, body: &[u8], now: u64) -> Reply {
         use commonty_accounts_core::access::{Who, NAMED, SERVICES};
         #[derive(Deserialize)]
@@ -903,6 +908,10 @@ impl Service {
             self.kinds.remove(&(account, b));
             reply.writes.delete.push(format!("z:{}:{}", hex::encode(account), hex::encode(b)));
         }
+        let from = *self.kinds_from.get_or_insert_with(|| {
+            reply.writes.put.insert("s:kindsfrom".into(), day.to_string());
+            day
+        });
         let Some(held) = self.access.held(&record) else { return reply };
         let people = held.access.org.members.iter().map(|m| m.key).chain(held.access.grants.iter().filter_map(|g| match g.who {
             Who::Person(p) => Some(p),
@@ -910,6 +919,14 @@ impl Service {
         }));
         let least = people
             .map(|p| {
+                let silent = day < from + 37
+                    && signin::find(&self.state.signin, &p).is_some_and(|i| {
+                        let ways = &self.state.signin.accounts[i].ways;
+                        ways.iter().any(|w| w.kind == signin::DEVICE && !self.kinds.contains_key(&(p, w.key)))
+                    });
+                if silent {
+                    return first;
+                }
                 let rows = self.kinds.range((p, [0; 32])..=(p, [255; 32]));
                 rows.filter(|((_, by), (_, d))| d + 37 >= day && signin::speaker_ok(&self.state.signin, &self.state.names, &p, by)).map(|(_, (k, _))| *k).min().unwrap_or(first)
             })
@@ -1031,6 +1048,8 @@ impl Service {
                 let (account, by) = key.split_once(':').ok_or_else(bad)?;
                 let (knows, day) = v.split_once(':').ok_or_else(bad)?;
                 s.kinds.insert((hex32(account).map_err(|_| bad())?, hex32(by).map_err(|_| bad())?), (knows.parse().map_err(|_| bad())?, day.parse().map_err(|_| bad())?));
+            } else if k == "s:kindsfrom" {
+                s.kinds_from = Some(v.parse().map_err(|_| bad())?);
             } else if k == "s:dir" {
                 s.dir_dirty = v == "1";
             } else if k == "s:dirseq" {

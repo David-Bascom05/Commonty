@@ -176,7 +176,7 @@ fn unsent(d: &Arc<Device>) {
     each(&[
         &|| {
             d.save_file("notes.txt", b"ann's notes, from the laptop").unwrap();
-            d.upload_bytes(vec![("laptop.txt".into(), b"written on the laptop".to_vec())], "").unwrap();
+            d.upload_bytes(vec![("laptop.txt".into(), b"written on the laptop".to_vec())], "", None).unwrap();
             until("not in", || d.things().unwrap().iter().any(|f| f.name == "laptop.txt"));
             files(d, json!({ "do": "delete", "names": ["empty"] }));
         },
@@ -207,7 +207,7 @@ fn unsent(d: &Arc<Device>) {
             music(d, json!({ "do": "playlistSave", "name": "Laptop's list", "tracks": [lib["songs"][0]["id"]] }));
         },
         &|| {
-            let text = DraftText { to: "bob".into(), subject: "Laptop's draft".into(), body: "never sent".into(), files: vec![] };
+            let text = DraftText { to: "bob".into(), subject: "Laptop's draft".into(), body: "never sent".into(), ..Default::default() };
             d.mail(&Mail::DraftSave { id: "1".repeat(32), text, on: None, now: true }).unwrap();
             let inbox = mail(d, json!({ "do": "list", "filter": {} }));
             mail(d, json!({ "do": "label", "ids": [named(&inbox["entries"], "subject", "Order")["id"]], "label": "Laptop", "on": true }));
@@ -235,7 +235,7 @@ fn later(d: &Arc<Device>) {
         &|| {
             d.save_file("notes.txt", b"ann's notes, 200 days later").unwrap();
             d.save_file("empty", b"not empty any more").unwrap();
-            d.upload_bytes(vec![("later.txt".into(), b"written later".to_vec())], "").unwrap();
+            d.upload_bytes(vec![("later.txt".into(), b"written later".to_vec())], "", None).unwrap();
             until("not in", || d.things().unwrap().iter().any(|f| f.name == "later.txt"));
         },
         &|| {

@@ -732,7 +732,7 @@ fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zero
     Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty music fingerprint v1", &gen0.data)))
 }
 
-fn opened(device: &Device) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
@@ -953,6 +953,8 @@ impl MusicExt for Device {
     /// from (`from`: the page's own words and view); it is kept with that queue.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         let mut v = self.music_does(app, action, pin)?;
+        // what these change may be kept on this device: it is looked at with the change in
+        if matches!(action["do"].as_str(), Some("playlist" | "remove" | "restore" | "emptyTrash" | "refresh")) { self.here_soon(); }
         let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let (Some(p), Some(sitting)) = (player, self.this_sitting()) { started_from(&p, &sitting, &action["from"], &mut v); }
         Ok(v)
@@ -964,6 +966,12 @@ impl MusicExt for Device {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
+        // for Files: every song by a name a person reads, and the album it opens in
+        if action["do"] == "named" {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            return Ok(json!(crate::music_named::named(m.tracks()).into_iter().map(|(name, t)| json!({ "id": t.id, "name": name, "size": t.size, "time": t.added,
+                "album": commonty_music_core::group::album_key(&t.tags()).map(|k| k.id()) })).collect::<Vec<_>>()));
+        }
         let sitting = self.this_sitting().ok_or("Commonty is locked")?;
         // unlocked again: the player takes every control, the open library the proof
         if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -1594,7 +1602,7 @@ pub(crate) mod tests {
     }
 
     // a one-second mono tone as a WAV file
-    fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
+    pub(crate) fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
         let n = rate * seconds;
         let mut d = Vec::new();
         for i in 0..n { d.extend_from_slice(&(((i as f64 * pitch).sin() * 8000.0) as i16).to_le_bytes()); }
@@ -1619,6 +1627,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_radio_is_given_more_songs_behind_and_a_queue_chosen_since_is_left_alone() {
+        let _one = one_at_a_time();
         use crate::catalogue::mix::{near, Dice, Pick, Pool};
         let (tmp, src, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let d = commonty_app_device::testing::alone(tmp.path());
@@ -1780,6 +1789,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
+        let _one = one_at_a_time();
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
@@ -2114,6 +2124,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn killed_in_the_middle_of_a_song_the_queue_and_its_place_come_back() {
+        let _one = one_at_a_time();
         use crate::music_queue::{EVERY_MS, LOOK_MS};
         const _: () = assert!(EVERY_MS + LOOK_MS <= 15_000);
         const KILLED: &str = "MUSIC_TEST_KILLED_IN";

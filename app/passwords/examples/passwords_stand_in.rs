@@ -63,7 +63,7 @@ impl Backend for StandIn {
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
-            Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
             Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
             Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
@@ -76,10 +76,19 @@ impl Backend for StandIn {
                 copy = Some(what.word().1);
                 json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
             }
+            Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+            Request::PasswordsCopyField { origin, id, at } => {
+                copy = Some("value");
+                json!({ "do": "field", "origin": origin, "id": id, "at": at })
+            }
             // nothing of the vault, and nothing to ask
-            Request::PasswordsMake { length, symbols, digits } => {
-                println!("make {length} {symbols} {digits}");
-                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
+            Request::PasswordsMake { length, symbols, digits, words } => {
+                println!("make {length} {symbols} {digits} {}", words.unwrap_or(0));
+                let password = match words {
+                    Some(n) => commonty_passwords::made::words(n as usize, digits),
+                    None => commonty_passwords::made::password(length as usize, digits, symbols),
+                };
+                return Ok(Reply::Json(json!({ "password": password, "words": true })));
             }
             Request::PasswordsUsed { password, copy } => {
                 println!("used {password}");
@@ -136,6 +145,14 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
+            Some(what @ ("more" | "field")) => {
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => fit::more(r, &page)?,
+                    _ => fit::own_field(r, &page, a["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                asked.login(now, id).map_or_else(rush::say, |()| Ok(v))
+            }
             Some(what @ ("fill" | "code")) => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let sure = a["near"] == true;
@@ -188,7 +205,7 @@ impl StandIn {
                 let into = into.unwrap_or_else(|| fit::fresh(&page, "", want.user, ""));
                 let proved = asked.take(now, id, &passkey::once("newPasskey", &page.host, want.challenge), what);
                 if (a["verify"] == true || fit::asks(&into)) && !proved {
-                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": want.rp } }));
                 }
                 let (mut r, answer) = passkey::make(into, &want, proved, "2026-12-26T00:00:00.000Z")?;
                 match items.iter().position(|x| x["id"] == id) {
@@ -198,7 +215,7 @@ impl StandIn {
                         items.push(r);
                     }
                 }
-                println!("made a passkey {} {id}", page.host);
+                println!("made a passkey {} {id}", want.rp);
                 Ok(answer)
             }
             Some(what @ ("passkeys" | "passkey")) => {
@@ -223,7 +240,11 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => {
                     println!("compared");
-                    Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default()))
+                    let mut v = fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
+                    if v["state"] == "new" {
+                        v["folders"] = json!([{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }]);
+                    }
+                    Ok(v)
                 }
             },
             Some("keep") => {
@@ -236,6 +257,8 @@ impl StandIn {
                     None => {
                         let mut r = fit::fresh(&page, a["name"].as_str().unwrap_or_default(), user, password);
                         r["id"] = format!("new{}", items.len()).into();
+                        r["folderId"] = a["folder"].clone();
+                        println!("in folder {}", a["folder"]);
                         items.push(r);
                     }
                 }
@@ -271,8 +294,11 @@ fn main() -> io::Result<()> {
     // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
     let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
     ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    ana["notes"] = "Card at the desk\n<b>second floor</b>".into();
+    ana["fields"] = json!([{ "name": "Member", "value": "L-2041", "type": 0 }, { "name": "Desk PIN", "value": "made-up-desk", "type": 1 }, { "name": "Empty", "value": "", "type": 0 }]);
     let mut safe = login("safe", "Safe", "sam", "https://safe.test");
     safe["reprompt"] = 1.into();
+    safe["notes"] = "made-up-note".into();
     safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let mut slow = login("slow", "Slow", "sol", "https://slow.test/slow");
     slow["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();

@@ -14,10 +14,13 @@ pub use direct::{Cached, Direct};
 mod missing;
 #[path = "whole.rs"]
 mod whole;
-pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
+pub use missing::{Look, Resend, ShortBundle, Untold, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "here.rs"]
+mod here;
+pub use here::{forget_here, HereFile, Piece};
 #[path = "arrival.rs"]
 mod arrival;
 pub use arrival::Read as FileRead;
@@ -35,7 +38,11 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
+pub use drive::Since;
 pub(crate) use drive::is_folder_entry;
+#[path = "seen.rs"]
+mod seen;
+pub use seen::FolderMove;
 #[path = "backup.rs"]
 mod backup;
 pub use backup::{
@@ -552,6 +559,8 @@ pub struct Client {
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
+    // what devices taken off the account had signed (left.rs)
+    pub(crate) left: crate::left::Read,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
     // results of walks over the whole catalog (memo.rs)
     memo: Mutex<memo::Memo>,
@@ -661,6 +670,14 @@ pub struct Client {
     // read (`keep/`, docs/design/storage.md, Reading on the device): none
     // unless the app names them
     pub keep_prefixes: Vec<String>,
+    // those of them that an app cannot open without: once read here, they
+    // stay for as long as they are current, and are not counted in the bound
+    pub keep_always: Vec<String>,
+    // what is here of the boxes' files, kept or opened lately (here.rs)
+    pub(crate) here: Arc<here::Here>,
+    /// Folders whose files an app keeps in a cache of its own once opened:
+    /// what was opened lately has no second copy of them
+    pub cached_apart: Vec<String>,
     // a read copy's sitting: set when the device locks, after which the copy
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
@@ -697,6 +714,18 @@ impl DeviceKey for RevokedKey {
     fn unseal(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
         Err(Error::Refused("locked".into()))
     }
+}
+
+// what a read leaves on the device of a chunk that a box sent
+#[derive(Clone, Copy, PartialEq)]
+enum Stay {
+    No,
+    // a small state file's, in `keep/`
+    Small,
+    // the same of what an app cannot open without (`keep_always`)
+    Always,
+    // a file a person opened, in `here/`
+    Lately,
 }
 
 /// The largest file whose chunks are kept on the device (`keep_prefixes`)
@@ -1156,6 +1185,7 @@ impl Client {
             said: HashMap::new(),
             quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
+            left: Default::default(),
             health_told: Mutex::new(None),
             memo: Default::default(),
             saved: None,
@@ -1176,6 +1206,9 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: false,
             keep_prefixes: Vec::new(),
+            keep_always: Vec::new(),
+            here: Default::default(),
+            cached_apart: Vec::new(),
             revoked: None,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
@@ -2098,6 +2131,10 @@ impl Client {
             .filter(|m| m.sign != gone.sign)
             .cloned()
             .collect();
+        // the removal never waits for the line about it (left.rs)
+        if let Err(e) = self.note_leaving(&gone.sign) {
+            eprintln!("storage: what the boxes name was not noted: {e}");
+        }
         let before = self.account.clone();
         self.account.append(
             self.device.as_ref(),
@@ -2493,6 +2530,10 @@ impl Client {
         })
     }
 
+    pub(crate) fn boxes_reached(&self) -> impl Iterator<Item = &Arc<dyn PieceStore>> {
+        self.stores.values()
+    }
+
     // Every stripe and keep record signed again by this device: records a
     // revoked device signed no longer count on the boxes.
     pub fn resign_records(&mut self) -> usize {
@@ -2795,6 +2836,7 @@ impl Client {
             said: self.said.clone(),
             quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
+            left: self.left.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             memo: Default::default(),
             saved: self.saved,
@@ -2839,6 +2881,9 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
+            keep_always: self.keep_always.clone(),
+            here: self.here.clone(),
+            cached_apart: self.cached_apart.clone(),
             revoked: self.revoked.clone(),
         }
     }
@@ -3734,6 +3779,8 @@ impl Client {
 
     fn drain_from(&mut self, place: u64, from: Option<&dyn PieceStore>, places: Vec<Place>, out: &mut Drain) -> Result<(), Error> {
         let places = self.without_drained(places);
+        let all = self.places();
+        let on = |place: u64| repair::box_of(&all, place);
         let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
         for id in ids {
             let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
@@ -3771,7 +3818,7 @@ impl Client {
                 // its second only until this copy moves
                 if elsewhere.is_some_and(|e| {
                     // nothing to ask when that box is listed for this piece alone
-                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                    !st.holders.iter().chain(&added).any(|h| on(h.place) == on(e.place) && h.piece != i)
                         || self.apart_without(&st, &added, place)
                 }) {
                     continue;
@@ -3890,8 +3937,9 @@ impl Client {
         Ok(())
     }
 
-    // whether the pieces of `st` that are there sit on different disks,
-    // `place` left out; not known (false) when a box does not say
+    // whether the pieces of `st` that are there sit on different disks, and on
+    // as many boxes as there are for them, `place` left out; not known (false)
+    // when a box does not say
     fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
         let mut choices = vec![Vec::new(); st.n() as usize];
         for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
@@ -3903,7 +3951,11 @@ impl Client {
             }
         }
         choices.retain(|c| !c.is_empty());
-        repair::distinct_places(&choices)
+        let places = self.places();
+        let boxes: Vec<Vec<u64>> = choices.iter().map(|c| c.iter().map(|p| repair::box_of(&places, *p)).collect()).collect();
+        let mut there: BTreeSet<u64> = places.iter().filter(|p| p.id != place && p.up && p.free > st.piece_len).map(|p| p.box_id).collect();
+        there.extend(boxes.iter().flatten());
+        repair::distinct_places(&choices) && repair::apart(&boxes).len() >= choices.len().min(there.len())
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
@@ -4661,8 +4713,21 @@ impl Client {
     }
 
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        self.read_version_as(v, false)
+    }
+
+    // `opened`: by a person, so its chunks stay for the next time
+    fn read_version_as(&self, v: &Version, opened: bool) -> Result<Vec<u8>, Error> {
         self.still_open()?;
-        let keep = self.kept_kind(&v.path, v.size);
+        let keep = if self.always(&v.path) && v.size <= KEEP_FILE_MAX {
+            Stay::Always
+        } else if self.kept_kind(&v.path, v.size) {
+            Stay::Small
+        } else if opened {
+            Stay::Lately
+        } else {
+            Stay::No
+        };
         let refs = self
             .cat
             .manifests
@@ -4716,7 +4781,19 @@ impl Client {
     /// Whether a file's chunks stay on the device once read: small, and in
     /// a folder the app named (`keep_prefixes`)
     pub fn kept_kind(&self, path: &[u8], size: u64) -> bool {
-        size <= KEEP_FILE_MAX && self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes()))
+        size <= KEEP_FILE_MAX && (self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes())) || self.always(path))
+    }
+
+    fn always(&self, path: &[u8]) -> bool {
+        self.keep_always.iter().any(|p| path.starts_with(p.as_bytes()))
+    }
+
+    // the chunks of the current files that always stay
+    fn staying(&self) -> HashSet<Hash> {
+        let live = |v: &Version| !self.cat.index.versions.is_replaced(&v.id);
+        let all = self.keep_always.iter().flat_map(|p| self.cat.index.listing_under(p.as_bytes(), live));
+        let here = all.filter(|(v, _)| v.size <= KEEP_FILE_MAX);
+        here.filter_map(|(v, _)| self.cat.manifests.get(&v.content)).flat_map(|m| m.iter().map(|r| r.id)).collect()
     }
 
     /// The files of the kept kind whose current version is not wholly on
@@ -4759,10 +4836,14 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
+        if self.here.has(&self.dir, &r.id, loc.sealed as u64) {
+            return true;
+        }
         self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
-    // the kept chunks over their bound: the least recently read go
+    // the kept chunks over their bound: the least recently read go, never
+    // those that always stay
     fn trim_kept(&self) {
         let Ok(dir) = fs::read_dir(self.dir.join(KEEP)) else { return };
         let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
@@ -4775,6 +4856,14 @@ impl Client {
         let mut total: u64 = all.iter().map(|a| a.1).sum();
         if total <= KEEP_TOTAL_MAX {
             return;
+        }
+        if !self.keep_always.is_empty() {
+            let staying: HashSet<String> = self.staying().iter().map(|id| hex(id)).collect();
+            all.retain(|(_, len, path)| {
+                let stays = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| staying.contains(n));
+                total -= if stays { *len } else { 0 };
+                !stays
+            });
         }
         all.sort();
         for (_, len, path) in all {
@@ -4790,13 +4879,13 @@ impl Client {
     // a chunk into `out` (its exact length): from the device's cache, else
     // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
-        self.read_chunk_as(r, out, false)
+        self.read_chunk_as(r, out, Stay::No)
     }
 
-    // the same, the sealed chunk kept on the device after a box sent it when
-    // `keep`; a kept chunk is opened with its key and id like any other, so
+    // the same, the sealed chunk left on the device after a box sent it as
+    // `keep` says; a kept chunk is opened with its key and id like any other, so
     // a changed or another chunk's bytes are refused, and then read again
-    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
+    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: Stay) -> Result<(), Error> {
         self.still_open()?;
         let loc = self
             .cat
@@ -4826,7 +4915,11 @@ impl Client {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
+                let whole = (keep == Stay::Always).then(|| sealed.clone());
                 let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
+                if let (Ok(_), Some(whole)) = (&here, whole) {
+                    self.keep_chunk(r, &whole);
+                }
                 if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
                     return here;
                 }
@@ -4847,17 +4940,37 @@ impl Client {
             }
             let _ = fs::remove_file(&kept);
         }
+        if let Some(mut sealed) = self.here.get(&self.dir, &r.id, loc.sealed as u64) {
+            let whole = (keep == Stay::Always).then(|| sealed.clone());
+            if crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out).is_ok() {
+                // what is here may be let go of, and this always stays
+                if let Some(whole) = whole {
+                    self.keep_chunk(r, &whole);
+                }
+                return Ok(());
+            }
+            // spoiled on the disk: asked for again below
+            self.here.forget(&self.dir, &r.id);
+        }
         let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         self.still_open()?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
-        if keep
-            && !self.dir.join("cache").join(hex(&loc.bundle)).exists()
-            && atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok()
-        {
-            self.trim_kept();
+        if keep == Stay::Lately {
+            self.here.lately(&self.dir, &r.id, &sealed);
+        }
+        if keep == Stay::Always || (keep == Stay::Small && !self.dir.join("cache").join(hex(&loc.bundle)).exists()) {
+            self.keep_chunk(r, &sealed);
         }
         Ok(())
+    }
+
+    // a chunk as the boxes hold it, kept beside the catalog
+    fn keep_chunk(&self, r: &ChunkRef, sealed: &[u8]) {
+        let name = format!("{KEEP}/{}", hex(&r.id));
+        if !self.dir.join(&name).exists() && atomic_write(&self.dir, &name, sealed, None).is_ok() {
+            self.trim_kept();
+        }
     }
 
     // A file's chunks as someone it is shared with reads them (an album
@@ -7136,20 +7249,7 @@ impl Client {
                         // the conservative check of actual piece availability.
                         s.home_failures = 0;
                     }
-                    worst = Some(match worst {
-                        None => s,
-                        Some(w) => Spread {
-                            pieces: w.pieces.max(s.pieces),
-                            regions: w.regions.min(s.regions),
-                            homes: w.homes.min(s.homes),
-                            boxes: w.boxes.min(s.boxes),
-                            disks: w.disks.min(s.disks),
-                            region_failures: w.region_failures.min(s.region_failures),
-                            home_failures: w.home_failures.min(s.home_failures),
-                            box_failures: w.box_failures.min(s.box_failures),
-                            disk_failures: w.disk_failures.min(s.disk_failures),
-                        },
-                    });
+                    worst = Some(worst.map_or(s, |w| missing::least(w, s)));
                 }
                 (BundleState::Stored, None) => home_loss_unverified += 1,
                 _ if b.len > 0 => pending += 1,
