@@ -64,6 +64,14 @@ class Header extends Kit {
       document.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.close(); this.closeSpaces(); } });
     }
   }
+  // one step in, or not: the bar is not made again, so what is typed in it stands
+  get sub() { return Boolean(this._sub); }
+  set sub(v) {
+    this._sub = v;
+    this.classList.toggle("sub", Boolean(v));
+    // on a phone the search field stands where the way back is
+    if (v) this.classList.remove("searching");
+  }
   // the space switcher: the current space as a pill, and a menu of every
   // one, grouped (a group with none in it has no heading)
   switcher(fire) {
@@ -112,5 +120,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
+prop(Header, "service", "search", "name", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
 customElements.define("c-header", Header);

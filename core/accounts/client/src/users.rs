@@ -105,6 +105,10 @@ impl Side {
 
 pub use commonty_accounts_worker::service::LogCopy;
 
+// a member's mail key as last seen: its count and generation, and the key
+// itself where it is known (an earlier version kept it nowhere)
+type SeenKey = (u64, u64, Option<Key>);
+
 pub struct Users {
     t: std::sync::Arc<dyn Transport>,
     owner: Key,
@@ -121,7 +125,7 @@ pub struct Users {
     answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
-    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
+    seen_keys: Mutex<std::collections::BTreeMap<Key, SeenKey>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
     pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
@@ -682,22 +686,25 @@ impl Users {
         }
     }
 
-    // the newest mail key sequence and generation seen per member, to keep
-    // across runs (the app keeps them in its data folder)
-    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)> {
+    // the mail key last seen per member, its sequence and generation first, to
+    // keep across runs (the app keeps them in its data folder)
+    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64, Option<Key>)> {
         self.seen_keys
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, (s, g))| (*k, *s, *g))
+            .map(|(k, (s, g, key))| (*k, *s, *g, *key))
             .collect()
     }
 
-    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)]) {
+    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64, Option<Key>)]) {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, s, g) in seen {
-            let e = m.entry(*k).or_insert((*s, *g));
-            *e = (e.0.max(*s), e.1.max(*g));
+        for (k, s, g, key) in seen {
+            let e = m.entry(*k).or_insert((*s, *g, *key));
+            // what this run saw itself is the newer of the same generation
+            if *g > e.1 || (*g == e.1 && *s > e.0 && e.2.is_none()) {
+                *e = (*s, *g, *key);
+            }
         }
     }
 
@@ -1306,7 +1313,8 @@ impl Users {
     // devices now, and the signature is over this very key. A sender seals
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
-        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        // (no answer is told apart from a no; `answered` counts reads of the log alone)
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"").map_err(|e| format!("{UNREACHABLE}: {e}"))?;
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }
@@ -1332,14 +1340,18 @@ impl Users {
             return Err("that mail key's signature does not check out".into());
         }
         // never back: a replayed older key (an earlier generation, from a
-        // device listed then) is refused once a newer one was seen
+        // device listed then) is refused once a newer one was seen. The count
+        // starts again when the key goes with the device that published it: a
+        // newer generation counts whatever it is, and so does the same key;
+        // the count that is remembered is the one seen last
         let mut seen = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((s, g)) = seen.get(account) {
-            if seq < *s || gen < *g {
+        if let Some((s, g, k)) = seen.get(account) {
+            let same = *k == Some(key) || seq > *s || (seq == *s && k.is_none());
+            if gen < *g || (gen == *g && !same) {
                 return Err("that mail key is older than one seen before: not sent".into());
             }
         }
-        seen.insert(*account, (seq, gen));
+        seen.insert(*account, (seq, gen, Some(key)));
         Ok((gen, key))
     }
 

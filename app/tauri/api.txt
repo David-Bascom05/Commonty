@@ -123,6 +123,7 @@ crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, ind
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
 crate::commands: pub fn opened_code() -> Option<String>
+crate::commands: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
 crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -231,6 +232,7 @@ crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
 crate::oslock: pub type OnWatched = Box<dyn FnOnce() + Send>
 crate::oslock::mac_sleep: pub fn watch(on_lock: OnLock)
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String>
+crate::page_export: #[cfg(not(target_os = "android"))] pub fn begins(app: &tauri::AppHandle) -> Option<PathBuf>
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn open(app: &tauri::AppHandle, file: &Path, in_folder: bool) -> Result<Value, String>
 crate::page_export: #[derive(Default)] pub struct Export
 crate::page_export: impl Export
@@ -352,6 +354,7 @@ crate::walk_movies: pub fn set(v: &Value)
 crate::walk_music: pub fn music(action: &Value) -> Result<Value, String>
 crate::walk_music: pub fn set(value: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_pages: #[cfg(not(target_os = "android"))] pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
 crate::walk_pages: pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn set(world: &Value)
