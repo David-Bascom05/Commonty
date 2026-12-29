@@ -15,6 +15,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub
 crate: impl Default for Choices
 crate: impl Download
 crate: impl Drop for Mine
+crate: impl Drop for Telling
 crate: impl Drop for Unbegun
 crate: impl OfSitting for Mine
 crate: impl Service for Translator
@@ -45,6 +46,7 @@ crate: pub mod talk
 crate: pub mod voice
 crate: pub struct Translate
 crate: pub trait Host: Send + Sync
+crate: pub trait Host: Send + Sync :: fn battery(&self) -> Option<u8>
 crate: pub trait Host: Send + Sync :: fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool
 crate: pub trait Host: Send + Sync :: fn memory(&self) -> Option<u64>
 crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
@@ -104,18 +106,23 @@ crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub 
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub rev: u64
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub said: String
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub side: Option<Side>
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub typed: bool
 crate::talk: #[derive(Default)] pub struct Talk
 crate::talk: #[derive(Default)] pub struct Talk :: pub behind: bool
 crate::talk: #[derive(Default)] pub struct Talk :: pub error: Option<String>
 crate::talk: #[derive(Default)] pub struct Talk :: pub id: u64
 crate::talk: #[derive(Default)] pub struct Talk :: pub lines: Vec<Line>
 crate::talk: #[derive(Default)] pub struct Talk :: pub lost: bool
+crate::talk: #[derive(Default)] pub struct Talk :: pub low: Option<(u8, Instant)>
 crate::talk: #[derive(Default)] pub struct Talk :: pub rev: u64
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
 crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
+crate::talk: impl Talk :: pub fn mine(&self) -> Option<Lang>
 crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
+crate::talk: impl Talk :: pub fn tell(&mut self, text: &str) -> u64
+crate::talk: impl Talk :: pub fn telling(&mut self, number: u64, said: String, draft: String) -> bool
 crate::talk: impl Talk :: pub fn text(&self) -> String
 crate::talk: pub const MOST: usize
 crate::typed: #[derive(Default)] pub struct Typed

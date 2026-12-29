@@ -15,7 +15,7 @@ use commonty_translate::standin::Plan;
 use commonty_translate::{Engine, Error};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 struct Phone {
     memory: u64,
     patience: Option<Duration>,
+    battery: AtomicU8,
     short: AtomicBool,
     metered: AtomicBool,
     refuse: AtomicBool,
@@ -60,6 +61,9 @@ struct Phone {
 struct Shared(Arc<Phone>);
 
 impl Host for Shared {
+    fn battery(&self) -> Option<u8> {
+        Some(self.0.battery.load(Ordering::SeqCst)).filter(|left| *left > 0)
+    }
     fn patience(&self) -> Duration {
         self.0.patience.unwrap_or(Duration::from_secs(300))
     }
@@ -1248,5 +1252,95 @@ fn while_the_phone_speaks_aloud_it_says_that_it_does_not_listen() {
     t.playing(Out::Speaker, true);
     ask(&t, json!({ "do": "stop" }));
     assert_eq!(ask(&t, json!({ "do": "start" }))["speaking"], false);
+    ask(&t, json!({ "do": "stop" }));
+}
+
+fn typed_line(t: &Arc<Translate>, heard: &str) -> Option<Value> {
+    lines(t).into_iter().find(|l| l["heard"] == heard)
+}
+
+#[test]
+fn what_is_typed_into_a_talk_stands_in_it_and_the_talk_goes_on() {
+    const ADDRESS: &str = "12 Garden Road";
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let tell = |text: &str| t.handle(&json!({ "do": "tell", "text": text }));
+    assert_eq!(tell("Hello").unwrap_err(), "Start first.");
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    let first = lines(&t)[0].clone();
+    // as typed, at once, and then what it means
+    let told = tell(&format!("  {ADDRESS}\n")).unwrap();
+    assert!(told["lines"].as_array().unwrap().iter().any(|l| l["heard"] == ADDRESS && l["side"] == "yours" && l["typed"] == true));
+    soon("translated", || typed_line(&t, ADDRESS).unwrap()["said"] == "花园路12号");
+    // in their language already: read as it is
+    tell("花园路14号").unwrap();
+    assert_eq!(typed_line(&t, "花园路14号").unwrap()["said"], "花园路14号");
+    assert!(t.running());
+    hear_until(&t, "two more spoken", || lines(&t).iter().filter(|l| l["typed"] == false).count() >= 3);
+    assert!(lines(&t)[0]["heard"].as_str().unwrap().starts_with(first["heard"].as_str().unwrap()), "the first line is still the first");
+    assert_eq!(*p.said.lock().unwrap(), [], "the voice says none of it by itself");
+    // after Stop too, and what was typed stays over the next Start
+    ask(&t, json!({ "do": "stop" }));
+    tell("Yes, go straight and turn left at the bank.").unwrap();
+    soon("translated after Stop", || typed_line(&t, "Yes, go straight and turn left at the bank.").is_some_and(|l| l["said"] == "有，直走，到银行左转。"));
+    let before = lines(&t).len();
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "it goes on", || lines(&t).len() > before);
+    assert!(typed_line(&t, ADDRESS).is_some());
+    let numbers: std::collections::BTreeSet<u64> = lines(&t).iter().map(|l| l["line"].as_u64().unwrap()).collect();
+    assert_eq!(numbers.len(), lines(&t).len(), "no line's number comes twice");
+    assert!(tell(&"x".repeat(501)).is_err());
+    let text = t.text().unwrap();
+    assert!(text.contains(&format!("You: {ADDRESS}\n    ")) && text.contains("You: 花园路14号\nYou"), "{text}");
+    ask(&t, json!({ "do": "stop" }));
+}
+
+#[test]
+fn a_lock_wipes_what_is_typed_into_a_talk_and_none_is_taken_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    // a piece that takes ten minutes
+    let (t, _) = translator(dir.path(), Plan { slow: Duration::from_secs(600), ..Plan::default() }, phone());
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "tell", "text": "Where are we now?" }));
+    std::thread::sleep(Duration::from_millis(100));
+    let from = Instant::now();
+    t.over();
+    assert!(from.elapsed() < Duration::from_millis(300), "{:?}", from.elapsed());
+    assert!(lines(&t).is_empty());
+    assert_eq!(t.handle(&json!({ "do": "tell", "text": "no" })).unwrap_err(), "locked");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lines(&t).is_empty());
+}
+
+#[test]
+fn a_low_battery_is_said_once_in_a_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    // looked at every 200 ms, said for 400
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { patience: Some(Duration::from_secs(2)), ..phone() });
+    let said = |t: &Arc<Translate>| state(t)["battery"].clone();
+    p.battery.store(11, Ordering::SeqCst);
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    assert_eq!(said(&t), json!(null));
+    p.battery.store(10, Ordering::SeqCst);
+    // while words come, too
+    hear_until(&t, "low", || said(&t) == 10);
+    p.battery.store(5, Ordering::SeqCst);
+    hear_until(&t, "said long enough", || said(&t) == json!(null));
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "start" }));
+    for _ in 0..12 {
+        t.hear(&[0; 3840]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(said(&t), json!(null), "the same talk goes on: said already");
+    }
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "clear" }));
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "a new talk says it again", || said(&t) == 5);
     ask(&t, json!({ "do": "stop" }));
 }

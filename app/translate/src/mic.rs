@@ -38,6 +38,9 @@ impl Host for Phone {
     fn short(&self) -> bool {
         android::memory_short()
     }
+    fn battery(&self) -> Option<u8> {
+        android::battery()
+    }
     fn metered(&self) -> bool {
         android::metered()
     }
