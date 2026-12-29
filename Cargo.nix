@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-backup-testing" = rec {
+      packageId = "commonty-backup-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-backup-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-buckets" = rec {
       packageId = "commonty-buckets";
       build = internal.buildRustCrateWithFeatures {
@@ -6390,6 +6400,10 @@ rec {
             packageId = "commonty-app-authn";
           }
           {
+            name = "commonty-app-backup";
+            packageId = "commonty-app-backup";
+          }
+          {
             name = "commonty-app-computers";
             packageId = "commonty-app-computers";
           }
@@ -6738,7 +6752,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" "Win32_System_Power" "Networking_Connectivity" ];
           }
           {
             name = "zbus";
@@ -6835,6 +6849,10 @@ rec {
             features = [ "http1" "tokio" ];
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -6854,6 +6872,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
           }
           {
             name = "commonty-storage";
@@ -6878,6 +6900,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6900,6 +6926,12 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [
@@ -7019,6 +7051,11 @@ rec {
             name = "libc";
             packageId = "libc";
             target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
           {
             name = "serde_json";
@@ -8861,6 +8898,22 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8869,8 +8922,16 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "commonty-projects";
             packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -8906,10 +8967,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
-          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -8917,6 +8974,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "commonty-storage-net";
@@ -9132,6 +9193,27 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-backup-testing" = rec {
+        crateName = "commonty-backup-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-backup-disk";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/backup/testing; };
+        dependencies = [
+          {
+            name = "commonty-backup";
+            packageId = "commonty-backup";
+            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
 
@@ -18065,9 +18147,9 @@ rec {
       };
       "field-offset" = rec {
         crateName = "field-offset";
-        version = "0.3.6";
+        version = "0.3.8";
         edition = "2015";
-        sha256 = "0zq5sssaa2ckmcmxxbly8qgz3sxpb8g1lwv90sdh1z74qif2gqiq";
+        sha256 = "0v2r1gnfrncc2cd80azr89zg3cvvrs13dfkklcyb749ghp2rg2dd";
         libName = "field_offset";
         authors = [
           "Diggory Blake <diggsey@googlemail.com>"
@@ -18076,12 +18158,6 @@ rec {
           {
             name = "memoffset";
             packageId = "memoffset";
-          }
-        ];
-        buildDependencies = [
-          {
-            name = "rustc_version";
-            packageId = "rustc_version";
           }
         ];
 
@@ -50200,7 +50276,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Networking" "Networking_Connectivity" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";
@@ -53148,9 +53224,9 @@ rec {
       };
       "zbus" = rec {
         crateName = "zbus";
-        version = "5.19.0";
+        version = "5.19.1";
         edition = "2024";
-        sha256 = "01sram5sgwsg3x8mghx77cjbsfa2c10mar7fnzj23d2w0xybxd2x";
+        sha256 = "02rv4lrw6mcih6yn9bbb8n7kzi8f21r91vw4yap584nlkyqrk81d";
         authors = [
           "Zeeshan Ali Khan <zeeshanak@gnome.org>"
         ];
@@ -53317,9 +53393,9 @@ rec {
       };
       "zbus_macros" = rec {
         crateName = "zbus_macros";
-        version = "5.19.0";
+        version = "5.19.1";
         edition = "2024";
-        sha256 = "0h4gr26kyhdyn503rgg8h44sjxm8d6n8qbzpd0cdzrmd15fn7419";
+        sha256 = "1nxba1icr9j2fmd27ax29w1kly6chhl2n5jdw974vq20ad31dj3d";
         procMacro = true;
         authors = [
           "Marc-André Lureau <marcandre.lureau@redhat.com>"

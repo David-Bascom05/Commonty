@@ -63,6 +63,9 @@ pub fn router(app: App) -> Router {
         .route("/{owner}/{repo}/archive/{*file}", get(public::archive))
         .route("/{owner}/{repo}/commits.atom", get(pages::commits_feed))
         .route("/{owner}/{repo}/releases.atom", get(pages::releases_feed))
+        .route("/{owner}/{repo}/releases/latest", get(newest_release))
+        .route("/{owner}/{repo}/releases/latest/download/{name}", get(newest_file))
+        .route("/{owner}/{repo}/releases/download/{*file}", get(release_file))
         .route("/robots.txt", get(pages::robots))
         .route("/sitemap.xml", get(pages::sitemap))
         .route("/_/{*file}", get(pages::site_file))
@@ -267,6 +270,56 @@ async fn runs(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> R
         })
         .collect();
     json_out(StatusCode::OK, json!({ "schema": 1, "runs": out }))
+}
+
+// The newest release that is not a pre-release
+fn newest(e: &Entry) -> Option<&commonty_git::releases::Release> {
+    e.releases.iter().find(|r| !r.prerelease)
+}
+
+// Its place on the releases page
+async fn newest_release(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let Some(rel) = newest(&e) else { return err(StatusCode::NOT_FOUND, "no release yet") };
+    let mut resp = StatusCode::FOUND.into_response();
+    // the card's own names and a tag, percent-encoded: never another site
+    let to = format!("/{}/{}/releases#{}", e.card.owner, e.card.name, pages::encoded(&rel.tag));
+    if let Ok(v) = HeaderValue::from_str(&to) {
+        resp.headers_mut().insert(header::LOCATION, v);
+    }
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+// A release's file at an address that stays: by its tag, or the newest's
+async fn newest_file(State(app): State<App>, Path((o, r, name)): Path<(String, String, String)>, headers: HeaderMap) -> Response {
+    file_of(&app, &o, &r, &headers, &name, newest).await
+}
+
+async fn release_file(State(app): State<App>, Path((o, r, file)): Path<(String, String, String)>, headers: HeaderMap) -> Response {
+    // a tag may have slashes, a file's name has none
+    let Some((tag, name)) = file.rsplit_once('/') else { return err(StatusCode::NOT_FOUND, "no such file") };
+    file_of(&app, &o, &r, &headers, name, |e| e.releases.iter().find(|r| r.tag == tag)).await
+}
+
+async fn file_of(app: &App, o: &str, r: &str, headers: &HeaderMap, name: &str, of: impl Fn(&Entry) -> Option<&commonty_git::releases::Release>) -> Response {
+    let e = match served(app, o, r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let Some(oid) = of(&e).and_then(|r| r.assets.iter().find(|a| a.name == name)).map(|a| a.oid.clone()) else {
+        return err(StatusCode::NOT_FOUND, "no such file in that release");
+    };
+    let mut resp = send_object(e, oid, headers).await;
+    if resp.status() == StatusCode::OK {
+        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", pages::encoded(name))) {
+            resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+        }
+    }
+    resp
 }
 
 // The repository's published releases, newest first (docs/design/ci.md,
@@ -670,12 +723,16 @@ async fn lfs_object(
     let Some(e) = app.entry(&o, repo_name(&r)) else {
         return lfs_err(StatusCode::NOT_FOUND, "no such public repository");
     };
+    send_object(e, oid, &headers).await
+}
+
+async fn send_object(e: Entry, oid: String, headers: &HeaderMap) -> Response {
     let Some(obj) = e.lfs.get(&oid).cloned() else {
         return lfs_err(StatusCode::NOT_FOUND, "no such object in this repository");
     };
     // a few at once, a few per repository and per client; a client that
     // stops reading, or reads too slowly, is let go
-    let client = client_of(&headers);
+    let client = client_of(headers);
     let Some(counted) = Sending::take(vec![
         (format!("repo {}/{}", e.card.owner, e.card.name), MOST_SENDING_REPO),
         (format!("client {client}"), MOST_SENDING_CLIENT),

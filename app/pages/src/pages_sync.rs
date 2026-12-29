@@ -213,7 +213,7 @@ pub struct Syncing {
     missed: HashSet<String>,
     // refused objects that this device did not sign, also under its name:
     // any device of the account can put one there. They hold no edit back
-    foreign: HashSet<String>,
+    pub(super) foreign: HashSet<String>,
     // the highest listed name of this device's that cannot be read now
     named: HashMap<(DocId, bool), u64>,
     // whether storage's list was looked at for this device's own names since
@@ -259,7 +259,7 @@ pub struct Syncing {
     problems: Vec<String>,
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
-    refused_at: HashMap<String, (u64, u64, Vec<u8>)>,
+    pub(super) refused_at: HashMap<String, (u64, u64, Vec<u8>)>,
     // which writing of an object was refused: another under its name is read
     refused_as: HashMap<String, Option<(u64, u64)>>,
 }

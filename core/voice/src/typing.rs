@@ -36,6 +36,13 @@ fn typeable(c: char) -> bool {
     }
 }
 
+/// Whether a space belongs between two texts typed one after the other: not where the first ends with one or with a line break, and not
+/// beside a script that writes none between words or sentences (Chinese, Japanese, Thai, Lao, Khmer, Burmese).
+pub fn spaced(before: &str, after: &str) -> bool {
+    let none = |c: char| c.is_whitespace() || matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{2e80}'..='\u{312f}' | '\u{31a0}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}');
+    before.chars().next_back().is_some_and(|c| !none(c)) && after.chars().next().is_some_and(|c| !none(c))
+}
+
 /// The text on one line: a space for every line break, of whatever kind, and for every tab, and none at its end. What goes anywhere a line break may
 /// run what was typed or send it, typed or pasted.
 pub fn on_one_line(text: &str) -> String {
@@ -146,6 +153,14 @@ pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_space_stands_between_two_texts_where_their_script_has_one() {
+        for (a, b, yes) in [("matter.", "Near the fire", true), ("one", "two", true), ("Ja.", "\u{201e}Gut\u{201c}", true), ("\u{c88b}\u{c544}\u{c694}.", "\u{b124}", true), ("matter. ", "Near", false), ("matter.\n", "Near", false),
+            ("one", " two", false), ("", "two", false), ("one", "", false), ("\u{4f60}\u{597d}\u{3002}", "\u{518d}\u{89c1}", false), ("OK", "\u{597d}", false), ("\u{597d}\u{ff01}", "OK", false), ("\u{e14}\u{e35}", "\u{e04}\u{e23}", false)] {
+            assert_eq!(super::spaced(a, b), yes, "{a:?} {b:?}");
+        }
+    }
 
     #[test]
     fn a_lock_in_the_middle_ends_the_typing_at_that_key() {

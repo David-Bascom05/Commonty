@@ -96,3 +96,34 @@ fn several_layers_say_together_what_is_shown() {
     let round = page("", "/X Do", "<< /Type /OCMD /VE [/And [/Or 13 0 R 13 0 R] 10 0 R] >>");
     assert_eq!(seen(&round).1, "in the form");
 }
+
+#[test]
+fn a_layer_switched_is_so_everywhere_until_it_is_let_go() {
+    let d = page("/OFF [11 0 R] /Order [(no) 10 0 R [(Under) 11 0 R] 10 0 R 5 0 R]", BOTH, ONE);
+    let said = |d: &Document| d.layers().iter().map(|l| (l.name.clone(), l.depth, l.layer)).collect::<Vec<_>>();
+    assert_eq!(said(&d), [("One".into(), 0, Some((10, true))), ("Under".into(), 0, None), ("Two".into(), 1, Some((11, false)))]);
+    assert!(d.show_layer(11, true) && d.show_layer(10, false));
+    assert_eq!(seen(&d), ([WHITE, BLUE], "second".into(), 0));
+    // what an update makes of it keeps that, another file does not
+    let more = [d.data(), b"\n% more\n"].concat();
+    assert_eq!(seen(&d.changed(more, &Cancel::new()).unwrap()).1, "second");
+    assert_eq!(seen(&d.changed(page("", BOTH, ONE).data().to_vec(), &Cancel::new()).unwrap()).1, "first|second");
+    d.show_layers_as_told();
+    assert_eq!(seen(&d).1, "first");
+    // no layer, a locked one, and one of a group
+    assert!(!d.show_layer(5, true) && !d.show_layer(99, false));
+    let d = page("/Locked [10 0 R]", BOTH, ONE);
+    assert!(!d.show_layer(10, false) && d.layers()[0].locked && seen(&d).1 == "first|second");
+    let d = page("/OFF [11 0 R] /RBGroups [[10 0 R 11 0 R]]", BOTH, ONE);
+    assert!(d.show_layer(11, true) && seen(&d).1 == "second");
+    assert!(d.show_layer(11, false) && seen(&d).1.is_empty());
+}
+
+#[test]
+fn a_list_of_layers_that_nests_without_end_or_is_none_ends() {
+    let deep = format!("/Order {}10 0 R{}", "[".repeat(60), "]".repeat(60));
+    // past the deepest it is not read, and all of them are listed
+    assert_eq!(page(&deep, BOTH, ONE).layers().len(), 2);
+    assert_eq!(page("/Order 12 0 R", BOTH, "[12 0 R 10 0 R 12 0 R]").layers().iter().filter(|l| l.layer.is_some()).count(), 1);
+    assert_eq!(page("/Order (none)", BOTH, ONE).layers().len(), 2);
+}

@@ -3,6 +3,7 @@
 use super::sending::count;
 use super::several::{keep, receive, second, text, ID};
 use super::*;
+use crate::drafts::older::opens;
 use crate::records;
 
 fn at(d: &Device, when: Option<u64>) {
@@ -65,6 +66,27 @@ fn at_its_time_it_goes_from_the_devices_that_are_open_and_arrives_once() {
     }
     receive(bob);
     assert_eq!(count(&bob.0, false, "Garden"), 1);
+}
+
+// an older version knows no time: it does not show it as a draft that stays
+#[test]
+fn an_older_version_does_not_open_one_that_goes_by_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    keep(ann, &text("bob", "", "", "at ten"));
+    assert!(opens(ann, ID), "a plain draft is as before");
+    let when = records::now() + 3600;
+    at(ann, Some(when));
+    assert!(!opens(ann, ID));
+    // left as it was opened, it goes all the same
+    let same: DraftText = serde_json::from_value(ann.mail(&Mail::DraftOpen { id: ID.into() }).unwrap()).unwrap();
+    assert_eq!(same, DraftText { goes: true, ..text("bob", "", "", "at ten") });
+    keep(ann, &same);
+    assert_eq!((opens(ann, ID), row(ann).0), (false, json!(when)));
+    // changed, it does not go, and is a plain one again
+    keep(ann, &text("bob", "", "", "at eleven"));
+    assert_eq!((opens(ann, ID), row(ann).0), (true, Value::Null));
 }
 
 #[test]

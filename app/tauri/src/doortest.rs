@@ -11,7 +11,8 @@
 //! - every call answers within CALL_MOST.
 //!
 //! Between the two, the device is unlocked with its PIN and the marker is
-//! read back, so the two locked rounds cannot pass on an empty device.
+//! read back, so the two locked rounds cannot pass on an empty device; a
+//! backup is made and put back too (backupstest.rs).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_core::commands::WHILE_LOCKED;
@@ -173,18 +174,17 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),
-        ("buckets", json!({ "action": { "do": "key", "bucket": "my-backups", "name": "x", "under": "", "may": "read" } })),
-        ("buckets", json!({ "action": { "do": "replace", "id": id } })),
-        ("buckets", json!({ "action": { "do": "stop", "id": id } })),
         ("buckets", json!({ "action": { "do": "waiting" } })),
         ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
-        ("git_keys", json!({ "action": { "do": "list" } })),
-        ("git_keys", json!({ "action": { "do": "key", "name": "x", "repos": ["x"], "write": false, "force": false, "delete": false } })),
-        ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
-        ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
+        ("api_keys", json!({ "action": { "do": "list" } })),
+        ("api_keys", json!({ "action": { "do": "key", "name": "x", "buckets": { "names": ["my-backups"], "under": "", "may": "read" } } })),
+        ("api_keys", json!({ "action": { "do": "key", "name": "x", "repos": { "names": ["x"] } } })),
+        ("api_keys", json!({ "action": { "do": "replace", "id": id } })),
+        ("api_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
+        ("git_add", json!({ "action": { "do": "releaseAdd", "repo": "x", "tag": "v1" } })),
         ("git_save", json!({ "action": { "do": "bytes", "repo": "x", "ref": "main", "path": "a.pdf" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
@@ -234,6 +234,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "place", "id": "x", "to": "again" } })),
         ("files", json!({ "action": { "do": "name", "space": "00", "names": [{ "thing": "00", "from": "notes.txt", "to": "x" }] } })),
         ("files", json!({ "action": { "do": "bin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
+        ("files", json!({ "action": { "do": "acrossReaders", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "across", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }], "to": "00" } })),
+        ("files", json!({ "action": { "do": "acrossBack", "ids": ["00"] } })),
         ("files", json!({ "action": { "do": "unbin", "space": "00", "items": [{ "thing": "00", "name": "notes.txt" }] } })),
         ("here", json!({ "action": { "do": "list" } })),
         ("here", json!({ "action": { "do": "size", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
@@ -405,14 +408,14 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "people", "share", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
+            "open", "read", "behind", "people", "share", "share_ready", "unshare", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_put_back", "history_restore", "import_plan", "import_page", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines", "put_template",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
             "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "blanks", "edges", "bared", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
@@ -423,23 +426,28 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[
             "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
-            "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "gitRepos",
-            "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "list", "logTime",
-            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "picture", "pictureShow", "postUpdate", "project",
+            "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "guests", "gitRepos",
+            "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "linkFromGit", "linkedFromGit", "list", "logTime",
+            "milestone", "money", "move", "moveTeam", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "pickIssues", "picture", "pictureShow", "postUpdate", "editUpdate", "deleteUpdate", "answerUpdate", "project",
             "projectLinks", "react", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach", "shape",
-            "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
+            "issueTemplate", "projectTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
             "unrelate", "workload",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
-            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen",
+            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "project", "projectSet", "projectFile", "projectFileOff", "projectDelete",
             "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
+        ("backups", &[
+            "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore",
+            "delete", "undelete", "settings", "suggest", "chooseFolders", "addFolders",
+        ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
@@ -464,7 +472,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
-            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
+            "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),
@@ -509,6 +517,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("runWorkflow", r#","workflow":"ci.yml""#),
         repo("runSave", r#","run":"a1","name":"a""#),
         repo("releaseDelete", r#","tag":"v1""#),
+        repo("releaseAdd", r#","tag":"v1""#),
+        repo("releaseRemove", r#","tag":"v1","name":"a""#),
         repo("releaseSave", r#","tag":"v1","name":"a""#),
         repo("libraryAdd", r#","path":"a","ref":"main","visibility":"me""#),
         repo("packageDelete", r#","kind":"npm","name":"a","version":"1""#),
@@ -555,6 +565,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"searchCode","q":"x"}"#,
             r#"{"do":"notifications"}"#,
             r#"{"do":"activity"}"#,
+            r#"{"do":"left"}"#,
+            r#"{"do":"left","keep":true}"#,
+            r#"{"do":"delete","repo":"a","both":true}"#,
+            r#"{"do":"deleteEarlier","repo":"a"}"#,
             r#"{"do":"notificationsRead","upto":1}"#,
             r#"{"do":"stars","show":true}"#,
             r#"{"do":"libraryUpdate","name":"a"}"#,
@@ -798,6 +812,12 @@ pub fn run(app: tauri::AppHandle) {
         match ask(&window, n, "list_things", &json!({})) {
             Some((true, t)) if t.contains(MARKER) => {}
             other => bad.push(format!("unlocked, the marked file is not listed: {other:?}")),
+        }
+        // the one place with a real device in a real window: a backup through it
+        #[cfg(desktop)]
+        if let Err(e) = crate::backupstest::whole(&app) {
+            eprintln!("door test: {e}");
+            bad.push(e);
         }
         n += 1;
         match ask(&window, n, "lock", &json!({})) {

@@ -19,4 +19,4 @@ Click its poster, then **Remove from library** or **Remove show**. **Undo** brin
 ## If something goes wrong
 
 - A wrong poster: the name or year was read wrong. Remove it and add it again with the right ones.
-- No posters at all: open **Settings**, then **Movies**, and check **Look up posters and details**.
+- No posters at all: open Movies settings from the menu at the top right, and check **Look up posters and details**.

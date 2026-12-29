@@ -250,3 +250,27 @@ fn the_stars_given_before_follow_a_hidden_list() {
     }
     assert_eq!(ask(&d, json!({ "do": "star", "repo": "starred-garden" })).unwrap()["starred"], true);
 }
+
+/// A laptop made a repository and was taken off the account here: behind the
+/// sync its records are looked at, and it is there as before
+#[test]
+fn a_repository_stays_when_the_device_that_made_it_leaves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(&tmp.path().join("phone"));
+    let mut laptop = second(&d, &tmp.path().join("laptop"), &slow);
+    let fresh = commonty_git::repo::Fresh::sync(&mut laptop, 0);
+    commonty_git::repo::create(&mut laptop, "orchard", "maria", "Pears", false, &fresh).unwrap();
+    laptop.sync().unwrap();
+    until_whole(&d);
+    let there = || ask(&d, json!({ "do": "repos" })).unwrap().to_string().contains("\"orchard\"");
+    assert!(there(), "not there to begin with");
+    d.with_client_mut(|c| {
+        let id = c.account().devices().iter().find(|m| m.sign == laptop.device_key().public()).map(|m| format!("{:x}", m.id)).unwrap();
+        c.revoke(&id).map(|_| ()).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    crate::left::look(&d);
+    assert!(there(), "gone with the laptop");
+    let waiting = d.with_client(|c| Ok(c.left_waiting("git").map_err(|e| e.to_string())?.len())).unwrap();
+    assert_eq!(waiting, 0, "looked at again and again");
+}

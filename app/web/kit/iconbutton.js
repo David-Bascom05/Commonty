@@ -33,7 +33,7 @@ class IconButton extends Kit {
   build() {
     for (const c of ["edge", "primary", "small", "large"]) this.classList.toggle(c, c === this.opt("variant") || c === this.opt("size"));
     const label = this.opt("label", "");
-    this.button = el("button", { type: "button", ariaLabel: label, dataset: { tip: label, ...(this.opt("keys") ? { keys: this.opt("keys") } : {}) } });
+    this.button = el("button", { type: "button", ariaLabel: label, ariaKeyShortcuts: this.opt("keys") ?? null, dataset: { tip: label, ...(this.opt("keys") ? { keys: this.opt("keys") } : {}) } });
     this.append(this.button);
     this.shows();
   }

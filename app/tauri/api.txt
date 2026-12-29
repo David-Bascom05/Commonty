@@ -68,6 +68,24 @@ crate::background: #[cfg(desktop)] pub fn tray(app: &tauri::App) -> tauri::Resul
 crate::background: #[cfg(desktop)] pub fn unanswered(app: &AppHandle, running: Option<commonty_app_device::instance::Running>)
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::backups: impl BackupsExt for Device
+crate::backups: impl OfSitting for Held
+crate::backups: pub trait BackupsExt
+crate::backups: pub trait BackupsExt :: fn backup_me(&self) -> Result<String, String>
+crate::backups: pub trait BackupsExt :: fn backup_running(&self, on: bool)
+crate::backups: pub trait BackupsExt :: fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_estimate(&self) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_tick(&self, app: &tauri::AppHandle)
+crate::backups: pub trait BackupsExt :: fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_view(&self) -> Value
+crate::backups: pub trait BackupsExt :: fn folder_plan(&self) -> Result<Plan, String>
+crate::backups: pub trait BackupsExt :: fn save_to_files(&self, store: &ClientStore, e: &Entry, path: &str, done: &mut Restored)
+crate::backups: pub trait BackupsExt :: fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String>
+crate::backupstest: pub fn whole(app: &tauri::AppHandle) -> Result<(), String>
 crate::clipboard: pub const BEHIND: &str
 crate::clipboard: pub use system::can
 crate::clipboard: pub use system::put
@@ -90,7 +108,9 @@ crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn api_keys(app: tauri::AppHandle, action: keys::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -103,7 +123,7 @@ crate::commands: pub fn file_token(device: State<'_, Device>) -> Result<String, 
 crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
-crate::commands: pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String>
+crate::commands: pub fn git_add(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -123,7 +143,7 @@ crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, ind
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
 crate::commands: pub fn opened_code() -> Option<String>
-crate::commands: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
+crate::commands: pub fn opened_note(device: State<'_, Device>, done: Option<Noted>) -> Result<Option<Noted>, String>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
 crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -246,7 +266,7 @@ crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), Strin
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
 crate::pdf: pub const PICTURES: [&str; 3]
-crate::pdf: pub const WRITES: [&str; 14]
+crate::pdf: pub const WRITES: [&str; 15]
 crate::pdf: pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
@@ -259,8 +279,12 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
+crate::projects: pub struct Beside
+crate::save: #[cfg(not(target_os = "android"))] pub fn pick(app: &tauri::AppHandle, title: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
+crate::save: #[cfg(target_os = "android")] pub fn pick(_: &tauri::AppHandle, _: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
 crate::save: pub fn bytes_of(answer: &Value) -> Result<Vec<u8>, String>
 crate::save: pub fn of_passwords(action: &Value) -> Option<&str>
@@ -367,9 +391,12 @@ crate::walk_pdf: pub fn scheme(path: String, responder: tauri::UriSchemeResponde
 crate::walk_people: pub fn blocked(name: &str) -> bool
 crate::walk_people: pub fn people(action: &Value) -> Result<Value, String>
 crate::walk_people: pub fn set(value: &Value)
+crate::walk_projects: impl Access for Family
+crate::walk_projects: impl Two
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>
+crate::walk_save: pub fn pick(name: &str, bytes: &[u8], picture: &'static str) -> Result<Vec<(String, PathBuf)>, String>
 crate::walk_save: pub fn save(name: &str, bytes: &[u8], picture: &'static str) -> Result<Value, String>
 crate::walk_save: pub fn saved() -> Result<Value, String>
 crate::walk_ssh: impl Backend for App

@@ -220,8 +220,9 @@ export const photo = {
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
-    // added) stays what is shown, alone, never replaced by another
-    ready().then(() => p.among ?? month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
+    // added) stays what is shown, alone, never replaced by another; so does one
+    // opened from another app, which knows no month
+    ready().then(() => p.among ?? (p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

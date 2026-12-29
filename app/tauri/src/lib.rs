@@ -57,6 +57,10 @@ mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
+mod walk_backups;
+mod backups;
+#[cfg(desktop)]
+mod backupstest;
 mod projects;
 mod walk_ai;
 mod save;
@@ -152,9 +156,11 @@ fn handler() -> Handler {
         commands::computers,
         commands::ai,
         commands::crash,
+        commands::backups,
         commands::buckets,
-        commands::git_keys,
+        commands::api_keys,
         commands::git_save,
+        commands::git_add,
         commands::projects,
         commands::passwords,
         commands::people,
@@ -191,13 +197,21 @@ fn gated(real: Handler) -> Handler {
     })
 }
 
-/// Behind the screen; one that did not work is said again as new
+/// Archive in mails' notices, behind the screen: each stays until it is done,
+/// also over a lock. One that does not work is said again as new
 #[cfg(target_os = "android")]
-fn archive_noted(device: &Device, id: String) {
-    let mark = commonty_app_core::commands::Mail::MarkAll { ids: vec![id], read: None, spam: None, archived: Some(true), trashed: None };
-    if let Err(e) = device.mail(&mark) {
-        eprintln!("mail: not archived from its notice: {e}");
-        android::notify_mail(serde_json::json!({ "count": 1 }));
+fn archive_noted(device: &Device) {
+    let presses = &commonty_app_device::presses::ARCHIVED;
+    while let Some(note) = device.is_unlocked().then(|| presses.first()).flatten() {
+        let mark = commonty_app_core::commands::Mail::MarkAll { ids: vec![note.id.clone()], read: None, spam: None, archived: Some(true), trashed: None };
+        if let Err(e) = device.in_one_sitting(|| device.mail(&mark)) {
+            if !device.is_unlocked() {
+                return;
+            }
+            eprintln!("mail: not archived from its notice: {e}");
+            android::notify_mail(serde_json::json!({ "count": 1 }));
+        }
+        presses.done(&note);
     }
 }
 
@@ -578,6 +592,8 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    // device backups' schedule, and one a lock stopped (backups.rs)
+                    backups::BackupsExt::backups_tick(&*device, &handle);
                 });
             }
 
@@ -645,10 +661,9 @@ pub fn run() {
                                 off = Default::default();
                             }
                             android::unlocked(device.is_unlocked());
-                            // Archive in a mail's notice
-                            if let Some(id) = device.is_unlocked().then(android::archive_noted).flatten() {
-                                archive_noted(&device, id);
-                            }
+                            // Archive in mails' notices
+                            android::gather_presses();
+                            archive_noted(&device);
                             // an FCM ping while unlocked: follow and look again now
                             if device.is_unlocked() && android::push_woken() {
                                 device.feed.signal(feed::Pending { gap: true, ..Default::default() });

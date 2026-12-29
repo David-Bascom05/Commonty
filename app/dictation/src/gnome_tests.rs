@@ -155,8 +155,8 @@ fn a_held_key_is_one_press_until_it_is_let_go() {
     assert!(h.held() && h.let_go(at(3500)) && !h.held() && !h.let_go(at(4000)), "let go once");
     // pressed again to end what a tap began, and held while the text is written
     assert_eq!(h.came(at(6000)), Came::Press);
-    h.passed(at(6700));
-    assert_eq!(h.came(at(6735)), Came::Again, "nothing new begins with it");
+    assert_eq!((h.came(at(6510)), h.came(at(6545))), (Came::Unsure, Came::Again), "nothing new begins with it");
+    assert_eq!(h.came(at(6735)), Came::Again);
     assert!(h.let_go(at(7300)));
     assert_eq!(h.came(at(7400)), Came::Press);
 }
@@ -183,4 +183,25 @@ fn a_key_that_gnome_itself_uses_is_refused_with_what_it_does() {
     // put there later, in GNOME's settings
     f.put(KEYS_OF, "calculator-static", "['f7']");
     assert_eq!(taken(&f, "F7").as_deref(), Some("\u{201c}calculator\u{201d}"));
+}
+
+#[test]
+fn an_appimage_is_named_only_by_the_program_that_lies_in_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |p: &str| tmp.path().canonicalize().unwrap().join(p);
+    std::fs::create_dir_all(at(".mount_Common/usr/bin")).unwrap();
+    std::fs::create_dir_all(at(".mount_Commonty2")).unwrap();
+    std::os::unix::fs::symlink(at(".mount_Common"), at("link")).unwrap();
+    let image = PathBuf::from("/home/me/Commonty.AppImage");
+    let of = |this: PathBuf, folder: Option<PathBuf>| program_of(this, Some(image.clone()), folder);
+    let inside = at(".mount_Common/usr/bin/commonty-app");
+    assert_eq!(of(inside.clone(), Some(at(".mount_Common"))), image);
+    assert_eq!(of(inside.clone(), Some(at("link"))), image, "the folder by another name");
+    // started out of another AppImage, which left its two names
+    let mine = PathBuf::from("/usr/bin/commonty-app");
+    for folder in [Some(at(".mount_Common")), Some(at("gone")), Some("/".into()), Some("".into()), None] {
+        assert_eq!(of(mine.clone(), folder), mine);
+    }
+    assert_eq!(of(at(".mount_Commonty2/app"), Some(at(".mount_Common"))), at(".mount_Commonty2/app"));
+    assert_eq!(program_of(inside.clone(), None, Some(at(".mount_Common"))), inside);
 }
