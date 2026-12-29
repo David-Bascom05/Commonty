@@ -39,7 +39,8 @@ tests: `cargo test -p commonty-app-device --doc`.
   `waits_for_room` is for the app to say so. Before others read it: `on_boxes`.
 - Any other file over 32 MB goes to storage itself (`with_client_mut_bg` or
   `with_client_lent`, and `put_reader`), which is refused while locked and
-  waits for a sync. Say "saved" only when that returns.
+  waits for a sync. Say "saved" only when that returns. The copy here stays until a box has the file, unless the disk is nearly
+  full: after Forgot PIN, which makes the storage anew, it goes into that one.
 
 Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show
 (or are one file beside it, `.commonty/<app>-…`).

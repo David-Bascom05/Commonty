@@ -1040,6 +1040,9 @@ crate::client::seen: impl Client :: pub fn rename_folder_seen(&mut self, from: &
 crate::client::seen: impl Client :: pub fn rename_seen(&mut self, seen: VersionId, to: &str, over: Option<VersionId>) -> Result<Option<VersionId>, Error>
 crate::client::seen: impl Client :: pub fn version_at(&self, name: &str) -> Option<VersionId>
 crate::client::take: #[derive(Default)] pub struct SoFar
+crate::client::take: impl Client
+crate::client::take: impl Client :: pub fn has_content<R: Read>(&self, path: &str, open: impl Fn() -> Result<R, Error>) -> Result<bool, Error>
+crate::client::take: impl Client :: pub fn safe_on_boxes(&mut self, path: &str) -> bool
 crate::client::take: impl SoFar
 crate::client::take: impl SoFar :: pub fn reader(self, c: &Client) -> impl Read + '_
 crate::client::take: pub const STEP: usize
