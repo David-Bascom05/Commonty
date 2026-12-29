@@ -32,5 +32,5 @@ ln -sf /root/dictation-session "$root/usr/bin/commonty-app"
 rm -f "$root/tmp/term" "$root/tmp/field"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
-timeout 118 chroot "$root" env LIMIT=100 bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
+timeout 150 chroot "$root" env LIMIT=130 bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
 ! grep -q panicked "$root/tmp/out/dictation.log"

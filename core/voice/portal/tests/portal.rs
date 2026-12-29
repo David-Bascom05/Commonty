@@ -347,6 +347,19 @@ fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
         Err(())
     })();
     assert!(ended.is_err() && now.lock().unwrap().0 == 1);
+    // KWin makes a map for a character once more after the person's layout is back, which puts them on the first
+    let first = first_layout(Some(&b.1)).unwrap();
+    first.through().unwrap();
+    let n = now.clone();
+    let late = std::thread::spawn(move || {
+        while n.lock().unwrap().0 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        n.lock().unwrap().0 = 0;
+    });
+    drop(first);
+    late.join().unwrap();
+    assert_eq!(now.lock().unwrap().0, 1);
     // the first is in use: nothing is changed
     *now.lock().unwrap() = (0, vec![]);
     drop(first_layout(Some(&b.1)).unwrap());

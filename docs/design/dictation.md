@@ -404,6 +404,10 @@ memory for "Try again" until the next recording or a lock.
   KWin presses a key as in the first layout, whichever is in use, so
   Dictation goes to the first while it types and back when it ends, also
   after a lock or an error (`org.kde.keyboard`).
+  For each character the first layout lacks KWin makes two maps, long after
+  the portal has answered; so Dictation asks it for the layout after each
+  key and goes on when it answers. Then nothing is left to type when a lock
+  comes, or when the person's layout is set again.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a

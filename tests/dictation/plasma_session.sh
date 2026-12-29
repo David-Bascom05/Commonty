@@ -11,7 +11,7 @@ context.modules = [ { name = libpipewire-module-loopback args = { audio.position
   capture.props = { node.name = "ear" target.object = "speaker" stream.capture.sink = true }
   playback.props = { node.name = "mic" media.class = "Audio/Source" } } } ]
 C
-printf '[Layout]\nUse=true\nLayoutList=%s\n' "${LAYOUTS:-us,de}" > "$HOME/.config/kxkbrc"
+printf '[Layout]\nUse=true\nLayoutList=%s\n' "${LAYOUTS:-us,de,ru}" > "$HOME/.config/kxkbrc"
 kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket wayland-0 > /tmp/out/shell.log 2>&1 &
 for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.25; done
 sleep 1

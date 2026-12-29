@@ -141,6 +141,22 @@ def main():
     check(fourth == kept and near(fourth, "05-3"), f"with German in use: {fourth!r}")
     check(layout("getLayout") == 1, "and German is in use again")
 
+    # Russian is in use, and KDE makes a keyboard map for each of these letters: it works on them long after it was told the last one
+    russian = " ".join(["съешь ещё этих мягких французских булок"] * 10) + " twenty lazy zebras (really)"
+    d.tell({"do": "setVocabulary", "vocabulary": {"words": [], "corrections": [{"heard": "matter", "written": russian}]}})
+    for n in range(int(os.environ.get("TEXTS", "1"))):
+        layout("setLayout", 2)
+        before = len(read("/tmp/field"))
+        began = said("05-0", True)
+        kept, end = d.now["history"]["records"][0]["text"], time.monotonic() + 20
+        while len(read("/tmp/field")) < before + len(kept) and time.monotonic() < end:
+            time.sleep(0.05)
+        # what KDE still has to do would put them on the first layout now
+        time.sleep(1.5)
+        typed = read("/tmp/field")[before:]
+        check(typed == kept and russian in typed, f"with Russian in use, {len(kept)} characters: {typed[-40:]!r}")
+        check(layout("getLayout") == 2, f"and Russian is in use again, {began:.2f} s after the last word it was kept")
+
     d.tell("lock")
     time.sleep(1.5)
     d.now = {}
