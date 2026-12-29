@@ -174,11 +174,11 @@ impl Client {
     /// for an app's records, never for what may be written or asked now
     pub fn signers_and_left(&self) -> Signers {
         let mut now = self.signers();
-        now.left = self.stays(&now);
+        now.left = self.what_stays(&now);
         now
     }
 
-    fn stays(&self, now: &Signers) -> Stays {
+    fn what_stays(&self, now: &Signers) -> Stays {
         let mut l = self.left.0.lock().unwrap_or_else(|e| e.into_inner());
         let paths: BTreeSet<String> = self.list_under(FOLDER).into_iter().filter(|f| !f.conflict && f.size <= (140 + 64 + 32 * MOST) as u64).map(|f| f.path).take(MOST_LINES).collect();
         for p in &paths {
@@ -200,7 +200,7 @@ impl Client {
     /// Whether this record of a device that left stays: from what is here,
     /// asking no box
     pub fn left_counts(&self, device: &Key, record: &Hash) -> bool {
-        self.stays(&self.signers()).has(device, record)
+        self.what_stays(&self.signers()).has(device, record)
     }
 
     /// How many lines are known: another number, and what was refused before
@@ -236,7 +236,7 @@ impl Client {
         let now = self.signers();
         let dir = self.dir().join(WAITING);
         let ever = self.account().signers_ever();
-        self.stays(&now);
+        self.what_stays(&now);
         let of: Vec<(Key, Hash)> = self.list_under(FOLDER).iter().filter_map(|f| {
             let (d, h) = f.path.strip_prefix(FOLDER)?.split_once('/')?;
             Some((unhex(d)?, unhex(h)?))
@@ -316,7 +316,7 @@ impl Client {
         if !now.accepts(&me.public()) {
             return Err(Error::Refused("this device is not in the account".into()));
         }
-        let stays = self.stays(&now);
+        let stays = self.what_stays(&now);
         let link = self.account().len() as u64;
         let mut made = 0;
         let new: Vec<Hash> = records.iter().filter(|r| !stays.has(&device, r)).copied().collect();
