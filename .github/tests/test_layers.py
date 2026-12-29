@@ -272,9 +272,15 @@ WRITES = {
     "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
-    "app/tauri/src/commands.rs": (3, 0, "no: an original, a PDF's copy, or a page's file, saved where the person picked"),
+    "app/tauri/src/commands.rs": (3, 1, "no: an original, a PDF's copy, or a page's file, saved where the person picked; a translation: `save_file` keeps it in the inbox while a sync has storage"),
+    "app/files/src/sheets.rs": (0, 1, "no: the open spreadsheet has the changes, and stays marked unsaved until storage took them"),
+    "app/dictation/src/lib.rs": (0, 1, "no: a transcript, made from its recording again"),
+    "app/translate/src/lib.rs": (2, 0, "yes: the languages chosen, on this device alone; the mark of a download: no"),
+    "app/translate/src/models.rs": (3, 0, "no: models, fetched again"),
+    "app/translate/src/mic.rs": (1, 0, "no: the phone test's made-up model"),
+    "core/voice/src/models.rs": (1, 0, "yes: which of two models hears, on this device alone; chosen again if lost"),
     "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
-    "app/tauri/src/pdf.rs": (0, 5, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, some pages, smaller, locked): made from it again"),
+    "app/tauri/src/pdf.rs": (0, 9, "no: the open PDF has the changes, and says when they were not saved; the copies made beside it (redacted, some pages, smaller, locked, a page as a picture), its attachments and an album: made from it, or from the pictures, again"),
     "app/tauri/src/page_export.rs": (1, 0, "no: a page saved where the person picked"),
     "app/tauri/src/save.rs": (1, 0, "no: a file saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
@@ -284,7 +290,7 @@ WRITES = {
 
 class Writes(unittest.TestCase):
     def test_an_app_saves_through_core(self):
-        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
+        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/kept_tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
         named = {f: n[:2] for f, n in WRITES.items()}
         more = {f: n for f, n in found.items() if any(a > b for a, b in zip(n, named.get(f, (0, 0))))}
         self.assertEqual(more, {}, "save it with the device's `saves` (app/device/src/saves.rs, docs/design/layers-saving.md)")
