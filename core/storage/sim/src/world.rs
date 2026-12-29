@@ -1015,9 +1015,8 @@ impl<'r> World<'r> {
             let ev = again.change.clone();
             let now = self.now;
             let dev = &mut self.devices[d];
-            let was = |s: &Spot| dev.own.files().iter().find(|f| Spot::own(&f.0) == *s).map(|f| f.1).or_else(|| dev.space.get(&s.path).filter(|_| s.root != Root::Own).map(|f| f.0));
             let from = match &ev {
-                Event::Renamed { from: Target::Store(s), .. } | Event::Deleted { at: Target::Store(s) } => Some((s.clone(), was(s))),
+                Event::Renamed { from: Target::Store(s), .. } | Event::Deleted { at: Target::Store(s) } => Some((s.clone(), again.was)),
                 _ => None,
             };
             match dev.stage.record_again(&dev.tree, &again, now) {
@@ -1056,15 +1055,21 @@ impl<'r> World<'r> {
 
     // each save is there once, and what was sent is done: nothing stays under
     // the name it was to leave, or under one the drive made up on the way
-    fn after_quit(&self, d: usize, saved: &[Content], undone: &[(Spot, Option<Content>)]) -> Result<(), Fail<Kind>> {
+    fn after_quit(&self, d: usize, saved: &[Content], undone: &[(Spot, Option<VersionId>)]) -> Result<(), Fail<Kind>> {
         let dev = &self.devices[d];
         let own = dev.own.files();
         let all: Vec<(Spot, Content)> = own.iter().map(|(p, c, _)| (Spot::own(p), *c)).chain(dev.space.iter().map(|(p, (c, _))| (spot(true, p), *c))).collect();
+        // that very file: another of the same bytes may have the name by then
+        let listed = dev.own.listing().files;
+        let version = |s: &Spot| match s.root {
+            Root::Own => listed.iter().find(|f| f.path == s.path.as_bytes()).and_then(|f| f.version),
+            Root::Space(_) => dev.space.get(&s.path).map(|(c, t)| version_id(c.bytes_hash(), *t)),
+        };
         if let Some(c) = saved.iter().find(|c| all.iter().filter(|(_, x)| x == *c).count() > 1) {
             let at: Vec<String> = all.iter().filter(|(_, x)| x == c).map(|(s, _)| show(s)).collect();
             return Err(self.failure(Kind::Twice, format!("content {} was saved once and is there as {at:?}", c.id)));
         }
-        if let Some(s) = undone.iter().find(|(s, was)| all.iter().any(|(x, c)| x == s && Some(*c) == *was || x.inside(s))).map(|u| &u.0) {
+        if let Some(s) = undone.iter().find(|(s, was)| all.iter().any(|(x, _)| x == s && was.is_some() && version(s) == *was || x.inside(s))).map(|u| &u.0) {
             return Err(self.failure(Kind::Undone, format!("sent before the crash, and {} is still there", show(s))));
         }
         // (another device may be in the middle of its own)

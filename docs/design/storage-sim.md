@@ -156,10 +156,13 @@ Tested: `judge_a_conflict_copy_may_have_another_copys_name`.
 drive's notes of what it sent (`core/drive/src/quit.rs`) are on the simulated
 disk; none is written once the program stopped.
 Exactly: right after the restart, no content saved before the quit is stored
-under two names; a rename or deletion made again has taken the file from its old
-name; and no file this device put aside, holding what it held then, is left
-under the name it was put aside to (`(moving)`). Without the notes, 733 of 6,000 runs fail; with the files put aside not given their names, 2 of 20,000.
-Tested: `core/drive/tests/quit.rs`, on the real client.
+under two names; a rename or deletion made again has taken the file, by its
+version, from its old name; and no file this device put aside, holding what it
+held then, is left under the name it was put aside to (`(moving)`).
+Without the notes 733 of 6,000 runs fail; with the deletions not made again, 322
+of 12,000; with the files put aside not given their names, 2 of 20,000.
+Tested: `core/drive/tests/quit.rs`, on the real client, and
+`judge_a_file_of_the_same_bytes_is_not_the_one_deleted`.
 
 A looser judge must still see a broken drive. Six faults put into the stage by
 hand, 2,000 runs in each of two setups, failures seen before these rules and after:
