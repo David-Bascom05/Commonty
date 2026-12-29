@@ -976,6 +976,12 @@ impl Syncing<'_> {
             }
             self.keep_local("heard", &w.0)?;
         }
+        // one that knows of a settled state it has no keys for yet cannot tell
+        // where a log ends: closed at what is here, what the others settled past
+        // that would be shut out, and they would never come together again
+        if self.ahead {
+            return Ok(());
+        }
         for log in silent {
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
             // another change first: the next sync tries again

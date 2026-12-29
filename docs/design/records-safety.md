@@ -643,6 +643,7 @@ Each was red before its mend.
 | 143 | C3 | A device wrote on a batch that can never count, as its writer stood on the self of a folder that does not. Until that writer came back and closed its log, the device showed none of what it wrote after, and could write no more |
 | 144 | C4 | Plays were made again under the new keys, past where their log was closed. A checkpoint of those who lack the keys then counted them where they were first written: each counted twice. What such a checkpoint counts is taken off what was made again |
 | 145 | C5 | The list closed a log at what this device wrote, but a checkpoint had taken its first batch off the box and another self of the folder had one there under the same number. Put back, the device took all its plays for uncounted and made them again |
+| 146 | D2 | A folder was put back from a copy and lacked the new keys. It saw that the others had settled something it could not read, and still closed their logs after half a year at the little it held. What had been settled past that was then nobody's: a note it had itself synced was gone everywhere, or the devices never came together again |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

@@ -6941,3 +6941,110 @@ fn plays_that_count_by_the_list_are_not_made_again() {
     assert!(settled > 0, "nothing was settled");
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is put back from a copy and lacks the new keys: it finds a settled
+/// checkpoint it cannot read, and for half a year nothing else it knows of. It
+/// closes nobody's log at the little it holds. With the keys it has all the
+/// others wrote and they have all it did
+#[test]
+fn one_without_the_new_keys_closes_nobody_at_what_it_holds() {
+    let (mut wrong, mut ahead) = (Vec::new(), 0);
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        // without the new keys it is told it cannot read who may write
+        let try_sync = |db: &mut Db, day: u64| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(day));
+            db.refresh().unwrap();
+        };
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        add(&mut a, "of a");
+        for _ in 0..3 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        // a first state all have settled, still under the keys all have
+        for text in ["one", "two"] {
+            for db in [&mut a, &mut b, &mut c] {
+                add(db, text);
+                sync(db, &boxes, days(0));
+            }
+            a.checkpoint(&boxes).unwrap();
+        }
+        for db in [&mut b, &mut c, &mut a] {
+            sync(db, &boxes, days(0));
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        for text in ["first of b", "second of b"] {
+            add(&mut b, text);
+            sync(&mut b, &boxes, days(1));
+        }
+        if on(0) {
+            add(&mut c, "of c");
+        }
+        sync(&mut c, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        if on(1) {
+            add(&mut a, "more of a");
+        }
+        // all agree, and what they agreed to settles under the new keys
+        for n in 0..2 {
+            add(&mut b, &format!("later {n}"));
+            sync(&mut b, &boxes, days(1));
+            c.checkpoint(&boxes).unwrap();
+            // b agrees last, and only with the new keys the second time
+            if n == 0 {
+                sync(&mut b, &boxes, days(1));
+            }
+            sync(&mut a, &boxes, days(1));
+        }
+        drop((b, c));
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..2 {
+            for db in [&mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        if on(2) {
+            add(&mut a, "after the copy");
+        }
+        for day in if on(3) { &[2, 60, 120, 190, 191][..] } else { &[2, 190, 191] } {
+            try_sync(&mut a, *day);
+        }
+        // alone, it would agree with itself
+        for n in 0..3 {
+            add(&mut a, &format!("alone {n}"));
+            let _ = a.checkpoint(&boxes);
+        }
+        ahead += u32::from(a.store().unwrap().replica.applied().values().map(|h| h.count).sum::<u64>() < b.store().unwrap().replica.applied().values().map(|h| h.count).sum());
+        if on(4) {
+            sync(&mut b, &boxes, days(191));
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        for _ in 0..5 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(192));
+            }
+        }
+        let all = [("of a", true), ("first of b", true), ("second of b", true), ("of c", on(0)), ("more of a", on(1)), ("after the copy", on(2)), ("later 0", true), ("later 1", true), ("alone 0", true), ("alone 2", true)];
+        for (text, _) in all.iter().filter(|x| x.1) {
+            let shown = [&a, &b, &c].map(|db| db_has(db, text));
+            if shown != [true; 3] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes())) {
+                wrong.push(format!("way {way:05b}: \"{text}\" shows to a, b and c {shown:?}"));
+            }
+        }
+    }
+    assert!(ahead > 0, "it never held less than the others");
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
