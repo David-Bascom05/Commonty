@@ -139,6 +139,8 @@ export const mail = {
     // a place can open a folder (`folder`); anything else keeps the person's own
     if (["inbox", "sent", "spam"].includes(p.folder)) Object.assign(view, { folder: p.folder, to: null, label: null });
     if (p.act) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null, show: "all" });
+    // looked for from another screen: in all mail
+    if (p.query) Object.assign(view, ALL);
     screen = { open: null, message: null, picked: new Set(), entries: [], ahead: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
@@ -187,6 +189,7 @@ export const mail = {
         screen.choices = withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
       screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
+      screen.scoped = el("div", { className: "pick-rest of-one", hidden: true }),
       screen.protection, screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
@@ -199,9 +202,14 @@ export const mail = {
     if (!p.open && !p.query) resume(screen);
     return root;
   },
-  // over everything but spam and the Trash, or over one of these from there
+  // over everything but spam and the Trash, or over one of these from there.
+  // Begun in another folder it can be of that one alone (drawScope)
   onSearch(text, typing = false) {
-    if (!apart()) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null });
+    if (text && !apart() && !screen.scope) {
+      const { folder, to, label, filed } = view;
+      screen.scope = { ...ALL, folder: folder === "drafts" ? "inbox" : folder, to, label, filed };
+      Object.assign(view, ALL);
+    }
     find(text, typing);
   },
   // another device's mail or marks: the list drawn again in place, the open
@@ -260,8 +268,10 @@ function picks() {
   ];
 }
 
+const ALL = { folder: "inbox", to: null, label: null, filed: null };
 function pick(change) {
-  Object.assign(view, { folder: "inbox", to: null, label: null, filed: null }, change);
+  screen.scope = null;
+  Object.assign(view, ALL, change);
   find("");
 }
 
@@ -309,9 +319,10 @@ function find(text, typing = false) {
   screen.query = text;
   screen.picked.clear();
   drawPicked();
+  // ended: back where it began
+  if (!text && screen.scope) { Object.assign(view, screen.scope); screen.scope = null; }
   if (!typing) $("header").update({ query: text });
-  // a search is of no one folder but Spam and the Trash
-  screen.tabs.active = screen.query && !apart() ? null : tab();
+  screen.tabs.active = screen.query && !onlyHere() ? null : tab();
   closeMessage();
   drawFolders();
   load();
@@ -405,10 +416,11 @@ const canAnswer = (m) => m.entry.canReply || (outward.on && !m.entry.sent && !m.
 async function read() {
   screen.show.hidden = view.folder === "drafts";
   // what was searched for stands in the box above, but on a phone, where it folds away
-  const said = `“${screen.query}”`, where = apart() ? ` in ${folderName()}` : "";
+  const said = `“${screen.query}”`, where = onlyHere() ? ` in ${folderName()}` : "";
   screen.title.textContent = !screen.query ? folderName() : phone.matches ? said + where : "Results";
   screen.root.classList.toggle("found", Boolean(screen.query));
   screen.unfind.hidden = !screen.query;
+  drawScope();
   screen.title.title = screen.query ? said + where : folderName();
   // (a phone names the list only where no tab does)
   screen.root.classList.toggle("narrowed", Boolean(!tab() || screen.query || view.show !== "all") && view.folder !== "drafts");
@@ -627,7 +639,7 @@ function drawList(from = 0) {
         tagged.dots(e),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, e.snoozed || e.back ? icon("clock", 14) : null, e.snoozed ? until(e.snoozed) : when(stands(e))), quick(e)),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
-        star.mark(e), el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
+        standsIn(e), star.mark(e), el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
       standsOut(e),
       e.start ? el("span", { className: "start", text: e.start }) : null);
     const { took, stop } = held(row, e.id);
@@ -1226,6 +1238,31 @@ const canSnooze = (e) => canArchive(e) && !archived(e);
 const canSpam = (e) => !e.sent && !trashed(e);
 // searched by itself, and in no other search
 const apart = () => ["spam", "trash"].includes(view.folder);
+const narrow = () => view.folder !== "inbox" || Boolean(view.to || view.label || view.filed);
+// a search of the folder shown and no other
+const onlyHere = () => Boolean(screen.query) && narrow();
+// one begun in a folder: in all mail, and a press away in that folder alone
+function drawScope() {
+  const bar = screen.scoped, { scope } = screen, was = { ...view };
+  if (scope) Object.assign(view, scope);
+  bar.hidden = !screen.query || !scope || !narrow();
+  const name = folderName();
+  Object.assign(view, was);
+  if (bar.hidden) return;
+  const all = !onlyHere();
+  bar.replaceChildren(el("c-button", { label: all ? `Only in ${name}` : "In all mail", variant: "secondary", size: "small", onclick: () => {
+    Object.assign(view, all ? scope : ALL);
+    find(screen.query);
+  } }));
+}
+// where a message of a list that is of no one folder stands, but in the inbox
+function standsIn(e) {
+  if (view.filed || ["archive", "sent", "snoozed"].includes(view.folder) || apart() || !(screen.query || narrow()) || e.sent) return null;
+  const at = placeOf(e);
+  if (!at) return null;
+  const name = at === ARCHIVED ? "Archive" : ownName(at);
+  return el("span", { className: "stands-in", text: name, title: at === ARCHIVED ? name : at.replaceAll("/", " / ") });
+}
 const several = (list, one, more) => (list.length === 1 ? one : `${list.length.toLocaleString()} ${more}`);
 // one message or several: those that are not there yet, or all of them back
 function putAway(...list) {

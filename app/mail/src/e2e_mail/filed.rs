@@ -59,6 +59,9 @@ fn mail_is_in_one_folder_and_comes_back_when_that_is_deleted() {
     let was = put(d, &[a, b], "Work");
     assert_eq!((inbox(d), folder(d, "Work"), archive(d)), (vec![c.into(), e.into()], vec![a.into(), b.into()], vec![]));
     assert_eq!(names(d), [("Work".into(), 2), ("Work/Clients".into(), 0)]);
+    // searched: everywhere, or in that folder alone
+    let found = |folder: Option<&str>| at(d, MailFilter { folder: folder.map(Into::into), text: Some("is:unread".into()), ..MailFilter::default() }).len();
+    assert_eq!((found(None), found(Some("Work")), found(Some("Work/Clients"))), (4, 2, 0));
     // from there into another: in that one alone. Each change is taken back whole
     let then = put(d, &[a, c, e], "Work/Clients");
     assert_eq!((folder(d, "Work"), folder(d, "Work/Clients").len()), (vec![b.into()], 3));
