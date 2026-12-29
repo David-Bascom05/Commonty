@@ -160,16 +160,21 @@ impl Files for Own<'_> {
         }
     }
 
-    fn list(&self, prefix: &str) -> Vec<String> {
+    fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
         let mut out: Vec<String> = self
             .device
-            .with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with(prefix) && !l.conflict).map(|l| l.path.clone()).collect()))
-            .unwrap_or_default();
+            .with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with(prefix) && !l.conflict).map(|l| l.path.clone()).collect()))?;
         // what the boxes do not have yet
-        out.extend(self.saves.waiting().into_iter().filter_map(|w| w.name).filter(|n| n.starts_with(prefix)));
+        for w in self.saves.waiting() {
+            // one that does not open may be any of them
+            let name = w.name.ok_or("Something Dictation saved on this device can't be opened now")?;
+            if name.starts_with(prefix) {
+                out.push(name);
+            }
+        }
         out.sort();
         out.dedup();
-        out
+        Ok(out)
     }
 }
 
@@ -456,7 +461,7 @@ fn live_notes(own: &Own, id: &str) -> Result<Option<Notes>, String> {
 fn left_over(device: &Device, own: &Own, me: &str) -> Vec<(String, Notes)> {
     let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.meeting.clone())).flatten();
     let mut out = Vec::new();
-    for path in own.list(LIVE) {
+    for path in own.list(LIVE).unwrap_or_default() {
         let Some(id) = path.strip_prefix(LIVE).and_then(|n| n.strip_suffix(".json")) else { continue };
         if current.as_deref() == Some(id) {
             continue;

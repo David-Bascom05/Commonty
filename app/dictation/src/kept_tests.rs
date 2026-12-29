@@ -192,6 +192,9 @@ impl commonty_voice_run::Source for Second {
 
 struct Nowhere;
 impl host::Platform for Nowhere {
+    fn keys_held(&mut self) -> bool {
+        false
+    }
     fn active_app(&mut self) -> Option<String> {
         None
     }
@@ -212,7 +215,8 @@ fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Re
     sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(rec.clone())).unwrap();
     let run = rec.start(Kind::Dictation, None).unwrap();
     drop(rec);
-    host::Hosted { device: d, id: &id, platform: &mut Nowhere }.finish(run, None)
+    let s = sitting(d).unwrap();
+    host::Hosted { sitting: &s, id: &id, platform: &mut Nowhere }.finish(run, None)
 }
 
 #[test]
@@ -291,6 +295,9 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     // the meeting's own Stop, below, is what ends it
     struct Types(Vec<String>);
     impl host::Platform for Types {
+        fn keys_held(&mut self) -> bool {
+            false
+        }
         fn active_app(&mut self) -> Option<String> {
             None
         }
@@ -310,12 +317,60 @@ fn the_shortcut_neither_ends_nor_types_a_meeting() {
     let (mut types, mut chord) = (Types(vec![]), Dictator::default());
     let s = std::time::Duration::from_secs;
     for (edge, at) in [(Edge::Down, s(1)), (Edge::Up, s(3)), (Edge::Down, s(5)), (Edge::Up, s(5)), (Edge::Down, s(7)), (Edge::Up, s(9))] {
-        chord.edge_at(&mut host::Hosted { device: &d, id: &id, platform: &mut types }, edge, at);
+        chord.edge_at(&mut host::Hosted { sitting: &sitting(&d).unwrap(), id: &id, platform: &mut types }, edge, at);
     }
     assert!(types.0.is_empty(), "{:?}", types.0);
     assert_eq!(recorder(&d).unwrap().recording().map(|r| r.0), Some(Kind::Meeting), "it goes on");
     let text = ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().to_string();
     assert!(text.contains("ask Sam") && text.contains("Good morning."), "{text}");
+}
+
+// The text waits for the shortcut's keys: locked, locked and unlocked, or turned off by then, it is neither typed nor pasted
+#[test]
+fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
+    use commonty_voice::dictator::{Dictator, Edge, TypeError};
+    struct Waits<'a>(&'a Device, u32, bool, Vec<String>);
+    impl host::Platform for Waits<'_> {
+        fn active_app(&mut self) -> Option<String> {
+            Some("Firefox".into())
+        }
+        fn keys_held(&mut self) -> bool {
+            self.2 = true;
+            match self.1 {
+                1 | 2 => self.0.lock(commonty_app_core::lock::Why::Asked),
+                3 => turn(self.0, false),
+                _ => {}
+            }
+            if self.1 == 2 {
+                self.0.unlock(Some(PIN)).unwrap();
+            }
+            self.1 = 0;
+            false
+        }
+        fn type_text(&mut self, text: &str, _: commonty_voice::pipeline::Mode) -> Result<(), TypeError> {
+            self.3.push(text.into());
+            Err(TypeError::Unsuitable)
+        }
+        fn paste_text(&mut self, text: &str) -> Result<(), String> {
+            self.3.push(text.into());
+            Ok(())
+        }
+    }
+    for (what, typed) in [(0, 2), (1, 0), (2, 0), (3, 0)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+        let (id, s) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+        // as the shortcut begins one
+        let run = begin_as(&d, Kind::Dictation);
+        let (mut p, mut chord) = (Waits(&d, what, false, vec![]), Dictator::holding(run, Some("Firefox".into())));
+        chord.edge_at(&mut host::Hosted { sitting: &s, id: &id, platform: &mut p }, Edge::Up, std::time::Duration::from_secs(3));
+        assert!(p.2, "it waited");
+        assert_eq!(p.3.len(), typed, "{what}: {:?}", p.3);
+        if !s.now() && d.this_sitting().is_none() {
+            d.unlock(Some(PIN)).unwrap();
+        }
+        assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().len(), 1, "{what}: it is in history");
+    }
 }
 
 #[test]
@@ -327,7 +382,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     let of = disk.clone();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(move || {
         let d = of.lock().unwrap().clone().unwrap();
-        seen.store(!Own::new(&d).list(LIVE).is_empty(), Ordering::SeqCst);
+        seen.store(!Own::new(&d).list(LIVE).unwrap().is_empty(), Ordering::SeqCst);
     })));
     *disk.lock().unwrap() = Some(d.clone());
     begin_as(&d, Kind::Meeting);
@@ -343,7 +398,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     let list = meetings(&d);
     assert_eq!((list["entries"].as_array().unwrap().len(), &list["left"]), (1, &json!([])));
     let own = Own::new(&d);
-    assert!(own.list(LIVE).iter().all(|p| own.get(p) == Ok(None)), "and gone after it");
+    assert!(own.list(LIVE).unwrap().iter().all(|p| own.get(p) == Ok(None)), "and gone after it");
 
     // a lock in the middle of the next one, and then other recordings
     begin_as(&d, Kind::Meeting);
@@ -564,7 +619,7 @@ fn a_dictation_deleted_while_it_is_tidied_stays_deleted_and_so_when_history_is_t
             until("the tidied text", || texts() == ["So I think we should ship it on Monday."]);
         } else {
             std::thread::sleep(std::time::Duration::from_millis(700));
-            assert!(texts().is_empty() && Own::new(&d).list(commonty_voice::api::HISTORY).is_empty(), "{how}: {:?}", texts());
+            assert!(texts().is_empty() && Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().is_empty(), "{how}: {:?}", texts());
         }
         d.lock(commonty_app_core::lock::Why::Asked);
     }
@@ -578,7 +633,7 @@ fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
         let r = Record { id: id.into(), text: "old".into(), raw: "old".into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: "x".into(), at: now() - 40 * 86_400 };
         Own::new(&d).put(&r.path(), &serde_json::to_vec(&r).unwrap()).unwrap();
     };
-    let left = || Own::new(&d).list(commonty_voice::api::HISTORY).len();
+    let left = || Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().len();
     old("o1");
     begin_as(&d, Kind::Dictation);
     ask(&d, json!({ "do": "stop" })).unwrap();

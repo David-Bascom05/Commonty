@@ -86,7 +86,7 @@ fn run(sitting: &Sitting) {
             Some(XEdge::Up) => Edge::Up,
             None => continue,
         };
-        dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
     }
     // locked or turned off: a recording in the air is thrown away with its audio
     if let Some(rec) = sitting_recorder(device) {

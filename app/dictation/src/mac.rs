@@ -73,7 +73,7 @@ pub(crate) fn run(sitting: &Sitting) {
                 MEdge::Down => Edge::Down,
                 MEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));

@@ -39,7 +39,7 @@ crate::api: pub struct Api<'a> :: pub mac: bool
 crate::api: pub struct Api<'a> :: pub now: u64
 crate::api: pub trait Files
 crate::api: pub trait Files :: fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>
-crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Vec<String>
+crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Result<Vec<String>, String>
 crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
 crate::api: pub trait Files :: fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>
@@ -129,6 +129,7 @@ crate::dictator: impl Default for Dictator
 crate::dictator: impl Dictator
 crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge)
 crate::dictator: impl Dictator :: pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration)
+crate::dictator: impl Dictator :: pub fn holding(run: u64, app: Option<String>) -> Dictator
 crate::dictator: impl Dictator :: pub fn run(&self) -> Option<u64>
 crate::dictator: pub const KEYS_HELD: &str
 crate::dictator: pub const LET_GO: std::time::Duration
