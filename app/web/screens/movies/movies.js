@@ -9,8 +9,6 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
-import "../../kit/check.js";
-import "../../kit/iconbutton.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
