@@ -690,7 +690,7 @@ function cloneBox(p, host, repo) {
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
       el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
-      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)));
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)), ...(host.keep?.(p, repo) ?? []));
   return popup(button, panel);
 }
 
@@ -1197,9 +1197,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/preview), in a
+      // a file with a viewer of its own (app/web/shared/file), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.opened : null)?.(body, { id: b.id, repo: p.repo, at: b.commit ?? ref, name: path, size: b.size, plain: text ? plain : undefined, link: (at) => to.blob(p.owner, p.repo, ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
