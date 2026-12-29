@@ -3,6 +3,7 @@
 //! platform layers in the app capture audio and type the result; engines
 //! run through `commonty-ai`.
 
+pub mod amend;
 pub mod api;
 pub mod audio;
 pub mod claims;

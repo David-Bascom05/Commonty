@@ -332,7 +332,18 @@ await step("an empty section, and the settings", async (p) => {
   const item = `[...document.querySelectorAll("c-header [role=menuitem]")].find((x) => x.textContent.trim() === "Passwords settings")`;
   await p.until(item, "Passwords settings in the menu");
   await p.run(`${item}.click()`);
-  await p.until(`document.querySelector(".pw-set-head h1")?.textContent === "Passwords settings"`, "the settings");
+  await p.until(`document.querySelector("c-settings[data-app=passwords] .page-title")?.textContent === "Passwords settings"`, "the settings");
+  // Import and export goes back to them, by Esc and by the arrow, and they go back to Passwords
+  const at = (title) => p.until(`document.querySelector("c-settings[data-app=passwords] .page-title")?.textContent === "${title}"`, title);
+  for (const back of [() => p.key("Escape", 27), () => p.run(`document.querySelector("c-settings .to button").click()`)]) {
+    await p.until(`document.querySelector(".pw-set c-row")`, "the rows");
+    await p.run(`[...document.querySelectorAll(".pw-set c-row")].find((r) => r.textContent.includes("Import and export")).querySelector("button").click()`);
+    await at("Import and export");
+    await back();
+    await at("Passwords settings");
+  }
+  await p.key("Escape", 27);
+  await p.until(`document.querySelector(".pw .pw-list")`, "Passwords again");
 });
 
 // the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it

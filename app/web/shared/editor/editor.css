@@ -46,6 +46,7 @@
 .editor :is(.pgrip, .pplus):is(.on, :focus-within) { opacity: 1; }
 @media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } .editor .pplus { display: none; } }
 .editor .pdrop.side { width: 3px; }
+.editor .pdrop.into { background: color-mix(in srgb, var(--accent) 18%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; }
 .editor .pdrop { position: absolute; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .editor .blk.moved { opacity: .45; }
 .editor .blk.in1 { margin-left: var(--step); }
@@ -184,3 +185,5 @@
 .editor .blk.code .txt::highlight(code-number) { color: var(--danger-ink); }
 .editor .blk.code .txt::highlight(code-word) { color: var(--head); text-decoration: none; }
 .editor .blk.code .txt::highlight(code-gone) { color: var(--danger-ink); }
+.editor-link .named { display: flex; flex-direction: column; }
+.editor-link .named button { display: flex; align-items: center; gap: 8px; min-height: 34px; text-align: left; }

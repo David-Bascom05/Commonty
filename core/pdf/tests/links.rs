@@ -29,7 +29,7 @@ fn goal(to: &str, catalog: &str, more: &[(u32, &str)]) -> Option<Goal> {
 #[test]
 fn a_link_is_where_it_is_shown_and_goes_to_a_place() {
     let (links, ..) = with(&link("/Dest [4 0 R /XYZ 0 70 0]"), "", &[]);
-    assert_eq!(links, [vec![Link { bounds: [10.0, 10.0, 60.0, 20.0], goal: Goal::Page(1, Some(30.0)) }], vec![]]);
+    assert_eq!(links, [vec![Link { bounds: [10.0, 10.0, 60.0, 20.0], goal: Goal::Page(1, Some(30.0)), at: 0 }], vec![]]);
 }
 
 #[test]
