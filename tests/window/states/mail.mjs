@@ -546,12 +546,17 @@ await look({
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/found-${width}.png`, await p.shot());
       await p.run(`${only("Only in Work")}[0].click()`);
       await see(`${last("f.text === 'boiler' && f.folder === 'Work'")} && ${only("In all mail")}.length === 1 && ${here} === "1" && !document.querySelector(".stands-in")`, "a search is not of the folder alone");
+      // of what is found, what has a file
+      const showing = (what) => p.run(`(() => { const i = document.querySelector(".list-head c-select select"); i.value = "${what}"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      await showing("files");
+      await see(last("f.text === 'boiler has:attachment'"), "a search is not narrowed to mail with files");
+      await showing("all");
       await search("boiler loud");
       await see(last("f.text === 'boiler loud' && f.folder === 'Work'"), "a search typed on leaves its folder");
       await p.run(`${only("In all mail")}[0].click()`);
       await see(last("f.text === 'boiler loud' && !f.folder"), "a search does not go back to all mail");
       await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
-      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length`, "a search that ends does not go back to its folder");
+      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length && ![...document.querySelectorAll(".list-head option")].some((o) => o.value === "files")`, "a search that ends does not go back to its folder");
       await row("1");
       await see(shows("About the boiler", "1"), "a message in a folder does not open");
       if (await p.run(`document.querySelector(".reader .tags")?.innerText.includes("Work")`)) found.push("a folder's name stands at its mail as a label");

@@ -72,7 +72,8 @@ function seen(e) {
 export function talkButton(field, { size, leads = false } = {}) {
   let going = null, words = null, can = "no";
   const b = el("c-iconbutton", { icon: "mic", label: "Speak", className: "talk", size, hidden: true });
-  const paint = () => { b.update({ label: going ? "Stop speaking" : can === "yes" ? "Speak" : "Set up speaking" }); b.classList.toggle("live", !!going); };
+  // a property, not `update`: at the start of the app the button is made before its part is here (kit/late.js)
+  const paint = () => { b.label = going ? "Stop speaking" : can === "yes" ? "Speak" : "Set up speaking"; b.classList.toggle("live", !!going); };
   const over = () => { going = null; words?.end(); watch.disconnect(); paint(); };
   // the microphone is open only while the button that says so can be seen, wherever it stands
   const here = () => seen(field) && seen(b);

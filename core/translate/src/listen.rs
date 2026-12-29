@@ -43,6 +43,8 @@ const BLOCKS: usize = 5;
 /// Words after which a line ends at the next mark, and at any word
 const LONG: usize = 24;
 const LONGEST: usize = 48;
+/// So many words in Latin letters after Chinese are no name in it any more
+const ANSWER: usize = 3;
 
 pub struct Follower {
     asr: Box<dyn Recogniser>,
@@ -67,9 +69,9 @@ impl Follower {
         self.asr
     }
 
-    /// Hears `pcm` and zeroes it. A phrase, if anything is new.
-    pub fn hear(&mut self, pcm: &mut [i16], end: bool) -> Result<Option<Phrase>, Error> {
-        let had = self.text.len();
+    /// Hears `pcm` and zeroes it. The phrases with anything new, the last of
+    /// them the line that goes on.
+    pub fn hear(&mut self, pcm: &mut [i16], end: bool) -> Result<Vec<Phrase>, Error> {
         if !pcm.is_empty() {
             let new = self.write(pcm);
             pcm.zeroize();
@@ -82,24 +84,26 @@ impl Follower {
         if end {
             self.text += &self.asr.finish()?;
         }
-        if self.text.trim().is_empty() {
-            return Ok(None);
-        }
-        let cut = self.cut(end);
-        if cut.is_none() && self.text.len() == had {
-            return Ok(None);
-        }
-        let rest = cut.map(|at| self.text.split_off(at.min(self.text.len())));
-        let text = self.text.trim().to_string();
-        let phrase = Phrase { line: self.line, lang: text::detect(&text), text, last: rest.is_some() };
-        if let Some(rest) = rest {
-            self.text = rest;
+        let mut phrases = Vec::new();
+        while !self.text.trim().is_empty() {
+            let (turn, sure) = turn(&self.text);
+            let cut = turn.or_else(|| self.cut(end));
+            let upto = cut.unwrap_or(sure).min(self.text.len());
+            // what was given already stays in this line
+            if cut.is_none() && upto <= self.given {
+                break;
+            }
+            let text = self.text[..upto].trim().to_string();
+            phrases.push(Phrase { line: self.line, lang: text::detect(&text), text, last: cut.is_some() });
+            if cut.is_none() {
+                self.given = upto;
+                break;
+            }
+            self.text = self.text.split_off(upto);
             self.line += 1;
             self.given = 0;
-        } else {
-            self.given = self.text.len();
         }
-        Ok(Some(phrase))
+        Ok(phrases)
     }
 
     /// What the recogniser writes on hearing `pcm`
@@ -163,6 +167,39 @@ impl Follower {
     }
 }
 
+/// Where in a line's words the other person's language begins, in bytes: that
+/// is a new line, however short the pause was. And how many of the words are
+/// surely this line's: after Chinese, one or two words in Latin letters may be a
+/// name in it or the start of an answer, and wait for what follows
+fn turn(text: &str) -> (Option<usize>, usize) {
+    let mut latin = 0; // words so far, and those since the last Chinese, with where they began
+    let mut run: Option<(usize, usize)> = None;
+    let mut inside = false; // a word in Latin letters
+    for (i, c) in text.char_indices() {
+        let before = &text[..i];
+        if text::is_han(c) {
+            if run.is_none() && text::detect(before) == Lang::En && (latin >= 2 || latin == 1 && text::ends_sentence(before)) {
+                return (Some(i), i);
+            }
+            run = None;
+        } else if c.is_ascii_alphabetic() && !inside {
+            latin += 1;
+            if run.is_some() || text::detect(before) == Lang::Zh {
+                if run.is_none() && text::ends_sentence(before) {
+                    return (Some(i), i);
+                }
+                let (from, words) = run.map_or((i, 1), |(from, words)| (from, words + 1));
+                if words >= ANSWER {
+                    return (Some(from), from);
+                }
+                run = Some((from, words));
+            }
+        }
+        inside = c.is_ascii_alphabetic() || inside && c == '\'';
+    }
+    (None, run.map_or(text.len(), |(from, _)| from))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,7 +224,7 @@ mod tests {
         let mut out = Vec::new();
         let mut given = String::new();
         for chunk in sound.chunks_mut(RATE / 4) {
-            if let Some(p) = f.hear(chunk, false).unwrap() {
+            for p in f.hear(chunk, false).unwrap() {
                 assert_eq!(p.line, out.len() as u64);
                 // the words a line was given stay in it: they may be translated already
                 assert!(p.text.starts_with(&given), "{given:?} became {:?}", p.text);
@@ -227,7 +264,7 @@ mod tests {
         let mut f = Follower::new(Box::new(Late(Writer(text::units(script), 0, 0), 0, 0)));
         let mut out = Vec::new();
         for (i, chunk) in sound.chunks_mut(RATE * 80 / 1000).enumerate() {
-            if let Some(p) = f.hear(chunk, false).unwrap().filter(|p| p.last) {
+            for p in f.hear(chunk, false).unwrap().into_iter().filter(|p| p.last) {
                 out.push(((i + 1) * 80, p.text));
             }
         }
@@ -263,6 +300,22 @@ mod tests {
         let mut pcm: Vec<i16> = (0..ms * RATE / 1000).map(|i| if i / 40 % 2 == 0 { loud } else { -loud }).collect();
         pcm.extend(vec![0; RATE * 2]);
         pcm
+    }
+
+    #[test]
+    fn an_answer_in_the_other_language_is_a_line_of_its_own_without_a_pause() {
+        for (script, want) in [
+            ("Where is the station? 在那边。 Thank you very much.", vec!["Where is the station?", "在那边。", "Thank you very much."]),
+            // cut into, with no mark
+            ("and we are 这决定了 what he said", vec!["and we are", "这决定了", "what he said"]),
+            ("Yes. 好的，走吧。", vec!["Yes.", "好的，走吧。"]),
+            // a name or a word of the other language is no turn
+            ("我们用 Commonty Mail 发给你。", vec!["我们用 Commonty Mail 发给你。"]),
+            ("OK 那就这样吧。", vec!["OK 那就这样吧。"]),
+            ("他在 New York 等你", vec!["他在 New York 等你"]),
+        ] {
+            assert_eq!(lines(script, voice(6_000, 3000)), want);
+        }
     }
 
     #[test]
