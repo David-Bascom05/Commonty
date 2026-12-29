@@ -112,7 +112,7 @@ impl Device {
         };
         let waiting = waiting.into_iter().map(|w| Waiting { name: names::shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name).0, ..w });
         // what Pages and Projects keep among them is theirs to show
-        Ok(over(things.into_iter().map(as_shown).collect(), waiting.collect()).into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
+        Ok(self.across_over(record, over(things.into_iter().map(as_shown).collect(), waiting.collect()))?.into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
     }
 
     /// One file of it, by its item's id: what waits here opens from here. No
@@ -129,6 +129,9 @@ impl Device {
             if let Ok(bytes) = self.space_waiting_bytes(&w) {
                 return Ok(commonty_app_core::commands::view(name, &bytes));
             }
+        }
+        if thing.is_none() {
+            if let Some(v) = self.across_view(&record, name)? { return Ok(v); }
         }
         // renamed here: there under the name it had, until it is sent
         if !left.is_empty() && thing.is_some() {

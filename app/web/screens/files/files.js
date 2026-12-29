@@ -301,17 +301,18 @@ export const files = {
     const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
       call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
     // others read it from then on: asked first, with who they are
-    const share = async (l, s) => {
+    const share = async (l, s, moves) => {
       const { confirmPopup } = await import("../../kit/popup.js");
-      const p = confirmPopup({ title: `Share ${l.length === 1 ? base(l[0].name) : l.length} with ${s.title}?`, text: "…", yes: "Share", danger: false, onyes: () => store.share(l, s.id) });
+      const p = confirmPopup({ title: `${moves ? "Move" : "Share"} ${l.length === 1 ? base(l[0].name) : l.length} ${moves ? "to" : "with"} ${s.title}?`, text: "…", yes: moves ? "Move" : "Share", danger: false, onyes: () => (moves ? leaving(l, () => store.across(l, s.id)) : store.share(l, s.id)) });
       const say = p.el.querySelector(".c-popup-text"), yes = p.el.querySelector(".c-btn.primary");
       yes.disabled = true;
-      store.readers(l, s.id).then(({ to }) => {
+      (moves ? store.acrossReaders : store.readers)(l, s.id).then(({ to, unknown }) => {
         const by = new Map();
         const lines = (t) => { const only = t.readers.filter((n) => !t.change.includes(n)); return [t.change.length ? `Can open and change: ${t.change.join(", ")}` : "", only.length ? `Can only open: ${only.join(", ")}` : ""].filter(Boolean); };
         for (const t of to) { const who = lines(t).join("\n"); by.set(who, [...(by.get(who) ?? []), t]); }
         say.replaceChildren(...[...by.values()].flatMap((some) => [el("b", { className: "fs-who", text: some.map((t) => t.name).join(", ") }), ...lines(some[0]).map((text) => el("span", { className: "fs-who", text }))]),
-          el("span", { className: "fs-who", text: "It can be deleted there again. Who opened it may keep a copy." }));
+          ...(unknown ? [el("span", { className: "fs-who", text: `Whoever can open files in ${s.title} can open it. Who that is, is not known without a connection.` })] : []),
+          el("span", { className: "fs-who", text: moves ? "Here it goes to Trash, once it is there." : "It can be deleted there again. Who opened it may keep a copy." }));
         yes.disabled = false; yes.focus();
       }, (e) => { p.close(); fail(e); });
     };
@@ -354,7 +355,8 @@ export const files = {
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
       ...(key && stays(l) && !l.some((t) => t.up || t.fresh) ? ["-", keepItem(l)] : []),
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
-        moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
+        moves(l) ? { label: "Move", icon: "folder", onpick: move } : null,
+        ...(l.every((t) => t.folder ? t.of.size : t.namespace) ? spaceList().filter((s) => s.id && s.id !== key && s.adds).map((s) => ({ label: `Move to ${s.title}`, icon: "team", onpick: () => share(l, s, true) })) : [])] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
         ...(deletes() ? ["-", { label: "Delete", icon: "trash", danger: true, onpick: remove }] : [])] : []),
     ].filter(Boolean);
