@@ -173,6 +173,14 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct RecoveryTestView
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct RecoveryTestView :: pub last: Option<TestedView>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct RecoveryTestView :: pub running: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub bcc: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub cc: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub files: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub refused: u64
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub subject: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub text: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shared :: pub to: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub adding: Option<Adding>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub check: Option<Vec<u8>>
@@ -204,9 +212,10 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin 
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: RemoveDeclared { key: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile>, photos: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachDropped { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachPasted { files: Vec<DraftFile>, pasted: Vec<Pasted> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachShared { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringFrom { address: String, password: Zeroizing<String>, server: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: CheckSend { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
@@ -254,6 +263,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendLater { id: String, when: Option<u64>, confirm: BTreeMap<String, String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendSoon { id: String, confirm: Option<BTreeMap<String, String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendWaiting { but: Vec<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Shared
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Signature
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SignatureDrop { text: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SignatureSave { text: String }
@@ -535,6 +545,7 @@ crate::commands: pub const WHILE_LOCKED: &[&str]
 crate::commands: pub fn noted(said: &serde_json::Value) -> Option<Noted>
 crate::commands: pub fn permission(command: &str) -> String
 crate::commands: pub fn scanned_code(text: &str) -> Option<String>
+crate::commands: pub fn shared(said: &serde_json::Value, files: usize) -> Option<Shared>
 crate::commands: pub fn view(name: &str, bytes: &[u8]) -> View
 crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report
 crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub app: String

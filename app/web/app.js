@@ -420,7 +420,7 @@ export async function refresh() {
   clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
-  if (current?.screen.frame === "app") openedByNote();
+  if (current?.screen.frame === "app") { openedByNote(); openedByShare(); }
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   if (opened) openNote();
   return status;
@@ -817,7 +817,7 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openedByShare(); openNote(); } });
 
 // mails' notices pressed on the phone: the message, and what was asked, one
 // after the other. The phone keeps each until the page says it is done: what a
@@ -844,5 +844,14 @@ const shown = ({ id, act }) => new Promise((said) => {
   window.addEventListener("commonty-locked", locked);
   go("mail", { open: id, act, did: () => end(Boolean(status?.unlocked)) });
 });
+
+// a photo, a file or an address given to Mail by another app on the phone: a
+// new mail with it
+async function openedByShare() {
+  if (!status?.canScan || !status.unlocked || !screenOn("Mail")) return;
+  let given = null;
+  try { given = await invoke("mail", { action: { do: "shared" } }); } catch { return; } // locked meanwhile: asked again once it is not
+  if (given) go("compose", { to: given.to, cc: given.cc, bcc: given.bcc, subject: given.subject, shared: given, title: "New email" });
+}
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

@@ -18,12 +18,16 @@ const APP = `(() => {
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
-    status: () => ({ setUp: true, unlocked: !window.__locked, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
+    status: () => ({ canScan: Boolean(window.__phone), setUp: true, unlocked: !window.__locked, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       attachPasted: a.do === "attachPasted" && [...a.files, ...a.pasted.map((f) => ({ name: f.name, mime: "image/png", size: f.base64.length, hash: "" }))],
+      // what another app gave, once
+      shared: a.do === "shared" && (([s]) => s ?? null)([window.__share, window.__share = null]),
+      attachShared: a.do === "attachShared" && [...a.files, { id: "s1", name: "IMG_2041.jpg", mime: "image/jpeg", size: 4.1e6, hash: "" }],
+      attach: a.do === "attach" && [...a.files, { id: "p" + a.files.length, name: a.photos ? "from the gallery.jpg" : "a file.pdf", mime: "image/jpeg", size: 3.2e6, hash: "" }],
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -189,6 +193,29 @@ await look({
         if (await p.run(`(() => { const b = document.querySelector("#monty .m-btn"); return b && b.checkVisibility({ visibilityProperty: true }); })()`)) found.push("Monty's button is on the words while the keyboard is up");
         if (await p.run(`[...document.querySelectorAll("#compose-to, #compose-cc, #compose-bcc")].some((i) => i.inputMode !== "email" || i.autocapitalize !== "none")`)) found.push("the keyboard is not told that names are typed");
         await p.resize(390, 844);
+        // a photo and words given by another app: a new mail with them, kept as
+        // a draft at once
+        const seen = (name) => process.argv[4] && p.shot().then((s) => writeFileSync(`${process.argv[4]}/${name}.png`, s));
+        await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
+        await p.until(`!document.querySelector(".compose-form")`);
+        await p.run(`window.__phone = true; window.__mail.length = 0; window.__share = { to: "bob", cc: "carol", bcc: "", subject: "The roof", text: "Look at this", files: 1, refused: 2 }; import("./app.js").then((m) => m.refresh())`);
+        const has = (what, words) => p.until(what).catch(() => { found.push(words); });
+        await has(`document.querySelector("#compose-to")?.value === "bob" && document.querySelector("#compose-cc").checkVisibility() && document.querySelector("#compose-subject").value === "The roof" && document.querySelector("#compose-body").value.startsWith("Look at this\\n\\nAnn Bell")`, "what another app shared is not in a new mail");
+        await has(`document.querySelector(".compose .attached")?.textContent.includes("IMG_2041.jpg") && document.querySelector(".compose").textContent.includes("2 of the files cannot be read here")`, "a shared photo is not attached, or one refused is not said");
+        await has(`window.__mail.some((a) => a.do === "draftSave" && a.text.subject === "The roof" && a.text.files.length === 1)`, "a shared mail is not kept as a draft");
+        await p.settled();
+        await seen("shared");
+        await p.run(`import("./app.js").then((m) => m.refresh())`);
+        await p.settled();
+        if (await p.run(`window.__mail.filter((a) => a.do === "attachShared").length`) !== 1) found.push("a share is taken twice");
+        // Attach asks where from
+        await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Attach").querySelector("button").click()`);
+        await has(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.includes("Photos"))`, "Attach on a phone does not offer the photos");
+        await p.settled();
+        await seen("attach-from");
+        await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.includes("Photos"))?.click()`);
+        await has(`document.querySelector(".compose .attached")?.textContent.includes("from the gallery.jpg")`, "a photo picked is not attached");
+        await p.run(`window.__phone = false; import("./app.js").then((m) => m.refresh())`);
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
         await p.until(`!document.querySelector(".compose-form")`);
         await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);

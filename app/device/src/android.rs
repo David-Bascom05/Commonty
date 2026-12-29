@@ -148,20 +148,31 @@ pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
 /// read
 pub fn pick_files() -> Result<Vec<Picked>, String> { picked_by("pickFiles") }
 
+/// The same out of the phone's gallery
+pub fn pick_photos() -> Result<Vec<Picked>, String> { picked_by("pickPhotos") }
+
+/// What another app shared to be sent as a mail, once
+pub fn opened_share() -> Option<commonty_app_core::commands::Shared> {
+    let said = call("openedShare", "").inspect_err(|e| eprintln!("what was shared: {e}")).ok()?;
+    crate::shared_in::came(&said, picked_of(&said))
+}
+
 /// Every file in a folder the person picks, and in the folders in it
 pub fn pick_folder() -> Result<Vec<Picked>, String> { picked_by("pickFolder") }
 
 fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
-    let picked = call(ask, "")?;
-    let list = picked["files"].as_array().cloned().unwrap_or_default();
-    Ok(list.iter().filter_map(|f| {
+    Ok(picked_of(&call(ask, "")?))
+}
+
+fn picked_of(said: &Value) -> Vec<Picked> {
+    said["files"].as_array().into_iter().flatten().filter_map(|f| {
         let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
         Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
             let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
             // the phone let go of it (Phone.kt): this file's alone, closed with it
             Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
         }))
-    }).collect())
+    }).collect()
 }
 
 /// What the phone's media controls ask of the player (Media.kt), on a thread

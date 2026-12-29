@@ -295,7 +295,7 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     use tauri_plugin_opener::OpenerExt;
     match &action {
         #[cfg(not(target_os = "android"))]
-        Mail::Attach { files } => {
+        Mail::Attach { files, .. } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect();
             device.attach_picked(files, &paths)
@@ -317,9 +317,10 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
-        Mail::Attach { files } => {
+        Mail::Attach { files, photos } => {
+            use commonty_app_device::android::{pick_files, pick_photos};
             device.account_key()?;
-            device.attach_picked(files, &commonty_app_device::android::pick_files()?)
+            device.attach_picked(files, &if *photos { pick_photos() } else { pick_files() }?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {

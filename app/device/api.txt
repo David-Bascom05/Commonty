@@ -43,6 +43,7 @@ crate: pub mod recovery_test
 crate: pub mod saves
 crate: pub mod send
 crate: pub mod shared
+crate: pub mod shared_in
 crate: pub mod shelf
 crate: pub mod signin
 crate: pub mod sitting
@@ -148,9 +149,11 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
+crate::android: pub fn opened_share() -> Option<commonty_app_core::commands::Shared>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
+crate::android: pub fn pick_photos() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -1143,6 +1146,8 @@ crate::shared::waiting: impl Device :: pub fn space_things(&self, record: &str) 
 crate::shared::waiting: impl Device :: pub fn space_view(&self, name: &str, thing: Option<&str>) -> Result<View, String>
 crate::shared::waiting: impl Device :: pub fn spaces_or_last(&self, answer: Result<serde_json::Value, String>) -> Result<serde_json::Value, String>
 crate::shared::waiting: impl OfSitting for Seen
+crate::shared_in: pub fn came(said: &Value, files: Vec<Picked>) -> Option<Shared>
+crate::shared_in: pub fn files() -> Vec<Picked>
 crate::shelf: #[derive(Clone)] pub struct Shelf
 crate::shelf: impl Shelf
 crate::shelf: impl Shelf :: pub fn each(&self, part: usize, f: &mut dyn FnMut(&Arc<str>, &str)) -> Option<()>

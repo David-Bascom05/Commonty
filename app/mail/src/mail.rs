@@ -1083,6 +1083,14 @@ impl MailExt for Device {
                 json!(commonty_app_core::commands::view(&name, &bytes))
             }
             Mail::Pictures { id } => crate::pictures::of(self, id)?,
+            Mail::Shared => {
+                #[cfg(target_os = "android")]
+                let given = commonty_app_device::android::opened_share();
+                #[cfg(not(target_os = "android"))]
+                let given: Option<commonty_app_core::commands::Shared> = None;
+                json!(given)
+            }
+            Mail::AttachShared { files } => self.attach_picked(files, &commonty_app_device::shared_in::files())?,
             Mail::AttachPasted { files, pasted } => {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?

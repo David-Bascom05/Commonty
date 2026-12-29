@@ -20,10 +20,12 @@ import android.os.SystemClock
 import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
@@ -39,6 +41,8 @@ object Phone {
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
     private const val APP_NOTE = 40
+    // of files shared or picked at once
+    private const val MOST_SHARED = 50
     private const val NOTE_KEY = "org.commonty.note"
     private val keys = AtomicInteger()
 
@@ -188,10 +192,49 @@ object Phone {
             return
         }
         intent?.getStringExtra(NOTE_KEY)?.let { note = it }
+        if (intent != null && share(intent)) return
         val data = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
         val add = (data.scheme == "https" && data.host == "commonty.org" && data.path == "/add") ||
             (data.scheme == "commonty" && data.host == "add")
         if (add) link = data.toString()
+    }
+
+    // What another app gave to be sent as a mail, until the app takes it, once
+    private class Shared(val link: String?, val subject: String?, val text: String?, val files: List<Uri>)
+
+    @Volatile
+    private var shared: Shared? = null
+
+    private fun share(intent: Intent): Boolean {
+        val mailto = intent.data?.takeIf { it.scheme.equals("mailto", true) && intent.action in listOf(Intent.ACTION_SENDTO, Intent.ACTION_VIEW) }
+        val sent = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
+        if (mailto == null && !sent) return false
+        // opened again from the recent apps: that was sent, or put away, then
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return true
+        try {
+            val files = when (intent.action) {
+                Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else -> emptyList()
+            }
+            shared = Shared(mailto?.toString(), intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(), files)
+        } catch (e: Exception) {
+            Log.w(TAG, "what was shared is not readable: ${e.message}")
+        }
+        // taken once: the activity made anew comes with the same intent
+        intent.setAction(Intent.ACTION_MAIN).setData(null).removeExtra(Intent.EXTRA_STREAM)
+        return true
+    }
+
+    @JvmStatic
+    fun openedShare(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val s = shared ?: return ok()
+        shared = null
+        // only what another app holds and lends: a path, or a place of this
+        // app's own, would be read with this app's rights and not the sharer's
+        val lent = s.files.filter { it.scheme == "content" && it.authority?.substringAfter('@')?.startsWith(context.packageName) == false }.take(MOST_SHARED)
+        return JSONObject().put("link", s.link).put("subject", s.subject).put("text", s.text)
+            .put("files", described(context, lent)).put("refused", s.files.size - lent.size).toString()
     }
 
     @JvmStatic
@@ -238,6 +281,20 @@ object Phone {
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
+        return JSONObject().put("files", described(context, uris)).toString()
+    }
+
+    // The same out of the phone's own gallery, which needs no permission: the
+    // app sees the ones picked and no other
+    @JvmStatic
+    fun pickPhotos(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val uris = ask(ActivityResultContracts.PickMultipleVisualMedia(MOST_SHARED), PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            .getOrElse { return failure(it.message) }
+        return JSONObject().put("files", described(context, uris)).toString()
+    }
+
+    // where each is, its name and its size, as its provider says
+    private fun described(context: Context, uris: List<Uri>): org.json.JSONArray {
         val files = org.json.JSONArray()
         for (uri in uris) {
             val file = JSONObject().put("uri", uri.toString()).put("name", "file")
@@ -256,7 +313,7 @@ object Phone {
             }
             files.put(file)
         }
-        return JSONObject().put("files", files).toString()
+        return files
     }
 
     // A folder the person picks: every file in it and in the folders in it, as pickFiles gives them
