@@ -83,7 +83,6 @@ MAY = {
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/keystore/src/alone.rs": {CARRIES: "delete"},
     "app/keystore/src/android.rs": {"a key that is made anew: the network key, removed or replaced": "forget"},
-    "app/keystore/src/tpm.rs": {"a key that is made anew: the network key, removed or replaced": "forget"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
@@ -97,7 +96,7 @@ MAY = {
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
     "app/keystore/src/file.rs": {CARRIES: "delete_key"},
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
-    "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
+    "app/keystore/src/tpm.rs": {CARRIES: "delete_key", "a key that is made anew: the network key, removed or replaced": "forget"},
     "app/mail/src/drafts.rs": {
         ASKED: "remove",
         SPENT: "keep_open not_sent",
