@@ -18,7 +18,7 @@ use commonty_records::{rules, Kind, LogId, Op, Replica, Seal};
 use crate::chain::Chain;
 use crate::files::sure;
 use commonty_storage::boxes::{atomic_write, PieceStore};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// How long a writer may be silent before its log is set aside
@@ -162,6 +162,13 @@ fn latest(ops: Vec<Op>) -> Vec<Op> {
         last.push(op);
     }
     last
+}
+
+/// What tells a batch of a log from any other under its number
+fn tag(n: u64, sealed: &[u8]) -> (u64, [u8; 16]) {
+    let mut tag = [0; 16];
+    tag.copy_from_slice(&commonty_records::hash(sealed)[..16]);
+    (n, tag)
 }
 
 fn same_cell(a: &Op, b: &Op) -> bool {
@@ -524,6 +531,37 @@ impl Store {
         Ok(())
     }
 
+    /// Which batches of each earlier log of this device it made again, or asked
+    /// about. Each by itself: one that only a box had may come here later
+    fn made_again(&self) -> BTreeMap<LogId, BTreeSet<(u64, [u8; 16])>> {
+        let held = self.read_local("shut");
+        let mut r = Reader(&held);
+        let mut out: BTreeMap<LogId, BTreeSet<(u64, [u8; 16])>> = BTreeMap::new();
+        while let Some((log, n, tag)) = (|| Some((r.array()?, r.varint()?, r.array()?)))() {
+            out.entry(log).or_default().insert((n, tag));
+        }
+        out
+    }
+
+    fn note_made(&self, log: LogId, batches: impl Iterator<Item = (u64, [u8; 16])>) -> Result<(), Error> {
+        let mut done = self.made_again();
+        let before = done.get(&log).map_or(0, BTreeSet::len);
+        let of_it = done.entry(log).or_default();
+        of_it.extend(batches);
+        if of_it.len() == before {
+            return Ok(());
+        }
+        let mut w = Writer::default();
+        for (log, batches) in &done {
+            for (n, tag) in batches {
+                w.raw(log);
+                w.varint(*n);
+                w.raw(tag);
+            }
+        }
+        self.keep_local("shut", &w.0)
+    }
+
     /// An empty store of `log`, to read what was written in it
     fn laid_out(&self, log: LogId) -> Result<Replica<Journal, crate::seal::Keys>, Error> {
         let path = self.dir.join("again");
@@ -621,11 +659,18 @@ impl Syncing<'_> {
     fn closed_out(&mut self, b: &dyn PieceStore, log: LogId) -> Result<BTreeMap<u64, Vec<Vec<u8>>>, Error> {
         let mut out: BTreeMap<u64, Vec<Vec<u8>>> = BTreeMap::new();
         let Some((cut, _)) = self.chain.access.cut(&log) else { return Ok(out) };
+        // another box may have had it: then it is here
+        for (_, n, bytes) in self.replica.batches().filter(|x| x.0 == log && x.1 >= cut) {
+            out.entry(n).or_default().push(bytes.to_vec());
+        }
         let dir = self.keys.log_dir(&log);
         for name in self.away(|| names(b, &dir))? {
             let Some(n) = number(&name).filter(|n| *n >= cut) else { continue };
             if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
-                out.entry(n).or_default().push(bytes);
+                let there = out.entry(n).or_default();
+                if !there.contains(&bytes) {
+                    there.push(bytes);
+                }
             }
         }
         Ok(out)
@@ -660,24 +705,10 @@ impl Syncing<'_> {
                     left.extend_from_slice(&cut.to_le_bytes());
                     continue;
                 }
-                // what is past its end is made again with that
-                if let Some((end, _)) = self.chain.access.cut(&log) {
-                    let mut done = self.shut_done();
-                    let from = done.entry(log).or_insert(u64::MAX);
-                    *from = rules::made_now(rules::Past { counts: end, made: *from });
-                    self.keep_shut_done(&done)?;
-                }
             }
             let _ = std::fs::remove_file(path);
         }
-        self.keep_local("close", &left)?;
-        // a log let go of is gone over no more
-        let back = self.read_local("back");
-        let kept: Vec<u8> = back.chunks_exact(16).filter(|log| left.chunks_exact(24).any(|c| c.starts_with(log))).flatten().copied().collect();
-        if kept != back {
-            self.keep_local("back", &kept)?;
-        }
-        Ok(())
+        self.keep_local("close", &left)
     }
 
     /// Makes again what a box has of this device's own earlier logs and never
@@ -688,48 +719,36 @@ impl Syncing<'_> {
     pub(crate) fn shut_since(&mut self) -> Result<(), Error> {
         let me = self.keys.device.public();
         let closing = self.read_local("close");
-        let mut done = self.shut_done();
+        let done = self.made_again();
         let mine: Vec<LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != self.replica.log).map(|x| *x.0).collect();
         for log in mine {
             let Some((cut, _)) = self.chain.access.cut(&log) else { continue };
             let from = self.replica.shut_out(&log).map_or(cut, |n| n.min(cut));
-            let past = rules::Past { counts: from, made: done.get(&log).copied().unwrap_or(u64::MAX) };
+            let before = done.get(&log).cloned().unwrap_or_default();
+            let made = |n: u64, sealed: &[u8]| before.contains(&tag(n, sealed));
             // one not gone over yet is made again from its journal
-            if !self.replica.batches().any(|x| x.0 == log && rules::make_again(past, x.1)) || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
+            // what this folder wrote where another self's counted is made again already
+            let batches = self.replica.closed_batches(&log);
+            if !batches.iter().any(|(n, sealed)| rules::make_again(rules::Past { counts: from, n: *n, held: true, made: made(*n, sealed) })) || closing.chunks_exact(24).any(|c| c.starts_with(&log)) {
                 continue;
             }
             // no journal: only what is held here, laid out to be read as that log
             let mut old = self.laid_out(log)?;
             old.take_over(&self.replica);
-            // what this folder wrote where another self's counted is made again already
-            let batches: Vec<(u64, Vec<u8>)> = self.replica.closed_batches(&log).into_iter().filter(|x| x.0 < past.made).collect();
+            let batches: Vec<(u64, Vec<u8>)> = batches.into_iter().filter(|(n, sealed)| !made(*n, sealed)).collect();
             for (n, sealed) in &batches {
                 old.take_back(*n, sealed);
             }
-            let whole = old.own_whole_to() >= from;
+            // of a count, what was made again before may be in these too, unless
+            // it was all written after them
+            let last = batches.last().map_or(0, |x| x.0);
+            let whole = old.own_whole_to() >= from && before.iter().all(|x| x.0 > last);
             self.remake(&old, from, whole, false)?;
             drop(old);
-            done.insert(log, rules::made_now(past));
-            self.keep_shut_done(&done)?;
+            self.note_made(log, batches.iter().filter(|x| x.0 >= from).map(|(n, sealed)| tag(*n, sealed)))?;
             std::fs::remove_file(self.dir.join("again"))?;
         }
         Ok(())
-    }
-
-    /// From which batch on each earlier log of this device is made again already
-    fn shut_done(&self) -> BTreeMap<LogId, u64> {
-        let held = self.read_local("shut");
-        let mut r = Reader(&held);
-        std::iter::from_fn(|| Some((r.array()?, r.varint()?))).collect()
-    }
-
-    fn keep_shut_done(&self, done: &BTreeMap<LogId, u64>) -> Result<(), Error> {
-        let mut w = Writer::default();
-        for (log, from) in done {
-            w.raw(log);
-            w.varint(*from);
-        }
-        self.keep_local("shut", &w.0)
     }
 
     /// Notes what each writer has sent, and removes those silent too long
@@ -808,6 +827,7 @@ impl Store {
             self.keys.expect(&self.chain, &[self.replica.log]);
             return Err(e);
         }
+        self.note_made(old.log, old.batches().filter(|(l, n, sealed)| *l == old.log && *n >= from && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| tag(n, sealed)))?;
         self.keep_local("mine", &[self.read_local("mine"), old.log.to_vec()].concat())?;
         sure(&self.dir, atomic_write(&self.dir, "log", &log, None))?;
         // whether all that was sent counts is not known yet: the journal stays
@@ -870,18 +890,22 @@ impl Store {
         let gone = apart.is_some_and(|(n, there)| there.iter().all(|s| self.replica.never_counts(&log, *n, s)));
         let apart = apart.filter(|_| !gone).map_or(u64::MAX, |x| *x.0);
         // once: the log may have to be gone over again
-        let mut done = self.read_local("back");
-        let again = done.chunks_exact(16).any(|l| l == log);
-        let theirs: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !again && !gone && **n >= apart).flat_map(|(n, there)| there.iter().filter(|s| !mine(*n, s)).map(|s| (*n, s.clone()))).collect();
+        let done = self.made_again().remove(&log).unwrap_or_default();
+        let made = |n: u64, sealed: &[u8]| done.contains(&tag(n, sealed));
+        let theirs: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !gone && **n >= apart).flat_map(|(n, there)| there.iter().filter(|s| !mine(*n, s) && !made(*n, s)).map(|s| (*n, s.clone()))).collect();
         // what was written here is made again already, or below
-        let back: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| !again && **n < apart && (gone || !wrote(**n))).filter_map(|(n, there)| {
+        let back: Vec<(u64, Vec<u8>)> = back.iter().filter(|(n, _)| **n < apart && (gone || !wrote(**n))).filter_map(|(n, there)| {
             // of two, one is a copy's, which makes it again itself
-            let others: Vec<&Vec<u8>> = there.iter().filter(|s| !mine(*n, s)).collect();
+            let others: Vec<&Vec<u8>> = there.iter().filter(|s| !mine(*n, s) && !made(*n, s)).collect();
             match others.as_slice() {
                 [one] => Some((*n, (*one).clone())),
                 _ => None,
             }
         }).collect();
+        // and what was written here past what was taken to count is made again
+        // since the change of log
+        let own: Vec<(u64, [u8; 16])> = old.batches().filter(|(l, n, sealed)| *l == log && *n >= cut && old.wrote(l, *n, sealed)).map(|(_, n, sealed)| tag(n, sealed)).collect();
+        let now: Vec<(u64, [u8; 16])> = own.into_iter().chain(theirs.iter().chain(&back).map(|(n, sealed)| tag(*n, sealed))).collect();
         if !theirs.is_empty() {
             self.remake_other(&old, &theirs, end)?;
         }
@@ -892,15 +916,8 @@ impl Store {
                 old.take_back(*n, sealed);
             }
             self.remake(&old, end, listed && !missing && !gone, true)?;
-            if theirs.is_empty() && (!back.is_empty() || missing) {
-                done.extend_from_slice(&log);
-                self.keep_local("back", &done)?;
-            }
         }
-        if !theirs.is_empty() {
-            done.extend_from_slice(&log);
-            self.keep_local("back", &done)?;
-        }
+        self.note_made(log, now.into_iter())?;
         Ok((over && self.on_disk(), cut))
     }
 

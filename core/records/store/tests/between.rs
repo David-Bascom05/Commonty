@@ -718,6 +718,14 @@ fn who_closed_a_log_goes_on_from_the_checkpoint_all_others_have() {
     found(81300446, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
 }
 
+/// Only the second box answered as a tag was sent, its log was closed unheard, and
+/// its folder was put back from before the tag. What that box had is made again
+/// though the log was gone over before the device had read it there
+#[test]
+fn what_only_the_second_box_had_is_made_again_once_it_is_read() {
+    found(82300839, &[("BETWEEN_KINDS", 1), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 1), ("BETWEEN_BOXES", 2)]);
+}
+
 fn env(name: &str, or: u64) -> u64 {
     if let Some(set) = SET.with(|s| s.borrow().iter().find(|x| x.0 == name).map(|x| x.1)) {
         return set;
