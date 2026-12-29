@@ -50,6 +50,7 @@ const APP = `(() => {
       shape: () => ({ at: 7 }),
       draft: () => { const at = ((window.__drafts ??= {})[a.of]?.[0] ?? 100) + 1; window.__drafts[a.of] = [at, a.words]; return { at }; },
       setTeam: () => team(),
+      resolve: () => { said.find((x) => x.id === a.id).resolved = a.on ? "Ann" : null; return {}; },
       remind: () => { window.__remind = a.at; return { at: a.at }; },
       // (__went: what an issue is called in the team it moved to)
       moveIssue: () => { (window.__went ??= {})[a.id] = "g9"; return { id: "g9", key: "GD-9", team: a.team }; }, undo: () => { window.__went = {}; return { keys: [] }; },
@@ -1110,6 +1111,21 @@ async function begun(p) {
     window.__drafts = {}; await lock();
     return found; })()`);
 }
+// A thread is settled to one line that opens, and is open again by a press or
+// an answer; an answer has no such button of its own
+async function settled(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("settled: " + what); };
+    const press = async (q) => { $(q).querySelector("button").click(); await wait(); }, c = '.pj-comment[data-id="c"]', words = () => Boolean($(c + " > .pj-written"));
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
+    no("an answer can be settled", !$(c + " .pj-answers .pj-settle") && $(c + " .pj-settle"));
+    const tall = $(c).offsetHeight; await press(c + " .pj-settle");
+    no("not sent", window.__sent.some((a) => a.do === "resolve" && a.id === "c" && a.on === true)); no("not folded: " + $(c).textContent, !words() && !$(c + " .pj-answers") && $(c).offsetHeight < tall);
+    no("nobody is named: " + $(c + " .settled")?.textContent, $(c + " .settled")?.textContent.startsWith("Resolved by Ann · "));
+    await press(c + " .pj-unfold"); no("not opened to read", words() && $(c + " .pj-answers") && $(c + " .settled")); await press(c + " .pj-unfold"); no("not shut again", !words());
+    await press(c + " .pj-settle"); no("not open again", words() && !$(c + " .settled") && window.__sent.findLast((a) => a.do === "resolve").on === false);
+    m.go("home"); await wait(); return found; })()`);
+}
 // A reminder of the person's own: set by its key or menu, shown among the
 // properties, changed and taken back there, and its row in the inbox
 async function reminded(p) {
@@ -1160,7 +1176,7 @@ async function moved(p) {
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

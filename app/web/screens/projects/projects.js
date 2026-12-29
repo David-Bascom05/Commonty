@@ -59,7 +59,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; resumed = null; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); forgetDrafts(); answering.clear(); unfolded.clear(); gave = EMOJI; foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -2375,6 +2375,7 @@ function editComment(where, m, c, item) {
 }
 
 // a comment not sent yet is kept as "say <issue>", an answer as "say <issue> <comment>"
+const unfolded = new Set(); // settled threads that are being read
 const answering = new Set(); // comments and updates an answer is being written to
 
 // one more emoji on a comment, or taken back; shown at once. `of`: what it is
@@ -2387,6 +2388,16 @@ function react(v, c, emoji, of = { issue: v.issue.id }) {
     : [...was, { emoji, mine: true, names: [me] }];
   draw();
   ask({ do: "react", ...of, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
+}
+
+// a thread is settled and folds to a line, or is open again; shown at once
+function settleThread(v, c) {
+  const was = c.resolved, on = !was;
+  c.resolved = on ? personName(v.team, meIn(v.team.id)) : null;
+  unfolded.delete(c.id);
+  if (on) answering.delete(c.id);
+  draw();
+  ask({ do: "resolve", issue: v.issue.id, id: c.id, on }).then(refresh, (e) => { c.resolved = was; draw(); fail(e); });
 }
 
 // used last, for the picker: this window's only
@@ -2413,19 +2424,23 @@ function drawThread(v) {
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
 
   function one(c, answers = null) {
-    const saved = c.id !== "new" && !c.deleted;
-    return el("li", { className: "pj-comment", dataset: { id: c.id } },
+    const saved = c.id !== "new" && !c.deleted, done = Boolean(answers && c.resolved && !c.deleted), shut = done && !unfolded.has(c.id);
+    const fold = () => { if (shut) unfolded.add(c.id); else unfolded.delete(c.id); draw(); };
+    return el("li", { className: `pj-comment${done ? " done" : ""}`, dataset: { id: c.id } },
       // (written by another in the team it came from: on the word of who moved it)
       el("div", { className: "who" }, face(c.copied ?? c.name), el("strong", { text: c.copied ?? c.name }), c.copied ? el("span", { className: "copied", text: `copied by ${c.name}` }) : null, el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
+        done ? el("span", { className: "settled" }, icon("status-done", 14), el("span", { text: `Resolved by ${c.resolved}${shut && answers.length ? ` · ${answers.length} ${answers.length === 1 ? "reply" : "replies"}` : ""}` })) : null,
         el("span", { className: "gap" }),
-        saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
-        saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
-        c.mine && !c.deleted && !c.copied ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
-        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
-      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
+        done ? el("c-iconbutton", { className: `pj-unfold${shut ? "" : " open"}`, icon: "down", label: shut ? "Show thread" : "Hide thread", size: "small", onclick: fold }) : null,
+        saved && answers ? el("c-iconbutton", { className: "pj-settle", icon: done ? "undo" : "check", label: done ? "Open thread again" : "Resolve thread", size: "small", onclick: () => settleThread(v, c) }) : null,
+        saved && !shut ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
+        saved && answers && !shut ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
+        c.mine && !c.deleted && !c.copied && !shut ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment({ issue: v.issue.id }, m, c, e.target.closest(".pj-comment")) }) : null,
+        c.mine && !c.deleted && !shut ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
+      ...(shut ? [] : [c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
       answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
-      answers && answering.has(c.id) ? writeComment(v, c.id) : null);
+      answers && answering.has(c.id) ? writeComment(v, c.id) : null]));
   }
 }
 
@@ -2433,6 +2448,8 @@ function drawThread(v) {
 function writeComment(v, to = null) {
   const m = v.team;
   return writeSaid(m, to ? `say ${v.issue.id} ${to}` : `say ${v.issue.id}`, to, (t) => {
+    const first = to && v.comments.find((c) => c.id === to);
+    if (first) first.resolved = null; // answered, it is open again
     v.comments.push({ id: "new", text: t, by: meIn(m.id), name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
     return { do: "comment", id: v.issue.id, text: t, ...(to ? { to } : {}) };
   });

@@ -387,6 +387,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub issue: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub reactions: Vec<(String, Vec<String>)>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub resolved: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub text: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub to: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copied

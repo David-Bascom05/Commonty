@@ -599,6 +599,7 @@ impl Workspace {
             "moveIssue" => self.move_to_team(a, now),
             "comment" => self.comment(a, now),
             "react" => self.react(a, now),
+            "resolve" => self.resolve(a, now),
             "editComment" | "deleteComment" => self.edit_comment(a, now, what == "deleteComment"),
             "relate" if s(a, "kind") == "follows" => self.relate_follows(a, now),
             "relate" => self.relate(a, now),
@@ -841,7 +842,7 @@ impl Workspace {
                         "status": o.as_ref().map(|o| o.status.clone()) })
             })
             .collect();
-        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.teams[t].me, "to": c.to, "copied": c.copied.as_ref().map(|c| &c.name),
+        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.teams[t].me, "to": c.to, "copied": c.copied.as_ref().map(|c| &c.name), "resolved": c.resolved.as_ref().map(|p| self.name_of(p)),
             "reactions": if c.deleted { vec![] } else { self.reacted(t, &c.reactions) } })).collect();
         let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
@@ -1050,10 +1051,16 @@ impl Workspace {
         let people = self.people(t);
         let cannot: Vec<String> = crate::words::mentions(&text).into_iter().filter(|m| !people.iter().any(|p| p.is(m))).collect();
         let mut made = json!({ "issue": issue, "text": text, "nonce": nonce });
+        let mut w = vec![];
         if let Some(to) = to {
+            // answered, a settled thread is open again
+            if self.teams[t].team.comments(&issue).iter().any(|c| c.id == to && c.resolved.is_some()) {
+                w.push((Key::new(Entity::Comment, &to, "resolved"), json!(false)));
+            }
             made["to"] = json!(to);
         }
-        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), made)]);
+        w.push((Key::new(Entity::Comment, &id, "created"), made));
+        self.write(t, now, w);
         Ok(json!({ "id": id, "cannotRead": cannot }))
     }
 
@@ -1091,6 +1098,17 @@ impl Workspace {
             all.push(emoji);
         }
         self.write(t, now, vec![(key, json!(all))]);
+        Ok(json!({}))
+    }
+
+    // a thread of an issue settled, or (`on` false) open again
+    fn resolve(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let (issue, id, on) = (s(a, "issue"), s(a, "id"), a.get("on").and_then(|o| o.as_bool()) != Some(false));
+        let t = self.find(&issue)?;
+        let c = self.teams[t].team.comments(&issue).into_iter().find(|c| c.id == id && c.to.is_none() && !c.deleted).ok_or("That comment is not here")?;
+        if c.resolved.is_some() != on {
+            self.write(t, now, vec![(Key::new(Entity::Comment, &id, "resolved"), json!(on))]);
+        }
         Ok(json!({}))
     }
 

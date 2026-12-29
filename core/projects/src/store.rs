@@ -806,6 +806,8 @@ impl Team {
                     // create counts for it
                     "created" => c.value.get("nonce").and_then(|n| n.as_str()).is_some_and(|n| crate::rules::comment_id(&c.author, n) == c.key.id),
                     "deleted" => creator == Some(&c.author) || rung >= Rung::Manage,
+                    // whoever may answer a thread may settle it, or open it again
+                    "resolved" => creator.is_some() && (c.value.is_boolean() || c.value.is_null()),
                     // a reaction is its own account's, by a device of it (above)
                     f if f.starts_with(crate::rules::REACT) => f[crate::rules::REACT.len()..] == c.author,
                     _ => creator == Some(&c.author),
@@ -1477,6 +1479,7 @@ impl Team {
                     deleted: self.gone(Entity::Comment, &id),
                     to: created.value.get("to").and_then(|t| t.as_str()).map(String::from),
                     reactions: self.reactions(Entity::Comment, &id),
+                    resolved: self.reg(&Key::new(Entity::Comment, &id, "resolved")).filter(|r| r.value == true).map(|r| r.author.clone()),
                     id,
                 })
             })

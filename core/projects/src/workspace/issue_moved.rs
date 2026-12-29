@@ -136,6 +136,9 @@ impl Workspace {
                 v["copied"] = json!(whose);
             }
             said.push((c.at, Key::new(Entity::Comment, &ids[&c.id], "created"), v));
+            if c.resolved.is_some() {
+                said.push((now, Key::new(Entity::Comment, &ids[&c.id], "resolved"), json!(true)));
+            }
         }
         let mut tied = vec![];
         for l in linked {

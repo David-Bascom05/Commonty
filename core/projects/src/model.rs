@@ -395,6 +395,8 @@ pub struct Comment {
     /// written by somebody else, and copied by `by` with its issue: on their
     /// word alone
     pub copied: Option<Copied>,
+    /// its thread is settled: the account that said so
+    pub resolved: Option<String>,
 }
 
 /// Who wrote a comment that was copied: their account and their name then

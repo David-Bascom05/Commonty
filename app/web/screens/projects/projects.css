@@ -264,6 +264,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-reacts button:hover { background: var(--panel); } .pj-reacts button[aria-pressed="true"] { border-color: var(--accent); background: var(--pick); color: var(--ink); }
 .pj-answers { list-style: none; margin: var(--s2) 0 0 32px; padding: 0; } .pj-answers .pj-comment { padding: var(--s2) 0 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; }
 .pj-comment > .pj-comment-box { margin-left: 32px; } .pj-comment-box .foot { display: flex; gap: var(--s2); }
+.pj-comment .settled { display: inline-flex; align-items: center; gap: var(--s1); color: var(--ink-4); } .pj-comment .pj-unfold.open { transform: rotate(180deg); }
 .pj-comment .copied, .pj-comment .edited, .pj-update .edited { font-size: 11px; color: var(--ink-off); }
 .pj-comment .pj-written, .pj-comment p.gone { margin: var(--s1) 0 0 32px; }
 .pj-comment p.gone { color: var(--ink-off); font-style: italic; }

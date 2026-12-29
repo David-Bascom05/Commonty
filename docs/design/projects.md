@@ -159,11 +159,12 @@ built in; a line goes when it is.
 List and board      grouped, lanes, order, shown symbols, -
                     parts (All, Active, Backlog), drag,
                     groups that fold
-An issue            title, text, symbols, comments with   a thread marked as
-                    answers and reactions, activity,      resolved
+An issue            title, text, symbols, comments with   -
+                    answers and reactions, activity,
                     its key copied, a copy made; what
                     is begun and not sent stays; moved
-                    to another team; a reminder
+                    to another team; a reminder; a
+                    thread resolved
 Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
@@ -1395,6 +1396,10 @@ sections above:
   is sent or discarded. The later of two stands, also where one text was
   written on two devices at once. At most 200 entries and 200,000 bytes; the
   oldest go first.
+- A thread is resolved by whoever may comment, and folds to one line that says
+  by whom; opened again by a press or by an answer. Field `resolved` of the
+  comment that began it: true or false. An app that does not know it shows the
+  thread as open.
 - Remind me (Shift H) tells the person of an issue again at a time they choose,
   in the inbox and as a pop-up, whatever they chose for due dates. It is told
   while the app is unlocked, and else once it is opened. In the person's own
