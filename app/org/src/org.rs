@@ -17,7 +17,7 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
+use commonty_accounts_worker::orgs::{hidden_names, hide_json, op_from, role_name, rung_name, service_name, unknown_hidden, where_json, who_json, Parsed, PASSWORDS};
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
@@ -31,6 +31,8 @@ pub struct Read {
     pub access: Access,
     pub whose: Key,
     pub next: u64,
+    /// hidden there under names this version does not know (`unknown_hidden`)
+    pub unknown: Vec<String>,
 }
 
 /// Where records come from and changes go: the users Worker here, the
@@ -407,7 +409,12 @@ fn apply(r: &dyn Records, me: &Key, id: &Key, build: &dyn Fn(&Access) -> Result<
     let mut tries = 0;
     loop {
         let rd = r.read(id)?;
-        let op = build(&rd.access)?;
+        let mut op = build(&rd.access)?;
+        // what a newer app hid stays hidden
+        if op["do"] == "hide" && !rd.unknown.is_empty() {
+            let known = op["more"].as_array().cloned().unwrap_or_default();
+            op["more"] = known.into_iter().chain(rd.unknown.iter().map(|n| json!(n))).collect();
+        }
         match &confirmed {
             Some(c) if *c != op => return Err("the organisation changed meanwhile: look again".into()),
             _ => confirmed = Some(op.clone()),
@@ -563,7 +570,7 @@ pub fn change(
             })?;
         }
         Org::Hide { apps, .. } => {
-            one(json!({ "do": "hide", "apps": apps }))?;
+            one(hide_json(apps))?;
         }
         Org::Open { service, .. } => {
             one(json!({ "do": "open", "service": service }))?;
@@ -610,7 +617,8 @@ struct Live<'a> {
 impl Records for Live<'_> {
     fn read(&self, id: &Key) -> Result<Read, String> {
         let ch = self.users.access_read(id, &self.account, &Speak(self.me.as_ref()))?;
-        Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access })
+        let unknown = unknown_hidden(ch.changes.iter().map(|s| s.change.op.as_str()));
+        Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access, unknown })
     }
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String> {
         self.users.access_change(id, index, &self.account, &Speak(self.me.as_ref()), op)
@@ -886,7 +894,7 @@ mod tests {
         fn read(&self, id: &Key) -> Result<Read, String> {
             let v = self.0.borrow();
             let (_, a, w) = v.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
-            Ok(Read { access: a.clone(), whose: *w, next: 0 })
+            Ok(Read { access: a.clone(), whose: *w, next: 0, unknown: vec![] })
         }
         fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {
             let mut v = self.0.borrow_mut();
@@ -1036,6 +1044,11 @@ mod tests {
     }
 
     #[test]
+    fn the_worker_takes_every_app_that_can_be_hidden() {
+        assert_eq!(commonty_app_core::org::HIDEABLE, commonty_accounts_worker::orgs::HIDEABLE);
+    }
+
+    #[test]
     fn only_who_manages_acme_hides_its_apps() {
         let mem = acme();
         let names = Names { name_of: &name_of, person: &person };
@@ -1050,11 +1063,50 @@ mod tests {
         let a = mem.read(&ID).unwrap().access;
         assert_eq!(summary_view(&ID, "acme", &a, &SAM, false)["hidden"], json!(["photos", "git"]));
         assert_eq!(summary_view(&ID, "acme", &a, &DAVID, true)["canHide"], true);
+        hide(&DAVID, json!(["git", "pages"])).unwrap();
+        assert_eq!(summary_view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, false)["hidden"], json!(["git", "pages"]));
+        hide(&DAVID, json!(["git", "photos"])).unwrap();
         // the other settings leave them hidden
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
         hide(&DAVID, json!([])).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0);
+    }
+
+    // acme's changes as they were sent, read back as from the users Worker
+    struct Written(Mem, std::cell::RefCell<Vec<String>>);
+
+    impl Records for Written {
+        fn read(&self, id: &Key) -> Result<Read, String> {
+            Ok(Read { unknown: unknown_hidden(self.1.borrow().iter().map(String::as_str)), ..self.0.read(id)? })
+        }
+        fn change(&self, id: &Key, i: u64, op: &Value) -> Result<(), String> {
+            self.0.change(id, i, op)?;
+            self.1.borrow_mut().push(op.to_string());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn hiding_an_app_keeps_what_a_newer_app_hid() {
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let acme = Written(acme(), Default::default());
+        acme.change(&ID, 0, &json!({ "do": "hide", "apps": ["git"], "more": ["pages", "chess", "go"] })).unwrap();
+        let last = || serde_json::from_str::<Value>(acme.1.borrow().last().unwrap()).unwrap();
+        let shown = || summary_view(&ID, "acme", &acme.read(&ID).unwrap().access, &SAM, false)["hidden"].clone();
+        let hide = |apps: Value| change(&act_json(json!({ "do": "hide", "id": id, "apps": apps })), &acme, &DAVID, &names, &ok).unwrap();
+        assert_eq!(shown(), json!(["git", "pages"]), "the unknown words are not shown");
+        // another app, with Pages as it was
+        hide(json!(["git", "pages", "photos"]));
+        assert_eq!(last(), json!({ "do": "hide", "apps": ["git", "photos"], "more": ["pages", "chess", "go"] }));
+        // another kind of change between the two
+        change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &acme, &DAVID, &names, &ok).unwrap();
+        // Pages shown again, then everything
+        hide(json!(["git"]));
+        assert_eq!(last(), json!({ "do": "hide", "apps": ["git"], "more": ["chess", "go"] }));
+        hide(json!([]));
+        assert_eq!((last()["more"].clone(), shown()), (json!(["chess", "go"]), json!([])));
     }
 
     #[test]

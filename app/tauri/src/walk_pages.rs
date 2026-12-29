@@ -174,6 +174,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // the browser and the system's dialog are not here: what would open, and what would be saved
         "open_link" => { return Ok(json!({ "ok": commonty_app_pages::web_address(action["url"].as_str().unwrap_or_default()) })); }
+        "live" => return crate::live::asked(action["url"].as_str().unwrap_or_default()).map(|url| json!({ "src": crate::frametest::live(url) })),
         // the system's dialog is a real one on Linux, answered as the step before it said
         // (`walk_export`: `to` a folder, "gone" one that goes meanwhile, "cancel"; `wait`: ms the work takes)
         "walk_export" => { *EXPORT.lock().unwrap_or_else(|e| e.into_inner()) = action.clone(); return Ok(json!({})); }

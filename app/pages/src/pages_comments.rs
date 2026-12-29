@@ -4,7 +4,10 @@
 // anchored to a block (or the page), holds its replies, and is resolved or
 // reopened. One about chosen words also has `on`: the lasting names of their first and
 // last letter, and the words. Names are not kept here: a comment carries the writing device's
-// key and the window shows who that is
+// key and the window shows who that is.
+// A thread is one value, which an older app writes whole. So what became of an answer, and an
+// answer itself, also stands by itself (`entries`, `<thread>/<device>-<when>`): of two people
+// who answer, change or delete at once in one thread, neither undoes the other
 use super::*;
 use crate::now_ms;
 
@@ -13,6 +16,8 @@ const MAX_REPLIES: usize = 500;
 const MAX_THREADS: usize = 5_000;
 // of the words a comment is about, what is kept to show and to look for
 const MAX_WORDS: usize = 300;
+// the answers that stand by themselves
+const ALONE: &str = "entries";
 
 /// A page's comments document: named from the page, the same on every device
 pub fn comments_id(page: &DocId) -> DocId {
@@ -20,7 +25,35 @@ pub fn comments_id(page: &DocId) -> DocId {
     h[..16].try_into().unwrap()
 }
 
+// an answer's name: who wrote it and when
+fn name(r: &Value) -> Option<String> { Some(format!("{}-{}", r["device"].as_str()?, r["at"].as_u64()?)) }
+
+// the answers as they are now. What stands by itself has the last word: an older app writes
+// the thread as it read it
+fn answers(id: &str, t: &Value, alone: &BTreeMap<String, Value>) -> Vec<Value> {
+    let mut all: Vec<Value> = t["replies"].as_array().into_iter().flatten().filter(|r| r.is_object()).cloned().collect();
+    let from = format!("{id}/");
+    let mut own: Vec<(&str, &Value)> = alone.range(from.clone()..).take_while(|(k, _)| k.starts_with(&from)).map(|(k, v)| (&k[from.len()..], v))
+        .filter(|(k, v)| name(v).as_deref() == Some(*k)).collect();
+    own.sort_by_key(|(k, v)| (v["at"].as_u64(), *k));
+    for (k, v) in own {
+        let at = all.iter().position(|r| name(r).as_deref() == Some(k));
+        if v["gone"] == true { if let Some(i) = at { all.remove(i); } continue; }
+        if v["text"].as_str().is_none_or(|t| t.is_empty() || t.len() > MAX_COMMENT) { continue; }
+        match at {
+            Some(i) => all[i] = v.clone(),
+            None => { let i = all.iter().rposition(|r| r["at"].as_u64() <= v["at"].as_u64()).map_or(0, |i| i + 1); all.insert(i, v.clone()); }
+        }
+    }
+    all
+}
+
 impl Pages {
+    // the person's, from whichever device of theirs, also one that is gone
+    fn my_devices(&self) -> HashSet<String> { self.own.iter().chain([&self.device]).map(hex_short).collect() }
+    // whose page it is may take any comment off it
+    fn owns(&self, page: &str) -> bool { !self.others && self.find(page).is_some_and(|(s, _)| s == PRIVATE) }
+
     /// The devices of the person's own account: what they wrote is "mine", also among other people's
     pub fn owned_by(&mut self, devices: Vec<DeviceKey>) { self.own.extend(devices); }
 
@@ -29,7 +62,7 @@ impl Pages {
         self.every_page().into_iter().map(|(p, _)| p).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
     }
 
-    fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
+    pub(super) fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
         let pid = unhex(page).ok_or("not a page")?;
         if self.find(page).is_none() { return Err("no such page".into()); }
         let cid = comments_id(&pid);
@@ -55,42 +88,69 @@ impl Pages {
             }
             _ => None,
         };
+        let (mine, owns) = (self.my_devices(), self.owns(&page));
         let d = self.comments_doc(&page)?;
         let mut threads = d.entries("threads");
+        let alone = d.entries(ALONE);
         let text = |a: &Value| -> Result<String, String> {
             let t = a["text"].as_str().ok_or("no text")?.trim().to_string();
             if t.is_empty() || t.len() > MAX_COMMENT { return Err("a comment is 1 to 10,000 characters".into()); }
             Ok(t)
         };
-        let out = match a["do"].as_str() {
-            Some("comment_add") => {
-                if threads.len() >= MAX_THREADS { return Err("too many threads".into()); }
-                let mut id = [0u8; 8];
-                getrandom::getrandom(&mut id).map_err(err)?;
-                let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
-                let mut t = json!({ "id": id, "block": block, "resolved": false,
-                    "replies": [{ "device": device, "at": now_ms(), "text": text(a)? }] });
-                if let Some(on) = on { t["on"] = on; }
-                d.put_entry("threads", &id, &t).map_err(err)?;
-                json!({ "id": id })
+        let out = if a["do"] == "comment_add" {
+            if threads.len() >= MAX_THREADS { return Err("too many threads".into()); }
+            let mut id = [0u8; 8];
+            getrandom::getrandom(&mut id).map_err(err)?;
+            let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            let mut t = json!({ "id": id, "block": block, "resolved": false,
+                "replies": [{ "device": device, "at": now_ms(), "text": text(a)? }] });
+            if let Some(on) = on { t["on"] = on; }
+            d.put_entry("threads", &id, &t).map_err(err)?;
+            json!({ "id": id })
+        } else {
+            let id = a["thread"].as_str().ok_or("no thread")?;
+            let mut t = threads.remove(id).filter(Value::is_object).ok_or("no such thread")?;
+            let mut all = answers(id, &t, &alone);
+            if all.is_empty() { return Err("That comment was deleted".into()); }
+            let one = |all: &[Value]| all.iter().position(|r| name(r).as_deref() == a["reply"].as_str()).ok_or("That comment was deleted");
+            let is_mine = |r: &Value| r["device"].as_str().is_some_and(|x| mine.contains(x));
+            match a["do"].as_str() {
+                Some("comment_reply") => {
+                    if all.len() >= MAX_REPLIES { return Err("that thread is full".into()); }
+                    // (two within a millisecond have two names)
+                    let last = all.iter().filter(|r| r["device"] == device).filter_map(|r| r["at"].as_u64()).max();
+                    let r = json!({ "device": device, "at": now_ms().max(last.map_or(0, |l| l + 1)), "text": text(a)? });
+                    d.put_entry(ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &r).map_err(err)?;
+                    all.push(r);
+                }
+                Some("comment_edit") => {
+                    let i = one(&all)?;
+                    let r = &mut all[i];
+                    if !is_mine(r) { return Err("Only who wrote a comment can change it".into()); }
+                    let text = text(a)?;
+                    if r["text"] == text { return Ok(json!({ "ok": true })); }
+                    r["text"] = json!(text);
+                    r["edited"] = json!(now_ms());
+                    d.put_entry(ALONE, &format!("{id}/{}", name(r).ok_or("no name")?), r).map_err(err)?;
+                }
+                Some("comment_delete") => {
+                    let r = all.remove(one(&all)?);
+                    if !owns && !is_mine(&r) { return Err("Only who wrote a comment, or whose page it is, can delete it".into()); }
+                    let gone = json!({ "device": r["device"], "at": r["at"], "gone": true });
+                    d.put_entry(ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &gone).map_err(err)?;
+                }
+                Some("comment_resolve") => t["resolved"] = json!(a["resolved"].as_bool().unwrap_or(true)),
+                _ => return Err("unknown comment action".into()),
             }
-            Some("comment_reply") => {
-                let id = a["thread"].as_str().ok_or("no thread")?;
-                let mut t = threads.remove(id).ok_or("no such thread")?;
-                let replies = t["replies"].as_array_mut().ok_or("a thread has replies")?;
-                if replies.len() >= MAX_REPLIES { return Err("that thread is full".into()); }
-                replies.push(json!({ "device": device, "at": now_ms(), "text": text(a)? }));
-                d.put_entry("threads", id, &t).map_err(err)?;
-                json!({ "ok": true })
+            if let Some(m) = t.as_object_mut() {
+                // a thread without a word is shown by none; resolved, an older app shows no sign of
+                // it at the line. (Answered meanwhile elsewhere it is there again, and open.)
+                if all.is_empty() { m.remove("on"); m.insert("resolved".into(), json!(true)); m.insert("empty".into(), json!(true)); }
+                else if m.remove("empty").is_some() && a["do"] != "comment_resolve" { m.insert("resolved".into(), json!(false)); }
+                m.insert("replies".into(), json!(all));
             }
-            Some("comment_resolve") => {
-                let id = a["thread"].as_str().ok_or("no thread")?;
-                let mut t = threads.remove(id).ok_or("no such thread")?;
-                t["resolved"] = json!(a["resolved"].as_bool().unwrap_or(true));
-                d.put_entry("threads", id, &t).map_err(err)?;
-                json!({ "ok": true })
-            }
-            _ => return Err("unknown comment action".into()),
+            d.put_entry("threads", id, &t).map_err(err)?;
+            json!({ "ok": true })
         };
         self.touched.push(comments_id(&pid));
         Ok(out)
@@ -98,13 +158,19 @@ impl Pages {
 
     pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        // the person's, from whichever device of theirs, also one that is gone
-        let mine: HashSet<String> = self.own.iter().chain([&self.device]).map(hex_short).collect();
+        let (mine, owns) = (self.my_devices(), self.owns(&page));
         // by the name the window knows the line by
         let pid = unhex(&page);
         let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| pid == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
         let d = self.comments_doc(&page)?;
-        let mut threads: Vec<Value> = d.entries("threads").into_values().collect();
+        let alone = d.entries(ALONE);
+        let mut threads: Vec<Value> = d.entries("threads").into_iter().filter_map(|(id, mut t)| {
+            let all = answers(&id, &t, &alone);
+            let m = t.as_object_mut().filter(|_| !all.is_empty())?;
+            m.insert("replies".into(), json!(all));
+            if m.remove("empty").is_some() { m.insert("resolved".into(), json!(false)); }
+            Some(t)
+        }).collect();
         // oldest thread first
         threads.sort_by_key(|t| t["replies"][0]["at"].as_u64().unwrap_or(0));
         // the words one is about, and where they are now: other people's apps wrote them too
@@ -126,7 +192,11 @@ impl Pages {
         for t in threads.iter_mut() {
             if let Some(k) = t["block"].as_str().and_then(|b| back.get(b)) { t["block"] = json!(k); }
             if let Some(rs) = t["replies"].as_array_mut() {
-                for r in rs { let me = r["device"].as_str().is_some_and(|d| mine.contains(d)); r["mine"] = json!(me); }
+                for r in rs {
+                    let me = r["device"].as_str().is_some_and(|d| mine.contains(d));
+                    r["mine"] = json!(me);
+                    if let (Some(n), true) = (name(r), me || owns) { r["name"] = json!(n); }
+                }
             }
         }
         Ok(json!({ "threads": threads }))
@@ -159,6 +229,7 @@ fn hex_short(d: &DeviceKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::tests::edit;
 
     fn page() -> (Pages, String) {
         let mut p = Pages::new([7; 32]);
@@ -183,6 +254,85 @@ mod tests {
         assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], false);
     }
 
+    fn replies(p: &mut Pages, page: &str) -> Vec<Value> {
+        p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"].as_array().unwrap().iter().flat_map(|t| t["replies"].as_array().unwrap().clone()).collect()
+    }
+    fn texts(p: &mut Pages, page: &str) -> Vec<String> { replies(p, page).iter().map(|r| format!("{}{}", r["text"].as_str().unwrap(), if r["edited"].is_u64() { " (edited)" } else { "" })).collect() }
+
+    #[test]
+    fn a_comment_changed_says_so_and_a_deleted_one_leaves_no_word() {
+        let (mut p, page) = page();
+        edit(&mut p, &page, json!([{ "do": "add_block", "after": null, "new": "n", "type": "text" }, { "do": "set_text", "block": "n", "text": "Paint the door" }]));
+        let t = p.handle(&json!({ "do": "comment_add", "page": page, "block": "n", "from": 10, "to": 14, "text": "Blue?" })).unwrap()["id"].clone();
+        p.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "Red" })).unwrap();
+        let act = |p: &mut Pages, what: &str, i: usize, text: &str| { let r = replies(p, &page)[i]["name"].clone(); p.handle(&json!({ "do": what, "page": page, "thread": t, "reply": r, "text": text })) };
+        act(&mut p, "comment_edit", 0, "Blue?").unwrap();
+        assert_eq!(texts(&mut p, &page), ["Blue?", "Red"], "nothing was changed");
+        act(&mut p, "comment_edit", 0, " Green? ").unwrap();
+        assert_eq!(texts(&mut p, &page), ["Green? (edited)", "Red"]);
+        assert!(act(&mut p, "comment_edit", 0, " ").is_err());
+        let first = replies(&mut p, &page)[0]["name"].clone();
+        act(&mut p, "comment_delete", 0, "").unwrap();
+        assert_eq!(texts(&mut p, &page), ["Red"]);
+        assert!(p.handle(&json!({ "do": "comment_edit", "page": page, "thread": t, "reply": first, "text": "x" })).is_err(), "it is gone");
+        act(&mut p, "comment_delete", 0, "").unwrap();
+        assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"], json!([]));
+        assert!(p.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "x" })).is_err());
+        let d = p.comments_doc(&page).unwrap();
+        let kept = json!([d.entries("threads"), d.entries(ALONE)]).to_string();
+        for word in ["Blue", "Green", "Red", "door"] { assert!(!kept.contains(word), "{kept}"); }
+    }
+
+    // only who wrote it changes it; who owns the page may take any off it
+    #[test]
+    fn whose_comment_it_is() {
+        let (mut p, page) = page();
+        let t = p.handle(&json!({ "do": "comment_add", "page": page, "text": "mine" })).unwrap()["id"].as_str().unwrap().to_string();
+        let mut v = p.comments_doc(&page).unwrap().entries("threads")[&t].clone();
+        v["replies"].as_array_mut().unwrap().push(json!({ "device": "aa", "at": 5, "text": "theirs" }));
+        p.comments_doc(&page).unwrap().put_entry("threads", &t, &v).unwrap();
+        let act = |what: &str| json!({ "do": what, "page": page, "thread": t, "reply": "aa-5", "text": "x" });
+        assert!(p.handle(&act("comment_edit")).is_err());
+        p.others = true;
+        assert!(p.handle(&act("comment_delete")).is_err());
+        let r = replies(&mut p, &page);
+        assert_eq!((r[0]["name"].is_string(), &r[1]["name"]), (true, &Value::Null), "nothing is offered for theirs");
+        p.others = false;
+        p.handle(&act("comment_delete")).unwrap();
+        assert_eq!(texts(&mut p, &page), ["mine"]);
+    }
+
+    // two devices in one thread at once: every answer stays, a change and a deletion too
+    #[test]
+    fn at_once_in_one_thread() {
+        use crate::pages::tests::two;
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        let t = a.handle(&json!({ "do": "comment_add", "page": page, "text": "one" })).unwrap()["id"].clone();
+        a.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "two" })).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let mut both = |a: &mut Pages, b: &mut Pages| { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        a.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from a" })).unwrap();
+        b.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "from b" })).unwrap();
+        both(&mut a, &mut b);
+        for p in [&mut a, &mut b] { let mut l = texts(p, &page); l[2..].sort(); assert_eq!(l, ["one", "two", "from a", "from b"]); }
+        let act = |p: &mut Pages, what: &str, of: &str| { let r = replies(p, &page).into_iter().find(|r| r["text"] == of).unwrap()["name"].clone(); p.handle(&json!({ "do": what, "page": page, "thread": t, "reply": r, "text": "new" })).unwrap(); };
+        act(&mut a, "comment_edit", "one");
+        act(&mut b, "comment_delete", "two");
+        both(&mut a, &mut b);
+        for p in [&mut a, &mut b] { let mut l = texts(p, &page); l[1..].sort(); assert_eq!(l, ["new (edited)", "from a", "from b"]); }
+        // the last ones deleted here, one more answer there: the thread is open, with that answer
+        for of in ["new", "from a", "from b"] { act(&mut a, "comment_delete", of); }
+        b.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "late" })).unwrap();
+        both(&mut a, &mut b);
+        for p in [&mut a, &mut b] {
+            assert_eq!(texts(p, &page), ["late"]);
+            assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], false);
+        }
+    }
+
     // a line just typed: stored by the name it keeps, told by the window's
     #[test]
     fn a_new_lines_comment_stays_with_it() {
@@ -203,7 +353,7 @@ mod tests {
     // device too; and once they are gone it is the line's
     #[test]
     fn a_comment_on_words_goes_with_them() {
-        use crate::pages::tests::{edit, mem, public, World};
+        use crate::pages::tests::{mem, public, World};
         let w = World::default();
         let links = vec![vec![public(1), public(2)]];
         let (mut ma, mb) = (mem(&w, 1, links.clone()), mem(&w, 2, links));

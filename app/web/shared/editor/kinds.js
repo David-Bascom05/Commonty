@@ -38,8 +38,9 @@ const KIND = [
   { type: "database", form: "timeline", label: "Timeline", icon: "clock", hint: "", words: "gantt schedule plan roadmap database view" },
   { group: "Pages and links", type: "page", label: "Page", icon: "file", hint: "", words: "subpage sub-page new inside" },
   { type: "link", label: "Link to a page", icon: "at", hint: "@", words: "page mention at insert embed reference", writes: () => "@" },
-  { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark embed insert href http" },
-  { does: "preview", quiet: true, label: "Show preview", icon: "globe", words: "bookmark embed website card web link url youtube google maps" },
+  { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark insert href http" },
+  { does: "preview", quiet: true, label: "Show preview", icon: "globe", words: "bookmark website card web link url" },
+  { does: "live", quiet: true, label: "Embed", icon: "globe", words: "embed website live frame youtube vimeo google maps map figma spotify url" },
   { type: "button", label: "Button", icon: "plus", hint: "", words: "add lines repeat press action template" },
   { does: "template", label: "Template", icon: "clip", words: "ready-made boilerplate meeting notes week plan recipe trip project" },
   { does: "show", quiet: true, label: "Show an existing table", icon: "all", words: "linked view of database source same elsewhere" },
@@ -99,7 +100,7 @@ export function found(query) {
   const asked = of(query).filter(Boolean), each = (k) => asked.length > 1 && asked.every((a) => of(`${k.label} ${k.words}`).some((w) => w.startsWith(a)));
   const open = KINDS.filter((k) => !k.quiet), quiet = q.length > 1 ? KINDS.filter((k) => k.quiet) : [];
   const is = (k) => !k.whole && of(`${k.label} ${k.words}`).includes(q);
-  const by = [open.filter((k) => letters(k.label) === q), open.filter((k) => !k.form && starts(k.label)), open.filter(is), quiet.filter(is), open.filter((k) => starts(k.label)), open.filter((k) => starts(k.words)), open.filter(each),
+  const by = [open.filter((k) => letters(k.label) === q), quiet.filter((k) => letters(k.label) === q), open.filter((k) => !k.form && starts(k.label)), open.filter(is), quiet.filter(is), open.filter((k) => starts(k.label)), open.filter((k) => starts(k.words)), open.filter(each),
     quiet.filter((k) => (k.whole ? letters(k.label).startsWith(q) : starts(k.label))), quiet.filter((k) => starts(k.words)), quiet.filter(each)];
   return [...new Set(by.flat())];
 }

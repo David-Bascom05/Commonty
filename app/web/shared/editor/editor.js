@@ -19,7 +19,7 @@ import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table
 import { handle } from "./handle.js";
 import { manyLines } from "./many.js";
 import { menus } from "./menus.js";
-import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
+import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach, drawn, whole100, widths } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
@@ -451,15 +451,56 @@ export function editor(host) {
     if (had) row.querySelector(".fold button").focus();
   }
   // the lines' elements in the order of the page; and those with columns side by side
-  const rows = () => [...body.children].flatMap((r) => (r.classList.contains("cols") ? [...r.children].flatMap((c) => [...c.children]) : [r]));
-  function aside(blocks, all) {
+  const rows = () => [...body.children].flatMap((r) => (r.classList.contains("cols") ? [...r.children].flatMap((c) => [...c.children].filter((x) => x.className !== "coledge")) : [r]));
+  // (`edges`: they can be drawn wider)
+  function aside(blocks, all, edges = false) {
     const out = [];
     let i = 0;
     for (const g of columns(blocks)) {
-      out.push(...all.slice(i, g.from), el("div", { className: "cols" }, ...g.cols.map((c) => el("div", { className: "col", dataset: { n: String(c.n) } }, ...all.slice(c.from, c.to)))));
+      const group = el("div", { className: "cols" }, ...g.cols.map((c) => el("div", { className: "col", dataset: { n: String(c.n) } }, ...all.slice(c.from, c.to))));
+      parts(group, widths(blocks, g));
+      if (edges) edgesOf(group, g, blocks);
+      out.push(...all.slice(i, g.from), group);
       i = g.to;
     }
     return [...out, ...all.slice(i)];
+  }
+  const parts = (group, list) => { [...group.children].forEach((c, k) => { c.style.flexGrow = list ? String(list[k]) : ""; }); };
+  // the edge between two columns: drawn, moved with the arrow keys, and pressed twice all are alike
+  function edgesOf(group, g, blocks) {
+    const even = () => whole100(g.cols.map(() => 1));
+    let now = widths(blocks, g);
+    const tell = () => all.forEach((e, k) => { e.ariaValueNow = String((now ?? even())[k]); });
+    const keep = (list) => {
+      now = list;
+      parts(group, now);
+      tell();
+      host.cut();
+      const d = depths(blocks);
+      g.cols.forEach((c, k) => { for (let i = c.from; i < c.to; i++) if (!d[i]) setWidth(blocks[i], list?.[k] ?? null); });
+    };
+    const all = g.cols.slice(1).map((_, k) => {
+      const e = el("div", { className: "coledge", role: "separator", tabIndex: 0, ariaOrientation: "vertical", ariaLabel: "Width of the columns", contentEditable: "false",
+        ondblclick: () => keep(null),
+        onkeydown: (x) => { const by = { ArrowLeft: -5, ArrowRight: 5 }[x.key]; if (!by || x.ctrlKey || x.metaKey || x.altKey) return; x.preventDefault(); x.stopPropagation(); keep(drawn(now ?? even(), k, by)); } });
+      e.addEventListener("pointerdown", (x) => {
+        if (x.button || x.pointerType === "touch") return;
+        x.preventDefault();
+        x.stopPropagation();
+        const was = now ?? even(), wide = [...group.children].reduce((n, c) => n + c.getBoundingClientRect().width, 0);
+        let to = null;
+        const end = () => { for (const [type, f] of on) document.removeEventListener(type, f, true); e.classList.remove("on"); };
+        const back = () => { end(); parts(group, now); };
+        const on = [["pointermove", (m) => { if (to || Math.abs(m.clientX - x.clientX) > 2) parts(group, to = drawn(was, k, Math.round(((m.clientX - x.clientX) * 100) / wide))); }],
+          ["pointerup", () => { end(); if (to) keep(to); }], ["pointercancel", back],
+          ["keydown", (y) => { if (y.key === "Escape") { y.preventDefault(); y.stopPropagation(); back(); } }], ["selectstart", (s) => s.preventDefault()]];
+        e.classList.add("on");
+        for (const [type, f] of on) document.addEventListener(type, f, true);
+      });
+      group.children[k].append(e);
+      return e;
+    });
+    tell();
   }
   // how far in each line stands, and which are out of sight
   function nest(mirror) {
@@ -510,6 +551,7 @@ export function editor(host) {
   function putAt(b, mirror, gap, depth, column, first, cut) {
     const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth, shut, Boolean(first) || column !== columnOf(b, mirror));
     if (!m) return false;
+    const other = column !== columnOf(b, mirror);
     cut?.();
     first?.();
     mirror.blocks.splice(0, mirror.blocks.length, ...m.list);
@@ -518,6 +560,7 @@ export function editor(host) {
       send({ do: "move_block", block: x.id, after: m.list[m.at + k - 1]?.id ?? null });
       setDepth(x, deep);
       setColumn(x, deep ? null : column);
+      if (other || deep) setWidth(x, null);
     });
     for (const t of over(mirror.blocks, m.at)) shut.delete(t.id);
     return true;
@@ -610,6 +653,7 @@ export function editor(host) {
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      ...(host.acts?.lineaddress ? [{ label: b.type === "page" ? "Copy link" : "Copy link to line", icon: "clip", onpick: () => host.acts.lineaddress(b, mirror) }] : []),
       ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
       ...(host.synced && !["page", "synced"].includes(b.type) ? [{ label: "Turn into synced block", icon: "again", onpick: () => host.acts.synced(b, mirror) }] : []),
       ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),
@@ -724,6 +768,12 @@ export function editor(host) {
     if ((b.column ?? null) === n) return;
     b.column = n ?? undefined;
     send({ do: "set_prop", block: b.id, key: "column", value: n });
+  }
+
+  function setWidth(b, n) {
+    if ((b.colwidth ?? null) === n) return;
+    b.colwidth = n ?? undefined;
+    send({ do: "set_prop", block: b.id, key: "colwidth", value: n });
   }
 
   // `spans`: how it is marked now. The app marks what is new by what stands
@@ -1247,12 +1297,20 @@ export function editor(host) {
     setDepth(nb, d[i]);
     redraw(now, nb.id, 0);
   }
+  // the rows in the page. One that was there stays where it stands and the others go
+  // around it: a website shown in the page would load again if it were taken out
+  function put(rows) {
+    const stay = new Set(rows);
+    for (const n of [...body.childNodes]) if (!stay.has(n)) n.remove();
+    let at = body.firstChild;
+    for (const n of rows) if (n === at) at = at.nextSibling; else body.insertBefore(n, at);
+  }
   // the lines, drawn anew; then the cursor in the line `focus`
   function redraw(mirror, focus, at) {
     now = mirror;
     // a field in a row of the host's goes along, with what is typed in it
     const field = host.keep?.();
-    body.replaceChildren(...aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
+    put(aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i)), Boolean(host.columns)));
     if (field?.isConnected && !focus) field.focus();
     nest(mirror);
     many?.drawn();
