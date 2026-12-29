@@ -175,7 +175,7 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     p.change(&b, &a[1], T, |l| l.hide(&a[1], true)).unwrap();
     p.album(&b, "aa", |l| { l.album_new("aa", "Mixed", T)?; l.album_add("aa", &a) }).unwrap();
     p.change(&b, &a[1], T, |l| l.trash(&a[1], T)).unwrap();
-    for view in [View::Timeline, View::Favourites, View::Hidden, View::Trash] {
+    for view in [View::Timeline, View::Favourites, View::Hidden, View::HiddenTrash, View::Trash] {
         assert!(p.summary(view, false).iter().all(|m| m.count == 0 || view == View::Timeline));
         for m in p.summary(View::Timeline, true) { assert!(p.month(view, m.month, false).iter().all(|e| e.id != a[1])); }
     }
@@ -189,7 +189,7 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     assert_eq!(p.purge(&b, T, true, false).unwrap(), 0);
     assert!(p.get(&a[1], true).is_some());
     // open: all of it
-    assert_eq!(p.summary(View::Trash, true).iter().map(|m| m.count).sum::<u32>(), 1);
+    for bin in [View::Trash, View::HiddenTrash] { assert_eq!(p.summary(bin, true).iter().map(|m| m.count).sum::<u32>(), 1); }
     assert!(p.image(&b, Size::Grid, &a[1], true).is_ok());
     assert_eq!(p.purge(&b, T, true, true).unwrap(), 1);
 }
@@ -274,7 +274,7 @@ fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true };
+    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, id: None };
     let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
     let one = p.library().get(&a[0]).unwrap();
     assert_eq!((one.taken, one.caption.as_deref(), one.favourite), (T - 5000, Some("a day"), true));
@@ -572,6 +572,60 @@ fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
     assert!(!p.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
 }
 
+// 0.14 opened the library once: it wrote the whole record down anew in its own
+// form, without the filter it does not know and with every stamp as it was
+#[test]
+fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, (0..3).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
+    let mono = || Some(commonty_photos_core::recipe::Recipe { filter: Some(commonty_photos_core::recipe::Filter { name: "Mono".into(), strength: 1.0 }), ..Default::default() });
+    p.edit(&b, &a[0], T + 10, mono()).unwrap();
+    p.refresh(&b).unwrap();
+    p.save().unwrap();
+    // one more, written down alone
+    p.edit(&b, &a[1], T + 20, mono()).unwrap();
+    drop(p);
+    let disk = Disk::new(d.path(), [3; 32]).unwrap();
+    let older = |taken_in: bool| {
+        let since: Vec<Item> = serde_json::from_slice(&disk.get(SINCE).unwrap()).unwrap();
+        let mut rec: serde_json::Value = serde_json::from_slice(&disk.get(STATE).unwrap()).unwrap();
+        rec.as_object_mut().unwrap().retain(|k, _| ["lib", "packs", "stamps", "seen_marks", "last_weekly"].contains(&k.as_str()));
+        for i in since.iter().filter(|_| taken_in) {
+            rec["lib"]["items"][hex::encode(i.id)] = serde_json::to_value(i).unwrap();
+            rec["stamps"][entry_name(&i.id)] = b.list(&entry_name(&i.id)).unwrap()[0].1.clone().into();
+        }
+        for (_, i) in rec["lib"]["items"].as_object_mut().unwrap() {
+            if let Some(r) = i["edits"].as_object_mut() { r.retain(|k, _| ["turns", "flip", "straighten", "crop", "brightness", "contrast", "warmth", "saturation", "trim", "markup"].contains(&k.as_str())); }
+        }
+        assert!(!rec.to_string().contains("Mono"));
+        disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
+    };
+    older(true);
+    let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
+    let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
+    let mut p = device(d.path());
+    assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
+    p.refresh(&b).unwrap();
+    assert!(filter(&p, 0).is_some() && filter(&p, 1).is_some());
+    drop(p);
+    // once: a later start reads none of them again
+    let mut p = device(d.path());
+    assert!(filter(&p, 0).is_some());
+    assert_eq!(known(&p), 3);
+    // and one changed before it was read again keeps it too
+    p.save().unwrap();
+    drop(p);
+    disk.put(SINCE, b"[]").unwrap();
+    older(false);
+    let mut p = device(d.path());
+    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
+    p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
+    let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
+    assert!(there.favourite && there.edits.unwrap().filter.is_some());
+}
+
 // David's library (2026-12-14): videos and HEIC from old backups, with no
 // date the device read, all fell in the month their files were copied and
 // drew as empty space. A video is dated by its own movie header now, and
@@ -804,12 +858,69 @@ fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
     }
 }
 
+fn parts(p: &Packs) -> serde_json::Value { serde_json::to_value(p).unwrap() }
+
+// every way the library changes here or elsewhere, in any order: what a
+// restart opens is what was there before it, though a change of one photo
+// writes that photo alone
+#[test]
+fn a_restart_opens_the_library_as_it_was_after_any_change() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
+    let same = |p: &Photos, dir: &Path, step: &str| {
+        let again = device(dir);
+        assert_eq!(*again.lib, *p.lib, "{step}");
+        assert_eq!(*again.stamps, *p.stamps, "{step}");
+        assert!(parts(&again.packs) == parts(&p.packs) && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
+    };
+    // enough of them for a change not to write them all
+    p.add(&b, (0..80).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap();
+    let all = ids(&p.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i) * 90 * core::DAY)).collect(), T).unwrap());
+    other.refresh(&b).unwrap();
+    let (mut x, mut whole, mut n) = (5u64, 0, 6);
+    for i in 0..400i64 {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let (what, id, now) = ((x >> 33) % 10, all[(x >> 40) as usize % all.len()], T + i);
+        let record = p.disk.get(STATE).unwrap();
+        let who = if (x >> 50).is_multiple_of(3) { &mut other } else { &mut p };
+        let there = who.lib.get(&id).is_some();
+        match what {
+            // the original of an entry gone on the other device may be on its way out
+            0..=2 if there => drop(who.change(&b, &id, now, |l| { let on = !l.get(&id).unwrap().favourite; l.favourite(&id, on) })),
+            3 if there => drop(who.change(&b, &id, now, |l| l.caption(&id, Some(format!("step {i}"))))),
+            4 => drop(who.album(&b, &format!("a{}", i % 3), |l| if l.albums.contains_key(&format!("a{}", i % 3)) { l.albums.remove(&format!("a{}", i % 3)); Ok(()) } else { l.album_new(&format!("a{}", i % 3), "an album", now) })),
+            5 => who.set_trash_days(&b, 7 + (i as u32) % 20).unwrap(),
+            6 if there && i % 4 == 0 => drop(who.change(&b, &id, now, |l| l.trash(&id, now))),
+            7 if i % 5 == 0 => drop(who.purge(&b, now, true, true)),
+            8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
+            9 if i % 9 == 0 => drop(who.weekly(&b, now + i * core::DAY).unwrap()),
+            _ => p.refresh(&b).unwrap(),
+        }
+        whole += u32::from(p.disk.get(STATE).unwrap() != record);
+        same(&p, d1.path(), &format!("step {i}, {what}"));
+        same(&other, d2.path(), &format!("step {i}, {what}, the other"));
+        // from here as an older version would: it knows of no file beside
+        if i % 40 == 0 {
+            let d = tempfile::tempdir().unwrap();
+            let old = device(d.path());
+            old.disk.put(STATE, &p.disk.get(STATE).unwrap()).unwrap();
+            let mut old = device(d.path());
+            old.refresh(&b).unwrap();
+            p.refresh(&b).unwrap();
+            assert!(*old.lib == *p.lib && *old.stamps == *p.stamps && parts(&old.packs) == parts(&p.packs), "step {i}: read again from an older record");
+        }
+    }
+    assert!(whole < 150, "the whole record written {whole} times of 400");
+}
+
 // Reading the library again takes steps by the photos, not by their square
 // (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
 #[test]
 #[allow(clippy::mutable_key_type)] // the counter in a name has no part in its order
 fn reading_again_grows_with_the_photos_not_their_square() {
     use std::cell::Cell;
+    #[derive(Clone)]
     struct Name<'a>(u32, &'a Cell<u64>);
     impl Ord for Name<'_> {
         fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.1.set(self.1.get() + 1); self.0.cmp(&o.0) }
@@ -996,4 +1107,49 @@ fn a_photo_without_a_tile_waits_for_no_change() {
         drop(change);
         assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
     });
+}
+
+// What the released app 0.14 does with an album: it lists "photos/a/" and
+// reads and writes a name, photos and a date, nothing else
+#[test]
+fn an_older_app_rewriting_an_album_leaves_its_details() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Old { name: String, items: Vec<String>, #[serde(default)] created: i64 }
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut new = device(d1.path());
+    let photos = ids(&new.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100)], T).unwrap());
+    let album = "a".repeat(32);
+    new.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos[..1]) }).unwrap();
+    new.album_details(&b, &album, |d| { d.about = "Cabin".into(); d.by_hand = true; d.cover = Some(hex::encode(photos[0])); }).unwrap();
+    let details = new.album_kept(&album).unwrap().1;
+    // 0.14 sees the one album, renames it and adds a photo
+    assert_eq!(b.list("photos/a/").unwrap().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [format!("photos/a/{album}")]);
+    let mut old: Old = serde_json::from_slice(&b.get(&format!("photos/a/{album}")).unwrap()).unwrap();
+    old.name = "Maine".into();
+    old.items.push(hex::encode(photos[1]));
+    b.put(&format!("photos/a/{album}"), &serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    let (was, kept) = two.album_kept(&album).unwrap();
+    assert_eq!((was.name.as_str(), was.items.len(), kept), ("Maine", 2, details));
+    // and deletes it: only its own file, so the details are left and no album comes back
+    b.delete(&format!("photos/a/{album}")).unwrap();
+    two.refresh(&b).unwrap();
+    assert!(two.albums_shown(false).is_empty() && two.unread() == 0);
+}
+
+#[test]
+fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_not_read() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let photos = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
+    let album = "e".repeat(32);
+    one.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos) }).unwrap();
+    two.refresh(&b).unwrap();
+    one.album_details(&b, &album, |d| d.about = "Cabin".into()).unwrap();
+    two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
+    let kept = two.album_kept(&album).unwrap().1;
+    assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
 }

@@ -30,7 +30,8 @@ const DIAL: Duration = Duration::from_secs(10);
 
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
-// serves (their accounts on the box list them). Anyone else is refused
+// serves (their accounts on the box list them), and the TVs those owners let
+// in, for storage requests alone. Anyone else is refused
 // before a frame arrives; a new device joins through the relay.
 pub struct BoxTrust {
     pub boxes: Arc<Roster>,
@@ -146,6 +147,12 @@ async fn serve_all_budget(
     budget: crate::resource::Budget,
 ) {
     while let Some(conn) = transport.accept().await {
+        // a TV asks for what it plays and speaks no other protocol, those
+        // added later with it (docs/design/tv.md)
+        if conn.peer().kind == Kind::Tv && conn.alpn() != ALPN {
+            conn.close("a TV only plays");
+            continue;
+        }
         // a key let in only because a private network carries it takes that
         // protocol, and the two asks that check the asker against the
         // networks' records themselves (compute_now.rs, game.rs): never
@@ -154,6 +161,11 @@ async fn serve_all_budget(
         let by_network = conn.alpn() == crate::compute_now::ALPN || conn.alpn() == crate::game::ALPN;
         if !by_network && commonty_network::only_network(conn.peer(), conn.alpn()) {
             conn.close("only the private networks for this key");
+            continue;
+        }
+        // a locked phone's add key puts uploads down, and asks for nothing else
+        if conn.peer().kind == Kind::Adder && conn.alpn() != ALPN {
+            conn.close("uploads only for this key");
             continue;
         }
         // the private networks' packets (docs/design/compute.md, Networking):
@@ -233,6 +245,15 @@ async fn serve_all_budget(
                 tokio::select! {
                     stream = conn.accept() => {
                         let Ok(mut s) = stream else { break; };
+                        // an add key's connection ends with its grant, or with
+                        // its device's place in the account
+                        if conn.peer().kind == Kind::Adder {
+                            let (server, key) = (server.clone(), conn.key().0);
+                            if !tokio::task::spawn_blocking(move || server.adds(&key)).await.unwrap_or(false) {
+                                conn.close("this key is no longer good here");
+                                break;
+                            }
+                        }
                         let Ok(local) = per_connection.clone().try_acquire_owned() else { continue; };
                         let server = server.clone();
                         // where another box's requests come from, for homes: only a

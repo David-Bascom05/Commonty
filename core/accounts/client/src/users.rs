@@ -10,6 +10,7 @@ use base64::Engine;
 use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
 use commonty_accounts_core::signin::{self, Change, Step, Way, PASSWORD};
 use commonty_accounts_core::username::Name;
+use commonty_accounts_worker::allowance::Kind;
 use commonty_accounts_worker::password;
 use commonty_accounts_worker::service::{check_more, Failure, State, PAGE};
 use commonty_accounts_worker::wire::{
@@ -104,6 +105,10 @@ impl Side {
 
 pub use commonty_accounts_worker::service::LogCopy;
 
+// a member's mail key as last seen: its count and generation, and the key
+// itself where it is known (an earlier version kept it nowhere)
+type SeenKey = (u64, u64, Option<Key>);
+
 pub struct Users {
     t: std::sync::Arc<dyn Transport>,
     owner: Key,
@@ -120,7 +125,7 @@ pub struct Users {
     answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
-    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
+    seen_keys: Mutex<std::collections::BTreeMap<Key, SeenKey>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
     pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
@@ -220,7 +225,7 @@ impl Users {
         }
         let t = self.t.clone();
         let (method, path, body) = (method.to_string(), path.to_string(), body.to_vec());
-        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err("no answer in time".into()))
+        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err(crate::away::no_answer("no answer in time")))
     }
 
     pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
@@ -363,6 +368,21 @@ impl Users {
     pub fn state(&self) -> Result<State, String> {
         let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
         self.state_with(names)
+    }
+
+    /// The log as the Worker has it now, or an error: never what was held or
+    /// copied while the Worker is out of reach. For what a day-old log would
+    /// judge wrongly for good
+    pub fn state_now(&self) -> Result<State, String> {
+        let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        self.forked().map_or(Ok(()), |why| Err(format!("{FORKED} ({why})")))?;
+        let from = self.lock().records.len();
+        let (new, signed) = self.fetch_worker(from)?;
+        self.take(names, from, &new, signed.as_ref(), false)?;
+        self.decided(names, SHORTER)?;
+        *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+        self.answered.fetch_add(1, Ordering::SeqCst);
+        self.decided(names, SHORTER)
     }
 
     // `state`, with the names key a caller holds pinned for its whole check
@@ -666,22 +686,25 @@ impl Users {
         }
     }
 
-    // the newest mail key sequence and generation seen per member, to keep
-    // across runs (the app keeps them in its data folder)
-    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)> {
+    // the mail key last seen per member, its sequence and generation first, to
+    // keep across runs (the app keeps them in its data folder)
+    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64, Option<Key>)> {
         self.seen_keys
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, (s, g))| (*k, *s, *g))
+            .map(|(k, (s, g, key))| (*k, *s, *g, *key))
             .collect()
     }
 
-    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)]) {
+    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64, Option<Key>)]) {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, s, g) in seen {
-            let e = m.entry(*k).or_insert((*s, *g));
-            *e = (e.0.max(*s), e.1.max(*g));
+        for (k, s, g, key) in seen {
+            let e = m.entry(*k).or_insert((*s, *g, *key));
+            // what this run saw itself is the newer of the same generation
+            if *g > e.1 || (*g == e.1 && *s > e.0 && e.2.is_none()) {
+                *e = (*s, *g, *key);
+            }
         }
     }
 
@@ -1290,7 +1313,8 @@ impl Users {
     // devices now, and the signature is over this very key. A sender seals
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
-        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        // (no answer is told apart from a no; `answered` counts reads of the log alone)
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"").map_err(|e| format!("{UNREACHABLE}: {e}"))?;
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }
@@ -1316,14 +1340,18 @@ impl Users {
             return Err("that mail key's signature does not check out".into());
         }
         // never back: a replayed older key (an earlier generation, from a
-        // device listed then) is refused once a newer one was seen
+        // device listed then) is refused once a newer one was seen. The count
+        // starts again when the key goes with the device that published it: a
+        // newer generation counts whatever it is, and so does the same key;
+        // the count that is remembered is the one seen last
         let mut seen = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((s, g)) = seen.get(account) {
-            if seq < *s || gen < *g {
+        if let Some((s, g, k)) = seen.get(account) {
+            let same = *k == Some(key) || seq > *s || (seq == *s && k.is_none());
+            if gen < *g || (gen == *g && !same) {
                 return Err("that mail key is older than one seen before: not sent".into());
             }
         }
-        seen.insert(*account, (seq, gen));
+        seen.insert(*account, (seq, gen, Some(key)));
         Ok((gen, key))
     }
 
@@ -1374,33 +1402,33 @@ impl Users {
         Ok((n, t))
     }
 
-    // The month's allowance key as the Worker publishes it to anyone
-    // (commonty_accounts_worker::allowance)
-    pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String> {
-        let v = self.call("GET", &format!("/v1/allowance/key?month={month}"), b"")?;
+    // The month's key for a kind of token as the Worker publishes it to
+    // anyone (commonty_accounts_worker::allowance)
+    pub fn token_key(&self, kind: &Kind, month: u32) -> Result<[u8; 32], String> {
+        let v = self.call("GET", &format!("/v1/{}/key?month={month}", kind.path), b"")?;
         let mut k = [0u8; 32];
-        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no allowance key")?;
+        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no key for these tokens")?;
         Ok(k)
     }
 
-    // The account's month of allowance tokens, asked with `pending`'s blinded
+    // The account's month of tokens (or a part of it), asked with `pending`'s blinded
     // elements and signed by one of its devices. `witness` is the month's key
     // as a box of the fleet read it (commonty-storage-net allowance.rs): the
     // Worker could hand each account a key of its own and so tell its tokens
     // apart, but not without the boxes seeing another. Tokens are made only
     // when the key the Worker publishes here, the key it answers with and
     // the witness are one, and its proof shows that key made them.
-    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
+    pub fn token_issue(&self, kind: &Kind, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
         use commonty_accounts_worker::allowance as al;
-        let published = self.allowance_key(pending.month)?;
+        let published = self.token_key(kind, pending.month)?;
         if &published != witness {
-            return Err("the users service publishes another allowance key to this device than the boxes saw".into());
+            return Err("the users service publishes another key for these tokens to this device than the boxes saw".into());
         }
         let v = self.timed(&|time| {
-            let sig = by.sign(&al::issue_bytes(account, &by.public(), time, pending.month, &pending.blinded));
+            let sig = by.sign(&al::issue_bytes(kind, account, &by.public(), time, pending.month, &pending.blinded));
             self.call(
                 "POST",
-                "/v1/allowance/issue",
+                &format!("/v1/{}/issue", kind.path),
                 json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "month": pending.month,
                         "blinded": pending.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig) })
                 .to_string()

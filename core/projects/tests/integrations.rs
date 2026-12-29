@@ -358,6 +358,16 @@ fn link_issue_from_git_and_pickers() {
     let r = ask(&mut w, json!({ "do": "linkFromGit", "repo": "ann/gate", "pull": 12, "issue": ids[0], "closes": true }));
     assert_eq!((r["key"].as_str(), r["acting"].as_bool()), (Some("ENG-1"), Some(true)));
     assert_eq!(status(&w, &ids[0]), "doing");
+    // the pull request's page in Git lists it, and a Git issue's its own
+    let on = json!({ "do": "linkedFromGit", "repo": "ann/gate", "pull": 12 });
+    let seen = ask(&mut w, on.clone())["issues"][0].clone();
+    assert_eq!((&seen["key"], &seen["closes"], &seen["write"], &seen["done"]), (&json!("ENG-1"), &json!(true), &json!(true), &json!(false)));
+    ask(&mut w, json!({ "do": "linkFromGit", "repo": "ann/gate", "gitIssue": 3, "issue": ids[1] }));
+    assert_eq!(ask(&mut w, json!({ "do": "linkedFromGit", "repo": "ann/gate", "gitIssue": 3 }))["issues"][0]["key"], "ENG-2");
+    ask(&mut w, json!({ "do": "unlink", "id": seen["link"] }));
+    assert_eq!(ask(&mut w, on)["issues"], json!([]));
+    assert_eq!(ask(&mut w, json!({ "do": "linkedFromGit", "repo": "sam/other", "pull": 12 }))["issues"], json!([]));
+    ask(&mut w, json!({ "do": "linkFromGit", "repo": "ann/gate", "pull": 12, "issue": ids[0], "closes": true }));
     // a project linked to the repository lists its pull requests
     let p = ask(&mut w, json!({ "do": "newProject", "team": t, "name": "Gate" }))["id"].as_str().unwrap().to_string();
     ask(&mut w, json!({ "do": "link", "from": { "on": "project", "id": p }, "to": { "kind": "repo", "repo": REPO } }));

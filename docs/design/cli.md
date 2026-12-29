@@ -145,7 +145,6 @@ Git (as today, plus what the Git screen does that git itself does not):
 
 ```
 git list | public | private | describe | delete (asks)
-  public and private also ask in the terminal; --yes for a script
 git runs | run-output | run-delete (asks) | checks
 git releases | release | release-download | release-delete (asks)
 git packages | package-publish | package-download | package-delete (asks)

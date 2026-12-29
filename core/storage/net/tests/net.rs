@@ -2619,6 +2619,132 @@ fn a_box_relay_keeps_revocations_across_connections_restarts_and_rechecks() {
     assert!(!restarted.admit_device(&laptop_key, &without));
 }
 
+// A locked phone reaches its box through a relay too: its add key is served
+// by the grant one of its account's devices signed, and by nothing else; and
+// it is closed with a later grant, the device, the member and the grant's end
+#[test]
+fn a_box_relay_serves_an_add_key_by_its_grant_and_drops_it_with_the_grant() {
+    use commonty_storage::adder::{Grant, GOOD_FOR};
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    use commonty_storage_net::relay_gate::{adder_token, token, RelayGate};
+    use commonty_transport::relay::Admit;
+    use commonty_transport::{NodeKey, Roster};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(1000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&phone_dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let (mut phone, _) = finish_join_with(&phone_dir, stranger, &reopen).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    laptop.sync().unwrap();
+    let chain = laptop.account().encode();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let gen = laptop.account().gen();
+    let grant = |adder: u8, number: u64, ends: u64| {
+        let g = Grant {
+            owner: w.keys.owner(),
+            device: phone.device_key().public(),
+            adder: key(adder).verifying_key().to_bytes(),
+            gen,
+            number,
+            ends,
+            bytes: 1 << 20,
+            parts: 10,
+            half: 1 << 20,
+        };
+        g.sign(phone.device_key().as_ref()).unwrap()
+    };
+    let node = |n: u8| NodeKey(key(n).verifying_key().to_bytes());
+
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let gated = |store: Option<Arc<dyn PieceStore>>| {
+        let gate = RelayGate::kept(Roster::new(), Some(members.clone()), store, None);
+        let k = kicked.clone();
+        gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+        gate
+    };
+    let closed = || std::mem::take(&mut *kicked.lock().unwrap());
+    let gate = gated(None);
+
+    let first = grant(80, 1, now + 3600);
+    assert!(gate.admit_adder(&node(80), &adder_token(&chain, &first)));
+    // the chain alone says nothing of an add key, nor a grant of another key
+    assert!(!gate.admit_device(&node(80), &token(&chain)));
+    assert!(!gate.admit_adder(&node(81), &adder_token(&chain, &first)));
+    // a grant changed by one bit, run out, or for longer than any runs
+    let mut bent = first.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    assert!(!gate.admit_adder(&node(80), &adder_token(&chain, &bent)));
+    assert!(!gate.admit_adder(&node(82), &adder_token(&chain, &grant(82, 9, now - 1))));
+    assert!(!gate.admit_adder(&node(82), &adder_token(&chain, &grant(82, 9, now + 2 * GOOD_FOR))));
+    for odd in ["adder.", "adder..", "adder.x.y"] {
+        assert!(!gate.admit_adder(&node(80), odd));
+    }
+    // none of those refused ones counted as a later grant
+    assert_eq!(gate.sweep(), 0);
+
+    // the device's later grant closes the key of the one before
+    assert!(gate.admit_adder(&node(83), &adder_token(&chain, &grant(83, 2, now + 3600))));
+    assert_eq!(closed(), vec![node(80)]);
+    gate.left(&node(80));
+    assert!(!gate.admit_adder(&node(80), &adder_token(&chain, &first)));
+
+    // a relay that saw neither, on a box that holds the later one
+    let on_box = gated(Some(w.boxes[0].disk.clone() as Arc<dyn PieceStore>));
+    let name = |n: u8| format!("adders/{}", commonty_storage_net::wire::hex(&node(n).0));
+    let space = Scoped::new(w.boxes[0].disk.clone() as Arc<dyn PieceStore>, &w.keys.owner());
+    assert!(on_box.admit_adder(&node(80), &adder_token(&chain, &first)));
+    space.put(&name(83), &grant(83, 2, now + 3600)).unwrap();
+    assert_eq!(on_box.recheck(), 1);
+    assert_eq!(closed(), vec![node(80)]);
+    assert!(!on_box.admit_adder(&node(80), &adder_token(&chain, &first)));
+
+    // closed at its end, with no event but the pass
+    let short = gated(None);
+    let soon = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3;
+    assert!(short.admit_adder(&node(84), &adder_token(&chain, &grant(84, 1, soon))));
+    assert_eq!(short.sweep(), 0);
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    assert_eq!(short.sweep(), 1);
+    assert_eq!(closed(), vec![node(84)]);
+
+    // the phone revoked: its add key goes with it
+    laptop.revoke("phone").unwrap();
+    let without = laptop.account().encode();
+    let laptop_key = NodeKey(laptop.device_key().public());
+    assert!(gate.admit_device(&laptop_key, &token(&without)));
+    assert_eq!(closed(), vec![node(83)]);
+    for c in [&chain, &without] {
+        assert!(!gate.admit_adder(&node(83), &adder_token(c, &grant(83, 2, now + 3600))));
+    }
+
+    // the owner off the users log
+    let last = gated(None);
+    assert!(last.admit_adder(&node(83), &adder_token(&chain, &grant(83, 2, now + 3600))));
+    table.lock().unwrap().as_mut().unwrap().clear();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(last.recheck(), 1);
+    assert_eq!(closed(), vec![node(83)]);
+}
+
 // A box the boxes list drops (removed, banned) loses its relay session at
 // the next check, which runs after each refresh of the list
 #[test]
@@ -4830,6 +4956,80 @@ fn a_pass_with_a_round_cut_short_counts_as_whole() {
         assert!(said["completed_since"].as_u64() > Some(0), "cut at look {looks}: {said}");
     }
     assert!(cut_short > 0, "no round was cut between records");
+}
+
+// The restore test over the boxes' real answers, with the recovery key's own
+// signature and nothing else: whole, each fault named, no byte on a disk changed
+#[test]
+fn a_restore_test_reads_the_boxes_and_changes_nothing_on_them() {
+    use commonty_storage::restore::{restore, Amount, Ask, Fault, Outcome, Places, Stop};
+    let mut w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("docs/a.txt", b"first").unwrap();
+    c.put("big.bin", &data(5_000_000, 3)).unwrap();
+    c.flush().unwrap();
+    c.put("docs/a.txt", b"second").unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let ids: Vec<u64> = w.boxes.iter().map(|b| place_id(&b.key.verifying_key().to_bytes())).collect();
+    let owner = w.keys.owner();
+    let places = |signer: &Keys| -> Places {
+        (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(signer.signer().clone()))) as Arc<dyn PieceStore>)).collect()
+    };
+    fn files(dir: &std::path::Path, out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.insert(e.path(), std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let on_disks = || {
+        let mut out = Default::default();
+        for b in &w.boxes {
+            files(&b.disk.root().join(owner_prefix(&owner)), &mut out);
+        }
+        out
+    };
+    let ask = |key: &Keys, places: &Places, account| {
+        restore(&Ask { key, account, places, known: Default::default(), amount: Amount::Everything, now: now() })
+    };
+    let before = on_disks();
+    assert!(before.len() > 6);
+    let all = places(&w.keys);
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.restored, r.older_restored), (Outcome::Good, 2, 1), "{:?}", r.lines());
+    assert_eq!(on_disks(), before);
+
+    // a stranger's key is refused by the boxes themselves
+    let other = Keys::generate().unwrap();
+    assert!(matches!(ask(&other, &places(&other), Some(owner)), Err(Stop::WrongKey | Stop::NoBoxAnswered)));
+
+    // a piece gone from a disk, and one changed on it
+    let s = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let at = |i: u64| s.holders.iter().find(|h| h.piece == i).unwrap().place;
+    let path = |i: u64| {
+        let b = &w.boxes[ids.iter().position(|p| *p == at(i)).unwrap()];
+        b.disk.root().join(owner_prefix(&owner)).join(piece_name(&s.bundle, s.k, s.m, i as u32))
+    };
+    let held = std::fs::read(path(0)).unwrap();
+    std::fs::remove_file(path(0)).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::MissingPieces { place: at(0), pieces: 1 }]));
+    let mut bad = held.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(path(0), bad).unwrap();
+    let r = ask(&w.keys, &all, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::AlteredPieces { place: at(0), pieces: 1 }]));
+    std::fs::write(path(0), held).unwrap();
+
+    // a box that is off, dialed afresh (a stopped one still answers on a
+    // connection it had)
+    w.stop(1);
+    let anew: Places = (0..3).map(|i| (ids[i], Arc::new(w.space(i, Arc::new(w.keys.signer().clone()))) as Arc<dyn PieceStore>)).collect();
+    let r = ask(&w.keys, &anew, None).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Weakened, vec![Fault::Silent { place: ids[1] }]));
 }
 
 // A removed device's record of other content under the name of `good`, and its

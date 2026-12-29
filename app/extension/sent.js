@@ -2,7 +2,7 @@
 // worker so that it can be offered for saving. What was typed is read here
 // alone and only as it is sent, never while it is typed
 if (!globalThis.commonty.sent) {
-  const { find, read, own, active, byHand } = globalThis.commonty;
+  const { find, read, own, active, byHand, within } = globalThis.commonty;
   let held = null; // pressed something: told once the form is really gone
 
   // the login typed in now: its user name and password; with a field, the one
@@ -20,7 +20,7 @@ if (!globalThis.commonty.sent) {
     }
     return name;
   };
-  const tell = (t) => { held = null; chrome.runtime.sendMessage({ do: "sent", user: t.user, password: t.password }).catch(() => {}); };
+  const tell = (t) => { held = null; chrome.runtime.sendMessage({ do: "sent", up: [...location.ancestorOrigins ?? []], user: t.user, password: t.password }).catch(() => {}); };
 
   // "Save this login", from a right-click: read now, sent or not
   chrome.runtime.onMessage.addListener((m, from, answer) => {
@@ -29,7 +29,7 @@ if (!globalThis.commonty.sent) {
     if (field) {
       const t = typed(field), f = byHand(field);
       const { user, password } = t?.password ? t : { user: f.username?.value ?? "", password: f.password?.value ?? "" };
-      chrome.runtime.sendMessage({ do: "sent", user, password, asked: true }).catch(() => {});
+      chrome.runtime.sendMessage({ do: "sent", up: [...location.ancestorOrigins ?? []], user, password, asked: true }).catch(() => {});
     }
     answer(Boolean(field));
   });
@@ -56,9 +56,10 @@ if (!globalThis.commonty.sent) {
     };
     setTimeout(look, 250);
   };
-  const button = (e) => e.composedPath().some((n) => n.matches?.("button, [role=button], input[type=submit], input[type=button], input[type=image]"));
+  const BUTTON = "button, [role=button], input[type=submit], input[type=button], input[type=image]";
+  const button = (e) => e.composedPath().some((n) => n.matches?.(BUTTON)) || Boolean(within(e.composedPath()[0])?.closest?.(BUTTON));
   addEventListener("click", (e) => { if (e.isTrusted && button(e)) pressed(); }, true);
-  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Enter" && e.composedPath()[0]?.localName === "input") pressed(); }, true);
+  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Enter" && within(e.composedPath()[0])?.localName === "input") pressed(); }, true);
   addEventListener("pagehide", () => { if (held) tell(held); });
   globalThis.commonty.sent = true;
 }

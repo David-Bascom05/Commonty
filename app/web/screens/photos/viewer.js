@@ -5,12 +5,37 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
-import { play as playVideo, takeHeld as takeVideo } from "./video.js";
+import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
+import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
+import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
+
+// a turned video, fitted to its stage the other way round: when its size is
+// known, and whenever the stage changes size. It takes no room before it is
+// measured: at its full size it spills over the page, whose scroll bar then
+// makes the stage narrower, and wider again once the video is fitted
+export function fitTurned(stage, v, deg) {
+  const quarter = deg === 90 || deg === 270;
+  const pad = 32;
+  const fit = () => {
+    if (!stage.isConnected) { seen.disconnect(); return; }
+    const box = stage.getBoundingClientRect();
+    const [w, h] = [v.videoWidth, v.videoHeight];
+    const s = w && h ? Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h)) : 0;
+    v.style.width = `${w * s}px`;
+    v.style.height = `${h * s}px`;
+  };
+  const seen = new ResizeObserver(fit);
+  v.style.width = v.style.height = "0";
+  v.style.maxWidth = v.style.maxHeight = "none";
+  fit();
+  seen.observe(stage);
+  v.addEventListener("resize", fit);
+}
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
@@ -36,21 +61,7 @@ export function playIn(stage, url, id, opened, download) {
   // turned in the viewer when the window does not turn it: fitted to the
   // stage the other way round
   const turned = (deg) => {
-    const quarter = deg === 90 || deg === 270;
-    const pad = 32;
-    // fitted again whenever the stage changes size (a window made smaller)
-    const fit = () => {
-      if (!stage.isConnected) { seen.disconnect(); return; }
-      const box = stage.getBoundingClientRect();
-      const [w, h] = [v.videoWidth, v.videoHeight];
-      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
-      v.style.width = `${w * s}px`;
-      v.style.height = `${h * s}px`;
-    };
-    const seen = new ResizeObserver(fit);
-    v.style.maxWidth = v.style.maxHeight = "none";
-    fit();
-    seen.observe(stage);
+    fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
     // the window's own controls would turn with the picture: these stay upright
@@ -71,6 +82,9 @@ export function playIn(stage, url, id, opened, download) {
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
+// an album's photos as its page has them, for the way on and back in it
+const albumPhotos = async (album) => noted((await invoke("photos", { action: { do: "album", album } })).entries);
+
 export const photo = {
   frame: "app",
   service: "Photos",
@@ -86,11 +100,15 @@ export const photo = {
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
+    // opened from an album: the ways on and back are that album's (from Files,
+    // `close` below)
+    const from = p.readOnly ? undefined : p.from;
+    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
     let list = [], at = 0;
     // the stop of the video playing now, if one is
     let stopVideo = null;
     let looked = null; // waits for the details to be looked at
-    nowIn(view === "hidden");
+    nowIn(hiddenView(view));
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
@@ -100,28 +118,42 @@ export const photo = {
       forgetMonths();
     }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
     const favourite = () => press(list[at], Boolean(list[at].flags & 1));
-    const close = () => go("photos", { view, at: photos.lastScroll });
+    const close = p.readOnly ? () => go("files", { ...p.from, sel: list[at]?.id ?? p.id }) : () => back({ view, at: photos.lastScroll });
+    this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
-    const phone = /Android/.test(navigator.userAgent); // no place to save to there yet
     const save = (button) => {
       const id = list[at].id;
       const get = (what) => invoke("photos", { action: { do: "download", id, what } }).then((r) => r?.saved && toast("Saved"), fail);
       if (!editOf(id)) { get("edited"); return; }
       import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
     };
+    // kept on this device, by its own id: what it is said to be there has
+    // nothing of the photo but its day
+    const keeps = () => [{ app: "photos", id: `p/${list[at].id}`, title: `${list[at].media === 1 ? "Video" : "Photo"}, ${when(list[at].taken, false)}` }];
+    const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
+    const drawKept = () => {
+      if (!list[at]?.taken) return;
+      const { state, pct } = here.stateOf(keeps());
+      keeper.classList.toggle("here", state === "kept");
+      keeper.ariaLabel = keeper.title = { "": "Keep on this device", kept: "On this device. Stop keeping it" }[state] ?? `Coming to this device, ${Math.floor(pct)}%. Stop keeping it`;
+    };
+    const unkept = here.watch(drawKept);
+    here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
-      actions: [
+      // looked at from another app: nothing here changes it
+      actions: p.readOnly ? [act("Back", "back", close, { key: "Esc" }), el("span", { className: "grow" }), "details"] : [
         act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", favourite),
-        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
-        ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
-        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
+        ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
+        act("Download", "download", (e) => save(e.currentTarget)),
+        act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
+        view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => back({ view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
@@ -134,7 +166,7 @@ export const photo = {
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { looked?.disconnect(); stopVideo?.(); eye.leave(); leftHidden(); };
+    photo.leave = () => { looked?.disconnect(); stopVideo?.(); unkept(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -149,6 +181,7 @@ export const photo = {
       eye.ends(list[at - 1], list[at + 1]);
       const e = list[i];
       if (!e) return;
+      drawKept();
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));
@@ -168,9 +201,9 @@ export const photo = {
       try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
       if (list[at] !== e) return;
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
-      const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      const camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[row("Taken", when(d.taken)), camera, row("Size", measure(d, bytes)), row("Place", place(d)), file].filter(Boolean));
+      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      const taken = row("Taken", when(d.taken)), camera = row("Camera", d.camera), file = row("File", d.name);
+      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), file].filter(Boolean));
       // read from the original, so only once the details are looked at
       looked?.disconnect();
       looked = null;
@@ -181,12 +214,12 @@ export const photo = {
           invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
             if (list[at] !== e) return;
             const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
-            if (camera) camera.after(...more); else facts.children[0].after(...more);
+            (camera ?? taken)?.after(...more);
           }, () => { /* the original is out of reach: the rest of the details stand */ });
         });
         looked.observe(facts);
       }
-      info.replaceChildren(el("div", { className: "ph-info-in" }, el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
+      info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
         facts));
     }
     // the picture first, from what was decoded on the way here
@@ -194,8 +227,9 @@ export const photo = {
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
-    // added) stays what is shown, alone, never replaced by another
-    ready().then(() => month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
+    // added) stays what is shown, alone, never replaced by another; so does one
+    // opened from another app, which knows no month
+    ready().then(() => p.among ?? (from ? albumPhotos(from.album) : p.month === undefined ? [] : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

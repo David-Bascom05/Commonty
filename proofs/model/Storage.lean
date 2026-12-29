@@ -9,6 +9,7 @@ import Storage.Repair
 import Storage.RepairCleanup
 import Storage.Migration
 import Storage.GC
+import Storage.BackupGC
 import Storage.Thinning
 import Storage.Index
 import Storage.BoxView
@@ -31,3 +32,4 @@ import Storage.Located
 import Storage.KeyHierarchy
 import Storage.OneBox
 import Storage.LocalRead
+import Storage.Adder

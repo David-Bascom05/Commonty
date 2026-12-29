@@ -1,0 +1,81 @@
+# The scheduled restore test (docs/internal/restore-test.md): the test
+# account brought back whole from the live boxes, from its recovery key alone,
+# and every file compared. The one job in this repository that reaches a live
+# service, and it only reads. .github/tests/test_no_live.py holds it to that
+name: restore-test
+
+on:
+  # after the boxes' update window (3 to 5 am in New York)
+  schedule:
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: restore-test
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    if: github.repository == 'David-Bascom05/Commonty' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    # its deployment branches are main alone, so no other branch reads its key
+    environment: restore-test
+    steps:
+      - id: key
+        env:
+          TEST_ACCOUNT_RECOVERY_KEY: ${{ secrets.TEST_ACCOUNT_RECOVERY_KEY }}
+        run: |
+          if [ -n "$TEST_ACCOUNT_RECOVERY_KEY" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            why="not set up yet: the test account's recovery key is not in the environment restore-test, so no restore was tested (docs/internal/restore-test.md, Set up)"
+            echo "::warning::$why"
+            echo "$why" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.key.outputs.set == 'true'
+        uses: ./.github/actions/rust
+      # built here from main, with no cache: it is given the key
+      - if: steps.key.outputs.set == 'true'
+        run: cargo build --release --locked -p commonty-storage-net --bin commonty-storage
+      # once: a failure is never tried again until it passes
+      - name: Everything the test account has, brought back and compared
+        if: steps.key.outputs.set == 'true'
+        env:
+          TEST_ACCOUNT_RECOVERY_KEY: ${{ secrets.TEST_ACCOUNT_RECOVERY_KEY }}
+        run: |
+          set -o pipefail
+          printf '%s\n' "$TEST_ACCOUNT_RECOVERY_KEY" | env -u TEST_ACCOUNT_RECOVERY_KEY \
+            target/release/commonty-storage restore-test fleet/fleet.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # an issue mails the admins; this job has no key and none of our code
+  alert:
+    needs: restore
+    if: ${{ always() && !contains(fromJSON('["success", "skipped"]'), needs.restore.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="The restore test failed"
+          body="The test account did not come back whole and sound from the live boxes, or could not be tested. What was found: $RUN_URL"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

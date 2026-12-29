@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
 
 pub mod account;
+pub mod adder;
 pub mod adding;
 pub mod boxes;
 pub mod catalog;
@@ -15,6 +16,7 @@ pub mod cli;
 pub mod client;
 pub mod codec;
 pub mod crypto;
+pub mod dropped;
 pub mod erasure;
 pub mod folder;
 pub mod health;
@@ -23,6 +25,8 @@ pub mod inbox;
 pub mod keeps;
 pub mod kept;
 pub mod keys;
+pub mod left;
+pub mod lists;
 pub mod locate;
 pub mod merged;
 pub mod mine;
@@ -33,6 +37,7 @@ pub mod protection;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod restore;
 pub mod round;
 pub mod recovery;
 pub mod recovery_list;
@@ -43,7 +48,9 @@ pub mod paged_set;
 pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
+pub mod sending;
 pub mod shared;
+pub mod shelf;
 pub mod spot;
 pub mod stripe;
 pub mod time_evidence;
@@ -131,4 +138,5 @@ pub fn note_change(path: &std::path::Path) {
 pub mod reference_index;
 
 pub mod outbox;
+pub mod unsent;
 pub mod writes;

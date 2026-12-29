@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const text = readFileSync(new URL("../../app/web/app.js", import.meta.url), "utf8");
 function cut(from, to) {
@@ -19,10 +21,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "window", "clear", "forgetErrors",
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "backupScreens", "window", "clear", "forgetErrors",
   "opened", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
-const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers"];
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers", "backups"];
 // what the page said of what went wrong goes too, once for each time the app was open
 const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
@@ -34,6 +36,8 @@ const page = { dispatchEvent: (e) => told.push(e.type) };
 for (const [app, least, STAYS] of [
   ["projects", 25, ["shapes", "keysOn", "cardTemplate", "rev", "made", "ctx", "x", "waiting"]],
   ["computers", 7, ["sitting"]],
+  // the timer is stopped, not emptied
+  ["backups", 3, ["sitting", "searchTimer"]],
 ]) test(`a lock empties all that the pages of ${app} keep`, () => {
   const dir = new URL("../../app/web/screens/", import.meta.url);
   let seen = 0;
@@ -47,6 +51,25 @@ for (const [app, least, STAYS] of [
     }
   }
   assert.ok(seen >= least, `${seen} found`);
+});
+
+test("Backups' answers are for the sitting they were asked in", async () => {
+  const code = readFileSync(new URL("../../app/web/screens/backups/backups.js", import.meta.url), "utf8");
+  const part = code.slice(code.indexOf("let sitting = 0;"), code.indexOf("// what the app last said"));
+  const answers = [];
+  const p = new Function("invoke", `${part}; return { ask, lock: () => sitting++ };`)(() => new Promise((ok, no) => answers.push({ ok, no })));
+  const heard = [];
+  const asked = () => p.ask({ do: "view" }).then((v) => heard.push(v), (e) => heard.push(e));
+  asked(); asked(); asked();
+  answers.shift().ok("before");
+  await new Promise((ok) => setImmediate(ok));
+  p.lock();
+  answers.shift().ok("late"); answers.shift().no("late too");
+  await new Promise((ok) => setImmediate(ok));
+  asked();
+  answers.shift().no("failed");
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual(heard, ["before", "failed"]);
 });
 
 test("Computers' answers are for the sitting they were asked in", async () => {
@@ -212,6 +235,24 @@ function hear(screen, services, focus = null) {
   return { ...did, at: view.scrollTop };
 }
 
+// Android's WebView knows popovers from 114 on: before, the cover lay over the
+// whole app and took every tap, and each status threw
+test("nothing shows for a lock only while it is covered, and no popover is asked for", () => {
+  const css = readFileSync(new URL("../../app/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /^body\.covered \* \{ visibility: hidden !important; \}$/m);
+  assert.doesNotMatch(css, /^#cover/m);
+  const code = text.slice(text.indexOf("const cover = "), text.indexOf('window.addEventListener("commonty-locked"'));
+  const on = new Set();
+  const document = { body: { classList: { toggle: (n, is) => (is ? on.add(n) : on.delete(n)) } } };
+  const cover = new Function("document", `${code}; return cover;`)(document);
+  cover(false);
+  assert.equal(on.has("covered"), false);
+  cover(true); cover(true);
+  assert.equal(on.has("covered"), true);
+  cover(false);
+  assert.equal(on.has("covered"), false);
+});
+
 test("another device's change redraws the screen that shows it, where it was, and no other", () => {
   assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
   assert.equal(hear({ service: "Commonty" }, ["home"]).drawn, 1);
@@ -227,15 +268,28 @@ test("another device's change redraws the screen that shows it, where it was, an
 });
 
 // Android's own back: the topmost popup's, then the screen's, else the phone's
-test("the phone's back closes a popup, then goes the screen's way, then is the phone's", () => {
-  const run = (popups, screen) => new Function("document", "current", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)({ querySelectorAll: () => popups }, screen && { screen });
+test("the phone's back closes a menu, then a popup, then goes the screen's way, then is the phone's", () => {
   const did = [];
+  const run = (popups, screen, menu = null) => new Function("document", "current", "window", "KeyboardEvent", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)(
+    { querySelector: (s) => s === ".c-layer" ? menu : null, querySelectorAll: () => popups }, screen && { screen }, { dispatchEvent: (e) => did.push(e.key) }, class { constructor(_, { key }) { this.key = key; } });
   const popup = (n) => ({ click: () => did.push(n) });
   const editor = { back: () => { did.push("back"); return true; } };
+  assert.equal(run([popup("under"), popup("top")], editor, {}), true);
+  assert.deepEqual(did.splice(0), ["Escape"], "a menu, as Esc closes it");
   assert.equal(run([popup("under"), popup("top")], editor), true);
   assert.equal(run([], editor), true);
   assert.deepEqual(did, ["top", "back"], "one thing for one press");
   assert.equal(run([], { back: () => false }), false, "at the top of a screen's own ways");
   assert.equal(run([], {}), false);
   assert.equal(run([], null), false);
+});
+
+// one name declared twice leaves the whole app without a page, and a test
+// that cuts out a function does not see it (2026-12-27)
+test("every page script can be read", () => {
+  const web = fileURLToPath(new URL("../../app/web/", import.meta.url));
+  const files = readdirSync(web, { recursive: true }).filter((f) => /\.m?js$/.test(f)).map((f) => web + f);
+  assert.ok(files.length > 50, `${files.length} scripts found`);
+  const read = `const { readFileSync } = require("node:fs"), vm = require("node:vm"); for (const f of process.argv.slice(1)) { const t = readFileSync(f, "utf8"); try { new vm.SourceTextModule(t); } catch (e) { try { new vm.Script(t); } catch { console.log(f + ": " + e.message); } } }`;
+  assert.equal(execFileSync(process.execPath, ["--no-warnings", "--experimental-vm-modules", "-e", read, ...files], { encoding: "utf8" }), "");
 });

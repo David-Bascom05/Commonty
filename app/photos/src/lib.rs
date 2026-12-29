@@ -5,7 +5,19 @@
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_added_away;
+#[cfg(all(test, unix))]
 mod e2e_album;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_tv;
+#[cfg(all(test, unix))]
+mod e2e_here;
+#[cfg(all(test, unix))]
+mod e2e_albums_saved;
+#[cfg(all(test, unix))]
+mod e2e_filing;
+#[cfg(all(test, unix))]
+mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
@@ -13,29 +25,44 @@ pub mod map;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod photos;
+pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_phone;
 pub mod photos_draft;
+pub mod photos_filing;
+pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
+pub mod photos_here;
 pub mod photos_import;
 pub mod photos_mend;
+pub mod photos_on_tv;
+mod photos_tv;
+pub mod photos_named;
+pub mod photos_search;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::TvPart;
 use commonty_storage::client::Client;
+use commonty_storage_net::tv_give::Giving;
 use prelude::*;
 
 /// What this crate adds to the device
 pub mod prelude {
     pub use crate::photos::PhotosExt;
+    pub use crate::photos_adding::PhotosAddingExt;
     pub use crate::photos_agent::PhotosAgentExt;
     pub use crate::photos_albums::PhotosAlbumsExt;
     pub use crate::photos_backup::PhotosBackupExt;
+    pub use crate::photos_phone::PhotosPhoneExt;
+    pub use crate::photos_filing::PhotosFilingExt;
+    pub use crate::photos_locked::PhotosLockedExt;
     pub use crate::photos_import::PhotosImportExt;
     pub use crate::photos_mend::PhotosMendExt;
 }
@@ -54,8 +81,16 @@ impl Service for Photos {
     fn after_unlock(&self, device: &Device) {
         // the weekly freeing pass, with storage just taken (photos.rs)
         device.photos_weekly();
+        // photos picked before a lock or a stop (photos_adding.rs)
+        device.photos_add_resume();
         // new files in the watched folders go up (photos_backup.rs)
+        #[cfg(not(target_os = "android"))]
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
+        // and a phone's, behind the rest: a first backup takes hours
+        #[cfg(target_os = "android")]
+        photos_phone::send(device);
+        // what a phone of the account sent while it was locked (photos_filing.rs)
+        device.photos_file_in();
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
         // what arrived while the library was not being watched
@@ -63,10 +98,19 @@ impl Service for Photos {
             photos::read_again(device);
         }
     }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        photos_here::kept_files(device, id)
+    }
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn tv_folders(&self) -> &'static [&'static str] {
+        &["photos/"]
+    }
+    fn tv_part(&self, device: &Device, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String> {
+        photos_tv::part(device, given, giving)
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         // an album read again into Photos' cache

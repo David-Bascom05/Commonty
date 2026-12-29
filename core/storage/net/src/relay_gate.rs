@@ -34,11 +34,17 @@
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
+//
+// A locked phone's add key (docs/design/add-key.md) shows its account's chain
+// and its grant. It is served while the grant stands under the newest chain
+// known here: the box's own rule (`adder::stands`), so it ends with the
+// device, the generation, the member, a higher number and the grant's time.
 
 use crate::removed::RootGate;
 use crate::wire::{hex, now, Key};
 use base64::Engine;
 use commonty_storage::account::{Account, ACCOUNT, MOST_ACCOUNT_BYTES};
+use commonty_storage::adder::{self, Grant, ADDERS};
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_transport::relay::Admit;
 use commonty_transport::{NodeKey, Roster};
@@ -54,6 +60,8 @@ enum Who {
     // a guest: its inviter's account, the device that signed, the invite's
     // link key and thing, and until when
     Guest { inviter: Key, device: Key, link: Key, thing: Arc<str>, until: u64 },
+    // a locked phone's add key, by its grant
+    Adder(Box<Grant>),
 }
 
 // the longest a pass may run: a day, signed again while the grant holds
@@ -72,6 +80,16 @@ impl GuestLedger for commonty_network::kept::Keeper {
     }
 }
 const GUEST_PREFIX: &str = "guest.";
+const ADDER_PREFIX: &str = "adder.";
+// far more than a grant is
+const MOST_GRANT: usize = 1024;
+
+/// What an add key shows our relays: its account's chain, and its grant as
+/// the boxes keep it
+pub fn adder_token(chain: &[u8], grant: &[u8]) -> String {
+    let e = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    format!("{ADDER_PREFIX}{}.{}", e.encode(grant), e.encode(chain))
+}
 
 // What a guest's device shows our relays and the storage Worker
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +174,8 @@ struct State {
     // each invite's guest key, the first one let in with it, and until when:
     // dropped once its last pass ran out and the key is gone
     links: HashMap<Key, (NodeKey, u64)>,
+    // the highest number of a grant seen of each device
+    numbers: HashMap<Key, u64>,
     kick: Option<Kick>,
     // kicks asked for before the relay was there
     queued: Vec<NodeKey>,
@@ -270,6 +290,25 @@ impl RelayGate {
                     && s.links.get(link).is_none_or(|(k, _)| k == key)
                     && self.guests.as_ref().is_some_and(|l| l.reaches(&key.0, thing) == Some(true))
             }
+            Who::Adder(g) => {
+                let highest = s.numbers.get(&g.device).copied().unwrap_or(0);
+                !s.unreadable.contains(&g.owner)
+                    && s.chains.get(&g.owner).is_some_and(|a| adder::stands(g, &key.0, a, self.member_now(a), highest, now()).is_ok())
+            }
+        }
+    }
+
+    // the numbers of the grants this box holds for the owner, as far as they
+    // are signed by the devices they name
+    fn numbers(&self, owner: &Key) {
+        let Some(store) = &self.store else { return };
+        let space = Scoped::new(store.clone(), owner);
+        let names = space.list(&format!("{ADDERS}/")).unwrap_or_default();
+        let held: Vec<Grant> = names.iter().filter_map(|n| Grant::open(&space.get(n).ok()?).ok()).filter(|g| g.owner == *owner).collect();
+        let mut s = self.state();
+        for g in held {
+            let n = s.numbers.entry(g.device).or_default();
+            *n = g.number.max(*n);
         }
     }
 
@@ -433,6 +472,44 @@ impl RelayGate {
         ok
     }
 
+    // an add key let in (and counted live) by its grant, under the newest
+    // chain known for its account
+    pub fn admit_adder(&self, key: &NodeKey, token: &str) -> bool {
+        if token.len() > (MOST_ACCOUNT_BYTES + MOST_GRANT) * 4 / 3 + 16 {
+            return false;
+        }
+        let read = |t: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(t).ok();
+        let Some((grant, chain)) = token.strip_prefix(ADDER_PREFIX).and_then(|t| t.split_once('.')) else { return false };
+        let Some(g) = read(grant).and_then(|b| Grant::open(&b).ok()) else { return false };
+        // another key's grant says nothing of this one
+        if g.adder != key.0 {
+            return false;
+        }
+        let Some(shown) = read(chain).and_then(|b| Account::decode(&b).ok()) else { return false };
+        if shown.owner != g.owner || shown.links.is_empty() || !shown.valid() || !self.member(&shown) {
+            return false;
+        }
+        let owner = g.owner;
+        let moved = self.take_in(&owner, Some(shown));
+        self.numbers(&owner);
+        let who = Who::Adder(Box::new(g.clone()));
+        let mut s = self.state();
+        let ok = self.allowed(&s, key, &who);
+        let mut newer = false;
+        if ok {
+            // a grant that stands ends the device's older ones
+            newer = s.numbers.insert(g.device, g.number).is_some_and(|n| n < g.number);
+            let l = s.live.entry(*key).or_insert((who.clone(), 0));
+            l.0 = who;
+            l.1 += 1;
+        }
+        drop(s);
+        if moved || newer {
+            self.sweep();
+        }
+        ok
+    }
+
     // The users log and every live account's chains read again, then a
     // sweep: after each refresh of the boxes list, and every few minutes
     pub fn recheck(&self) -> usize {
@@ -446,6 +523,7 @@ impl RelayGate {
             .filter_map(|(w, _)| match w {
                 Who::Device(o) => Some(*o),
                 Who::Guest { inviter, .. } => Some(*inviter),
+                Who::Adder(g) => Some(g.owner),
                 Who::Box => None,
             })
             .collect();
@@ -453,6 +531,7 @@ impl RelayGate {
         owners.dedup();
         for o in &owners {
             self.take_in(o, None);
+            self.numbers(o);
         }
         self.sweep()
     }
@@ -476,6 +555,8 @@ impl Admit for RelayGate {
             tokio::task::block_in_place(|| {
                 if token.starts_with(GUEST_PREFIX) {
                     self.admit_guest(key, &token)
+                } else if token.starts_with(ADDER_PREFIX) {
+                    self.admit_adder(key, &token)
                 } else {
                     self.admit_device(key, &token)
                 }

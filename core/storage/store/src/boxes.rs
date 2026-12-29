@@ -192,6 +192,12 @@ pub trait PieceStore: Send + Sync {
     // too old to read them answers without saying; an error is neither (ask
     // again). A store that checks no chain takes any
     fn takes_checkpoints(&self) -> io::Result<bool>;
+    // whether the store keeps records (records.md, Boxes): each object written
+    // once, and a dropped one kept for 90 days. A box says so
+    // (`FEATURE_RECORDS`); one that does not is never written records
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
     // whether it takes shared spaces of any kind, those it has no name for
     // too (accounts.md, The access record): a box says so (`FEATURE_KINDS`),
     // one that does not is from before
@@ -294,6 +300,10 @@ pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
 pub const FEATURE_CHECKPOINTS: u64 = 1;
 // it takes shared spaces of a kind it has no name for
 pub const FEATURE_KINDS: u64 = 2;
+// it keeps records by their rules
+pub const FEATURE_RECORDS: u64 = 4;
+// each its own bit: a box that says one must not seem to say another
+const _: () = assert!(FEATURE_CHECKPOINTS + FEATURE_KINDS + FEATURE_RECORDS == 7);
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
@@ -441,7 +451,11 @@ pub fn atomic_write(
 // Whole or not at all, as `atomic_write`, but left to the system to put on
 // the disk: after a crash the name holds these bytes, the ones before, or
 // (on a file system that reorders a rename before data) none it can read
-fn write_whole(
+pub(crate) fn write_unflushed(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    write_whole(root, name, bytes, None, false)
+}
+
+pub(crate) fn write_whole(
     root: &Path,
     name: &str,
     bytes: &[u8],
@@ -540,6 +554,11 @@ pub fn exclusive_file_lock(file: File) -> io::Result<File> {
     #[cfg(windows)]
     wait_for_lock(&file, LOCK_WAIT)?;
     Ok(file)
+}
+
+/// The same without a wait: None while another has it
+pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>> {
+    Ok(crate::folder::try_lock(&file)?.then_some(file))
 }
 
 // A box as a directory on disk (one disk of one box).
@@ -657,6 +676,26 @@ impl DirStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The names under a prefix, or the one name, each with how many bytes it
+    /// has. An authority behind a socket says no lengths, so there each value
+    /// is read for it.
+    pub fn sizes(&self, prefix: &str) -> io::Result<Vec<(String, u64)>> {
+        let names = if prefix.ends_with('/') { self.list(prefix)? } else { vec![prefix.to_string()] };
+        let mut out = Vec::with_capacity(names.len());
+        for n in names {
+            let len = match &self.remote {
+                Some(_) => self.get(&n).map(|b| b.len() as u64),
+                None => self.checked_name(&n).and_then(|_| fs::symlink_metadata(self.root.join(&n))).map(|m| m.len()),
+            };
+            match len {
+                Ok(len) => out.push((n, len)),
+                Err(e) if says_absent(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
     }
 
     /// Socket-backed authority. `state` contains only ordinary service state;
@@ -1701,6 +1740,9 @@ impl PieceStore for Scoped {
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.inner.takes_records()
     }
     fn takes_later_kinds(&self) -> io::Result<bool> {
         self.inner.takes_later_kinds()

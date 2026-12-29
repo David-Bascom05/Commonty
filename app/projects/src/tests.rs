@@ -7,10 +7,10 @@ use commonty_projects::testing;
 use serde_json::json;
 use you::YOU;
 
-const WHO: &str = "ann";
+pub(crate) const WHO: &str = "ann";
 const T: &str = "0123456789abcdef0123456789abcdef";
 
-fn unlocked(dir: &std::path::Path) -> Device {
+pub(crate) fn unlocked(dir: &std::path::Path) -> Device {
     // as at the app's start: whatever test runs first or alone
     register();
     let d = alone(dir);
@@ -18,16 +18,16 @@ fn unlocked(dir: &std::path::Path) -> Device {
     d
 }
 
-fn again(d: &Device) {
+pub(crate) fn again(d: &Device) {
     d.lock(Why::Asked);
     d.unlock(Some(PIN)).unwrap();
 }
 
-fn ask(d: &Device, a: Value) -> Result<Value, String> {
+pub(crate) fn ask(d: &Device, a: Value) -> Result<Value, String> {
     with(d, WHO, |w| w.handle(&a, now()))?
 }
 
-fn id(v: Value) -> String {
+pub(crate) fn id(v: Value) -> String {
     v["id"].as_str().unwrap().to_string()
 }
 
@@ -57,7 +57,7 @@ fn titles(d: &Device, team: &str) -> BTreeSet<String> {
 
 fn log_on(d: &Device) -> SavedLog {
     let me = files(d).unwrap().0;
-    let mut log = log_of(d, &me, T, "", false);
+    let mut log = log_of(d, &me, T, "", false, false);
     for name in files(d).unwrap().1.keys() {
         let (parts, on) = parts(d, name).unwrap();
         for p in parts {
@@ -100,6 +100,18 @@ fn a_long_log_is_many_files_and_comes_back_whole() {
     assert_eq!(got, (1..=100).collect());
     let n = files(&d).unwrap().1.len();
     assert!((5..=8).contains(&n), "{n} files");
+}
+
+// core's saves take more; the other devices would pass such a file by
+#[test]
+fn a_file_the_others_would_not_read_is_not_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let me = peer_of(&files(&d).unwrap().0, T);
+    let mut log = log_on(&d);
+    log.insert(testing::change(1, me, &"x".repeat(log::MOST_BYTES)));
+    assert!(log.keep().unwrap_err().contains("too large"));
+    assert!(files(&d).unwrap().1.is_empty());
 }
 
 // what Projects writes is its own by name, and a folder the person had under
@@ -171,6 +183,20 @@ fn a_team_its_money_and_the_timer_are_there_after_a_lock() {
 }
 
 #[test]
+fn a_change_is_kept_at_once_while_a_sync_holds_the_storage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let t = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "" })).unwrap());
+    let sync = commonty_app_device::testing::hold_client(&d);
+    ask(&d, json!({ "do": "create", "team": t, "title": "roof" })).unwrap();
+    // the sync still has it: there after a lock all the same
+    again(&d);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
+    drop(sync);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
+}
+
+#[test]
 fn another_devices_changes_come_in_and_its_numbers_are_not_given_again() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
@@ -187,7 +213,7 @@ fn another_devices_changes_come_in_and_its_numbers_are_not_given_again() {
     for e in &phone.teams {
         let peer = peer_of("00000000000000ff", &e.team.id);
         let changes: Vec<_> = e.team.changes().iter().filter(|c| c.stamp.peer == peer).collect();
-        let name = Name { team: e.team.id.clone(), money: false, peer, n: 0 };
+        let name = Name { team: e.team.id.clone(), money: false, shared: false, given: None, peer, n: 0 };
         put(&d, &name.to_string(), json!({ "v": 1, "team": e.team.id, "space": "", "changes": changes }).to_string().as_bytes());
     }
     assert_eq!(titles(&d, &team), ["Here".to_string(), "There".into()].into());
@@ -205,7 +231,7 @@ fn a_file_that_cannot_be_read_stops_projects_and_is_not_written_over() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
-    let name = Name { team: team.clone(), money: false, peer: 5, n: 0 }.to_string();
+    let name = Name { team: team.clone(), money: false, shared: false, given: None, peer: 5, n: 0 }.to_string();
     for bad in [json!({ "v": 2 }).to_string(), "junk".into(), json!({ "v": 1, "team": "other", "space": "", "changes": [] }).to_string(),
                 json!({ "v": 1, "team": team, "space": "", "changes": [testing::change(1, 6, "a")] }).to_string()] {
         put(&d, &name, bad.as_bytes());
@@ -220,7 +246,7 @@ fn what_another_device_wrote_and_cannot_be_read_yet_holds_up_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
-    let name = Name { team: team.clone(), money: false, peer: 5, n: 0 }.to_string();
+    let name = Name { team: team.clone(), money: false, shared: false, given: None, peer: 5, n: 0 }.to_string();
     // named by a sync, and not to be read now
     put(&d, &name, b"junk");
     ask(&d, json!({ "do": "create", "team": team, "title": "Here" })).unwrap();
@@ -289,10 +315,14 @@ fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
     let (mut a, mut b) = (Personal::default(), Personal::default());
     a.set_sub("one", true, 10);
     b.set_sub("two", true, 20);
-    You::read(d.saves(APP)).save(a.to_bytes()).unwrap();
-    // the other's is the newer, by the seconds storage tells them apart by
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    typed_elsewhere(&d, YOU, &b.to_bytes());
+    // a sync has the client: this device's text is kept beside storage, and the
+    // sync brings the other's, the newer by the seconds storage tells them apart by
+    d.with_client_mut(|c| {
+        commonty_app_device::saves::folder(&d.storage_dir()).save(APP, YOU, &a.to_bytes(), None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        c.put_on(YOU, &b.to_bytes(), None).map(drop).map_err(|e| e.to_string())
+    })
+    .unwrap();
     let was = d.saves(APP).read(YOU).unwrap().unwrap();
     assert!(!was.stamp.waits() && was.others.len() == 1 && was.others[0].stamp.waits(), "the other's first, this device's beside it");
     let mut you = You::read(d.saves(APP));
@@ -468,6 +498,43 @@ fn what_the_first_version_wrote_is_read_whole_and_written_on() {
 // a picture is there at once and after a lock, is no file of the person's, and
 // nothing else of theirs is read by an address
 #[test]
+fn what_is_due_today_is_told_once_that_day_across_locks() {
+    use commonty_shared_notify::{Board, Shown, System};
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            self.0.send(n.clone()).unwrap();
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+    d.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
+    let none = || rx.recv_timeout(std::time::Duration::from_millis(80)).is_err();
+    let news = || tell::news(&d.this_sitting().unwrap());
+
+    // the day where the person is: far enough ahead of UTC that it is tomorrow's
+    let ahead = 24 * 60;
+    let day = commonty_projects::date::Date::from_unix(now() + ahead * 60).to_string();
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "Home", "prefix": "HM" })).unwrap());
+    let gate = id(ask(&d, json!({ "do": "create", "team": team, "title": "Fix the gate", "assignee": WHO, "due": day })).unwrap());
+    news();
+    assert!(none(), "said before the day is known");
+    d.notices(&json!({ "do": "screen", "app": "", "ahead": ahead })).unwrap();
+    news();
+    let s = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!((s.title.as_str(), s.text.as_str()), ("HM-1 is due today", "Fix the gate"));
+    assert!(d.notes.get().unwrap().press(&s.key));
+    assert_eq!(d.notices(&json!({ "do": "pressed" })).unwrap(), json!({ "app": "projects", "place": { "place": { "kind": "issue", "id": gate } } }));
+    news();
+    again(&d);
+    news();
+    assert!(none(), "told again the same day");
+}
+
+#[test]
 fn a_picture_in_a_text_is_kept_and_read_by_its_address() {
     use base64::Engine as _;
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
@@ -496,4 +563,43 @@ fn a_picture_in_a_text_is_kept_and_read_by_its_address() {
     }
     d.lock(Why::Asked);
     assert!(show(&url).is_err() && add(&team, &png).is_err());
+}
+
+// what is due is told of once a day, after a new start too
+#[test]
+fn a_due_date_is_told_of_once_that_day() {
+    use commonty_shared_notify::{Board, Shown, System};
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            let _ = self.0.send(n.clone());
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let start = |d: Device| {
+        d.unlock(Some(PIN)).unwrap();
+        // noon there, whenever this runs
+        let ahead = 720 - now() / 60 % 1440;
+        d.notices(&json!({ "do": "screen", "app": "files", "ahead": ahead })).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+        (d, rx)
+    };
+    let told = |d: &Device, rx: &std::sync::mpsc::Receiver<Shown>| {
+        with(d, "ann", |_| ()).unwrap();
+        tell::news(&d.this_sitting().unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok()
+    };
+    let (d, rx) = start(alone(tmp.path()));
+    let ask = |a: Value| with(&d, "ann", |w| w.handle(&a, now())).unwrap().unwrap();
+    let team = ask(json!({ "do": "newTeam", "name": "House", "prefix": "HM" }))["id"].clone();
+    let door = ask(json!({ "do": "create", "team": team, "title": "Paint the door", "assignee": "ann" }))["id"].clone();
+    let today = commonty_projects::date::Date::from_unix(d.local_now().unwrap()).to_string();
+    ask(json!({ "do": "set", "id": door, "field": "due", "value": today }));
+    assert!(told(&d, &rx));
+    drop((d, rx));
+    let (d, rx) = start(commonty_app_device::testing::again(tmp.path()));
+    assert!(!told(&d, &rx), "told of again after a new start");
 }

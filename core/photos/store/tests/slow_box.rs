@@ -20,6 +20,13 @@ impl Blobs for Mem {
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(p)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
     }
+    // says which version it wrote, as a person's own storage does
+    fn change(&self, n: &str, join: commonty_storage::merged::Join, _: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        let now = join(Some(before), &self.get(n)?, mine).ok_or("does not read")?;
+        self.put(n, &now)?;
+        Ok((Some(now.len().to_string()), now))
+    }
+    fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.put(n, b)?; Ok(Some(b.len().to_string())) }
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
@@ -135,6 +142,9 @@ impl Blobs for Overtaken<'_> {
     fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
     fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    // these ask no box (`merged::change_on`, `merged::update_here`)
+    fn change(&self, n: &str, join: commonty_storage::merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.mem.change(n, join, seen, before, mine) }
+    fn update_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.mem.update_here(n, join, change) }
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
@@ -160,4 +170,209 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     let now = lib.read();
     assert_eq!(now.get(&ids[0], false).unwrap().caption.as_deref(), Some("from another device"), "nothing new was taken in");
     assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().map(String::len), Some(asked as usize), "a change was taken back");
+}
+
+// Emptying Trash, the weekly pass and new thumbnails read what they are made
+// from with nothing held: a change goes through at every one of their reads,
+// and stays
+#[test]
+fn trash_the_weekly_pass_and_new_thumbnails_keep_no_change_waiting() {
+    let later = T + 60 * 86_400;
+    for what in ["empty", "weekly", "import", "frame"] {
+        let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+        let (mut p, ids) = library(dir.path(), &mem);
+        let leaves = what == "empty" || what == "weekly";
+        if leaves { p.change(&mem, &ids[0], T + 1, |l| l.trash(&ids[0], T + 1)).unwrap(); }
+        drop(p);
+        // no pack is on this device
+        let lib = Shared::new(Photos::open_with(dir.path(), [1; 32], [2; 32], 0).unwrap());
+        let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
+        match what {
+            "empty" => assert_eq!(lib.purge(&b, T + 2, true, false).unwrap(), 1),
+            "weekly" => assert_eq!(lib.weekly(&b, later).unwrap().unwrap().left_trash, 1),
+            "import" => {
+                let up = Upload { name: "c.jpg".into(), bytes: commonty_photos_render::sample(64, 48, 90), from: None, modified: T, given: Given::default() };
+                let mut m = commonty_photos_store::library::make(&[2; 32], up);
+                let placed = lib.read().place(&mem, &mut m).unwrap();
+                let ready = commonty_photos_store::library::store(&mem, m, placed).unwrap();
+                assert!(matches!(lib.finish(&b, vec![ready], T + 2).unwrap()[..], [Added::Entry { .. }]));
+            }
+            _ => lib.add_frame(&b, &ids[0], &commonty_photos_render::sample(64, 48, 90)).unwrap(),
+        }
+        assert!(*b.asked.lock().unwrap() > 0, "{what}: nothing was read");
+        assert!(!*b.held.lock().unwrap(), "{what}: a change waited for the box");
+        let now = lib.read();
+        assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().unwrap().len() as u32, *b.asked.lock().unwrap(), "{what}: a change was taken back");
+        assert!(!now.image(&mem, Size::Grid, &ids[1], false).unwrap().is_empty(), "{what}: a tile was lost");
+        assert_eq!(now.get(&ids[0], true).is_none(), leaves, "{what}");
+    }
+}
+
+// another device changes `busy` each time it is read here; `lost` does not read
+struct Restless<'a> { mem: &'a Mem, busy: String, lost: Option<String>, times: Mutex<usize> }
+impl Blobs for Restless<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        if self.lost.as_deref() == Some(n) { return Err("no box answers".into()); }
+        let was = self.mem.get(n)?;
+        if n == self.busy {
+            let mut times = self.times.lock().unwrap();
+            *times += 1;
+            let mut now: serde_json::Value = serde_json::from_slice(&was).unwrap();
+            now["caption"] = "x".repeat(*times).into();
+            now["changed"] = (now["changed"].as_i64().unwrap() + 1).into();
+            self.mem.put(n, &serde_json::to_vec(&now).unwrap()).unwrap();
+        }
+        Ok(was)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// A photo that has changed again each time it was read holds up no other:
+// they leave Trash and their originals are freed, now and in the weekly
+// pass. It stays itself, with its original
+#[test]
+fn a_photo_that_changes_at_every_read_keeps_no_other_from_leaving() {
+    const WEEK: i64 = 7 * 86_400;
+    let entry = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
+    for by_hand in [true, false] {
+        let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+        let (mut p, ids) = library(dir.path(), &mem);
+        for id in &ids[..2] { p.change(&mem, id, T + 1, |l| l.trash(id, T + 1)).unwrap(); }
+        let original = |p: &Photos, at: usize| format!("photos/o/{}", p.get(&ids[at], true).unwrap().content);
+        let [steady, busy] = [0, 1].map(|at| original(&p, at));
+        drop(p);
+        let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
+        let mut b = Restless { mem: &mem, busy: entry(&ids[1]), lost: None, times: Mutex::new(0) };
+        let mut now = T + 60 * 86_400;
+        if by_hand {
+            assert!(lib.purge(&b, now, true, false).unwrap_err().contains("stay in Trash"));
+        } else {
+            assert_eq!(lib.weekly(&b, now).unwrap().unwrap().left_trash, 1);
+        }
+        let there = |n: &str| mem.get(n).is_ok();
+        assert!(!there(&entry(&ids[0])) && there(&entry(&ids[1])), "by hand {by_hand}");
+        assert!(there(&steady), "its original waits its time");
+        assert!(lib.read().get(&ids[0], true).is_none() && lib.read().get(&ids[1], true).is_some());
+        assert!(!lib.read().image(&mem, Size::Grid, &ids[1], false).unwrap().is_empty(), "its tile was lost");
+        // first seen by this device's weekly pass, then freed by one after
+        for _ in 0..4 { now += WEEK; lib.weekly(&b, now).unwrap().unwrap(); }
+        assert!(!there(&steady), "by hand {by_hand}: never freed");
+        assert!(there(&busy) && there(&entry(&ids[1])), "by hand {by_hand}");
+        assert!(*b.times.lock().unwrap() > 10, "it hardly changed");
+        // one not known here that does not read may refer to any original
+        mem.put("photos/gone/feed", now.to_string().as_bytes()).unwrap();
+        mem.put("photos/o/feed", b"x").unwrap();
+        now += WEEK;
+        lib.weekly(&b, now).unwrap().unwrap();
+        let new = format!("photos/e/{}", "ab".repeat(32));
+        mem.put(&new, b"{}").unwrap();
+        b.lost = Some(new);
+        for _ in 0..4 { now += WEEK; assert!(lib.weekly(&b, now).unwrap_err().contains("nothing is freed")); }
+        assert!(there("photos/o/feed"), "freed without having read all");
+        b.lost = None;
+        mem.delete(&format!("photos/e/{}", "ab".repeat(32))).unwrap();
+        lib.weekly(&b, now + WEEK).unwrap().unwrap();
+        assert!(!there("photos/o/feed"), "held for good");
+    }
+}
+
+// storage where another device does `then` as the entries are listed for the
+// `at`th time; `lost` never reads
+struct Arrives<'a> { mem: &'a Mem, at: usize, lists: Mutex<usize>, lost: Option<String>, then: &'a (dyn Fn(&Mem) + Sync) }
+impl Blobs for Arrives<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.lost.as_deref() == Some(n) { Err("no box answers".into()) } else { self.mem.get(n) } }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+        if p == "photos/e/" {
+            let mut lists = self.lists.lock().unwrap();
+            *lists += 1;
+            if *lists == self.at { (self.then)(self.mem); }
+        }
+        self.mem.list(p)
+    }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// An original is freed only if every entry was read, whenever in the pass one
+// comes or changes: an entry never read is not made up for by another that
+// changed, and one that first shows late refers to what it refers to
+#[test]
+fn an_original_an_entry_not_read_may_refer_to_is_never_freed() {
+    const WEEK: i64 = 7 * 86_400;
+    for never_read in [None, Some(true), Some(false)] {
+        let mut at = 1;
+        loop {
+            let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+            let (p, ids) = library(dir.path(), &mem);
+            drop(p);
+            let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
+            mem.put("photos/gone/feed", T.to_string().as_bytes()).unwrap();
+            mem.put("photos/o/feed", b"x").unwrap();
+            // seen by this device, and its time is up at the next pass
+            lib.weekly(&mem, T + WEEK).unwrap().unwrap();
+            let entry = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
+            let another = {
+                let mut e: serde_json::Value = serde_json::from_slice(&mem.get(&entry(&ids[0])).unwrap()).unwrap();
+                (e["id"], e["content"]) = ("ab".repeat(32).into(), "feed".into());
+                serde_json::to_vec(&e).unwrap()
+            };
+            let new = entry(&[0xab; 32]);
+            if never_read == Some(true) { mem.put(&new, &another).unwrap(); }
+            let then = |mem: &Mem| match never_read {
+                None => {}
+                Some(false) => mem.put(&new, &another).unwrap(),
+                Some(true) => {
+                    let mut e: serde_json::Value = serde_json::from_slice(&mem.get(&entry(&ids[1])).unwrap()).unwrap();
+                    e["caption"] = "changed meanwhile".into();
+                    mem.put(&entry(&ids[1]), &serde_json::to_vec(&e).unwrap()).unwrap();
+                }
+            };
+            let b = Arrives { mem: &mem, at, lists: Mutex::new(0), lost: (never_read == Some(true)).then(|| new.clone()), then: &then };
+            let did = lib.weekly(&b, T + 5 * WEEK);
+            let there = mem.get("photos/o/feed").is_ok();
+            if *b.lists.lock().unwrap() < at { assert!(at > 3, "listed {} times", at - 1); break; }
+            assert_eq!(there, never_read.is_some(), "{never_read:?}, at list {at}: {did:?}");
+            at += 1;
+        }
+    }
+}
+
+// the first delete of an entry, and another device puts `back` out of Trash
+struct PutBack<'a> { mem: &'a Mem, back: Mutex<Vec<String>> }
+impl Blobs for PutBack<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> {
+        if n.starts_with("photos/e/") {
+            for back in std::mem::take(&mut *self.back.lock().unwrap()).iter().filter(|b| *b != n) {
+                let mut e: serde_json::Value = serde_json::from_slice(&self.mem.get(back).unwrap()).unwrap();
+                (e["trashed"], e["changed"]) = (serde_json::Value::Null, (T + 50).into());
+                self.mem.put(back, &serde_json::to_vec(&e).unwrap()).unwrap();
+            }
+        }
+        self.mem.delete(n)
+    }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// Each photo is looked at again right before it is deleted
+#[test]
+fn a_photo_put_back_while_others_leave_trash_stays() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (mut p, ids) = library(dir.path(), &mem);
+    for id in &ids { p.change(&mem, id, T + 1, |l| l.trash(id, T + 1)).unwrap(); }
+    let lib = Shared::new(p);
+    let entry = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
+    let b = PutBack { mem: &mem, back: Mutex::new(ids.iter().map(entry).collect()) };
+    assert!(lib.purge(&b, T + 2, true, false).unwrap_err().contains("stay in Trash"));
+    let left: Vec<&[u8; 32]> = ids.iter().filter(|id| mem.get(&entry(id)).is_ok()).collect();
+    assert_eq!(left.len(), 1);
+    lib.refresh(&mem).unwrap();
+    assert!(lib.read().get(left[0], false).unwrap().trashed.is_none());
+    assert!(!lib.read().image(&mem, Size::Grid, left[0], false).unwrap().is_empty(), "its tile was lost");
 }

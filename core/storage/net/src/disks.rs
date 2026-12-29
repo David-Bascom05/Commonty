@@ -18,6 +18,10 @@ pub trait Handle: Send + Sync {
     fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
         (self.handle(frame), None)
     }
+    // whether a key a connection was let in with as a phone's add key is one still
+    fn adds(&self, _key: &Key) -> bool {
+        false
+    }
 }
 
 impl Handle for PieceServer {
@@ -27,6 +31,10 @@ impl Handle for PieceServer {
 
     fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
         PieceServer::handle_seen(self, frame)
+    }
+
+    fn adds(&self, key: &Key) -> bool {
+        self.adds_for_any(key)
     }
 }
 
@@ -103,6 +111,9 @@ impl PieceStore for Watched {
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.inner.takes_records()
     }
     fn takes_later_kinds(&self) -> io::Result<bool> {
         self.up()?;
@@ -255,6 +266,10 @@ pub fn parse_disks(body: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>> {
 }
 
 impl Handle for DiskServers {
+    fn adds(&self, key: &Key) -> bool {
+        self.disks.iter().filter_map(|(_, s)| s.as_ref()).any(|s| s.adds_for_any(key))
+    }
+
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
         self.handle_seen(frame).0
     }

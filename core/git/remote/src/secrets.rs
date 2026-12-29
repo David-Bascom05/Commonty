@@ -14,7 +14,7 @@ use crypto_box::SecretKey;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-const DIR: &str = "ci-secrets";
+pub(crate) const DIR: &str = "ci-secrets";
 // an environment's, a folder each; names do not differ by case
 pub(crate) const OF_ENVIRONMENTS: &str = "ci-env-secrets";
 
@@ -97,18 +97,24 @@ fn read(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<Ve
     let mut a = Private::new(c, &filed);
     let mut out = Vec::new();
     for name in a.names(&dir).into_iter().filter(|n| name_ok(n)).take(MOST) {
-        let Ok(kept) = serde_json::from_slice::<Kept>(&a.get(&format!("{dir}/{name}"))?) else { continue };
+        let bytes = a.get(&format!("{dir}/{name}"))?;
+        let Ok(kept) = serde_json::from_slice::<Kept>(&bytes) else { continue };
         let r = &kept.record;
         let here = match (&r.scope, environment) {
             (Scope::Repository(n), None) => commonty_git_core::name::same_repo(n, &filed),
             (Scope::Environment(n, e), Some(want)) => commonty_git_core::name::same_repo(n, &filed) && e.eq_ignore_ascii_case(want),
             _ => false,
         };
-        if here && r.name == name && r.account == owner && !r.deleted && r.verify() && signers.accepts(&r.signer) {
+        if here && r.name == name && r.account == owner && !r.deleted && r.verify() && signers.counts(&r.signer, || crate::record::id_of(&bytes)) {
             out.push(kept);
         }
     }
     Ok(out)
+}
+
+/// The key that says it signed this secret
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<[u8; 32]> {
+    serde_json::from_slice::<Kept>(bytes).ok().map(|k| k.record.signer)
 }
 
 fn write(c: &mut dyn Storage, repo: &str, kept: &Kept) -> Result<(), String> {
@@ -170,6 +176,16 @@ pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) ->
     a.done()
 }
 
+// One that is stored and does not count is not written over: a device that
+// left set it, and what it had signed was not looked at yet
+fn not_waiting(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str, held: &[Kept]) -> Result<(), String> {
+    let (dir, filed) = (folder(environment)?, filed(c, repo, environment)?);
+    if held.iter().all(|k| k.record.name != name) && Private::new(c, &filed).names(&dir).iter().any(|n| n == name) {
+        return Err(crate::left_out::waits(&format!("a secret {name}")));
+    }
+    Ok(())
+}
+
 /// Sets (or replaces) a repository's secret
 #[allow(clippy::too_many_arguments)]
 pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String> {
@@ -178,6 +194,7 @@ pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &
     if held.len() >= MOST && !held.iter().any(|k| k.record.name == name) {
         return Err("a repository holds at most 100 secrets".into());
     }
+    not_waiting(c, repo, None, name, &held)?;
     let kept = seal(c, repo, None, name, value, branches, workflows, now)?;
     write(c, repo, &kept)
 }
@@ -192,6 +209,7 @@ pub fn set_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str, va
     if held.len() >= MOST && !held.iter().any(|k| k.record.name == name) {
         return Err("an environment holds at most 100 secrets".into());
     }
+    not_waiting(c, repo, Some(environment), name, &held)?;
     let filed = filed(c, repo, Some(environment))?;
     let kept = seal(c, &filed, Some(environment), name, value, &[], &[], now)?;
     write(c, repo, &kept)

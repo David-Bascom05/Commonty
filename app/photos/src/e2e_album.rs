@@ -163,7 +163,15 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
 
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    // a sync holds the storage longer than other changes wait for it: a change
+    // to a shared album is not refused
+    let held = commonty_app_device::testing::hold_client(&ann);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        drop(held);
+    });
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
+    let_go.join().unwrap();
     let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
     assert_eq!(people["people"].as_array().unwrap().len(), 2);
     let add = |d: &Device| d.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id] }));
@@ -188,6 +196,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
         assert!(c.own_keys(&name, &mut Default::default()).unwrap().is_none());
         Ok(())
     }).unwrap();
+    the_familys_library(&ann, &ravi, &family, &id);
     drop(ann);
 
     // without that device: its person's other one, and the album's member
@@ -202,6 +211,46 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let ann = device("ann", &boxes);
     ann.unlock(Some(PIN)).unwrap();
     assert_eq!(reads(&ann), Ok(true));
+}
+
+// One library for each family, there without anyone making it: empty until the
+// first photo, then the same for everyone, and never among the albums
+fn the_familys_library(ann: &Device, ravi: &Device, family: &str, id: &str) {
+    let look = |d: &Device| d.photos(&json!({ "do": "sharedFamilySync", "org": family })).unwrap();
+    let count = |v: &Value| v["entries"].as_array().unwrap().len();
+    let empty = look(ann);
+    assert_eq!((count(&empty), &empty["canAdd"], &empty["name"]), (0, &json!(true), &json!("family")));
+    assert_eq!(count(&look(ravi)), 0);
+    let library = empty["album"].as_str().unwrap();
+    assert_eq!(ravi.photos(&json!({ "do": "sharedFamily", "org": family })).unwrap()["album"], library, "both devices find the same one");
+    let added = ann.photos(&json!({ "do": "sharedAdd", "album": library, "ids": [id] })).unwrap();
+    assert_eq!((count(&added), &added["name"]), (1, &json!("family")));
+    let seen = look(ravi);
+    assert_eq!((&seen["entries"][0]["id"], &seen["entries"][0]["by"]), (&json!(id), &json!("ann")));
+    let token = ravi.photos(&json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    assert!(!ravi.photo_bytes(&format!("/{token}/a/{library}/o/{id}")).unwrap().0.is_empty());
+    // the list of albums says which one it is, so the page leaves it out
+    let all = ravi.photos(&json!({ "do": "sharedRefresh" })).unwrap();
+    let marked: Vec<bool> = all.as_array().unwrap().iter().map(|a| a["family"] == true).collect();
+    assert_eq!((marked.len(), marked.iter().filter(|m| **m).count()), (2, 1), "{all}");
+
+    // an entry read once is not asked of a box again while its file is the
+    // same, and is as soon as it is another
+    let kept = format!("e/{library}");
+    let mut held = ravi.shared_cache_get(&kept).unwrap();
+    let entry = held.as_object().unwrap().keys().next().unwrap().clone();
+    let text = held[&entry][1].as_str().unwrap().replace("\"width\":640", "\"width\":641");
+    held[&entry][1] = json!(text);
+    ravi.shared_cache_put(&kept, &held).unwrap();
+    assert_eq!(look(ravi)["entries"][0]["width"], 641);
+    held[&entry][0] = json!("another");
+    ravi.shared_cache_put(&kept, &held).unwrap();
+    assert_eq!(look(ravi)["entries"][0]["width"], 640);
+
+    // taken out: gone for everyone, and from what is kept
+    ann.photos(&json!({ "do": "sharedRemove", "album": library, "ids": [id] })).unwrap();
+    assert_eq!(count(&look(ravi)), 0);
+    assert_eq!(ravi.shared_cache_get(&kept).unwrap(), json!({}));
 }
 
 // What members see is never said to have failed: whichever write on this
