@@ -155,10 +155,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
@@ -341,9 +338,7 @@ jobs:
       - name: No live service
         shell: bash
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -396,10 +391,8 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         if: needs.walk-build.result == 'skipped'
-        with:
-          toolchain: stable
       - uses: ./.github/actions/cargo-unify
         if: needs.walk-build.result == 'skipped'
       - uses: ./.github/actions/cargo-cache
@@ -482,10 +475,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
@@ -603,10 +593,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
@@ -645,11 +632,9 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
-          components: clippy
       - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
