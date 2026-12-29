@@ -5693,3 +5693,76 @@ fn a_note_under_a_number_already_counted_is_not_taken_for_that_batch() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder holds two notes never sent. Copied, it sends them as one, and agrees
+/// to a checkpoint; put back, it sends them once more, as two. One without the
+/// new keys can read only those, and writes on, with no higher a number than the
+/// agreement has, which counts there. With the keys, what it wrote shows to all
+#[test]
+fn what_was_written_on_notes_that_do_not_count_shows() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        for db in [&mut c, &mut a, &mut b] {
+            sync(db, &boxes, days(0));
+        }
+        for text in ["one", "two"] {
+            add(&mut a, text);
+        }
+        drop(a);
+        if on(0) {
+            drop(open_with_keys(&home("a"), 11, 1));
+        }
+        copy_dir(&home("a"), &home("copy"));
+        add(&mut b, "early");
+        sync(&mut b, &boxes, days(0));
+        c.checkpoint(&boxes).unwrap();
+        sync(&mut b, &boxes, days(0));
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        if on(1) {
+            add(&mut a, "three");
+        }
+        sync(&mut a, &boxes, days(0));
+        if on(2) {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        add(&mut b, "of b");
+        if on(3) {
+            sync(&mut b, &boxes, days(0));
+        }
+        if on(4) {
+            sync(&mut c, &boxes, days(0));
+        }
+        drop((b, c));
+        let (mut b, mut c) = (open_with_keys(&home("b"), 12, 1), open_with_keys(&home("c"), 13, 1));
+        for _ in 0..5 {
+            let mut all = [&mut b, &mut a, &mut c];
+            if on(5) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let shown = [&a, &b, &c].map(|db| db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some("of b")));
+        let writes = b.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "more");
+        });
+        if writes.is_err() || shown != [true; 3] && b.unsent().is_empty() {
+            wrong.push(format!("way {way:06b}: the note of b shown to a, b, c {shown:?}, not asked; b writes on: {writes:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
