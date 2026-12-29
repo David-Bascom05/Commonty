@@ -59,6 +59,7 @@ crate::content: impl<'a> Content<'a> :: pub fn entries(&self) -> Vec<Entry>
 crate::content: impl<'a> Content<'a> :: pub fn every_entry(&self) -> Vec<Entry>
 crate::content: impl<'a> Content<'a> :: pub fn file_key(&self, name: &str) -> Result<Zeroizing<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::content: impl<'a> Content<'a> :: pub fn named_by(&self, name: &str) -> Result<Option<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn namespace(&self) -> &Namespace
 crate::content: impl<'a> Content<'a> :: pub fn needs_reseal(&self) -> bool
 crate::content: impl<'a> Content<'a> :: pub fn open(users: &'a Users, transport: &dyn Transport, account: Key, way: &'a dyn Speaker, ring: &mut KeyRing, namespace: Namespace, boxes: &'a[BoxStore]) -> Result<Self, String>

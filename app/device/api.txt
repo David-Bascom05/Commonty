@@ -1009,9 +1009,12 @@ crate::shared::across: #[cfg(any(test, feature = "testing"))] impl Device
 crate::shared::across: impl Device
 crate::shared::across: impl Device :: pub fn across_readers(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
 crate::shared::across: impl Device :: pub fn space_across(&self, space: &str, items: &[Binned], to: &str, into: Option<&str>) -> Result<Value, String>
+crate::shared::across: impl Device :: pub fn space_across_after(&self, to: &str, thing: &str, name: &str, first: &dyn Fn())
 crate::shared::across: impl Device :: pub fn space_across_back(&self, ids: &[String]) -> Result<Value, String>
 crate::shared::across: impl Device :: pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn())
+crate::shared::across: impl Device :: pub fn space_across_late(&self, to: &str, thing: &str, name: &str) -> usize
 crate::shared::across: impl OfSitting for Known
+crate::shared::across: impl Step
 crate::shared::across: impl std::io::Read for Parts
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub from: String

@@ -1054,6 +1054,10 @@ fn a_renamed_file_stays_its_authors() {
     let by = |n: &str| c.author(n).unwrap().unwrap();
     for n in ["a2", "b", "d"] { assert_eq!(by(n), w.david, "{n}"); }
     for n in ["c1", "a", "new1"] { assert_eq!(by(n), ravi, "{n}"); }
+    // who gave it the name it has is another question
+    let named = |n: &str| c.named_by(n).unwrap().unwrap();
+    for n in ["a2", "c1", "a", "new1"] { assert_eq!(named(n), ravi, "{n}"); }
+    for n in ["b", "d"] { assert_eq!(named(n), w.david, "{n}"); }
     assert_eq!((c.get("a2").unwrap(), c.get("b").unwrap(), c.get("c1").unwrap()), (b"a".to_vec(), b"b".to_vec(), b"the member's".to_vec()));
 }
 

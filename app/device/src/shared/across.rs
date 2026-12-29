@@ -26,6 +26,21 @@ enum Step {
     /// the copy is in the other space: its item there, and its name
     Sent(String, String),
 }
+impl Step {
+    fn far(&self) -> u8 {
+        match self { Step::Asked => 0, Step::Queued => 1, Step::Sent(..) => 2 }
+    }
+}
+
+/// What a step that is noted finds
+#[derive(PartialEq, Eq)]
+enum Noted {
+    Now,
+    /// it is further by now: the queue sent its copy meanwhile
+    Further,
+    /// taken back meanwhile
+    Gone,
+}
 
 /// One file on its way. Its id is that of its copy in the queue
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -91,13 +106,17 @@ impl std::io::Read for Parts {
     }
 }
 
-// the name that file has now, in Trash too if it was deleted since
-fn since(c: &Content<'_>, was: &str, mark: &Key) -> Result<Option<String>, String> {
-    if let Some(name) = c.marked(mark)? { return Ok(Some(name)); }
+// the name that file has in Trash, if it was deleted since
+fn deleted(c: &Content<'_>, was: &str, mark: &Key) -> Result<Option<String>, String> {
     for e in c.every_entry().into_iter().filter(|e| trashed(&e.name).is_some_and(|(_, n)| n == was)) {
         if c.mark(&e.name)?.as_ref() == Some(mark) { return Ok(Some(e.name)); }
     }
     Ok(None)
+}
+
+// the name that file has now, in Trash too
+fn since(c: &Content<'_>, was: &str, mark: &Key) -> Result<Option<String>, String> {
+    c.marked(mark)?.map_or_else(|| deleted(c, was, mark), |name| Ok(Some(name)))
 }
 
 impl Device {
@@ -141,11 +160,17 @@ impl Device {
         Ok(())
     }
 
-    // changed only if it was not taken back meanwhile
-    fn across_step(&self, id: &str, m: &Across) -> Result<bool, String> {
+    // never back to an earlier step: the queue notes what it sent whenever it
+    // did, and lets its copy go only after that
+    fn across_step(&self, id: &str, m: &Across) -> Result<Noted, String> {
+        self.across_all()?;
         let _one = one(&KEPT);
-        if !self.dir.join(ACROSS).join(format!("{id}.sealed")).exists() { return Ok(false); }
-        self.across_keep(id, m).map(|_| true)
+        let now = self.this_sitting().and_then(|s| s.memory(|k: &mut Known| k.all.clone())).flatten().ok_or("locked")?;
+        match now.get(id) {
+            None => Ok(Noted::Gone),
+            Some(there) if there.step.far() > m.step.far() => Ok(Noted::Further),
+            Some(_) => self.across_keep(id, m).map(|_| Noted::Now),
+        }
     }
 
     fn across_copy_at(&self, id: &str) -> std::path::PathBuf {
@@ -292,7 +317,7 @@ impl Device {
         let Some(id) = kept.strip_suffix(".stream") else { return Ok(()) };
         if let Some(mut m) = self.across_all()?.remove(id) {
             m.step = Step::Sent(thing.into(), name.into());
-            if self.across_step(id, &m)? { return Ok(()); }
+            if self.across_step(id, &m)? != Noted::Gone { return Ok(()); }
         }
         // taken back while it went
         if self.this_sitting().and_then(|s| s.memory(|k: &mut Known| k.undone.remove(id))) == Some(true) {
@@ -334,12 +359,20 @@ impl Device {
             let went = match &m.step {
                 Step::Asked => self.across_copy(&id, m.clone()),
                 // the person gave its copy up: it stays where it was
-                Step::Queued => { let _one = one(&KEPT); self.across_done(&id) }
+                Step::Queued => self.across_given_up(&id),
                 Step::Sent(..) => self.across_bin(&id, &m),
             };
             if let Err(e) = went { failed = Some(e); }
         }
         failed.map_or(Ok(()), Err)
+    }
+
+    // unless its copy was sent since that was read
+    fn across_given_up(&self, id: &str) -> Result<(), String> {
+        let _one = one(&KEPT);
+        let step = self.this_sitting().and_then(|s| s.memory(|k: &mut Known| Some(k.all.as_ref()?.get(id)?.step.clone()))).flatten();
+        if step != Some(Step::Queued) { return Ok(()); }
+        self.across_done(id)
     }
 
     fn across_stays(&self, id: &str, m: &Across, why: &str) -> Result<(), String> {
@@ -351,33 +384,57 @@ impl Device {
     }
 
     fn across_copy(&self, id: &str, mut m: Across) -> Result<(), String> {
+        if self.across_queue(id, &mut m)? { self.across_queued(id, m)?; }
+        Ok(())
+    }
+
+    // its copy into the queue. False: it goes no further from here
+    fn across_queue(&self, id: &str, m: &mut Across) -> Result<bool, String> {
         if !self.across_copy_at(id).exists() {
             let of = Namespace { record: m.from.clone(), service: "files".into(), thing: m.thing.clone() };
             // copied only by who may take it out: or it would be in both
             if self.may_not_change(&Named::of(m.account, &m.from, &m.thing, &m.name)) {
-                return self.across_stays(id, &m, "stays where it is: you may not move it");
+                return self.across_stays(id, m, "stays where it is: you may not move it").map(|_| false);
             }
-            // by its mark if somebody renamed or deleted it since
+            // by its mark if somebody renamed it since. Deleted, it stays so,
+            // whatever has its name by now
+            let mut gone = None;
             let found = self.with_shared(of, false, |c| {
-                let name = match (c.mark(&m.name)?, &m.mark) {
+                let there = c.mark(&m.name)?;
+                if let Some(mark) = m.mark.filter(|mark| there != Some(*mark)) {
+                    if let Some(name) = deleted(c, &m.name, &mark)? {
+                        gone = Some(c.named_by(&name)?);
+                        return Ok(None);
+                    }
+                }
+                let name = match (there, &m.mark) {
                     (Some(_), _) => Some(m.name.clone()),
-                    (None, Some(mark)) => since(c, &m.name, mark)?,
+                    (None, Some(mark)) => c.marked(mark)?,
                     (None, None) => None,
                 };
                 let Some(name) = name else { return Ok(None) };
                 let size = c.every_entry().into_iter().find(|e| e.name == name).ok_or("no such shared file")?.size;
                 Ok(Some((c.mark(&name)?, c.range_file(&name)?, size, name)))
             })?;
+            if let Some(by) = gone {
+                let by = by.and_then(|k| self.fresh_state().ok()?.username(&k));
+                let why = by.map_or("was deleted meanwhile".into(), |by| format!("was deleted by {by}"));
+                return self.across_stays(id, m, &why).map(|_| false);
+            }
             let Some((mark, file, size, name)) = found else {
-                return self.across_stays(id, &m, "was not moved: it is no longer there");
+                return self.across_stays(id, m, "was not moved: it is no longer there").map(|_| false);
             };
             // what its original is, before there is a copy
             (m.mark, m.name, m.size) = (mark, name, size);
-            if !self.across_step(id, &m)? { return Ok(()); }
+            if self.across_step(id, m)? != Noted::Now { return Ok(false); }
             self.queue_shared_as(Some(commonty_accounts::users::hex32(id)?), &m.to, &m.named, &mut Parts { file, size, at: 0, part: Zeroizing::new(Vec::new()), of: 0 }, None, None)?;
         }
+        Ok(true)
+    }
+
+    fn across_queued(&self, id: &str, mut m: Across) -> Result<(), String> {
         m.step = Step::Queued;
-        if !self.across_step(id, &m)? { self.shared_drop(&format!("{id}.stream"))?; }
+        if self.across_step(id, &m)? == Noted::Gone { self.shared_drop(&format!("{id}.stream"))?; }
         Ok(())
     }
 
@@ -407,16 +464,49 @@ impl Device {
 
 #[cfg(any(test, feature = "testing"))]
 impl Device {
-    /// One of the open space goes to `to`; `then` once its copy is there, and
-    /// the original still where it was
-    pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn()) {
-        let space = self.settings().space.unwrap();
+    /// One of the open space goes to `to`; `first` before anything is copied
+    pub fn space_across_after(&self, to: &str, thing: &str, name: &str, first: &dyn Fn()) {
         let _one = one(&SENDS);
+        self.across_asked(to, thing, name);
+        first();
+    }
+
+    fn across_asked(&self, to: &str, thing: &str, name: &str) -> (String, Across) {
+        let space = self.settings().space.unwrap();
         let undo = self.space_across(&space, &[Binned { thing: Some(thing.into()), name: name.into() }], to, None).unwrap();
         let id = undo["undo"]["ids"][0].as_str().unwrap().to_string();
         let m = self.across_all().unwrap()[&id].clone();
+        (id, m)
+    }
+
+    fn across_until_sent(&self, id: &str) {
+        while !matches!(self.across_all().unwrap()[id].step, Step::Sent(..)) { self.shared_outbox().unwrap(); }
+    }
+
+    /// The same, its copy sent at each of the worst moments: while it is being
+    /// noted, and after what is still to do was read. How often it was begun
+    /// again; the original is still where it was
+    pub fn space_across_late(&self, to: &str, thing: &str, name: &str) -> usize {
+        let _one = one(&SENDS);
+        let (id, asked) = self.across_asked(to, thing, name);
+        let mut m = asked.clone();
+        assert!(self.across_queue(&id, &mut m).unwrap());
+        self.across_until_sent(&id);
+        self.across_queued(&id, m).unwrap();
+        // what goes wrong here is seen in how it ends
+        let _ = self.across_copy(&id, asked);
+        let again = self.across_copy_at(&id).exists() as usize;
+        self.across_given_up(&id).unwrap();
+        again
+    }
+
+    /// One of the open space goes to `to`; `then` once its copy is there, and
+    /// the original still where it was
+    pub fn space_across_between(&self, to: &str, thing: &str, name: &str, then: &dyn Fn()) {
+        let _one = one(&SENDS);
+        let (id, m) = self.across_asked(to, thing, name);
         self.across_copy(&id, m).unwrap();
-        while !matches!(self.across_all().unwrap()[&id].step, Step::Sent(..)) { self.shared_outbox().unwrap(); }
+        self.across_until_sent(&id);
         then();
     }
 }

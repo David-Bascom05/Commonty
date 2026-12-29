@@ -500,6 +500,14 @@ impl<'a> Content<'a> {
         self.check_author(name, file, entry)?;
         Ok(Some(entry.author.account))
     }
+    /// Who gave a file the name it has, checked as `author` is: of one in
+    /// Trash, who deleted it. Whoever renames a file signs its entry
+    pub fn named_by(&self, name: &str) -> Result<Option<Key>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let Some(entry) = self.manifest.entries.get(name) else { return Ok(None) };
+        self.check_author(name, file, entry)?;
+        Ok(Some(entry.author.account))
+    }
     /// The item's files, without what is in its Trash
     pub fn entries(&self) -> Vec<Entry> {
         self.every_entry().into_iter().filter(|e| trashed(&e.name).is_none()).collect()

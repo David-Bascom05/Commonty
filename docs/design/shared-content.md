@@ -339,7 +339,13 @@ goes to its item's Trash (`shared/across.rs`).
 - Cut off anywhere, the file is in one of the two spaces or in both, never in
   neither. Only who may write in the first space may move out of it.
 - A file somebody changed after it was copied stays, and Files says that it is
-  in both. One that is gone before it was copied is said too.
+  in both. One that somebody deleted before it was copied stays deleted, also
+  where another file has its name by then, and Files says who deleted it: whoever
+  gives a file a name signs that (`named_by`).
+- How far a move is only goes on, never back (`across_step`). The queue notes
+  that a copy was sent before it lets the copy go, so a move that was cut off is
+  the same move at the next start: its copy is not made again, and its original
+  goes to Trash.
 - Undo before it went: it never leaves. After: the original comes back from
   Trash, and the copy goes to the other space's.
 - Its earlier versions stay with the original. The copy is put there by who
