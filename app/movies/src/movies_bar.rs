@@ -30,12 +30,22 @@ pub(crate) fn playing() -> bool { now().abs_diff(AT.load(Ordering::SeqCst)) < PL
 // the machine's load of the last minute, as Linux says it
 fn load() -> f64 { std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split(' ').next()?.parse().ok()).unwrap_or(0.0) }
 
-// a computer on its battery (a mouse's own battery is none of its)
+// a computer on its battery (a mouse's own battery is none of its); one that
+// cannot be asked counts as on it
 fn on_battery(supplies: &Path) -> bool {
-    std::fs::read_dir(supplies).into_iter().flatten().flatten().any(|d| {
-        let is = |f: &str, v: &str| std::fs::read_to_string(d.path().join(f)).is_ok_and(|s| s.trim() == v);
-        is("type", "Battery") && is("status", "Discharging") && !is("scope", "Device")
-    })
+    use std::io::ErrorKind::NotFound;
+    let is = |at: &Path, f: &str, v: &str| match std::fs::read_to_string(at.join(f)) {
+        Err(e) if e.kind() == NotFound => Ok(false),
+        got => got.map(|s| s.trim() == v),
+    };
+    let drains = || -> std::io::Result<bool> {
+        for d in std::fs::read_dir(supplies)? {
+            let at = d?.path();
+            if is(&at, "type", "Battery")? && is(&at, "status", "Discharging")? && !is(&at, "scope", "Device")? { return Ok(true); }
+        }
+        Ok(false)
+    };
+    drains().unwrap_or_else(|e| e.kind() != NotFound)
 }
 
 // what one pass was let do: it begins on a machine half idle, and goes on
