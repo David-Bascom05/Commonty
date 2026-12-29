@@ -19,7 +19,7 @@ const HOW = `${click} a line or a paragraph to change its words.`;
 
 export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
   const near = new Map();    // page near the screen -> { layer, size, lines }
-  // the lines changed, [{ page, line, text, box }]. A value; undo is the one before
+  // the lines changed, [{ page, line, text, was, now }], `now` its place in the draft. A value; undo is the one before
   let now = [];
   let before = [];
   let draft = null;          // the session the changed pages are drawn from
@@ -40,7 +40,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
 
   const holds = () => now.length > 0;
   const changed = (page, line) => now.find((c) => c.page === page && c.line === line);
-  const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
+  const place = ({ box: [l, t, r, b], turn }, { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%${turn ? `;rotate:${turn}deg` : ""}`;
 
   function draw(page) {
     const p = near.get(page);
@@ -49,8 +49,8 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     p.layer.replaceChildren(...p.lines.map((l, i) => {
       const is = changed(page, i);
       // one of a page's lines is reached with Tab, the others from it with the arrows
-      return el("button", { type: "button", className: is ? "pdfv-retyped" : "", tabIndex: i === Math.max(had, 0) ? 0 : -1, ariaLabel: is ? is.text || "Text taken away" : l.text, // a place on the picture
-        style: place(is?.box ?? l.box, p.size), onclick: () => write(page, i) });
+      return el("button", { type: "button", className: `${is ? "pdfv-retyped" : ""} ${l.turn ? "pdfv-aslant" : ""}`.trim(), tabIndex: i === Math.max(had, 0) ? 0 : -1, ariaLabel: is ? is.text || "Text taken away" : l.text, // a place on the picture
+        style: place(is?.now ?? l, p.size), onclick: () => write(page, i) });
     }));
     if (had >= 0) p.layer.children[had]?.focus({ preventScroll: true });
   }
@@ -76,8 +76,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     for (const page of new Set(next.map((c) => c.page))) on.set(page, (await ask({ do: "typed", page, session })).lines);
     return next.map((c) => {
       const [l, t] = c.was;
-      const is = on.get(c.page).find((x) => x.text === c.text && Math.abs(x.box[0] - l) < 2 && Math.abs(x.box[1] - t) < 2);
-      return { ...c, box: is?.box };
+      return { ...c, now: on.get(c.page).find((x) => x.text === c.text && Math.abs(x.at[0] - l) < 2 && Math.abs(x.at[1] - t) < 2) };
     });
   }
 
@@ -110,7 +109,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
       if (text === is) { field?.close(); return; }
       const rest = now.filter((c) => c.page !== page || c.line !== line), last = now;
       try {
-        await turn(text === own ? rest : [...rest, { page, line, text, was: near.get(page).lines[line].box }]);
+        await turn(text === own ? rest : [...rest, { page, line, text, was: near.get(page).lines[line].at }]);
       } catch (e) {
         input.error = String(e);
         return;

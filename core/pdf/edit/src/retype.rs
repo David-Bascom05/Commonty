@@ -33,8 +33,12 @@ const SMALLEST: f64 = 1.0;
 /// A line of a page's own text that can be changed
 #[derive(Clone, Debug, PartialEq)]
 pub struct Typed {
-    /// where it is on the page as shown
+    /// where it is on the page as shown. One that runs aslant: as it would be were it turned level about its middle
     pub bounds: Bounds,
+    /// how far it is turned from there, in degrees with the clock: 0 along an edge of the page
+    pub turn: f64,
+    /// the corner above its first letter, which stays where it is when its words change
+    pub at: (f64, f64),
     pub text: String,
     /// how many lines it has: more than one are a paragraph, whose lines are broken anew
     pub lines: usize,
@@ -121,10 +125,34 @@ fn place(way: (f64, f64), along: f64, down: f64) -> (f64, f64) {
     (way.0 * along - way.1 * down, way.1 * along + way.0 * down)
 }
 
+// how far a letter reaches below its line and above it, of its size
+const LOW: f64 = -0.22;
+const HIGH: f64 = 0.85;
+
+// whether a line runs along an edge of the page
+pub(crate) fn straight(way: (f64, f64)) -> bool {
+    way.0.abs() > 0.9999 || way.1.abs() > 0.9999
+}
+
+fn about(way: (f64, f64), (from, to): (f64, f64), (low, high): (f64, f64)) -> Bounds {
+    [(from, low), (to, low), (from, high), (to, high)].map(|(a, d)| place(way, a, d)).map(|(x, y)| [x, y, x, y]).into_iter().reduce(both).unwrap_or_default()
+}
+
 // a box on the page, in its own space
 pub(crate) fn boxed(l: &Letter, from: f64, to: f64) -> Bounds {
-    let (a, b) = (place(l.way, from, l.down - 0.22 * l.size), place(l.way, to, l.down + 0.85 * l.size));
-    [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+    about(l.way, (from, to), (l.down + LOW * l.size, l.down + HIGH * l.size))
+}
+
+// the same without what is beside a line that runs aslant: many small boxes along it, each reaching into the next.
+// `thin`: how much of its size is left off below and above
+pub(crate) fn band(l: &Letter, from: f64, to: f64, thin: f64) -> Vec<Bounds> {
+    let high = (l.down + (LOW + thin) * l.size, l.down + (HIGH - thin) * l.size);
+    if straight(l.way) {
+        return vec![about(l.way, (from, to), high)];
+    }
+    let n = ((to - from) / (0.25 * l.size)).ceil().clamp(1.0, 4000.0);
+    let step = (to - from) / n;
+    (0..n as usize).map(|i| about(l.way, (from + i as f64 * step, from + (i + 1) as f64 * step), high)).collect()
 }
 
 pub(crate) fn both(a: Bounds, b: Bounds) -> Bounds {
@@ -282,8 +310,8 @@ fn read(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Lines, Refused> 
         let way = (dx / long, dy / long);
         // its height, which leaning does not change
         let size = (y0.1 - o0.1) * way.0 - (y0.0 - o0.0) * way.1;
-        // upright letters on a line along the page's edges, painted for the person to see
-        let fine = long.is_finite() && long > 1e-6 && gs.size != 0.0 && gs.th > 0.0 && (way.0.abs() > 0.9999 || way.1.abs() > 0.9999)
+        // upright letters on a line, painted for the person to see
+        let fine = long.is_finite() && long > 1e-6 && gs.size != 0.0 && gs.th > 0.0
             && ((y0.0 - o0.0) * way.0 + (y0.1 - o0.1) * way.1).abs() < 0.4 * size
             && size >= SMALLEST && (0..=2).contains(&gs.mode) && !marked.hides() && font.font.type3.is_none();
         let along = |p: (f64, f64)| p.0 * way.0 + p.1 * way.1;
@@ -370,10 +398,12 @@ fn parted(from: Vec<Letter>, breaks: &BTreeSet<usize>) -> (Vec<Letter>, Vec<std:
         out.push(l);
     }
     lines.push(began..out.len());
-    // a line of which some letter reads as nothing known cannot be shown to be changed
+    // a line of which some letter reads as nothing known cannot be shown to be changed. A letter alone that is aslant
+    // is one of a word along a curve
     lines.retain(|r| {
         let all = &out[r.clone()];
-        all.len() <= MOST_LETTERS && all.iter().any(|l| !l.text.trim().is_empty()) && !all.iter().flat_map(|l| l.text.chars()).any(|c| c == '\u{fffd}' || c.is_control() || leftward(c))
+        let alone = all.iter().filter(|l| !l.text.trim().is_empty()).count() == 1;
+        !(alone && !straight(all[0].way)) && all.len() <= MOST_LETTERS && all.iter().any(|l| !l.text.trim().is_empty()) && !all.iter().flat_map(|l| l.text.chars()).any(|c| c == '\u{fffd}' || c.is_control() || leftward(c))
     });
     (out, lines)
 }
@@ -386,8 +416,20 @@ fn text_of(r: &Lines, of: &[std::ops::Range<usize>]) -> String {
 pub fn typed(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Typed>, Refused> {
     let r = read(doc, page, cancel)?;
     Ok(pieces(&r).iter().map(|of| {
-        let b = of.iter().flat_map(|l| &r.letters[l.clone()]).map(|l| boxed(l, l.from, l.to)).reduce(both).unwrap_or_default();
-        Typed { bounds: crate::marks::to_view(page, b), text: text_of(&r, of), lines: of.len() }
+        let all = || of.iter().flat_map(|l| &r.letters[l.clone()]);
+        // along its way and across it, and where its corners are on the page as shown
+        let [from, low, to, high] = all().map(|l| [l.from, l.down + LOW * l.size, l.to, l.down + HIGH * l.size]).reduce(both).unwrap_or_default();
+        let way = all().next().map_or((1.0, 0.0), |l| l.way);
+        let seen = |a: f64, d: f64| { let p = place(way, a, d); page.to_view(p.0, p.1) };
+        let (at, end, foot, last) = (seen(from, high), seen(to, high), seen(from, low), seen(to, low));
+        let (bounds, turn) = if straight(way) {
+            (crate::marks::to_view(page, about(way, (from, to), (low, high))), 0.0)
+        } else {
+            let (x, y) = ((at.0 + last.0) / 2.0, (at.1 + last.1) / 2.0);
+            let (w, h) = ((end.0 - at.0).hypot(end.1 - at.1) / 2.0, (foot.0 - at.0).hypot(foot.1 - at.1) / 2.0);
+            ([x - w, y - h, x + w, y + h], (end.1 - at.1).atan2(end.0 - at.0).to_degrees())
+        };
+        Typed { bounds, turn, at, text: text_of(&r, of), lines: of.len() }
     }).collect())
 }
 
@@ -511,7 +553,13 @@ fn plan(page: &Page, r: &Lines, line: std::ops::Range<usize>, new: &str, to: &mu
     if off(&now) > off(&was).max(0.0) + 1.0 {
         return Err(Refused::OffPage);
     }
-    to.places.extend([was, now]);
+    let ends = all.iter().map(|l| l.to).fold(f64::MIN, f64::max);
+    if straight(all[0].way) {
+        to.places.extend([was, now]);
+    } else {
+        let tall = all.iter().max_by(|a, b| a.size.total_cmp(&b.size)).unwrap_or(&all[0]);
+        to.places.extend(band(tall, all[0].from.min(at), last.max(ends), 0.0));
+    }
     for (i, l) in all.iter().enumerate().take(q).skip(p) {
         to.gone.insert(line.start + i);
         to.touched.extend(l.show);

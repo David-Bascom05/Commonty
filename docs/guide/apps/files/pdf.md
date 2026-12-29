@@ -167,7 +167,7 @@ One that cannot be changed is named with the reason, and the others are still sa
 
 The lines of a paragraph are broken anew, as wide as they were. Nothing else on the page moves, so a paragraph can only get longer where the page is free below it. A line that stands alone stays one line, and one that would run off the page is refused. Underlines and highlights stay where they were. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
 
-Some text cannot be changed: a scan is a picture of its words, and text that is aslant, in a drawing or written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
+Some text cannot be changed: a scan is a picture of its words, and text that follows a curve, stands in a drawing or is written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
 
 ## Move or remove a picture on a page
 

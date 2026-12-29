@@ -238,13 +238,16 @@ Edit pictures. Tests: `tests/shifted.rs`, with poppler as the judge.
 `app/web/shared/pdf/retype.js`, opened with Edit text in the bar. Tests: `tests/retype.rs`.
 
 - A line is what the page writes one after another at one height. Spaces that are only left out between words are
-  shown as spaces. Text in a form (`Do`), aslant, unseen, of a Type 3 font, or that does not say what it reads as is
+  shown as spaces. Text in a form (`Do`), along a curve (single letters aslant), unseen, of a Type 3 font, or that does not say what it reads as is
   not offered; nor are letters written from right to left, whose order on the page is not the one read.
 - Only what differs is set anew: what is the same at the line's start and end stays as it was written, and the end
   moves along. Each operation that shows text ends where it ended, so nothing after the line moves. The page's
   other instructions stay byte for byte.
 - A new letter is in the font of the letter it replaces where that font surely has it: used on the page, or the font is
   whole. Else the whole word is in the standard font that looks most like it, which is not put into the file.
+- A line may run at any angle, a paragraph too: all is reckoned along the line and across it. The window gets its box as
+  if it were level, about the same middle, and the angle. What has to look the same is told by small boxes along the
+  line, as one around it would hide half the page.
 - `ActualText`, `Alt` and `E` around a changed line said the words before, and go. Those in the structure tree, titles
   and bookmarks stay: this is no redaction, and the guide says so.
 - The page is drawn before and after, and has to be the same away from the line, or nothing is saved. The file is
@@ -412,7 +415,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Watermark | words or a picture | words or a picture | same: words across the page or a picture in its middle |
 | Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
 | Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
-| Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
+| Text of the page changed | yes | yes | different: a line or a paragraph, at any angle; not in a drawing |
 | Pictures put on | yes | yes | same, JPEG and PNG |
 | Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
@@ -453,7 +456,7 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Signing with a certificate | both | built, not in the app: waits for the owner | small |
 | Asking others to sign, in an order, and seeing who has | Acrobat | not built | large: mail, or a service of ours |
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
-| Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
+| Text that is in a drawing, along a curve or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
 | The same done to many files at once | both | partly built: numbers, a smaller copy, a password, a watermark | middle with the other tools, large with steps put together by the person |
 | Measurements kept in the PDF as marks | Acrobat | not built: they are shown and not kept | middle |

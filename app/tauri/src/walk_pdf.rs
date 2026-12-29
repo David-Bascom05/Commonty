@@ -66,6 +66,11 @@ fn paragraph() -> Vec<u8> {
     said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET")
 }
 
+// words from corner to corner over a letter
+fn aslant() -> Vec<u8> {
+    said("BT /F1 12 Tf 40 340 Td (The rent is 850 euros.) Tj ET BT /F1 12 Tf 40 130 Td (It is paid on the first day of each month.) Tj ET q 0.7 g BT /F1 40 Tf 0.6 0.8 -0.8 0.6 80 60 Tm (DRAFT) Tj ET Q")
+}
+
 // the same before: another rent, not signed, and with a mark on the page that went
 fn earlier() -> Vec<u8> {
     said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 800 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET 0.7 0.2 0.1 rg 200 60 60 40 re f")
@@ -192,6 +197,7 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
         Some("house.pdf") => plan(),
         Some("long.pdf") => file(300),
         Some("torn.pdf") => torn(),
+        Some("aslant.pdf") => aslant(),
         Some("marked.pdf") => foreign(),
         Some("torn (mended).pdf") => Viewer::open(torn(), &commonty_pdf::Cancel::new()).and_then(|v| v.made_mended(&commonty_pdf::Cancel::new())).map_err(|e| e.to_string())?.0,
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),

@@ -346,9 +346,11 @@ crate::redact: pub struct Redacted
 crate::redact: pub struct Redacted :: pub doc: Document
 crate::redact: pub struct Redacted :: pub left: Vec<(String, Vec<usize>)>
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub at: (f64, f64)
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub bounds: Bounds
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub lines: usize
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub text: String
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub turn: f64
 crate::retype: impl Lines
 crate::retype: impl Show
 crate::retype: impl Show :: pub fn goes(&self, width: f64, space: bool) -> f64

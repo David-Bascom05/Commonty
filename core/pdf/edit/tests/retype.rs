@@ -131,8 +131,8 @@ fn what_the_page_said_instead_goes_too() {
 
 #[test]
 fn what_cannot_be_changed_is_not_offered_or_refused() {
-    // unseen, slanted along the page, and pictures of words
-    for content in ["BT 3 Tr /F1 12 Tf 40 300 Td (Hidden) Tj ET", "BT /F1 12 Tf 0.7 0.7 -0.7 0.7 40 200 Tm (Aslant) Tj ET", "0 0 100 100 re f", "BT (No font) Tj ET"] {
+    // unseen, a letter alone as of a word along a curve, letters seen in a mirror, and pictures of words
+    for content in ["BT 3 Tr /F1 12 Tf 40 300 Td (Hidden) Tj ET", "BT /F1 12 Tf 0.7 0.7 -0.7 0.7 40 200 Tm (A) Tj 0.8 0.6 -0.6 0.8 48 209 Tm (s) Tj ET", "BT /F1 12 Tf 0.7 0.7 0.7 -0.7 40 200 Tm (Mirror) Tj ET", "0 0 100 100 re f", "BT (No font) Tj ET"] {
         assert!(lines(&drawn(content, 0)).is_empty(), "{content}");
     }
     let d = drawn("BT /F1 12 Tf 40 300 Td (Rent) Tj ET", 0);
@@ -150,6 +150,70 @@ fn what_cannot_be_changed_is_not_offered_or_refused() {
     assert_eq!(lines(&d), ["Left", "Right"]);
     let new = change(&d, 0, "Left side").unwrap();
     assert_eq!((lines(&new), &letters(&new)[9..]), (vec!["Left side".to_string(), "Right".to_string()], &letters(&d)[4..]));
+}
+
+// a line that starts at the middle of the page and runs `angle` degrees against the clock
+fn aslant(words: &str, angle: f64, more: &str, turn: i32) -> Document {
+    let (s, c) = angle.to_radians().sin_cos();
+    drawn(&format!("BT /F1 12 Tf {c:.5} {s:.5} {:.5} {c:.5} 150 200 Tm {words} Tj ET {more}", -s), turn)
+}
+
+#[test]
+fn a_line_that_runs_aslant_is_changed_where_it_runs() {
+    for turn in [0, 90, 180, 270] {
+        for angle in [3.0, 20.0, 45.0, 60.0, 135.0, 200.0, 315.0] {
+            let d = aslant("(Rent is 850 euros)", angle, "BT /F1 9 Tf 1 0 0 1 20 20 Tm (Paid) Tj ET", turn);
+            let page = first(&d);
+            let was = typed(&d, &page, &Cancel::new()).unwrap();
+            assert_eq!(lines(&d), ["Rent is 850 euros", "Paid"], "{angle} {turn}");
+            let new = change(&d, 0, "Rent is 1,020 euros").unwrap();
+            assert_eq!(lines(&new), ["Rent is 1,020 euros", "Paid"]);
+            assert!(!says(&new, "850"));
+            let now = typed(&new, &first(&new), &Cancel::new()).unwrap();
+            // it begins where it did, turned as it was: with the clock, as the page is shown
+            let l = &now[0];
+            assert!((l.at.0 - was[0].at.0).hypot(l.at.1 - was[0].at.1) < 0.1);
+            let off = (l.turn - (f64::from(turn) - angle)).rem_euclid(360.0);
+            assert!(off < 0.1 || off > 359.9, "{} at {angle} {turn}", l.turn);
+            assert!((l.turn - was[0].turn).abs() < 1e-6);
+            // the box turned about its middle has that corner
+            let ([x0, y0, x1, y1], (s, c)) = (l.bounds, l.turn.to_radians().sin_cos());
+            let (w, h) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+            let at = ((x0 + x1) / 2.0 - w * c + h * s, (y0 + y1) / 2.0 - w * s - h * c);
+            assert!((at.0 - l.at.0).hypot(at.1 - l.at.1) < 0.01);
+            assert!((y1 - y0 - 12.0 * 1.07).abs() < 0.01 && x1 - x0 > was[0].bounds[2] - was[0].bounds[0] + 5.0);
+            // each letter lies on the line it lay on
+            let (s, c) = angle.to_radians().sin_cos();
+            for g in &new.page_text(&first(&new), &Cancel::new()).unwrap().glyphs[..19] {
+                assert!(((g.y - 200.0) * c - (g.x0 - 150.0) * s).abs() < 0.05, "{angle}: {g:?}");
+            }
+            // the one after is untouched
+            assert_eq!((now[1].turn, &now[1].bounds), (0.0, &was[1].bounds));
+        }
+    }
+}
+
+#[test]
+fn words_across_the_page_change_and_what_they_cross_stays() {
+    // a pale word from corner to corner over lines of text, in pieces and with a letter the font lacks
+    let under: String = (0..20).map(|i| format!("1 0 0 1 20 {} Tm (Line {i} of the contract, which nobody changed) Tj ", 380 - 18 * i)).collect();
+    let content = format!("BT /F1 10 Tf {under}ET q 0.8 g BT /F2 40 Tf 0.6 0.8 -0.8 0.6 70 60 Tm [(DR) 30 (AFT)] TJ ( ONE) Tj ET Q");
+    let d = drawn(&content, 0);
+    let at = lines(&d).iter().position(|l| l == "DRAFT ONE").unwrap();
+    for to in ["FINAL", "DRAFT TWO", "DRAFT €1", ""] {
+        let new = change(&d, at, to).unwrap();
+        let (mut was, now) = (lines(&d), lines(&new));
+        if to.is_empty() { was.remove(at); } else { was[at] = to.into(); }
+        assert_eq!(now, was);
+        assert_eq!(letters(&new)[..600], letters(&d)[..600]);
+        support::other(new.data(), "qpdf", &["--check", "FILE"]);
+        if let Some(read) = support::told(new.data(), "pdftotext", &["-raw", "FILE", "-"]) {
+            let read: String = read.split_whitespace().collect();
+            assert!(read.contains(&to.replace(' ', "")) && !read.contains("DRAFTONE"), "{read}");
+        }
+    }
+    // one that leaves the page
+    assert_eq!(change(&d, at, "DRAFT THAT IS MUCH TOO LONG").err(), Some(Refused::OffPage));
 }
 
 #[test]

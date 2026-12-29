@@ -151,6 +151,35 @@ fn it_does_not_run_into_what_is_below() {
     assert_eq!(change(&rent("", 0), 0, &"w".repeat(90)).err(), Some(Refused::NoRoom));
 }
 
+// the paragraph turned about its start
+fn leaning(angle: f64, more: &str) -> Document {
+    let (s, c) = f64::to_radians(angle).sin_cos();
+    let lines: String = RENT.iter().map(|l| format!("({l}) Tj T* ")).collect();
+    drawn(&format!("q 0.6 0 0 0.6 60 150 cm BT /F1 12 Tf 15 TL {c:.5} {s:.5} {:.5} {c:.5} 40 180 Tm {lines}ET Q {more}", -s), 0)
+}
+
+#[test]
+fn a_paragraph_that_runs_aslant_is_broken_anew_too() {
+    for angle in [10.0, 30.0, -40.0] {
+        let d = leaning(angle, "");
+        assert_eq!(pieces(&d), [(RENT.join(" "), 4)], "{angle}");
+        let text = format!("{} The rent is paid in full, and so is the heating of the hall.", RENT.join(" ").replace("euros", "euros and fifty cents"));
+        let new = change(&d, 0, &text).unwrap();
+        assert_eq!(pieces(&new), [(text.clone(), 6)], "{angle}");
+        if let Some(read) = support::told(new.data(), "pdftotext", &["-raw", "FILE", "-"]) {
+            assert_eq!(read.split_whitespace().collect::<String>(), text.replace(' ', ""), "{angle}");
+        }
+        // something small below its last line is in the way; the same beside it is not
+        let (s, c) = f64::to_radians(angle).sin_cos();
+        let spot = |along: f64, down: f64| {
+            let (x, y) = (40.0 + along * c + down * s, 180.0 + along * s - down * c);
+            format!("{:.2} {:.2} 3 3 re f", 60.0 + 0.6 * x, 150.0 + 0.6 * y)
+        };
+        assert_eq!(change(&leaning(angle, &spot(60.0, 62.0)), 0, &text).err(), Some(Refused::NoRoom), "{angle}");
+        assert!(change(&leaning(angle, &spot(-25.0, 62.0)), 0, &text).is_ok(), "{angle}");
+    }
+}
+
 #[test]
 fn another_program_reads_it_the_same() {
     let d = rent("", 0);
