@@ -181,12 +181,14 @@ impl Store<'_> {
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
-    // a small file by core's saves, larger ones as the uploader does
+    // by core's saves, kept there while a sync has the storage; a larger one
+    // they do not take waits for it
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.saves().write(name, bytes);
+        match self.saves().write(name, bytes) {
+            Err(_) if bytes.len() > commonty_app_device::reads::SAVE_FILE_MAX => {}
+            done => return done,
         }
         self.0.by("movies").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
@@ -224,7 +226,9 @@ impl Blobs for Store<'_> {
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").take_file(name, r)
+        // its own header says how large it is, for the room it needs here
+        let (size, mut r) = commonty_movies_store::sized(r).map_err(|e| e.to_string())?;
+        self.saves().add_file(name, size, &mut r).map(drop)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
@@ -751,6 +755,8 @@ impl MoviesExt for Device {
         // files an import a lock stopped still has to add
         let waits = st["running"] == json!(false) && self.dir.join("movies").exists() && opened(self, ME).and_then(|o| pending(&o)).is_ok_and(|l| !l.is_empty());
         st["waiting"] = json!(waits);
+        // the disk is too full to keep them here until the storage is free
+        st["noRoom"] = json!(self.saves("movies").waits_for_room());
         st
     }
 

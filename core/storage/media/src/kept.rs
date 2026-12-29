@@ -31,3 +31,12 @@ pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
     let len = u64::from_be_bytes(kept[5..13].try_into().map_err(|_| "short")?);
     Ok((kept[4], len))
 }
+/// `r` whole, and how long it says it is with its header: None without one
+pub fn sized(r: &mut dyn std::io::Read) -> std::io::Result<(Option<u64>, impl std::io::Read + '_)> {
+    use std::io::Read;
+    let mut first = Vec::new();
+    (&mut *r).take(HEAD as u64).read_to_end(&mut first)?;
+    let size = head(&first).ok().map(|(_, len)| len.saturating_add(HEAD as u64));
+    Ok((size, std::io::Cursor::new(first).chain(r)))
+}
+

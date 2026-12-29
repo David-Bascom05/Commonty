@@ -168,7 +168,7 @@ crate: pub struct LostFile
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile
-crate: pub use commonty_storage_media::Blobs
+crate: pub use commonty_storage_media::
 crate: pub use here::Kept
 crate::fingerprint: impl Hasher
 crate::fingerprint: impl Hasher :: pub fn finish(&self) -> [u8; 32]

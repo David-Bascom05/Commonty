@@ -22,7 +22,7 @@ use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::name::Parsed;
 use commonty_movies_core::progress::{self, Place, Record, Records};
 use commonty_storage_media::cache::{self, Disk, Memory, Recent};
-pub use commonty_storage_media::Blobs;
+pub use commonty_storage_media::{kept::sized, Blobs};
 use commonty_storage_media::{fingerprint, kept, CLOCK_DOUBT, GRACE};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

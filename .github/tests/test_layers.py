@@ -244,7 +244,7 @@ WRITES = {
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/photos/src/photos.rs": (0, 9, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
-    "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
+    "app/movies/src/movies.rs": (1, 5, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),
     "app/passwords/src/passwords.rs": (1, 4, "no: an attachment brought back from the storage's own history; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),
     "app/people/src/faces.rs": (0, 1, "no: `save_file` keeps it in the inbox while a sync has storage"),
@@ -266,7 +266,7 @@ WRITES = {
     "app/computers/src/computers.rs": (2, 0, "no: the controller's list, and the terminal's script"),
     "app/music/src/music_server.rs": (2, 0, "yes: the login of the server on this computer; made again if lost"),
     # storage or a box has it, and it is asked for again
-    "app/music/src/music.rs": (1, 2, "no: a song is still at its source until storage has it; the file: made from the keys; playlists, settings and marks are in core's saves"),
+    "app/music/src/music.rs": (1, 1, "no: a song is still at its source until storage has it; the file: made from the keys; playlists, settings and marks are in core's saves"),
     "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
     "app/music/src/music_family.rs": (0, 4, "no: a family's library in its shared space: a change is stored there, or refused and told; three only read"),
     "app/music/src/music_folders.rs": (1, 0, "yes: which folders of this computer are watched, and what was taken from them, of this device alone; picked again if lost, and no song goes with it"),

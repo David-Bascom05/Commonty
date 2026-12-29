@@ -1085,11 +1085,13 @@ impl Store<'_> {
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
-    // a small file by core's saves, larger ones as the uploader does
+    // by core's saves, kept there while a sync has the storage; a larger one
+    // they do not take waits for it
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.saves().write(name, bytes);
+        match self.saves().write(name, bytes) {
+            Err(_) if bytes.len() > commonty_app_device::reads::SAVE_FILE_MAX => {}
+            done => return done,
         }
         self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
@@ -1112,7 +1114,9 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        // its own header says how large it is, for the room it needs here
+        let (size, mut r) = commonty_music_store::sized(r).map_err(|e| e.to_string())?;
+        self.saves().add_file(name, size, &mut r).map(drop)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     // asked only before something is freed: never by a person's own change
@@ -1837,7 +1841,8 @@ impl MusicExt for Device {
 
     fn music_import_state(&self) -> Value {
         let s = self.this_sitting().and_then(|s| s.memory(|st: &mut Importing| st.clone())).unwrap_or_default();
-        json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added,
+        // `noRoom`: the disk is too full to keep them here until the storage is free
+        json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added, "noRoom": self.saves("music").waits_for_room(),
             "failed": s.failed.iter().map(|(n, e)| json!({ "file": n, "why": e })).collect::<Vec<_>>() })
     }
 
@@ -2093,6 +2098,44 @@ pub(crate) mod tests {
         // no longer a member: nothing of it stays open
         revoked();
         assert!(!open().lock().unwrap().contains_key(&(d.dir.clone(), ME.into())));
+    }
+
+    // A song is added while a sync holds the storage for as long as it likes: in
+    // the library and read at once, and in storage once that is free
+    #[cfg(unix)]
+    #[test]
+    fn a_song_is_added_while_a_sync_holds_the_storage() {
+        let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
+        // longer than what core's saves take whole
+        let song = wav(48000, 200, 0.05);
+        std::fs::write(src.path().join("tone.wav"), &song).unwrap();
+        let lib = RwLock::new(Music::open(&tmp.path().join("m"), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
+        let sync = crate::turn_test::hold_client(&d);
+        let store = Store(&d);
+        std::thread::scope(|s| {
+            let adds = s.spawn(|| import_files(&lib, &store, &[Picked::at(src.path().join("tone.wav"))], 100, &|_| {}));
+            let began = std::time::Instant::now();
+            while !adds.is_finished() && began.elapsed().as_secs() < 30 { std::thread::sleep(std::time::Duration::from_millis(20)); }
+            let waited = !adds.is_finished();
+            let there = || {
+                let names = store.list("music/o/").unwrap();
+                assert_eq!(names.len(), 1);
+                assert!(store.get(&names[0].0).unwrap().ends_with(&song));
+            };
+            if !waited { there(); }
+            drop(sync);
+            let done = adds.join().unwrap();
+            assert!(!waited, "it waited for the sync");
+            assert_eq!((done.added.len(), done.failed.len()), (1, 0), "{done:?}");
+            let kept = || std::fs::read_dir(d.dir.join("held/music/files")).unwrap().count();
+            while kept() > 0 {
+                assert!(began.elapsed().as_secs() < 60, "it did not go into storage");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            there();
+        });
     }
 
     // a person who had folders of these names before the app keeps them as they were

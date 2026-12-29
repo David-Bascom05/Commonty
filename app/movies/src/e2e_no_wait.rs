@@ -90,3 +90,43 @@ fn a_film_is_changed_beside_a_box_that_says_nothing() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+// A film is added while a sync holds the storage for as long as it likes: in
+// the library and read at once, and in storage once that is free
+#[test]
+fn a_film_is_added_while_a_sync_holds_the_storage() {
+    use commonty_app_device::testing::{again, hold_client, with_slow_box, PIN};
+    use commonty_movies_store::Blobs;
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, _slow) = with_slow_box(tmp.path());
+    d.movies(&json!({ "do": "open" })).unwrap();
+    let file = film(tmp.path());
+    let sync = hold_client(&d);
+    let (tell, told) = std::sync::mpsc::channel();
+    let (to, from) = (d.clone(), file.clone());
+    std::thread::spawn(move || {
+        to.movies_import_picked(vec![from], false).unwrap();
+        tell.send(to.movies_import_run(&json!({ "titles": [{ "at": 0 }] }))).unwrap();
+    });
+    told.recv_timeout(std::time::Duration::from_secs(20)).expect("it waited for the sync").unwrap();
+    let whole = |d: &commonty_app_device::device::Device| {
+        let films = d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().len();
+        let store = crate::movies::Store(d);
+        let names = store.list("movies/o/").unwrap();
+        assert_eq!((films, names.len()), (1, 1), "{}", d.movies_import_state());
+        store.get(&names[0].0).unwrap()
+    };
+    assert!(whole(&d).ends_with(&std::fs::read(&file).unwrap()));
+    drop(sync);
+    let kept = || std::fs::read_dir(d.dir.join("held/movies/files")).unwrap().count();
+    let began = std::time::Instant::now();
+    while kept() > 0 {
+        assert!(began.elapsed().as_secs() < 30, "it did not go into storage");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    assert!(whole(&d).ends_with(&std::fs::read(&file).unwrap()));
+}

@@ -135,7 +135,7 @@ crate: pub struct Opening :: pub object: String
 crate: pub struct Sent
 crate: pub struct Wordless
 crate: pub struct Wordless :: pub id: String
-crate: pub use commonty_storage_media::Blobs
+crate: pub use commonty_storage_media::
 crate: pub use here::Kept
 crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Film(String)

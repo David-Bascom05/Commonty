@@ -72,5 +72,6 @@ crate::fingerprint: pub type Fingerprint = [u8; 32]
 crate::kept: pub const HEAD: usize
 crate::kept: pub const STORED: u8
 crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
+crate::kept: pub fn sized(r: &mut dyn std::io::Read) -> std::io::Result<(Option<u64>, impl std::io::Read + '_)>
 crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
 crate::kept: pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8>

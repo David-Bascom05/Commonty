@@ -1578,6 +1578,9 @@ function importSaid({ done = 0, errors = [], already = [] }) {
 // What is going up, on its title's cover in the library until it is in
 let adding = [];
 let following = false;
+// with a full disk they wait for the boxes
+let noRoom = false;
+const addingText = (f) => noRoom ? "Waiting for your boxes: this device’s disk is nearly full" : `Adding · ${Math.floor(f * 100)}%`;
 async function followAdding() {
   if (following) return;
   following = true;
@@ -1587,6 +1590,7 @@ async function followAdding() {
     for (;;) {
       const s = await ask({ do: "importState" }).catch(() => null);
       if (!s) break;
+      noRoom = Boolean(s.noRoom);
       adding = s.running ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
       const page = document.querySelector(".mv-page");
       if (page) drawAdding(page);
@@ -1607,7 +1611,7 @@ function addingCard(a) {
   const pic = picture({ name: a.name }, "poster");
   pic.append(bar(a.of ? a.done / a.of : 0));
   const b = el("div", { className: "mv-card adding", dataset: { name: a.name } }, pic,
-    el("span", { className: "t", text: a.name }), el("span", { className: "s", text: `Adding · ${Math.floor((a.of ? a.done / a.of : 0) * 100)}%` }));
+    el("span", { className: "t", text: a.name }), el("span", { className: "s", text: addingText(a.of ? a.done / a.of : 0) }));
   return b;
 }
 // the covers being added, at the front of the library: bars moved in
@@ -1624,7 +1628,7 @@ function drawAdding(page) {
       if (!c) continue;
       const f = a.of ? a.done / a.of : 0;
       c.querySelector(".mv-progress i").style.width = `${Math.round(f * 100)}%`;
-      c.querySelector(".s").textContent = `Adding · ${Math.floor(f * 100)}%`;
+      c.querySelector(".s").textContent = addingText(f);
     }
     return;
   }

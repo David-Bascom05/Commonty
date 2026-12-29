@@ -30,7 +30,7 @@ use commonty_music_core::names::{self, Kind, Library, Personal};
 use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
-pub use commonty_storage_media::Blobs;
+pub use commonty_storage_media::{kept::sized, Blobs};
 use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
