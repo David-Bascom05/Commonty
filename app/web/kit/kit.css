@@ -131,6 +131,7 @@ button { font: inherit; color: inherit; }
    and Chromium blurs the icon at 1.25 and 1.5 */
 .icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; box-shadow: 1px 1px transparent; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
 .icon.s12 { width: 12px; height: 12px; } .icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
+.icon.c-here { color: var(--ink-5); } .icon.c-here.whole { color: var(--green); }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
 .i-status-triage { --i: url(icons/status-triage.svg); } .i-status-backlog { --i: url(icons/status-backlog.svg); } .i-status-todo { --i: url(icons/status-todo.svg); } .i-status-started { --i: url(icons/status-started.svg); }
 .i-status-later { --i: url(icons/status-later.svg); } .i-status-done { --i: url(icons/status-done.svg); } .i-status-cancelled { --i: url(icons/status-cancelled.svg); } .i-priority-none { --i: url(icons/priority-none.svg); }
@@ -603,6 +604,17 @@ c-meter .bar { width: 90px; height: 6px; border-radius: 9px; background: var(--l
 c-meter .bar i { display: block; height: 100%; background: var(--green); }
 c-meter.tone-amber .bar i { background: var(--amber); } c-meter.tone-red .bar i { background: var(--danger); }
 c-meter b { color: var(--ink-3); }
+
+/* c-keep: Download, how far it is, and Downloaded */
+c-keep { display: inline-flex; }
+c-keep > button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; font: 500 var(--t-sm) var(--sans); color: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+c-keep > button:hover { background: var(--line-soft); }
+c-keep .size { color: var(--ink-4); font-weight: 400; }
+c-keep.kept .icon { color: var(--green); }
+c-keep .ring { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle closest-side, var(--paper) 78%, transparent 80%), conic-gradient(var(--green) var(--p), var(--line) 0); }
+c-keep.waits .ring { background: radial-gradient(circle closest-side, var(--paper) 78%, transparent 80%), conic-gradient(var(--ink-5) var(--p), var(--line) 0); }
+c-keep.small > button { justify-content: center; width: 36px; padding: 0; border-color: transparent; }
+@media (pointer: coarse) { c-keep > button { min-height: 44px; } c-keep.small > button { width: 44px; } }
 
 /* c-ring: a countdown */
 c-ring { display: inline-flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink-4); }

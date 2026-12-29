@@ -105,6 +105,7 @@ crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value
 crate::commands: pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>)
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
 crate::commands: pub fn lock(device: State<'_, Device>)
@@ -115,6 +116,7 @@ crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>,
 crate::commands: pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn notices(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn open_git_pdf(device: State<'_, Device>, repo: String, at: String, path: String, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String>
@@ -208,19 +210,21 @@ crate::monty: pub trait Answers: Generate
 crate::monty: pub trait Answers: Generate :: fn small(&self) -> bool
 crate::monty: pub trait Answers: Generate :: fn who(&self) -> By
 crate::monty: pub trait Answers: Generate :: fn why(&self) -> Option<String>
+crate::notes: pub fn begin(app: &tauri::AppHandle)
 crate::opened: impl OfSitting for Read
 crate::opened: impl Write for UpTo
 crate::opened: pub fn git_part(ask: Ask, name: &str, shapes: bool, start: u64, len: u64) -> Result<Played, String>
 crate::opened: pub fn git_whole(ask: Ask, repo: &str, at: &str, path: &str, to: &mut dyn Write) -> Result<(), String>
 crate::opened: pub fn part(device: &Device, path: &str, start: u64, len: u64) -> Result<Played, String>
 crate::opened: pub fn shapes(device: &Device, path: &str) -> Result<Played, String>
-crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
-crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock, _watched: OnWatched)
+crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock, watched: OnWatched)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
-crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
-crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock, watched: OnWatched)
+crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock, watched: OnWatched)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::oslock: pub type OnWatched = Box<dyn FnOnce() + Send>
 crate::oslock::mac_sleep: pub fn watch(on_lock: OnLock)
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String>
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn open(app: &tauri::AppHandle, file: &Path, in_folder: bool) -> Result<Value, String>
@@ -319,6 +323,7 @@ crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
+crate::walk_here: pub fn here(action: &Value) -> Result<Value, String>
 crate::walk_monty: impl Answers for Made
 crate::walk_monty: impl Generate for Made
 crate::walk_monty: pub fn monty(action: &Value) -> Result<Value, String>
