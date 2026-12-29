@@ -1,12 +1,13 @@
 // Cropping a PDF's pages: the person draws a frame around what is to show, on
-// one page or as far from the edges on every page. What lies outside is hidden
-// and not taken out, and they are told so.
+// one page or as far from the edges on every page, or has the white edges found.
+// What lies outside is hidden and not taken out, and they are told so.
 //
-//   pdfCrop(root, pages, { ask, sizes, onSaved, onDone })
+//   pdfCrop(root, pages, { ask, sizes, at, onSaved, onDone })
 //     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
 //
 // - ask, load, unload: as in marks.js
 // - sizes(): the pages' sizes, each with `cut` where there is more of it than shows
+// - at(): the page being read
 // - onSaved(session, sizes): the PDF saved, with its pages as they are now
 // - onDone(says): the person goes back to reading; says: what was done, if anything
 "use strict";
@@ -20,7 +21,7 @@ const HOW = "Drag a frame around what is to show, or drag its corners.";
 const CORNERS = ["Left top", "Right top", "Left bottom", "Right bottom"];
 const round = (v) => Math.round(v * 100) / 100;
 
-export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
+export function pdfCrop(root, pages, { ask, sizes, at: reading, onSaved, onDone }) {
   const near = new Map();    // page near the screen -> { layer, size, over }
   // what is to show of the pages: page -> its box, or null for all there is of it. A value; undo is the one before
   let now = new Map();
@@ -28,6 +29,8 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
   let last = null;           // the page cropped last, for the others to follow
   let cropping = false;
   let saving = false;
+  let looking = null;        // the white edges are being looked for: how far, for the person
+  let asked = null;          // the look for them that is still wanted
   let closed = false;
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
@@ -35,12 +38,13 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
   const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const wholes = button("Show whole pages", () => change(new Map(sizes().flatMap((s, i) => s.cut ? [[i, null]] : []))));
+  const whites = button("White edges", edges);
   const which = el("c-select", { label: "Crop", bare: true, size: "small", options: [{ value: "one", label: "This page" }, { value: "all", label: "Every page" }], value: "one" });
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
   const bars = el("div", { className: "pdfv-marking" },
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Crop" }), said, which,
-      el("span", { className: "pdfv-acts" }, wholes, undoes, leaves, saves)), wrong);
+      el("span", { className: "pdfv-acts" }, whites, wholes, undoes, leaves, saves)), wrong);
 
   const holds = () => now.size > 0;
   const frame = (page) => now.get(page) ?? [0, 0, sizes()[page].w, sizes()[page].h];
@@ -57,15 +61,16 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
 
   function show() {
     near.forEach((_, page) => draw(page));
-    undoes.disabled = saving || !before.length;
-    saves.disabled = saving || !holds();
-    leaves.disabled = which.disabled = saving;
+    undoes.disabled = saving || Boolean(looking) || !before.length;
+    saves.disabled = saving || Boolean(looking) || !holds();
+    leaves.disabled = saving;
+    whites.disabled = which.disabled = saving || Boolean(looking);
     wholes.hidden = !sizes().some((s, i) => s.cut && now.get(i) !== null);
-    wholes.disabled = saving;
-    const label = holds() ? "Cancel" : "Done";
+    wholes.disabled = saving || Boolean(looking);
+    const label = holds() || looking ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    said.textContent = saving ? "Saving…" : holds() ? `${now.size} page${now.size === 1 ? "" : "s"} changed` : HOW;
-    pages.inert = saving;
+    said.textContent = saving ? "Saving…" : looking ?? (holds() ? `${now.size} page${now.size === 1 ? "" : "s"} changed` : HOW);
+    pages.inert = saving || Boolean(looking);
   }
 
   function change(next) {
@@ -75,7 +80,7 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
     show();
   }
   function undo() {
-    if (saving || !before.length) return;
+    if (saving || looking || !before.length) return;
     now = before.pop();
     which.value = "one";
     show();
@@ -87,6 +92,47 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
     const { w, h } = sizes()[page], [l, t, r, b] = [box[0], box[1], w - box[2], h - box[3]];
     const all = sizes().map((s, i) => [i, [l, t, round(s.w - r), round(s.h - b)]]);
     return new Map(all.filter(([i, [x, y, to, low]]) => to - x >= LEAST && low - y >= LEAST && !whole([x, y, to, low], sizes()[i])));
+  }
+
+  // without the white around what is seen, on the page being read or on every page. Pages of one size stay of one size:
+  // each is cropped as the others are, so that nothing seen on any of them goes
+  async function edges() {
+    if (saving || looking) return;
+    const all = which.value === "all", mine = {}, count = sizes().length;
+    looking = "Looking for the white edges…";
+    asked = mine;
+    wrong.replaceChildren();
+    show();
+    const found = new Map();
+    try {
+      for (let from = all ? 0 : reading(); from !== null && asked === mine;) {
+        const got = await ask({ do: "edges", from, one: !all });
+        got.pages.forEach(([page, box]) => found.set(page, box));
+        from = got.next;
+        if (from !== null && asked === mine) { looking = `Looking for the white edges… page ${from} of ${count}`; said.textContent = looking; }
+      }
+    } catch (e) { if (asked === mine) wrong.replaceChildren(el("c-notice", { failure: e })); }
+    if (asked !== mine) return;
+    looking = asked = null;
+    if (wrong.firstChild) { show(); return; }
+    const parts = new Map(), next = new Map(now), size = (page) => `${Math.round(sizes()[page].w)} ${Math.round(sizes()[page].h)}`;
+    found.forEach((box, page) => {
+      const was = parts.get(size(page));
+      if (box) parts.set(size(page), was ? [Math.min(was[0], box[0]), Math.min(was[1], box[1]), Math.max(was[2], box[2]), Math.max(was[3], box[3])] : box);
+    });
+    let some = false;
+    found.forEach((_, page) => {
+      const part = parts.get(size(page)), { w, h } = sizes()[page];
+      if (!part) return;
+      const box = [part[0], part[1], Math.min(part[2], w), Math.min(part[3], h)].map(round);
+      // less than a point is no edge
+      if (whole([box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1], sizes()[page])) return;
+      next.set(page, box);
+      some = true;
+    });
+    if (some) { last = null; change(next); return; }
+    wrong.replaceChildren(el("c-notice", { text: all ? "No page has white edges to take off." : `Page ${reading() + 1} has no white edges to take off.` }));
+    show();
   }
   function put(page, box) {
     last = page;
@@ -123,7 +169,7 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
       draw(page);
     });
     layer.addEventListener("pointerdown", (e) => {
-      if (saving || !e.isPrimary || e.button !== 0) return;
+      if (saving || looking || !e.isPrimary || e.button !== 0) return;
       const from = at(e), box = frame(page), reach = REACH * w / layer.clientWidth;
       const corner = [0, 1, 2, 3].findLast((c) => Math.hypot(box[c & 1 ? 2 : 0] - from[0], box[c & 2 ? 3 : 1] - from[1]) <= reach);
       const cropped = !whole(box, size) && from[0] > box[0] && from[0] < box[2] && from[1] > box[1] && from[1] < box[3];
@@ -156,7 +202,7 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
     layer.addEventListener("pointercancel", () => { end(); draw(page); });
     p.corners.forEach((c, i) => c.addEventListener("keydown", (e) => {
       const by = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (!by || saving) return;
+      if (!by || saving || looking) return;
       e.preventDefault();
       e.stopPropagation();
       const step = e.shiftKey ? 1 : 10, box = frame(page);
@@ -196,6 +242,7 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
 
   function stop(says = null) {
     cropping = saving = false;
+    looking = asked = null;
     now = new Map();
     before = [];
     last = null;
@@ -231,5 +278,5 @@ export function pdfCrop(root, pages, { ask, sizes, onSaved, onDone }) {
     }
   }
 
-  return { load, unload, open, holds, leave, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { load, unload, open, holds, leave, close() { closed = true; asked = null; root.removeEventListener("keydown", keys); bars.remove(); } };
 }

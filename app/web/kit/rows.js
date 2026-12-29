@@ -132,8 +132,10 @@ export function rows(host, items, make) {
   // before: looking for the place only then would take the wrong one for it
   const settled = () => {
     if (!sample.isConnected) {
-      restyled.unobserve(sample);
-      sample = sampleIn(host) ?? sample;
+      const next = sampleIn(host) ?? [...host.children].map(sampleIn).find(Boolean);
+      if (!next) return false; // no row is left to go by
+      restyled.disconnect();
+      sample = next;
       restyled.observe(sample);
     }
     const now = sample.getBoundingClientRect().height;
@@ -145,8 +147,14 @@ export function rows(host, items, make) {
   };
   const show = showInView(host, scroller);
   const stop = () => { left = []; scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
-  // only parts' room changes here, never the sample: it cannot call itself again
-  const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
+  // only parts' room changes here, never the sample: it cannot call itself
+  // again. Once the sample is gone another is looked for in the next frame: one
+  // first watched in here would be told of as an error
+  const restyled = new ResizeObserver(() => {
+    if (!host.isConnected) stop();
+    else if (sample.isConnected) settled();
+    else requestAnimationFrame(() => { if (drawn.get(host) === stop) settled(); });
+  });
   const near = () => {
     if (!settled()) pinned();
     const view = scroller.getBoundingClientRect();

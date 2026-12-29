@@ -214,10 +214,10 @@ pub fn detach(doc: &Document, n: usize, cancel: &Cancel) -> Result<Document, Ref
         }
     }
     let was = doc.get(ObjId::new(one.bytes, 0))?;
-    let bytes = doc.stream_raw(&was).ok_or(Refused::Damaged("a stream was not read whole"))?;
+    let bytes = doc.stream_opened(&was).ok_or(Refused::Damaged("a stream was not read whole"))?;
     // another attached file may be the same to the byte
     let twins = |d: &Document| -> Result<usize, Refused> {
-        Ok(whole(d, cancel)?.objects.iter().filter(|(_, o)| d.stream_raw(o) == Some(bytes)).count())
+        Ok(whole(d, cancel)?.objects.iter().filter(|(_, o)| d.stream_opened(o).as_ref() == Some(&bytes)).count())
     };
     let before = twins(doc)?;
     let new = finish(doc, &pages, out, true, HashSet::new(), cancel)?;

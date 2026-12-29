@@ -35,6 +35,7 @@ library's records are in memory too.
 - A text is kept by what is in the file, so a file renamed, moved or copied is
   not read again. One changed is read again, and the text of one that is gone
   leaves the index at the next look, behind the window.
+- A device that was removed drops Mail's texts with their key once it learns of it.
 - A damaged part is dropped and its files are read again; so is the whole file
   when it is lost. App 0.14 and earlier know nothing of it and leave it alone.
 

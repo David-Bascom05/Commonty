@@ -38,15 +38,17 @@ button.ico:focus-visible { background: var(--panel); }
 
 // current: the page's icon; used(): the icons the person's pages have;
 // choose(emoji): "" takes the icon away; what: its name, where it is not the page's
-export function iconButton({ current, used, choose, what = "Page icon" }) {
+// own(e): one of the person's own, { id, name }, was chosen; without it only letters
+// are offered. sign: an element shown for the icon, as `show(emoji, sign)` takes one
+export function iconButton({ current, used, choose, own = null, sign = null, what = "Page icon" }) {
   const button = el("button", { type: "button", className: "picon", ariaHasPopup: "dialog", ariaExpanded: "false" });
-  const show = (v) => {
-    button.replaceChildren(v || "☺");
-    button.classList.toggle("none", !v);
-    button.ariaLabel = v ? `${what} ${v}` : "Add an icon";
-    button.title = v ? "Change the icon" : "Add an icon";
+  const show = (v, seen = null) => {
+    button.replaceChildren(seen ?? (v || "☺"));
+    button.classList.toggle("none", !v && !seen);
+    button.ariaLabel = seen ? what : v ? `${what} ${v}` : "Add an icon";
+    button.title = v || seen ? "Change the icon" : "Add an icon";
   };
-  show(current);
+  show(current, sign);
   let panel = null;
   const shut = () => {
     panel?.remove();
@@ -58,9 +60,9 @@ export function iconButton({ current, used, choose, what = "Page icon" }) {
   const pick = (v) => { shut(); show(v); button.focus(); choose(v); };
   button.onclick = async () => {
     if (panel) { shut(); return; }
-    const { GROUPS } = await import("./list.js");
+    const { GROUPS, more } = await offered(own, shut, () => button.click(), button);
     if (panel || !button.isConnected) return;
-    panel = picker(what, GROUPS, used(), pick, !button.classList.contains("none"));
+    panel = picker(what, GROUPS, used(), pick, !button.classList.contains("none"), more);
     wrap.append(panel);
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);
@@ -77,12 +79,18 @@ export function iconButton({ current, used, choose, what = "Page icon" }) {
 // `own(e)`: one of the person's own, { id, name }, was chosen; without it only
 // letters are offered
 export async function pickEmoji({ anchor, used, choose, own = null, what = "Emoji" }) {
-  // (the others can be picked where the person's own cannot be read)
-  const [{ GROUPS }, { open }, mine] = await Promise.all([import("./list.js"), import("../../kit/layer.js"), own && ownEmoji().catch(() => null /* the keyboard's are offered without them */), own && import("../../kit/late.js")]);
-  const more = own && { mine, pick: (e) => { shut(); own(e); }, manage: () => { shut(); manage().then(() => pickEmoji({ anchor, used, choose, own, what })); } };
+  const [{ open }, { GROUPS, more }] = await Promise.all([import("../../kit/layer.js"), offered(own, () => shut(), () => pickEmoji({ anchor, used, choose, own, what }), anchor)]);
   const panel = picker(what, GROUPS, used(), (v) => { shut(); choose(v); }, false, more);
   const shut = open(panel, { anchor });
   if (matchMedia("(pointer: fine)").matches) panel.querySelector("input").focus(); else panel.focus();
+}
+
+// what a picker offers, the person's own with the others where `own` takes one;
+// `shut` closes the picker, `again` opens it when their list was changed, which is done at `at`
+async function offered(own, shut, again, at) {
+  // (the others can be picked where the person's own cannot be read)
+  const [{ GROUPS }, mine] = await Promise.all([import("./list.js"), own && ownEmoji().catch(() => null /* the keyboard's are offered without them */), own && import("../../kit/late.js")]);
+  return { GROUPS, more: own && { mine, pick: (e) => { shut(); own(e); }, manage: () => { shut(); manage(at).then((back) => { if (back) again(); }); } } };
 }
 
 // those a word typed behind ":" may mean, best first: [emoji, its name]

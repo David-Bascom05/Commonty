@@ -992,12 +992,12 @@ mod tests {
                 s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
             })
         };
-        let t = std::time::Instant::now();
         for _ in 0..100 {
             let (shown, fresh, begin) = s.look(1, 0);
             assert!(shown.is_none() && !fresh && !begin, "one read at a time");
         }
-        assert!(t.elapsed() < std::time::Duration::from_millis(100));
+        // the read ends only now: every look above answered while it hung
+        assert!(!reader.is_finished());
         tx.send(()).unwrap();
         reader.join().unwrap();
         let (shown, fresh, begin) = s.look(1, 0);
