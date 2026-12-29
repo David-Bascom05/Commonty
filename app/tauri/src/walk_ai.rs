@@ -365,7 +365,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let files = p["files"].as_array_mut().ok_or("no files")?;
             match what {
                 "projectFile" => {
-                    let f = commonty_app_ai::files::read(&action)?;
+                    let f = commonty_app_ai::files::read(action)?;
                     files.push(json!({ "id": next(), "name": f["name"], "chars": f["text"].as_str().unwrap_or("").len(), "cut": f["cut"] }));
                 }
                 "projectFileOff" => files.retain(|f| f["id"] != action["file"]),
@@ -375,7 +375,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         }
         // the app's own reader
         Some("readFile") => {
-            commonty_app_ai::files::read(&action)
+            commonty_app_ai::files::read(action)
         }
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
