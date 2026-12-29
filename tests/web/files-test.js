@@ -640,7 +640,9 @@ const tests = {
     // (five frames at each place, as on a slow computer: time enough to ask for some)
     for (let i = 0; i < 40; i++) { box.scrollTop += 3000; for (let f = 0; f < 5; f++) await new Promise(requestAnimationFrame); }
     const view = box.getBoundingClientRect();
-    const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
+    // (by the parts in view: asking where each of the 10,000 rows is lays them all out, which was most of this wait)
+    const inView = (l) => l.filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
+    const seen = () => inView(inView(all(".fs-body .rows-block")).flatMap((b) => [...b.querySelectorAll("[data-id]")]));
     const t = performance.now();
     await until("those in view", () => seen().length > 5 && seen().every((r) => r.querySelector("img")?.naturalWidth));
     const ms = Math.round(performance.now() - t), asked = performance.getEntriesByType("resource").filter((r) => r.name.includes("/ft/")).length;
