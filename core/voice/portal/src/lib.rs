@@ -28,6 +28,8 @@ pub enum Error {
     Declined,
     /// the shortcut was asked for and the desktop did not give it (the person took it out of the list)
     NotBound,
+    /// the desktop asks for an app it knows by a desktop file, and has none of this name
+    Unknown,
     Failed(String),
 }
 
@@ -37,6 +39,7 @@ impl std::fmt::Display for Error {
             Error::NoPortal => write!(f, "this desktop has no portal for that"),
             Error::Declined => write!(f, "it was declined"),
             Error::NotBound => write!(f, "the desktop did not give the shortcut"),
+            Error::Unknown => write!(f, "the desktop does not know this program"),
             Error::Failed(e) => write!(f, "{e}"),
         }
     }
@@ -109,6 +112,8 @@ fn ask(conn: &Connection, portal: &str, interface: &str, method: &str, handle: &
     let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal).map_err(failed)?.interface(REQUEST).map_err(failed)?.member("Response").map_err(failed)?.path(path.as_str()).map_err(failed)?.build();
     let mut responses = MessageIterator::for_match_rule(rule, conn, Some(8)).map_err(failed)?;
     conn.call_method(Some(portal), PATH, Some(interface), method, body).map_err(|e| match e {
+        // "An app id is required"
+        zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.portal.Error.NotAllowed" => Error::Unknown,
         zbus::Error::MethodError(..) | zbus::Error::NameTaken => Error::NoPortal,
         other => failed(other),
     })?;
@@ -138,7 +143,8 @@ fn session_of(results: &HashMap<String, OwnedValue>) -> Result<String, Error> {
 
 /// A connection the portal knows as this app's, for a program that was not started from its desktop file (or runs outside a
 /// sandbox). It knows it by the connection alone: what asks must have said it itself, or the portal has no name for its question and
-/// refuses a shortcut ("An app id is required", 1.21). Older portals have no such call: that is fine.
+/// refuses a shortcut ("An app id is required", 1.21). It takes only the name of an installed desktop file (app/tauri/known.desktop).
+/// Older portals have no such call: that is fine.
 fn app_bus(address: Option<&str>, app_id: &str) -> Result<Connection, Error> {
     let conn = session_bus(address)?;
     let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
@@ -269,6 +275,43 @@ pub fn kwin(address: Option<&str>) -> Option<(u32, u32)> {
     let said: String = said.body().deserialize().ok()?;
     let mut version = said.lines().find_map(|l| l.strip_prefix("KWin version: "))?.trim().split('.').map(|n| n.parse().ok());
     Some((version.next()??, version.next()??))
+}
+
+/// KDE's keyboard on the first of its layouts, until this is dropped. KWin (6.6) looks a character up in the layout in use, and then
+/// presses its key as in the first; and for one the layout lacks it goes to the first by itself.
+pub struct FirstLayout {
+    conn: Connection,
+    was: u32,
+}
+
+const LAYOUTS: &str = "org.kde.keyboard";
+
+fn layouts(conn: &Connection, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<zbus::Message, Error> {
+    conn.call_method(Some(LAYOUTS), "/Layouts", Some("org.kde.KeyboardLayouts"), method, body).map_err(failed)
+}
+
+/// Goes to the first layout. Err: it could not be told or changed, and a text would come out wrong.
+pub fn first_layout(address: Option<&str>) -> Result<FirstLayout, Error> {
+    let conn = session_bus(address)?;
+    let was: u32 = layouts(&conn, "getLayout", &())?.body().deserialize().map_err(failed)?;
+    // held from here on: also a change that was not told to have been made is taken back
+    let first = FirstLayout { conn, was };
+    if was != 0 && !layouts(&first.conn, "setLayout", &0u32)?.body().deserialize::<bool>().map_err(failed)? {
+        return Err(Error::Failed("the keyboard's layout could not be changed".into()));
+    }
+    Ok(first)
+}
+
+impl Drop for FirstLayout {
+    fn drop(&mut self) {
+        if self.was == 0 {
+            return;
+        }
+        // the keys go through KDE's portal and the change does not: what the portal was given, it has sent on when it answers
+        let _ = self.conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Peer"), "Ping", &());
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = layouts(&self.conn, "setLayout", &self.was);
+    }
 }
 
 /// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.

@@ -129,6 +129,18 @@ def main():
     time.sleep(0.5)
     check(near(read("/tmp/term"), "05-2"), f"it stood there until the person pressed Return: {read('/tmp/term')!r}")
 
+    # the person's second layout is in use: German, whose y, z and signs are on other keys
+    layout = lambda method, *n: bus.call_sync("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method, GLib.Variant("(u)", n) if n else None, None, 0, 5000, None).unpack()[0]
+    subprocess.run(["pkill", "konsole"])
+    time.sleep(1)
+    layout("setLayout", 1)
+    before = read("/tmp/field")
+    said("05-3", True)
+    time.sleep(0.5)
+    fourth, kept = read("/tmp/field")[len(before):], d.now["history"]["records"][0]["text"]
+    check(fourth == kept and near(fourth, "05-3"), f"with German in use: {fourth!r}")
+    check(layout("getLayout") == 1, "and German is in use again")
+
     d.tell("lock")
     time.sleep(1.5)
     d.now = {}

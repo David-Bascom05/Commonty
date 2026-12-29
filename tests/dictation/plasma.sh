@@ -26,9 +26,11 @@ cp "$program" "$root/root/dictation-session"
 cp "$here"/{plasma_session.sh,plasma_person.py,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
 cp "$recordings"/05-[0-3].* "$root/root/sp/"
-printf '[Desktop Entry]\nType=Application\nName=Commonty\nExec=/root/dictation-session\nIcon=org.commonty.app\n' > "$root/usr/share/applications/org.commonty.app.desktop"
+# as the packages install it
+install -Dm644 "$here/../../app/tauri/known.desktop" "$root/usr/share/applications/org.commonty.app.desktop"
+ln -sf /root/dictation-session "$root/usr/bin/commonty-app"
 rm -f "$root/tmp/term" "$root/tmp/field"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
-timeout 110 chroot "$root" env LIMIT=90 bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
+timeout 118 chroot "$root" env LIMIT=100 bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
 ! grep -q panicked "$root/tmp/out/dictation.log"

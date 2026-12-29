@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, keyboard, keysym, kwin, press, presses, Edge, Error, Sign};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, press, presses, Edge, Error, Sign};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -303,6 +303,54 @@ fn the_keyboard_session_is_kept_by_a_token_and_a_keyboard_not_allowed_is_a_no() 
     // the person allowed the session but not the keyboard
     f.log.lock().unwrap().devices = Some(0);
     assert_eq!(keyboard(Some(&b.1), APP, None).err(), Some(Error::Declined));
+}
+
+#[test]
+fn a_desktop_that_does_not_know_the_program_says_so() {
+    let b = bus();
+    let _f = fake(&b.1);
+    assert_eq!(bind(Some(&b.1), "org.other.app", "dictate", "d", "CTRL+x").err(), Some(Error::Unknown));
+}
+
+#[test]
+fn the_persons_layout_is_back_after_the_typing_however_it_ends() {
+    let b = bus();
+    assert!(first_layout(Some(&b.1)).is_err(), "nobody to ask: nothing is typed");
+    let conn = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().name("org.kde.keyboard").unwrap().build().unwrap();
+    // the layout in use, and every change of it
+    let now = Arc::new(Mutex::new((1u32, vec![])));
+    let (c, n, incoming) = (conn.clone(), now.clone(), MessageIterator::from(conn.clone()));
+    std::thread::spawn(move || for msg in incoming.flatten() {
+        let h = msg.header();
+        match h.member().map(|m| m.to_string()).as_deref() {
+            Some("getLayout") => c.reply(&h, &n.lock().unwrap().0).unwrap(),
+            Some("setLayout") => {
+                let to: u32 = msg.body().deserialize().unwrap();
+                let mut n = n.lock().unwrap();
+                // there are three
+                if to < 3 {
+                    n.0 = to;
+                    n.1.push(to);
+                }
+                c.reply(&h, &(to < 3)).unwrap()
+            }
+            _ => continue,
+        };
+    });
+    let first = first_layout(Some(&b.1)).unwrap();
+    assert_eq!(now.lock().unwrap().0, 0);
+    drop(first);
+    assert_eq!(*now.lock().unwrap(), (1, vec![0, 1]));
+    // an error, or a lock, in the middle
+    let ended = (|| -> Result<(), ()> {
+        let _first = first_layout(Some(&b.1)).map_err(drop)?;
+        Err(())
+    })();
+    assert!(ended.is_err() && now.lock().unwrap().0 == 1);
+    // the first is in use: nothing is changed
+    *now.lock().unwrap() = (0, vec![]);
+    drop(first_layout(Some(&b.1)).unwrap());
+    assert_eq!(*now.lock().unwrap(), (0, vec![]));
 }
 
 #[test]

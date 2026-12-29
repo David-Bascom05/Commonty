@@ -401,6 +401,9 @@ memory for "Try again" until the next recording or a lock.
   and Super held, and with characters the layout lacks
   (`tests/dictation/plasma.sh`). Before 6.6 the portal looks a character up
   in the layout by itself and leaves the held keys: nothing is typed.
+  KWin presses a key as in the first layout, whichever is in use, so
+  Dictation goes to the first while it types and back when it ends, also
+  after a lock or an error (`org.kde.keyboard`).
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
@@ -1011,6 +1014,7 @@ works in every case):
 | What happened | What the person reads |
 |---|---|
 | No GlobalShortcuts portal (a desktop that is neither GNOME nor KDE, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
+| The desktop has no desktop file of the app's name (an AppImage installs none; the .deb and .rpm do, `app/tauri/known.desktop`), and its portal is 1.20 or newer | *Your desktop sets a shortcut only for an installed app, and does not know Commonty as one, so Ctrl+Alt+Space is not available. Install Commonty's .deb or .rpm package to have it. Until then use the Record button.* On GNOME the shortcut of the person's own is offered instead |
 | The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.* Changing the shortcut asks again. |
 | The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.* |
 | Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |

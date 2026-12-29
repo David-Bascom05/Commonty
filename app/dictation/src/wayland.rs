@@ -13,7 +13,7 @@ use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -100,6 +100,7 @@ impl Platform for Portal<'_> {
             Action::Text(t) => t.chars().map(|c| if c == '\n' { 0xff0d } else { keysym(c) }).collect(),
             Action::Return => vec![0xff0d],
         }).collect();
+        let _first = first_layout(None).map_err(|e| TypeError::Refused(format!("Your keyboard's layout could not be read ({e}), so nothing was typed. What you said is in your history.")))?;
         press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(|e| {
             if let Stopped::Desktop(why) = &e {
                 self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {why}. Restart Commonty to be asked again."));
@@ -120,6 +121,7 @@ pub const APP_ID: &str = "org.commonty.app";
 pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
     match e {
         PortalError::NoPortal => format!("Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so {chord} is not available. Dictate with the Record button in Dictation."),
+        PortalError::Unknown => format!("Your desktop sets a shortcut only for an installed app, and does not know Commonty as one, so {chord} is not available. Install Commonty's .deb or .rpm package to have it. Until then use the Record button."),
         PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
         PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
         PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
@@ -353,7 +355,7 @@ fn run(sitting: &Sitting) {
         let (mut shortcut, closer) = match bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord)) {
             Ok(b) => b,
             // GNOME before 48: a shortcut of the person's own instead
-            Err(PortalError::NoPortal) if gnome::here(&Gsettings) => return own_key(sitting, &id),
+            Err(PortalError::NoPortal | PortalError::Unknown) if gnome::here(&Gsettings) => return own_key(sitting, &id),
             Err(e) => {
                 hotkey_state(device, &shortcut_refused(&e, &chord));
                 if until_changed(sitting, &id, &chord) {

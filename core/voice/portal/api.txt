@@ -4,10 +4,12 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Declined
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoPortal
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotBound
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Unknown
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
 crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
 crate: impl Drop for Closer
+crate: impl Drop for FirstLayout
 crate: impl Drop for Sign
 crate: impl Keyboard
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
@@ -23,12 +25,14 @@ crate: impl Sign :: pub fn show(&mut self, title: &str, body: &str, stays: bool)
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub fn bind(address: Option<&str>, app_id: &str, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
+crate: pub fn first_layout(address: Option<&str>) -> Result<FirstLayout, Error>
 crate: pub fn keyboard(address: Option<&str>, app_id: &str, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
 crate: pub fn keysym(c: char) -> i32
 crate: pub fn kwin(address: Option<&str>) -> Option<(u32, u32)>
 crate: pub fn press(address: Option<&str>) -> Result<bool, Error>
 crate: pub fn presses(address: Option<&str>) -> Result<(Presses, Closer), Error>
 crate: pub struct Closer(Option<Connection>)
+crate: pub struct FirstLayout
 crate: pub struct Keyboard
 crate: pub struct Presses
 crate: pub struct Shortcut
