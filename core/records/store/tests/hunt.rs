@@ -4870,3 +4870,60 @@ fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A folder is put back from a copy, and its next sync breaks off at each call
+/// in turn. A password written then is there at once ([`Kept`]), though another
+/// device replaced the one this device had written under the same number
+#[test]
+fn a_password_written_after_a_folder_is_put_back_shows_at_once() {
+    const CODE: Kept = Kept::new("code");
+    let id = [1; 16];
+    let mut wrong = Vec::new();
+    for (offers, call) in [false, true].into_iter().flat_map(|o| (0..30).map(move |c| (o, c))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (home, kept) = (d.path().join("b"), d.path().join("copy"));
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        drop(b);
+        copy_dir(&home, &kept);
+        let mut b = open(&home, 12);
+        let put = |db: &mut Db, code: &str| db.edit(&T, |e| e.put(id, CODE, code)).unwrap();
+        put(&mut b, "first");
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        put(&mut a, "second");
+        sync(&mut a, &boxes, days(1));
+        drop(b);
+        fs::remove_dir_all(&home).unwrap();
+        copy_dir(&kept, &home);
+        let mut b = open(&home, 12);
+        let going = Going(&place, call.into());
+        let _ = match offers {
+            true => b.checkpoint(&[&going]),
+            false => b.syncer().unwrap().sync_at(&[&going], days(1)),
+        };
+        b.refresh().unwrap();
+        put(&mut b, "third");
+        let there = b.kept(&T, id, CODE);
+        if !there.contains(&"third".to_string()) {
+            wrong.push(format!("offers {offers}, cut at {call}: shows {there:?}"));
+        }
+        for _ in 0..3 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        for (name, db) in [("a", &a), ("b", &b)] {
+            let there = db.kept(&T, id, CODE);
+            let asked = b.unsent().iter().any(|u| u.value.as_deref() == Some(b"third"));
+            if !there.contains(&"third".to_string()) && !asked {
+                wrong.push(format!("offers {offers}, cut at {call}: in the end {name} shows {there:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
