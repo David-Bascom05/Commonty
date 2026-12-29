@@ -2204,8 +2204,8 @@ fn desktop() -> Vec<Step> {
         s("MoviesKeep", "document.querySelector('.mv-title c-keep button').click()", "=document.querySelector('.mv-title c-keep.kept')?.textContent.startsWith('Downloaded')"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
         // and Movies' settings count it, for one who is in an organisation too
-        s("MoviesKeptCounted", "import('./app.js').then((a) => a.go('settings', { tab: 'movies' }))", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('On this device') && r.textContent.includes('1 download '))"),
-        s("MoviesKeptBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mv-head')"),
+        s("MoviesKeptCounted", "import('./app.js').then((a) => a.go('settings', { tab: 'movies' }))", "=[...document.querySelectorAll('c-settings c-row')].some((r) => r.textContent.includes('On this device') && r.textContent.includes('1 download '))"),
+        s("MoviesKeptBack", "__w.click('c-settings .to button')", "=!!document.querySelector('.mv-head')"),
         s("MoviesDownloads", "__w.click('.mv-page .mv-btn, .mv-page button', 'Downloads')", "=[...document.querySelectorAll('.mv-dl-list li')].length === 1 && document.querySelector('.mv-dl-list li').textContent.includes('Charade') && document.querySelector('.mv-dl-list c-keep.kept')"),
         s("MoviesLetGo", "document.querySelector('.mv-dl-list c-keep button').click()", "=document.querySelector('.mv-dl-list c-keep')?.textContent.startsWith('Download') && !document.querySelector('.mv-dl-list c-keep.kept')"),
         s("MoviesDownloadsDone", "__w.click('.c-popup button', 'Done')", "=!document.querySelector('.mv-dl-list') && !document.querySelector('.mv-main').inert"),
