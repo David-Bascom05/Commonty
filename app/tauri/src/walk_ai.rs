@@ -408,7 +408,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             meta["thorough"] = action["thorough"].clone();
             meta["search"] = action["search"].clone();
             meta["things"] = action["things"].clone();
-            for l in w.memory.iter_mut().filter(|l| action["memory"].as_array().is_some_and(|m| m.contains(&l["id"]))) {
+            for l in w.memory.iter_mut().filter(|l| action["memory"].as_array().is_some_and(|m| m.iter().any(|m| m["id"] == l["id"] && m["text"] == l["text"]))) {
                 l["shown"] = json!(true);
             }
             let things = action["things"] == true;

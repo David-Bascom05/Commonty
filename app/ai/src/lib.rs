@@ -11,6 +11,7 @@
 //! A lock ends every answer being written, and the engine's process with the
 //! words in it. What was written by then is saved, sealed; an answer by this
 //! device's own model goes on from there after the unlock.
+use memory::Seen;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::{NotSaved, Stamp};
@@ -915,7 +916,7 @@ impl AiDevice for Device {
         begun_in(&mut meta, action);
         let settings = self.ai_settings();
         let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
-        local::read(self, Project { remembered: memory::texts(&memory::of(self, &settings, &Limit::default(), seen(action).as_deref())?), ..projects::of(self, &meta)? }.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+        local::read(self, Project { remembered: memory::texts(&memory::of(self, &settings, &Limit::default(), &seen(action))?), ..projects::of(self, &meta)? }.messages(&ch, &id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -968,8 +969,8 @@ impl AiDevice for Device {
         }
         // before the question is kept: one that cannot be read refuses it
         let seen = seen(action);
-        meta.no_memory = seen.is_none();
-        let go = memory::of(self, &self.ai_settings(), &meta.pin, seen.as_deref())?;
+        meta.no_memory = seen == Seen::LeftOut;
+        let go = memory::of(self, &self.ai_settings(), &meta.pin, &seen)?;
         let project = Project { remembered: memory::texts(&go), ..projects::of(self, &meta)? };
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
@@ -1023,15 +1024,16 @@ fn limits() -> Limits {
     Limits { max_output: 16_000, ..Default::default() }
 }
 
-/// The remembered lines the page shows beside a question, by their ids; none given: they are left out of the chat
-fn seen(action: &Value) -> Option<Vec<String>> {
-    Some(action["memory"].as_array()?.iter().filter_map(|i| i.as_str().map(String::from)).collect())
+/// The remembered lines that go with a question, as the page has them; none given: they are left out of the chat
+fn seen(action: &Value) -> Seen {
+    let Some(all) = action["memory"].as_array() else { return Seen::LeftOut };
+    Seen::Beside(all.iter().filter_map(|l| Some((str_of(l, "id")?, str_of(l, "text")?))).collect())
 }
 
 /// What goes with an answer gone on with: as it was asked
 fn inside(d: &Device, meta: &Meta) -> Result<Project, String> {
-    let seen = (!meta.no_memory).then_some(&[][..]);
-    Ok(Project { remembered: memory::texts(&memory::of(d, &d.ai_settings(), &meta.pin, seen)?), ..projects::of(d, meta)? })
+    let seen = if meta.no_memory { Seen::LeftOut } else { Seen::Before };
+    Ok(Project { remembered: memory::texts(&memory::of(d, &d.ai_settings(), &meta.pin, &seen)?), ..projects::of(d, meta)? })
 }
 
 /// A chat not begun yet is in the project it is written in. True: it was put into one
