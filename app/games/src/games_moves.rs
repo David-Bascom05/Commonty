@@ -184,7 +184,7 @@ impl Games {
 
     /// A new server from the last backup of one whose box is gone: a server of
     /// its own, with the settings last seen. The old one is not touched
-    pub(crate) fn from_backup(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String> {
+    pub(crate) fn start_from_backup(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String> {
         let k = self.known(&**src, id)?;
         k.entry.as_ref().filter(|c| unreachable(c)).ok_or("its box can be reached: the server is there")?;
         let i = read_index(&**src, id)?.ok_or("no backup of it is in your storage")?;

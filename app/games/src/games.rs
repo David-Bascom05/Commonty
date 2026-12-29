@@ -1200,7 +1200,7 @@ impl Games {
                 self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
             what @ ("move" | "moveStay" | "moveAgain") => self.moving(&src, id, what),
-            "fromBackup" => self.from_backup(&src, id),
+            "fromBackup" => self.start_from_backup(&src, id),
             "configure" => self.configure(&*src, id, a),
             "schedule" => {
                 let k = self.known(&*src, id)?;

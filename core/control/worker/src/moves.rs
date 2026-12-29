@@ -182,7 +182,7 @@ fn order_id(order: &str) -> Option<(String, String)> {
 impl Computers {
     /// The boxes the server may move to: any but its home and those that
     /// still hold something of it
-    fn may_take<'a>(&self, id: &str, k: &Kept, boxes: &'a [Candidate]) -> Vec<Candidate> {
+    fn may_take(&self, id: &str, k: &Kept, boxes: &[Candidate]) -> Vec<Candidate> {
         boxes.iter().filter(|b| b.id != k.box_id && can(&b.capabilities) && !self.left.contains_key(&left_at(id, b.id))).cloned().collect()
     }
 
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!((f.at(), f.c.kept[ID].running), (Some(Step::Stopping), false));
         assert_eq!(f.c.running_on(ATTIC).memory, 2 * GIB + crate::compute::OVERHEAD, "the new box's room is held");
         assert_eq!(f.c.running_on(HOME), Res::default());
-        assert!(f.c.boxes.get("6").is_none(), "nothing is made before the home is off");
+        assert!(!f.c.boxes.contains_key("6"), "nothing is made before the home is off");
         while f.at() != Some(Step::Filling) {
             assert!(f.step());
         }
