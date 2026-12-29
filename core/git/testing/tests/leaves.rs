@@ -1,7 +1,8 @@
 // What a device stored before it left the account: while a record of it does
 // not count here, nothing is moved or deleted that it may name (git.md, Public
 // and private). In this process, two devices of one owner and two boxes.
-use commonty_git::{caches, ci, packages, record, releases, repo};
+use commonty_git::{caches, ci, environments, left_out, packages, record, releases, repo, secrets};
+use commonty_git::talk::{Body, Field, Set};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
@@ -17,22 +18,27 @@ impl World {
     // a laptop, a phone it approved, and a repository "garden" of the laptop's
     fn new() -> World {
         let w = World { tmp: tempfile::tempdir().unwrap() };
-        let (mut c, _) = Client::init(&w.p("laptop"), "laptop").unwrap();
+        let (mut c, key) = Client::init(&w.p("laptop"), "laptop").unwrap();
+        std::fs::write(w.p("key"), key).unwrap();
         w.boxes(&mut c);
         drop(c);
-        let box1 = std::fs::canonicalize(w.p("box1")).unwrap();
-        let path = box1.to_string_lossy().into_owned();
-        let place = u64::from_le_bytes(blake3::hash(path.as_bytes()).as_bytes()[..8].try_into().unwrap());
-        let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(&box1).unwrap());
-        let rec = BoxRec { place, path, region: "r0".into(), home: "h0".into(), name: "box1".into() };
-        let code = request_join(&w.p("phone"), "phone", store.clone(), &rec).unwrap();
-        w.open("laptop").approve(&code).unwrap();
-        let (mut c, _) = finish_join(&w.p("phone"), store).unwrap();
-        w.boxes(&mut c);
-        drop(c);
+        w.joins("phone", "laptop", "box1");
         w.open("laptop").sync().unwrap();
         w.git(&["init", "-q", "-b", "main"]);
         w
+    }
+    // a new device, approved by one there, by way of a box
+    fn joins(&self, device: &str, by: &str, at: &str) {
+        let dir = std::fs::canonicalize(self.p(at)).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        let place = u64::from_le_bytes(blake3::hash(path.as_bytes()).as_bytes()[..8].try_into().unwrap());
+        let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(&dir).unwrap());
+        let i = &at[3..].parse::<usize>().unwrap() - 1;
+        let rec = BoxRec { place, path, region: format!("r{i}"), home: format!("h{i}"), name: at.into() };
+        let code = request_join(&self.p(device), device, store.clone(), &rec).unwrap();
+        self.open(by).approve(&code).unwrap();
+        let (mut c, _) = finish_join(&self.p(device), store).unwrap();
+        self.boxes(&mut c);
     }
     // with the repository public, a large file on its branch
     fn public() -> World {
@@ -49,7 +55,7 @@ impl World {
         self.tmp.path().join(s)
     }
     fn boxes(&self, c: &mut Client) {
-        for (i, b) in ["box1", "box2"].iter().enumerate() {
+        for (i, b) in ["box1", "box2"].iter().enumerate().filter(|(_, b)| !self.p(&format!("{b}.away")).exists()) {
             c.add_box(&self.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
         }
         c.sync().unwrap();
@@ -390,4 +396,303 @@ fn what_is_moved_is_what_was_read() {
     releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
     repo::move_to_with(&mut c, "garden", false, &f, true).unwrap();
     releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
+}
+
+// someone else, and the id of their repository
+const THEM: [u8; 32] = [5; 32];
+const RID: [u8; 16] = [6; 16];
+
+struct Numbers(Arc<dyn commonty_storage::keys::DeviceKey>);
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        Ok((1, self.0.sign(&commonty_git::talk::number_message(rid, 1, subject))))
+    }
+}
+
+// Every kind of record of the repository that counts for a device which has
+// seen nothing of it before
+impl World {
+    fn all_of(&self, device: &str) {
+        self.push(device, "main", "one");
+        self.makes(device, "a", None);
+        let mut c = self.open(device);
+        let f = repo::Fresh::sync(&mut c, 0);
+        secrets::set(&mut c, "garden", "TOKEN", "value", &[], &[], 1).unwrap();
+        environments::set(&mut c, "garden", environments::Environment { name: "live".into(), branches: vec![], approve: false }, &f).unwrap();
+        self.does(&mut c, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": "Which beans", "body": "" }));
+        // and to someone else's repository
+        let star = [Body::Set(Set { thread: 0, field: Field::Star, key: vec![], seq: 1, value: vec![1] })];
+        let b = commonty_git::talk::seal(&RID, &c.owner(), false, c.device_key().as_ref(), 1, None, &star).unwrap();
+        commonty_git::talk::store(&mut c, "orchard", &commonty_git::talk::Place::Theirs { owner: THEM }, &b).unwrap();
+        c.sync().unwrap();
+    }
+    // what the app does
+    fn does(&self, c: &mut Client, action: serde_json::Value) -> serde_json::Value {
+        let names: Arc<dyn commonty_storage::keys::DeviceKey> = Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([7; 32]));
+        let key = names.public();
+        commonty_git::app::Local::new(&self.p("app-git"), "ann").with_counter(Arc::new(Numbers(names)), Some(key)).run(c, serde_json::from_value(action).unwrap()).unwrap()
+    }
+    fn counts(&self, device: &str) -> Vec<&'static str> {
+        let mut c = self.open(device);
+        c.sync().unwrap();
+        let (meta, public) = repo::locate(&mut c, "garden");
+        let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+        let refs = repo::Loaded::load(repo::area(&mut c, "garden", public).as_mut(), &owner, "garden", &signers).refs;
+        let there = meta.is_some();
+        let issues = there && self.does(&mut c, serde_json::json!({ "do": "issues", "repo": "garden", "kind": "issue" }))["items"].as_array().is_some_and(|i| i.len() == 1);
+        [
+            ("repository", there),
+            ("issue", issues),
+            ("branch", refs.contains_key("refs/heads/main")),
+            ("release", releases::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("package", packages::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("cache", caches::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("run", ci::runs(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("secret", secrets::list(&mut c, "garden").is_ok_and(|r| r.len() == 1)),
+            ("star elsewhere", {
+                let stores = commonty_git::area::Public::of(&c, "orchard").stores;
+                let (me, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+                let theirs = commonty_git::talk::batches(&mut commonty_git::area::Public::at(stores, &commonty_git::talk::theirs(&THEM, "orchard")));
+                theirs.len() == 1 && commonty_git::talk::open(&theirs[0].1, &RID, &me, &|_| signers.clone()).is_ok()
+            }),
+            ("environment", environments::get(&mut c, "garden", "live").is_ok_and(|e| e.is_some())),
+        ]
+        .into_iter()
+        .filter_map(|(n, there)| there.then_some(n))
+        .collect()
+    }
+    fn leaves_well(&self, device: &str, by: &str) {
+        self.leaves(device, by);
+        assert_eq!(self.writes_down(by), Vec::<String>::new());
+    }
+    fn phone_key(&self) -> [u8; 32] {
+        self.open("laptop").left_waiting("git").unwrap()[0].device
+    }
+    // what the app does after a sync; what it asks about
+    fn writes_down(&self, on: &str) -> Vec<String> {
+        let mut c = self.open(on);
+        let waiting = c.left_waiting("git").unwrap();
+        let judged = left_out::judge(&c, &waiting, &|_| false);
+        left_out::write_down(&mut c, &judged).unwrap();
+        c.sync().unwrap();
+        judged.into_iter().flat_map(|j| j.ask.into_values()).collect()
+    }
+    // the ways a phone leaves the account; the device that looks afterwards
+    fn removed(&self, way: &str) -> &'static str {
+        let key = std::fs::read_to_string(self.p("key")).unwrap();
+        match way {
+            "by another device" => {
+                self.leaves_well("phone", "laptop");
+                "laptop"
+            }
+            // the same phone under a new key, which takes the old one off
+            "by itself under a new key" => {
+                self.joins("phone again", "laptop", "box1");
+                self.leaves_well("phone", "phone again");
+                "phone again"
+            }
+            // no other device is left: one set up with the recovery key
+            "with the recovery key" => {
+                let mut c = Client::recover(&self.p("new"), "new", &key).unwrap();
+                self.boxes(&mut c);
+                drop(c);
+                self.leaves_well("phone", "new");
+                self.leaves_well("laptop", "new");
+                "new"
+            }
+            // each took the other off, on a box of its own: the account is
+            // taken back with the recovery key
+            "with the account taken back" => {
+                self.away("box1");
+                self.open("phone").revoke("laptop").unwrap();
+                self.back("box1");
+                self.away("box2");
+                self.joins("tablet", "laptop", "box1");
+                self.back("box2");
+                let mut c = self.open("laptop");
+                let root = commonty_storage::keys::Keys::from_recovery(&key).unwrap();
+                let plan = c.plan_take_back().unwrap();
+                assert_eq!(c.take_back(&root, &plan).unwrap().removed.len(), 1);
+                c.sync().unwrap();
+                drop(c);
+                assert_eq!(self.writes_down("laptop"), Vec::<String>::new());
+                "laptop"
+            }
+            // the device that wrote it down leaves in its turn
+            "and then the one that took it off" => {
+                self.joins("tablet", "laptop", "box1");
+                self.leaves_well("phone", "laptop");
+                self.leaves_well("laptop", "tablet");
+                "tablet"
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+const WAYS: [&str; 5] = ["by another device", "by itself under a new key", "with the recovery key", "with the account taken back", "and then the one that took it off"];
+
+// A phone made the repository and everything in it, and left the account
+fn all_stays(public: bool) {
+    let mut lost = Vec::new();
+    for way in WAYS {
+        let w = World::new();
+        w.all_of("phone");
+        if public {
+            let mut c = w.open("phone");
+            let f = repo::Fresh::sync(&mut c, 0);
+            repo::move_to(&mut c, "garden", true, &f).unwrap();
+            c.sync().unwrap();
+            // runs and issues from before stay private: one of each since
+            w.does(&mut c, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": "Which peas", "body": "" }));
+            drop(c);
+            w.makes("phone", "b", Some("run"));
+        }
+        let before = w.counts("laptop");
+        assert_eq!(before.len(), 10, "{before:?}");
+        let after = w.counts(w.removed(way));
+        if after != before {
+            lost.push(format!("{way}: {:?}", before.iter().filter(|k| !after.contains(k)).collect::<Vec<_>>()));
+        }
+    }
+    assert!(lost.is_empty(), "public {public}, no longer there, {lost:#?}");
+}
+
+#[test]
+fn a_private_repository_stays_as_it_is_when_a_device_leaves() {
+    all_stays(false);
+}
+
+#[test]
+fn a_public_repository_stays_as_it_is_when_a_device_leaves() {
+    all_stays(true);
+}
+
+// What the key of a device that left signs afterwards counts for nothing,
+// whatever date it has and wherever it is put, and neither does a line of its
+// own; what it signed before, and the newest of it, stays
+#[test]
+fn a_device_that_left_adds_nothing() {
+    let w = World::public();
+    w.push("phone", "seeds", "two");
+    w.makes("phone", "a", Some("release"));
+    let key = w.open("phone").device_key();
+    w.leaves_well("phone", "laptop");
+    let mut c = w.open("laptop");
+    let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+    let mut a = repo::area(&mut c, "garden", true);
+    let before = repo::Loaded::load(a.as_mut(), &owner, "garden", &signers);
+    let theirs = before.refs["refs/heads/seeds"][0].1.clone();
+    let mut later = theirs.clone();
+    (later.seq, later.time, later.target) = (theirs.seq + 1, 1, None);
+    let later = later.sign(key.as_ref()).encode();
+    let mut release = commonty_git::signed::newest::<releases::Release>(a.as_mut(), &owner, "garden", &signers).remove("a").unwrap();
+    (release.seq, release.deleted) = (release.seq + 1, true);
+    let release = commonty_git::signed::encode(&release, key.as_ref()).unwrap();
+    let id = |b: &[u8]| record::hex(&record::id_of(b));
+    a.put_all(None, &[(format!("tips/{}", id(&later)), later.clone()), (format!("releases/{}", id(&release)), release.clone())]).unwrap();
+    drop(a);
+    let said = [record::id_of(&later), record::id_of(&release)].into_iter().collect();
+    let line = commonty_storage::left::Line::sign(owner, key.public(), 3, &said, key.as_ref()).unwrap().encode();
+    c.put(&format!(".commonty/left/{}/{}", record::hex(&key.public()), id(&line)), &line).unwrap();
+    c.sync().unwrap();
+    let signers = commonty_git::storage::Storage::signers(&c);
+    let after = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers);
+    assert_eq!(after.refs.keys().collect::<Vec<_>>(), before.refs.keys().collect::<Vec<_>>());
+    assert_eq!(after.refs["refs/heads/seeds"][0].1, theirs);
+    assert_eq!(releases::list(&mut c, "garden").unwrap().len(), 1);
+    // and with what counts known again, going private takes it along
+    let f = repo::Fresh::sync(&mut c, 0);
+    let e = repo::move_to(&mut c, "garden", false, &f).unwrap_err();
+    assert!(e.contains("nothing was changed") && e.contains("release a"), "{e}");
+}
+
+// The line comes later, by a device that did not take it off: what two homes
+// hold counts, and what one box alone has is asked about, not dropped
+#[test]
+fn a_late_line_takes_what_two_homes_hold_and_asks_about_the_rest() {
+    let w = World::public();
+    w.joins("tablet", "laptop", "box1");
+    w.push("phone", "seeds", "two");
+    let before = w.on_boxes();
+    w.push("phone", "beans", "three");
+    for f in w.on_boxes() {
+        if !before.contains(&f) && f.starts_with(w.p("box1")) && f.parent().unwrap().ends_with("tips") { std::fs::remove_file(f).unwrap() }
+    }
+    w.leaves("phone", "laptop");
+    w.open("tablet").sync().unwrap();
+    for _ in 0..2 {
+        assert_eq!(w.writes_down("tablet"), ["garden: branch beans"], "asked until it is answered");
+    }
+    let mut c = w.open("tablet");
+    let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers);
+    assert_eq!(l.refs.keys().collect::<Vec<_>>(), ["refs/heads/main", "refs/heads/seeds"]);
+    drop(c);
+    // the one that took it off had seen what the boxes named before
+    assert_eq!(w.writes_down("laptop"), Vec::<String>::new());
+    let mut c = w.open("laptop");
+    let signers = commonty_git::storage::Storage::signers(&c);
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers);
+    assert_eq!(l.refs.len(), 3);
+    assert!(c.left_waiting("git").unwrap().is_empty());
+}
+
+// A box that is away keeps nothing back: what is known counts at once, the
+// rest once it answers
+#[test]
+fn a_box_away_holds_no_line_up() {
+    let w = World::new();
+    w.all_of("phone");
+    let before = w.counts("laptop");
+    w.leaves("phone", "laptop");
+    w.away("box2");
+    w.writes_down("laptop");
+    assert_eq!(w.open("laptop").left_waiting("git").unwrap().len(), 1, "looked at again once the box is back");
+    assert_eq!(w.counts("laptop"), before);
+    w.back("box2");
+    w.writes_down("laptop");
+    assert!(w.open("laptop").left_waiting("git").unwrap().is_empty());
+}
+
+// Before its line is there, what a device that left had made is not written
+// over by something new of the same name; afterwards it is replaced as ever
+#[test]
+fn nothing_new_takes_the_name_of_what_waits() {
+    let w = World::new();
+    w.all_of("phone");
+    w.leaves("phone", "laptop");
+    let stored = |w: &World| {
+        let c = w.open("laptop");
+        let mut all: Vec<(String, Vec<u8>)> = c.list_under("git/").into_iter().map(|l| (l.path, c.get(&l.name).unwrap())).collect();
+        all.sort();
+        all
+    };
+    let before = stored(&w);
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    let e = repo::create(&mut c, "Garden", "ann", "", false, &f).unwrap_err();
+    assert!(e.contains("a device that has left"), "{e}");
+    drop(c);
+    assert_eq!(stored(&w), before);
+    // the repository known again, and its secret and environment not yet
+    let gone = w.phone_key();
+    let mut c = w.open("laptop");
+    let metas: std::collections::BTreeSet<[u8; 32]> = before.iter().filter(|(p, _)| p.contains("/meta/")).map(|(_, b)| record::id_of(b)).collect();
+    c.keep_left(gone, &metas).unwrap();
+    let f = repo::Fresh::sync(&mut c, 0);
+    for e in [
+        secrets::set(&mut c, "garden", "TOKEN", "new", &[], &[], 2).unwrap_err(),
+        environments::set(&mut c, "garden", environments::Environment { name: "Live".into(), branches: vec![], approve: true }, &f).unwrap_err(),
+    ] {
+        assert!(e.contains("a device that has left"), "{e}");
+    }
+    drop(c);
+    assert_eq!(stored(&w), before);
+    w.writes_down("laptop");
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    secrets::set(&mut c, "garden", "TOKEN", "new", &[], &[], 2).unwrap();
+    environments::set(&mut c, "garden", environments::Environment { name: "Live".into(), branches: vec![], approve: true }, &f).unwrap();
+    assert!(environments::get(&mut c, "garden", "live").unwrap().unwrap().approve);
 }

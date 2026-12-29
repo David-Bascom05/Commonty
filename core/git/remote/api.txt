@@ -17,6 +17,7 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod left_out
 crate: pub mod lfs
 crate: pub mod manual
 crate: pub mod mirrors
@@ -99,6 +100,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: I
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Last { repo: String, reference: Option<String>, path: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Left { keep: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Library
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryAdd { repo: String, path: String, reference: String, follow: Option<String>, visibility: commonty_ci_workflow::library::Visibility}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryChange { name: String, change: Value }
@@ -566,7 +568,14 @@ crate::left_out: impl Out
 crate::left_out: impl Over<'_>
 crate::left_out: impl Over<'_> :: pub fn all_packs(&mut self) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::left_out: impl Over<'_> :: pub fn whole(&self) -> Result<(), String>
+crate::left_out: pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) -> Vec<Judged>
 crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<Held, String>
+crate::left_out: pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String>
+crate::left_out: pub struct Judged
+crate::left_out: pub struct Judged :: pub ask: BTreeMap<Id, String>
+crate::left_out: pub struct Judged :: pub stay: BTreeSet<Id>
+crate::left_out: pub struct Judged :: pub waited: Waiting
+crate::left_out: pub struct Judged :: pub whole: bool
 crate::left_out: pub struct Over<'a>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
@@ -1069,6 +1078,7 @@ crate::signed: pub fn is_signed(bytes: &[u8]) -> bool
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
 crate::signed: pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R>
 crate::signed: pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<(), String>
+crate::signed: pub fn signer_named(bytes: &[u8]) -> Option<Key>
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: const DIR: &'static str
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn name(&self) -> String
@@ -1147,4 +1157,4 @@ crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: 
 crate::talk: pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
-crate::talk: pub use commonty_git_core::collab::number_message
+crate::talk: pub use commonty_git_core::collab::

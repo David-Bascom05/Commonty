@@ -664,6 +664,125 @@ helped against a box that was honest, threw the old pieces away, and only
 then turned. They never get a key of an epoch at or after their removal, so
 nothing written after it.
 
+### What a device that left had signed
+
+Decided 2026-12-28, not built yet. A record signed by a device (a branch, a
+release, an edit of a page) counts while the account lists that device. When
+the device leaves, the device that takes it off writes one more file: a line
+that says which of its records count from then on. What the person made stays
+theirs, and what is signed with that device's key afterwards counts for
+nothing, whatever date it carries.
+
+**What it says.** "Of what this device signed, these count": the account, the
+device's key, the number of the account's link that took it off, and the
+BLAKE3 hashes of the records, each hash of the whole record as stored. No
+dates, and no names of repositories or pages. A line holds at most 100,000
+hashes; more records make more lines, and what counts is every line's hashes
+together. A line is never changed or taken back; one found later is added.
+
+**Where it is.** `.commonty/left/<device key>/<hash of the line>`, sealed in
+personal storage like any file. For a public repository the hashes of its own
+records are also in a line at `git/pub/<repo>/left/<hash>`, for the boxes and
+for readers. It names no private record, and not that there are any.
+
+**Who signs it.** A device the account lists, under the label "commonty left
+v1". Usually that is the device that took the other off. When a device that
+signed lines leaves in turn, its lines count no more, and nothing is confirmed
+on its word: not what it said of others, and not what it may have said of its
+own records before it left. Each app looks again at the devices its lines were
+about and says in a line of its own what it finds there. Of a public record,
+the old line helps only where the boxes named that record when the line's
+signer was taken off. A line that cannot be read keeps that look open: the
+work is not done until it was read.
+
+**When it is made.** What the list holds of the device's records, its last
+catalog taken in (Revoking), is read before the link is made. The removal
+never waits for the line. It is written down on the device first, so an app
+closed part way or offline finishes at its next sync. A record of that device
+that turns up later is kept and does not count; the app shows it and asks.
+
+| Taken off by | Who makes the line |
+| --- | --- |
+| Another device | that device, at once |
+| "Forgot PIN" | the same device under its new key, before the old key is cut off |
+| The recovery key | the first device after it, from what the boxes hold |
+| Earlier than this, or by an older app | the next device that is unlocked and sees a device without a line |
+
+In the last two cases the line comes late, and takes the list this far: in
+personal storage, every record in the account's list once the device's last
+catalog is taken in from the boxes that have the link. A box refuses the
+device from the moment it has the link, so nothing in that list is younger. A
+catalog found on a box that did not have the link yet adds nothing to a line:
+its files go to the plain folder (Revoking). A public record counts when two
+boxes in different homes hold it, or this device already held it. For any
+other the person is asked once, with what it is and when it was seen. Where branches moved on since, the
+branch stays where it is and the older push is offered beside it.
+
+**Until there is a line.** Records of a device that left with no line yet are
+shown as waiting, not as gone: a repository, a branch or a release says "Signed
+by a device that left. Waiting for one of your devices to confirm it", with the
+device's name and the button that does so on a device that can. Only what the
+person turned down when asked is no longer shown.
+
+**Nothing is freed for not counting.** That a record does not count is no
+reason to delete, purge or write over anything. A cleaning, a move, a rename or
+a deletion that works from what counts stops while a record there does not, and
+says which. What is stored under a name and not under its hash (a secret, an
+environment, a repository) is not replaced by a new one of that name either:
+the person is asked first. A record turned down stays stored as well, until
+the person deletes the repository it is in.
+
+**What counts afterwards.** A record counts when its signer is listed now, or
+when a line by a listed device has its hash. Each app keeps its own rules for
+which counting record is the newest. The line starts nothing new: a device
+that left makes no push, run or edit through it. Core has one function for
+it, "does this hash count for this device?", and each app asks that.
+
+**The four that use it.**
+
+- Git: branches, the repository's own record, issues, pull requests, reviews
+  and comments, releases, packages, CI runs, checks, caches, pinned actions,
+  secrets, environments and images. Comments are stored in batches, and a line
+  has the hash of each batch. An organisation's repository
+  needs no line: its access record tells in order when a device had Write
+  ([shared-content.md](shared-content.md)).
+- Pages: the edits and snapshots of a device that left, for a device that did
+  not have them yet. The rule that nothing is taken after a removal stays and
+  is asked second ([pages.md](pages.md)).
+- The warrant of a run on the box ([ci.md](ci.md)): the results of a run stay
+  when the device that signed its warrant leaves, since the line has the
+  warrant's hash. Starting a job asks whether the device is listed now, and
+  no line changes that.
+- The recovery keys of shared spaces (`shared-keys/<device key>.sealed`): the
+  line has the hash of the last archive the device kept. Reading them back
+  takes those of listed devices first, then those a line has. One that
+  disagrees with a key already taken is left out by itself, and the rest is
+  taken.
+
+**An older app or box.** Nothing stored changes its form or is written again.
+Both read only the folders they know, so they pass over the line and judge as
+they do today. For them the device that makes the line also stores the newest
+record of each public repository and branch once more, signed by itself: an
+ordinary next record. Releases and runs of a public repository are seen by
+other people once the boxes know the line. In a private repository an older app shows less than there is, as before
+any line: a repository whose record that device signed is missing from its
+list, and a branch it pushed last stands where a listed device pushed it last,
+or is missing. Nothing is lost by that; the app shows all of it once updated. A
+push from it to such a branch is a push like one made apart: both stay, and an
+updated app shows them side by side. An older app that deletes or purges
+a repository takes the line in it along; the one in personal storage stays,
+and the next device puts the public one back where the repository still is.
+
+| Threat | Met by |
+| --- | --- |
+| A record signed after the removal, with an older date | its hash is in no line; dates are not read |
+| A box adds such a record before a late line is made | two boxes in different homes, or the person is asked |
+| A box hides a record while the line is made | the other boxes and the device's own copy; found later, it is asked about |
+| A removed device makes its own line | lines by listed devices only |
+| A cleaning takes what does not count for rubbish | nothing is freed or written over for not counting; it stops and says which |
+| A box shows an older device list | as today: a reader keeps the newest list it saw |
+| A device that does not know of the removal yet takes a new record in | it does so until it has the link, as today; the line does not have the record |
+
 ### Threats and what meets them
 
 | Threat | Met by |

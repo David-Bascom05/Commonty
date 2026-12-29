@@ -14,6 +14,7 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+mod left;
 pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
@@ -53,6 +54,9 @@ impl Service for Git {
         // (branch protection's "a machine the author doesn't own")
         device.ask_runner_owners();
         device.order_git();
+    }
+    fn after_sync(&self, device: &Device) {
+        left::look(device);
     }
 }
 

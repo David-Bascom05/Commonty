@@ -1803,6 +1803,9 @@ fn create_from(
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
     }
+    if crate::left_out::made_by_one_that_left(c, repo) {
+        return Err(crate::left_out::waits(&format!("a repository {repo}")));
+    }
     fresh.none_unseen(c, repo)?;
     let owner = c.owner();
     let signer = c.device_key();

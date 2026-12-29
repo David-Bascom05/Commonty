@@ -110,6 +110,9 @@ crate::keys: impl<H: Holds> Owner for Own<H>
 crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
 crate::keys: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::keys: pub use commonty_git_keys::server::PORT
+crate::left: impl OfSitting for Look
+crate::left: pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String>
+crate::left: pub fn look(device: &Device)
 crate::local: impl OfSitting for Handing
 crate::local: impl Pieces for InSitting
 crate::local: pub fn counted(device: &Device, local: Local) -> Local
