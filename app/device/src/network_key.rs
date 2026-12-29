@@ -150,7 +150,8 @@ impl Device {
     }
 }
 
-#[cfg(test)]
+// on Unix, as the box they use (`testing`)
+#[cfg(all(test, unix))]
 mod tests {
     #[test]
     fn a_person_is_told_once_on_whichever_device_and_not_before_a_sync_has_looked() {
