@@ -1557,7 +1557,7 @@ await look({
       await see(`document.querySelector("#compose-to")?.value === "friend@elsewhere.example"`, "a mail to somebody outside is not taken back again");
       // several people: a name after a comma is offered too, one there already is not
       await fillsTo("bob, o");
-      await see(listsNames("carol,jacob", "Book club"), "To does not offer a second name");
+      await see(listsNames("carol,jacob", "A group"), "To does not offer a second name");
       await pressesIn("ArrowDown");
       await pressesIn("Enter");
       await see(`document.querySelector("#compose-to").value === "bob, carol"`, "a second name does not stand beside the first");
