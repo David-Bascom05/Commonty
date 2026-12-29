@@ -1393,24 +1393,29 @@ mod registered {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             // a name put together at run time is one this scan cannot hold to
-            // the list: app.js alone passes a name on, and Monty's own, whose
-            // names are read where they are given
-            let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
-            let monty = f.ends_with("web/monty/does.js");
+            // the list. app.js alone passes any name on; two more pass on the
+            // names they give themselves, read here where they stand
+            let shown = f.display();
+            let (passes_on, own): (&[&str], Vec<&str>) = if f.ends_with("web/app.js") {
+                (&["name, args) {", "name, args).catch("], vec![])
+            } else if f.ends_with("web/monty/does.js") {
+                let asked: Vec<&str> = text.split(" ask(").skip(1).collect();
+                assert!(asked.len() > 5 && asked.iter().all(|a| a.starts_with('"')), "{shown} asks for what it does not name");
+                (&["command, { action })"], asked.iter().map(|a| &a[1..]).collect())
+            } else if f.ends_with("web/screens/files/store.js") {
+                let list = text.split("const NAMED = [").nth(1).unwrap().split(']').next().unwrap();
+                (&["app, { action: { do: d } })"], list.split('"').skip(1).step_by(2).collect())
+            } else {
+                (&[], vec![])
+            };
             for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
-                assert!(
-                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)) || monty && part.starts_with("command, { action })"),
-                    "{} invokes a command it does not name: invoke({}",
-                    f.display(),
-                    part.lines().next().unwrap_or_default()
-                );
+                let line = part.lines().next().unwrap_or_default();
+                assert!(passes_on.iter().any(|w| part.starts_with(w)), "{shown} invokes a command it does not name: invoke({line}");
             }
-            let his: Vec<&str> = if monty { text.split(" ask(").skip(1).collect() } else { vec![] };
-            assert!(!monty || his.len() > 5 && his.iter().all(|p| p.starts_with('"')), "{} asks for what it does not name", f.display());
-            for part in text.split("invoke(\"").skip(1).chain(his.iter().map(|p| &p[1..])) {
+            for part in text.split("invoke(\"").skip(1).chain(own) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
-                assert!(commands.contains(&name), "{} invokes {name:?}, which is not a command", f.display());
+                assert!(commands.contains(&name), "{shown} invokes {name:?}, which is not a command");
             }
         }
         assert!(seen > 20, "only {seen} invokes found: the scan reads nothing");
