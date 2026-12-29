@@ -3104,7 +3104,8 @@ mod tests {
             for steps in 0.. {
                 let tmp = tempfile::tempdir().unwrap();
                 let (mut a, _b) = two_devices(tmp.path());
-                let f = at(&a);
+                // time for all three in one round, however slow the disk
+                let f = Folder { round: Duration::from_secs(600), ..Folder::new(a.dir()) };
                 for n in names {
                     f.save("mail", n, b"one", None).unwrap();
                 }
