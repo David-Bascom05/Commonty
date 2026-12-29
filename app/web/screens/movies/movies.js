@@ -266,6 +266,7 @@ function refreshed(page, again, tries) {
 
 // this device's copy, then storage's behind it, then TMDB; nothing asked
 // holds the page up, and a call that fails or takes long says so quietly
+let making = 0;
 function load(page, here) {
   let opened = false;
   const slow = setTimeout(() => { if (!opened) say(page, "Still opening the library…"); }, SLOW_MS);
@@ -283,6 +284,9 @@ function load(page, here) {
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running || s.waiting || s.unsaid) followAdding(); }, () => {});
     refreshed(page, again, 0);
+    // the pictures over the player's bar: made here while nothing plays
+    clearInterval(making);
+    making = setInterval(() => { if (!page.isConnected) clearInterval(making); else if (!playing) ask({ do: "barMake" }).catch(() => {}); }, 60_000); // asked again
   }, (e) => {
     opened = true;
     clearTimeout(slow);
@@ -530,7 +534,8 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const buffered = el("i", { className: "buffered" });
   const played = el("i", { className: "played" });
   // the time under the pointer, over the bar
-  const hover = el("div", { className: "mv-hover", ariaHidden: "true" });
+  const scene = el("img", { alt: "", hidden: true }), hoverTime = el("span");
+  const hover = el("div", { className: "mv-hover", ariaHidden: "true" }, scene, hoverTime);
   const barLine = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
   // a button a mouse presses keeps the focus where it was, so Space and
   // the keys below stay the player's, never a button's pressed again
@@ -1142,14 +1147,34 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   // the pointer resting on the bar: the stream for where it is begun ahead (a
   // click there then lands at once), and let go if the pointer leaves
   let hoverTimer = 0, leaveTimer = 0;
+  // the scene there, where this device has made its picture (movies.md, Pictures
+  // on the bar); else the time alone
+  let bar = null, sceneAt = -1, sceneLate = 0, hoverAt = "0%";
+  ask({ do: "bar", video: v.id }).then((b) => { bar = b; }, () => {}); // none then
+  const placeHover = () => { const half = scene.hidden ? 30 : 86; hover.style.left = `clamp(${half}px, ${hoverAt}, calc(100% - ${half}px))`; };
+  const noScene = () => { clearTimeout(sceneLate); sceneLate = 0; scene.hidden = true; placeHover(); };
+  const showScene = (t) => {
+    const at = bar?.count ? Math.round(t / bar.every) : -1, n = bar?.done ? Math.min(at, bar.count - 1) : at < (bar?.count ?? 0) ? at : -1;
+    if (n === sceneAt) return;
+    sceneAt = n;
+    if (n < 0) { noScene(); return; }
+    // the one before stays for the moment this takes, never longer: it is not this time's
+    sceneLate ||= setTimeout(noScene, 100);
+    const next = new Image();
+    next.onload = () => { if (sceneAt !== n) return; clearTimeout(sceneLate); sceneLate = 0; scene.src = next.src; scene.hidden = false; placeHover(); };
+    next.onerror = () => { if (sceneAt === n) noScene(); };
+    next.src = `${base}mb/${v.id}/${n}`;
+  };
   seek.addEventListener("pointermove", (e) => {
     clearTimeout(leaveTimer);
     clearTimeout(hoverTimer);
     const r = barLine.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
-    hover.textContent = clock(t);
-    hover.style.left = `clamp(30px, ${((e.clientX - r.left) / r.width) * 100}%, calc(100% - 30px))`;
+    hoverTime.textContent = clock(t);
+    hoverAt = `${((e.clientX - r.left) / r.width) * 100}%`;
+    showScene(t);
+    placeHover();
     hover.classList.add("on");
     hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 400);
   });

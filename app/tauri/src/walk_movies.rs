@@ -69,6 +69,8 @@ const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 // the film as one added before its subtitles could be read, and how long reading them takes
+// how many of the pictures over the player's bar are made
+static BARS: AtomicU64 = AtomicU64::new(0);
 static WORDLESS: AtomicBool = AtomicBool::new(false);
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
 // the subtitle language the person chose, as the app keeps it
@@ -91,6 +93,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesRtt"].as_u64() { RTT_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["convertFails"].as_u64() { CONVERT_FAILS.store(n, Ordering::SeqCst); }
+    if let Some(n) = v["bars"].as_u64() { BARS.store(n, Ordering::SeqCst); }
     if let Some(on) = v["wordless"].as_bool() { WORDLESS.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
     if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
@@ -355,6 +358,9 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         "walkFrame" => frame_psnr(action),
         // the conversions running now and the ones asked for in all
         "convertCounts" => Ok(json!({ "running": LIVE.lock().unwrap_or_else(|e| e.into_inner()).len(), "asked": ASKED.load(Ordering::SeqCst), "sound": SOUNDTRACK.load(Ordering::SeqCst) })),
+        // the pictures over the bar, as far as they are made
+        "bar" => Ok(json!({ "every": 10, "count": BARS.load(Ordering::SeqCst), "done": false })),
+        "barMake" => Ok(json!({ "ok": true })),
         "convertStop" => {
             if let Some(s) = action["session"].as_str() { sessions().end(s); LIVE.lock().unwrap_or_else(|e| e.into_inner()).remove(s); }
             Ok(json!({ "ok": true }))

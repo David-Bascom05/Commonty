@@ -2625,6 +2625,11 @@ fn desktop() -> Vec<Step> {
         // a conversion asked for ahead (the pointer resting on the bar) that fails after the click took it never fails the jump: asked again the ordinary way
         s("PlayerPreparedReopen", r#"(async () => { await __w.world({ convertDies: false, convertFails: 0, tv: true }); await __prep.reopen(); })()"#,
             r#"=!!document.querySelector('.mv-player') && !__mv.v().paused && !document.querySelector('.mv-player .mv-note')?.textContent"#),
+        // the pointer on the bar shows the scene there, in the window at the bar's ends too, and where no picture is made yet the time alone
+        s("PlayerBarPicture", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), r = {}; await __w.world({ bars: 4 }); await __prep.reopen(); const v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), h = document.querySelector('.mv-player .mv-hover'), pic = h.querySelector('img'), b = bar.getBoundingClientRect();
+            const over = async (t) => { bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: b.left + b.width * (t / v.duration), clientY: b.top + 4 })); await wait(300); const p = pic.getBoundingClientRect(); return { n: pic.hidden ? -1 : Number(pic.src.split('/').pop()), drawn: !pic.hidden && pic.naturalWidth > 0 && p.width === 160 && p.height > 60 && p.left >= 0 && p.right <= innerWidth, text: h.textContent }; };
+            r.start = await over(1); r.in = await over(22); r.none = await over(52); r.back = await over(29); bar.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true })); await wait(100); r.gone = getComputedStyle(h).display === 'none'; await __w.world({ bars: 0 }); window.__scene = r; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(() => { const r = window.__scene; if (!r) return false; window.__note = JSON.stringify(r); return r.start.n === 0 && r.start.drawn && r.in.n === 2 && r.in.drawn && /^0:2[12]$/.test(r.in.text) && r.none.n === -1 && /^0:5[12]$/.test(r.none.text) && r.back.n === 3 && r.back.drawn && r.gone; })()"#),
         // the film's other soundtrack: it plays on where it was, and the film opens with it from then on
         s("PlayerSoundtrack", r#"(async () => { window.__track = null; const wait = (ms) => new Promise((r) => setTimeout(r, ms)), sound = async () => (await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'convertCounts' } })).sound, items = () => { __mv.b('Soundtrack').click(); return [...document.querySelectorAll('.mv-menu [role=menuitemradio]')]; }, names = (l) => l.map((i) => `${i.textContent}${i.ariaChecked === 'true' ? '*' : ''}`).join(','); const lands = async (was) => { for (let k = 0; k < 150; k++) { await wait(100); const n = __mv.v(); if (n && n !== was && !n.paused && !n.seeking && n.readyState > 2) return; } };
             const r = {}, v = __mv.v(); v.currentTime = 40; for (let k = 0; k < 100 && v.seeking; k++) await wait(100); const l = items(); r.first = [names(l), await sound()]; const at = v.currentTime; l[1].click(); await lands(v); r.moved = __mv.v().currentTime - at; let m = items(); r.second = [names(m), await sound()]; __mv.b('Soundtrack').click();
@@ -5935,7 +5940,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         // a catalogue's record in Music, and an item of the Archive (walk_music.rs)
         "mr" | "mu" => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
         // Movies' posters, backdrops and stills
-        "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
+        "ma" | "mb" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| commonty_app_photos::photos::fit_size(d)).ok_or("no such picture")?;
             Ok((walk_fitted().get(id, size, |s| walk_edited(id, walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
