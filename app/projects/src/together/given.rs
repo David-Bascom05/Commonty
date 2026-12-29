@@ -21,7 +21,7 @@ pub(super) struct Given {
     pub untold: bool,
 }
 
-const WRITE: u8 = 3;
+pub(super) const WRITE: u8 = 3;
 
 impl Seat {
     pub(super) fn level(&self) -> u8 {

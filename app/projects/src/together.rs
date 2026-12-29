@@ -4,6 +4,7 @@
 //! files of its own (log.rs), first in its account's own saves; here, behind
 //! the window, they are carried into the namespace and the others' brought.
 //! Who is in a team and what they may do is the space's access record.
+pub mod aside;
 pub mod given;
 pub mod pictures;
 

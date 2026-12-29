@@ -63,6 +63,7 @@ const APP = `(() => {
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
+      aside: () => ({ teams: window.__aside ?? [] }), putBack: () => { window.__aside = window.__aside.filter((t) => t.id !== a.team); return {}; },
       guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
       create: () => ({ id: "i99", key: "HM-99" }),
       saveView: () => { const v = window.__views?.find((x) => x.id === a.id); if (v) Object.assign(v, { name: a.name, mine: a.mine, filter: a.filter, group: a.group, swimlane: a.lanes, order: a.order, layout: a.layout, hide: a.hide }); return {}; },
@@ -1111,6 +1112,25 @@ async function begun(p) {
     window.__drafts = {}; await lock();
     return found; })()`);
 }
+// A team that fell out of the list is offered with a way back, and nothing is
+// put back before the person says so
+async function putBack(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), space = await import("./space.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("put back: " + what); };
+    const go = async () => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "mine" } }); await wait(); };
+    const id = "ab".repeat(32), said = () => window.__sent.filter((a) => a.do === "putBack");
+    await go(); no("offered with none", !$(".pj-aside"));
+    window.__spaces = { current: null, spaces: [{ id: null, name: "ann", title: "ann", kind: "person", sections: ["files"] }, { id, name: "lakehouse", title: "lakehouse", kind: "family", sections: ["files"] }] }; await space.loadSpaces();
+    window.__aside = [{ id: "B", name: "A boat with a name that is a good deal longer than a menu is wide", space: id }, { id: "S", name: "Shed", space: id }]; await go();
+    const nav = $(".pj-nav"), rows = [...document.querySelectorAll(".pj-aside")];
+    no("not offered: " + nav.textContent, nav.textContent.includes("Teams not in your list") && rows.length === 2);
+    const wide = nav.getBoundingClientRect(), b = rows[0].querySelector("c-button").getBoundingClientRect(); no("its button is cut off", nav.scrollWidth <= nav.clientWidth && b.right <= wide.right + 1);
+    rows[0].querySelector("c-button button").click(); await wait();
+    const veil = $(".c-veil"); no("it does not say who will see it: " + veil?.textContent, veil?.textContent.includes("Everyone in lakehouse will see")); no("put back unasked", !said().length);
+    [...veil.querySelectorAll("button")].find((x) => x.textContent.trim() === "Put back").click(); await wait();
+    no("not put back", said().length === 1 && said()[0].team === "B" && document.querySelectorAll(".pj-aside").length === 1 && !$(".c-veil"));
+    delete window.__aside; delete window.__spaces; await space.loadSpaces(); await go(); return found; })()`);
+}
 // An issue opened from the inbox is opened at what was said there, which is
 // marked; opened again there is nothing new. An issue handed back says so
 async function told(p) {
@@ -1191,7 +1211,7 @@ async function moved(p) {
 await look({
   app: APP,
   views,
-  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled, told] },
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished, begun, moved, reminded, settled, told, putBack] },
   also: async (p, mode, width) => {
     if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);

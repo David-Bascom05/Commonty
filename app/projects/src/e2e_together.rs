@@ -449,3 +449,72 @@ fn teams_made_one_after_the_other_all_reach_the_others() {
     let there: Vec<Value> = teams(&p.ravi).iter().map(|t| t["name"].clone()).collect();
     assert!(names.iter().all(|n| there.contains(&json!(n))), "{there:?}");
 }
+
+// as a round that ended after the team was made once left it: made, kept in the
+// person's storage, and gone from the device's list before it was carried
+fn dropped(d: &Device, name: &str, prefix: &str, space: &str) -> String {
+    round(d);
+    let s = d.this_sitting().unwrap();
+    let list = d.saves(crate::APP);
+    let before = list.read_here(".commonty/projects/shared").unwrap().unwrap_or_else(|| b"{}".to_vec());
+    s.memory(|o: &mut crate::Open| o.carrying = true).unwrap();
+    let team = id(ask(d, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": space })));
+    ask(d, json!({ "do": "create", "team": team, "title": format!("{name}'s first") }));
+    list.keep_here(".commonty/projects/shared", &before).unwrap();
+    s.memory(|o: &mut crate::Open| (o.carrying, o.again) = (false, false)).unwrap();
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    round(d);
+    team
+}
+
+#[test]
+fn a_team_that_fell_out_of_the_list_comes_back_when_its_maker_asks() {
+    let p = people("member");
+    let names = |d: &Device| teams(d).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let aside = |d: &Device| ask(d, json!({ "do": "aside" }))["teams"].clone();
+    ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family }));
+    assert_eq!(aside(&p.ann), json!([]));
+    let boat = dropped(&p.ann, "Boat", "BT", &p.family);
+    round(&p.ravi);
+    assert_eq!((names(&p.ann), names(&p.ravi)), (vec!["House".to_string()], vec!["House".to_string()]));
+    // offered to whoever made it, and to nobody else; nothing goes by itself
+    assert_eq!(aside(&p.ann), json!([{ "id": boat, "name": "Boat", "space": p.family }]));
+    assert_eq!(aside(&p.ravi), json!([]));
+    assert!(handle(&p.ravi, &json!({ "do": "putBack", "team": boat })).is_err());
+    ask(&p.ann, json!({ "do": "putBack", "team": boat }));
+    assert_eq!((names(&p.ann).len(), aside(&p.ann)), (2, json!([])));
+    for d in [&p.ann, &p.ravi] {
+        round(d);
+    }
+    assert!(names(&p.ravi).contains(&"Boat".to_string()));
+    let all = ask(&p.ravi, json!({ "do": "list", "team": boat, "scope": "" }));
+    assert_eq!(all["rows"].as_object().unwrap().values().map(|r| r["title"].clone()).collect::<Vec<_>>(), ["Boat's first"]);
+    // still there after a lock
+    p.ann.lock(Why::Asked);
+    p.ann.unlock(Some(PIN)).unwrap();
+    assert_eq!(names(&p.ann).len(), 2);
+}
+
+#[test]
+fn a_team_of_a_family_the_person_left_does_not_come_back() {
+    let p = people("member");
+    // (the family's first team brings him its keys)
+    ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family }));
+    round(&p.ann);
+    round(&p.ravi);
+    let shed = id(ask(&p.ravi, json!({ "do": "newTeam", "name": "Shed", "prefix": "SH", "space": p.family })));
+    round(&p.ravi);
+    round(&p.ann);
+    assert!(teams(&p.ann).iter().any(|t| t["name"] == "Shed"));
+    let boat = dropped(&p.ravi, "Boat", "BT", &p.family);
+    assert_eq!(ask(&p.ravi, json!({ "do": "aside" }))["teams"].as_array().unwrap().len(), 1);
+    org(&p.ann, json!({ "do": "remove", "id": p.family, "person": hex::encode(p.ravi.account_key().unwrap()), "pin": PIN }));
+    round(&p.ravi);
+    p.ravi.lock(Why::Asked);
+    p.ravi.unlock(Some(PIN)).unwrap();
+    assert_eq!(ask(&p.ravi, json!({ "do": "aside" }))["teams"], json!([]));
+    for team in [shed, boat] {
+        assert!(handle(&p.ravi, &json!({ "do": "putBack", "team": team })).is_err());
+    }
+}
