@@ -11,6 +11,7 @@ import "../../kit/codebox.js";
 import "../../kit/pin.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
+import * as device from "../../here.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
@@ -171,7 +172,8 @@ export const passwordsSettings = {
       em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
       list.push(em);
       const parts = [sets("General", rows(...list))];
-      const here = [];
+      // the entries and the files attached to them, opened here or not
+      const here = [el("c-row", { icon: "laptop", title: "All entries and their files", end: device.button([{ app: "passwords", id: "all", title: "Passwords" }]) })];
       if (s.open) {
         const close = el("c-row", { icon: "padlock", title: "Close now", action: "Close" });
         close.onaction = async () => { if (await settleEdits()) act({ do: "close" }, "Closed"); };
