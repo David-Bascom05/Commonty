@@ -1017,9 +1017,11 @@ fn pick_picture(app: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
 
 #[cfg(target_os = "android")]
 fn pick_picture(_: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
-    let picked = commonty_app_device::android::pick_files(commonty_shared_pdf::MOST_PICTURE)
-        .map_err(|e| if e.starts_with("too large") { "This picture is larger than 50 MB.".to_string() } else { e })?;
-    Ok(picked.into_iter().next().map(|(_, bytes)| bytes))
+    const PICTURE_MOST: u64 = commonty_shared_pdf::MOST_PICTURE as u64;
+    let mut picked = commonty_app_device::android::pick_files()?;
+    picked.truncate(1);
+    let read = commonty_shared_take::picked::read_whole(&picked, PICTURE_MOST, "This picture is larger than 50 MB.")?;
+    Ok(read.into_iter().next().map(|(_, bytes)| bytes))
 }
 
 /// Saved where the person picks, in the system's dialog
