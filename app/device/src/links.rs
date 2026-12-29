@@ -422,7 +422,8 @@ impl Device {
                     return Err("A link to this opens once".into());
                 }
                 if from.is_empty() || wants.is_empty() {
-                    return Err("There is nothing in it to share".into());
+                    let leaves = crate::hooks::link_leaves(self, app, from).map(|l| format!(". {l}")).unwrap_or_default();
+                    return Err(format!("There is nothing in it to share{leaves}"));
                 }
                 if wants.len() > MOST_FILES {
                     return Err(format!("A link shows at most {MOST_FILES} files"));
@@ -732,7 +733,8 @@ impl Device {
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": files, "size": size,
                 "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "own": r.edition > 0, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
-                "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
+                "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready"),
+                "leaves": crate::hooks::link_leaves(self, &r.app, &r.from) }));
         }
         Ok(out)
     }

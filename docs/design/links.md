@@ -231,10 +231,14 @@ What waits whole is never dropped for its age.
   What is saved is a text file, `Artist - Title` a line, which Commonty's own
   playlist import and other players read.
 - The link follows the playlist. Songs in Trash are not in it.
+- Nor are songs of a library others share, a family's: they are not one person's
+  to tell of. The person is told how many are left out, where the link is made
+  and in the list of links; whoever opens it is not.
 
 | Threat | Test |
 | --- | --- |
 | A link to a list gives the music, or tells of songs beside it | `a_playlist_opens_as_words_and_holds_nothing_of_the_music` |
+| It tells of a family's songs, or leaves them out unsaid | `a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash` |
 
 ## Pages
 

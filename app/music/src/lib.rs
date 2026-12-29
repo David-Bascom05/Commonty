@@ -66,6 +66,9 @@ impl Service for Music {
     fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
         Some(music_links::linked(device, from))
     }
+    fn link_leaves(&self, device: &Device, from: &[String]) -> Option<String> {
+        music_links::leaves(device, from)
+    }
     // no longer a member of the account: not even a queue kept whole plays on
     fn revoked(&self, _: &commonty_app_device::device::Device) {
         music::revoked();

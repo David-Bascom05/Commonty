@@ -33,6 +33,9 @@ pub fn links(action: &Value) -> Result<Value, String> {
             if action["opens"] == 1 {
                 (l["times"], l["until"], l["adds"]) = (json!(1), action["until"].clone(), json!(false));
             }
+            if action["app"] == "music" {
+                l["leaves"] = json!("2 songs are from a shared library, so the link leaves them out");
+            }
             all.insert(0, l);
             made = json!("2");
         }

@@ -52,6 +52,8 @@ fn a_playlist_opens_as_words_and_holds_nothing_of_the_music() {
     let all = format!("{}{}", serde_json::to_string(&shown.items[0].about).unwrap(), songs);
     assert!([&low, &high, &beside].iter().all(|i| !all.contains(i.as_str())) && !all.contains("Not in it"));
 
+    assert_eq!(link(d, &id).unwrap()["leaves"], Value::Null, "all of it is one's own");
+
     // another device that never showed Music knows as well what is in it
     known_to_both(&w, &id);
     let there = link(&w.phone, &id).unwrap();
