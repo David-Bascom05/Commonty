@@ -15,7 +15,7 @@ use commonty_translate::standin::Plan;
 use commonty_translate::{Engine, Error, Lang};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1038,4 +1038,80 @@ fn typed_text_the_translator_breaks_at_says_why_and_a_talk_refuses_it() {
     ask(&t, json!({ "do": "start" }));
     assert!(t.handle(&json!({ "do": "write", "text": TYPED })).is_err());
     assert!(t.running() && p.mic.load(Ordering::SeqCst));
+}
+
+// how often the models were read, and a read that waits until it is let go on
+struct Reads {
+    begun: Arc<AtomicUsize>,
+    go: std::sync::mpsc::Sender<()>,
+}
+
+fn reading(dir: &Path) -> (Arc<Translate>, Reads) {
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (begun, wait) = (Arc::new(AtomicUsize::new(0)), Mutex::new(wait));
+    let count = begun.clone();
+    let load = Box::new(move |_: &Path| {
+        count.fetch_add(1, Ordering::SeqCst);
+        wait.lock().unwrap().recv().unwrap();
+        Engine::stand_in(Plan::default())
+    });
+    let phone = Arc::new(phone());
+    let t = Arc::new(Translate::new(dir.into(), manifest(), load, Box::new(Shared(phone.clone()))));
+    phone.to.set(Arc::downgrade(&t)).unwrap();
+    (t, Reads { begun, go })
+}
+
+fn soon(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_models_are_read_once_when_the_screen_opens_and_start_waits_for_that_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, r) = reading(dir.path());
+    // it answers at once, and asked twice it reads once
+    ask(&t, json!({ "do": "warm" }));
+    ask(&t, json!({ "do": "warm" }));
+    soon("read", || r.begun.load(Ordering::SeqCst) == 1);
+    let starter = { let t = t.clone(); std::thread::spawn(move || ask(&t, json!({ "do": "start" }))["running"].clone()) };
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(state(&t)["running"], false);
+    r.go.send(()).unwrap();
+    assert_eq!(starter.join().unwrap(), true);
+    ask(&t, json!({ "do": "stop" }));
+    // a second talk, a finished one closed: still the same read
+    ask(&t, json!({ "do": "clear" }));
+    assert_eq!(ask(&t, json!({ "do": "start" }))["running"], true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(r.begun.load(Ordering::SeqCst), 1);
+    // the screen left: their memory is given back, so the next one reads again
+    ask(&t, json!({ "do": "leave" }));
+    r.go.send(()).unwrap();
+    ask(&t, json!({ "do": "start" }));
+    assert_eq!(r.begun.load(Ordering::SeqCst), 2);
+    ask(&t, json!({ "do": "stop" }));
+}
+
+#[test]
+fn a_screen_left_or_files_deleted_while_the_models_are_read_keep_none() {
+    for how in ["leave", "delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        with_files(dir.path());
+        let (t, r) = reading(dir.path());
+        ask(&t, json!({ "do": "warm" }));
+        soon("read", || r.begun.load(Ordering::SeqCst) == 1);
+        ask(&t, json!({ "do": how }));
+        r.go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        with_files(dir.path());
+        // had they been kept, this would read nothing
+        ask(&t, json!({ "do": "warm" }));
+        soon("read again", || r.begun.load(Ordering::SeqCst) == 2);
+        r.go.send(()).unwrap();
+    }
 }

@@ -146,6 +146,10 @@ pub struct Translate {
     drained: Mutex<Option<Receiver<()>>>,
     /// one start at a time
     starting: Mutex<()>,
+    /// the models are read once, whoever asks first; the others wait
+    loading: Mutex<()>,
+    /// they are being read before anybody needs them
+    warming: AtomicBool,
     /// held by a stop until the microphone is closed and the engine let go:
     /// `running` is false before that. A start only waits for it, and never
     /// holds it, so a lock waits for no start
@@ -188,6 +192,8 @@ impl Translate {
             engine: Mutex::default(),
             drained: Mutex::default(),
             starting: Mutex::default(),
+            loading: Mutex::default(),
+            warming: AtomicBool::new(false),
             stopping: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
@@ -244,6 +250,7 @@ impl Translate {
 
     // the models read, which takes seconds, and kept
     fn loaded(&self) -> Result<Arc<Engine>, String> {
+        let _one = lock(&self.loading);
         if let Some(engine) = self.engine() {
             return Ok(engine);
         }
@@ -343,9 +350,7 @@ impl Translate {
                 Err(e) => lock(&self.typed).failed(next.of, e),
             }
         }
-        if self.left.swap(false, Ordering::SeqCst) && !self.running() {
-            self.unload();
-        }
+        self.let_go();
     }
 
     // one load at a time, and none kept past a lock
@@ -365,12 +370,52 @@ impl Translate {
     // the engine given back, now or when the typed text in work is done
     fn rest(&self) {
         self.left.store(true, Ordering::SeqCst);
-        if !lock(&self.typed).working && self.left.swap(false, Ordering::SeqCst) {
+        self.let_go();
+    }
+
+    // the models' memory given back, if the screen was left and nobody is at
+    // work with them; else whoever is asks this when done
+    fn let_go(&self) {
+        let used = self.running() || self.warming.load(Ordering::SeqCst) || lock(&self.typed).working || self.starting.try_lock().is_err();
+        if !used && self.left.swap(false, Ordering::SeqCst) {
             self.unload();
         }
     }
 
+    // the screen is open, and what it is for needs the models: reading them
+    // takes about ten seconds, which Start or the first text then need not wait
+    fn warm(self: &Arc<Self>) -> Result<(), String> {
+        self.able()?;
+        self.left.store(false, Ordering::SeqCst);
+        if self.engine().is_some() || self.warming.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !self.aside(|me| {
+            // what fails here is said by the one who needs them
+            if let Err(e) = me.loaded() {
+                eprintln!("translate: not read ahead: {e}");
+            }
+            me.warming.store(false, Ordering::SeqCst);
+            // locked, or the files deleted, while they were read
+            if me.over.load(Ordering::SeqCst) || !me.manifest.ready(&me.models()) {
+                me.unload();
+            }
+            me.let_go();
+        }) {
+            self.warming.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
+        self.left.store(false, Ordering::SeqCst);
+        let begun = self.begin();
+        // refused, or the screen left meanwhile
+        self.let_go();
+        begun
+    }
+
+    fn begin(self: &Arc<Self>) -> Result<(), String> {
         self.able()?;
         let _one = lock(&self.starting);
         if self.over.load(Ordering::SeqCst) {
@@ -785,7 +830,10 @@ impl Translate {
         if self.running() || self.download.running.load(Ordering::SeqCst) {
             return Err("Stop first.".into());
         }
-        match std::fs::remove_dir_all(self.models()) {
+        let gone = std::fs::remove_dir_all(self.models());
+        // read ahead, they may be in memory
+        self.unload();
+        match gone {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
@@ -902,14 +950,15 @@ impl Translate {
                 }
             }
             "start" => self.start()?,
+            "warm" => self.warm()?,
             "stop" => self.stop(),
             "again" => self.again(action["line"].as_u64().ok_or("no line")?)?,
-            // the screen closed on a finished talk: its words go
+            // the screen closed on a finished talk: its words go; the models stay
+            // for the next one while the screen is open
             "clear" if !self.running() => {
                 self.hush();
                 lock(&self.talk).clear(None);
                 lock(&self.typed).clear();
-                self.rest();
             }
             "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
             // the screen was left: a talk goes on, an idle engine does not
