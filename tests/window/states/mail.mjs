@@ -14,7 +14,7 @@ const APP = `(() => {
   // the first is the newest of three
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
-  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
+  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "", label: "verified" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
@@ -38,7 +38,7 @@ const APP = `(() => {
       // the first word of its password is what comes of it
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: 0,
         token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
@@ -201,6 +201,17 @@ await look({
       // a long one: its middle is behind one line, an unread one stands
       await p.run("window.__long = 12");
       await mail();
+      await row("30");
+      // a mailing from a sender that was checked is left by the link it names, asked for as any
+      const leave = `[...document.querySelectorAll(".sender c-button")].find((b) => b.label === "Unsubscribe")`;
+      await see(`Boolean(${leave})`, "a mailing has no Unsubscribe");
+      await p.run(`${leave}.click()`);
+      await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "Unsubscribe does not ask first");
+      await p.run(`document.querySelector(".ask-open .go").click()`);
+      await see(`window.__mail.some((a) => a.do === "openLink" && a.id === "30" && a.index === 0)`, "Unsubscribe does not open the link");
+      await row("2");
+      await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
+      if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
       await row("30"); await pause(); await row("1");
       const lines = `document.querySelectorAll(".turn").length`;
       await see(`${lines} === 3 && document.querySelector(".earlier")?.label === "9 earlier messages"`, "a long conversation's middle is not behind one line");

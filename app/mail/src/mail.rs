@@ -917,6 +917,7 @@ impl MailExt for Device {
                     text: shown.text,
                     html: shown.html,
                     links: shown.links,
+                    unsubscribe: shown.unsubscribe,
                     parts: shown.parts,
                     emoji: shown.emoji,
                     attachments: shown.attachments,
