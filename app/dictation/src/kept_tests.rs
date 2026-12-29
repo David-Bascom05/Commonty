@@ -238,6 +238,18 @@ fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Re
 }
 
 #[test]
+fn a_tone_is_for_texts_typed_into_other_apps_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let mut account = ask(&d, json!({ "do": "state" })).unwrap()["account"].clone();
+    account["tone"] = json!("small");
+    ask(&d, json!({ "do": "setAccount", "account": account })).unwrap();
+    assert_eq!(given_to_type(&d, || {}).unwrap(), "good morning");
+    begin_as(&d, Kind::Dictation);
+    assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"], "Good morning.", "the Record page");
+}
+
+#[test]
 fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_when_turned_off() {
     register();
     let tmp = tempfile::tempdir().unwrap();

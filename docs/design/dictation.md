@@ -125,7 +125,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | | Built | Not built |
 |---|---|---|
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Flow notices by itself when a word is typed over in another app. Here the person says so: after a correction in the history, or with the corrected word selected in another app and "learn this", it asks whether to always write it so |
-| Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
+| Tone per app | Full sentences, no full stop at the end, or small letters as well: one choice for all apps, and one of its own for each app dictated into lately (A tone per app). Also per app: cleaned up, as heard, code, or never | By kind of app (Flow: personal, work, email), small letters in other languages than English, and a tone on Android. On Wayland only the one choice for all apps holds |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-a tone per app, words learnt from corrections in other apps without a word being said, and the command shortcut on macOS.
+words learnt from corrections in other apps without a word being said, and the command shortcut on macOS.
 
 ## Engines
 
@@ -541,6 +541,21 @@ all of them.
   than twice as long; otherwise the raw text is typed and the pill says
   "Cleaned version looked wrong". Tested with injection-style dictations.
 - Clean-up off: no model is loaded at all.
+
+### A tone per app
+
+Dictation settings, Tone (`core/voice/src/tone.rs`): "See you at five.", "See you at five" or "see you at five", for all other apps
+and for each app dictated into lately. Kept in the account's settings, beside the line breaks.
+
+- By rule, on this device, before the text is typed: no model is asked, so it is the same with none on the device, costs no
+  wait, and the text goes to nobody. No word is changed; the history has the text as it was typed, and as it was heard.
+- Only the full stop at the very end goes, never "?", "!", "..." or the dot of "p.m." and "etc.". Where the next dictation is
+  known to follow right behind (X11), the stop comes back between the two.
+- Small letters in English only (German writes its nouns with capitals), and only for everyday words at the beginning of a
+  sentence. "I", what may be a name ("Will", "New York"), the person's own words, and any word not known here keep theirs.
+- Never in a terminal, where it is known for one. Wayland does not say which app it is: the choice for all other apps holds there,
+  a terminal included, since no word changes and nothing is run by it.
+- Only for text typed into other apps: not for the Record page, notes, meetings, or what is spoken to AI and Monty.
 
 ## Languages
 

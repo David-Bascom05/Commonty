@@ -114,11 +114,11 @@ impl Api<'_> {
     }
 
     fn apps(&self, account: &Account) -> Vec<Value> {
-        let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
+        let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().chain(account.tones.keys()).cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
         // as the system wrote it last, before the key it is kept under
         names.sort_by_cached_key(|n| app_key(n));
         names.dedup_by_key(|n| app_key(n));
-        names.iter().map(|n| json!({ "app": n, "key": app_key(n), "lines": account.takes_lines(Some(n)) })).collect()
+        names.iter().map(|n| json!({ "app": n, "key": app_key(n), "lines": account.takes_lines(Some(n)), "tone": account.tones.get(&app_key(n)) })).collect()
     }
 
     /// How long the account keeps dictations. None: its settings are there and cannot be read now, so nothing is deleted by them.
@@ -263,6 +263,10 @@ impl Api<'_> {
                 if a.line_breaks.len() > 500 || a.line_breaks.keys().any(|n| n.len() > 100 || n.chars().any(char::is_control)) {
                     return Err("too many apps, or a name that is not one".into());
                 }
+                if a.tones.len() > 500 || a.tones.keys().any(|n| n.len() > 100 || n.chars().any(char::is_control)) {
+                    return Err("too many apps, or a name that is not one".into());
+                }
+                a.tones = std::mem::take(&mut a.tones).into_iter().map(|(app, t)| (app_key(&app), t)).collect();
                 a.join_line_breaks();
                 a.edited = self.now;
                 // the page may show what is not theirs while the real ones cannot be read: those are not written over
@@ -765,15 +769,25 @@ pub mod tests {
             a.keep_dictation(&Record { app: Some(app.into()), ..record(id, 1_000_000) }).unwrap();
         }
         let state = || a.run(&json!({ "do": "state" })).unwrap();
-        assert_eq!(state()["apps"], json!([{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }]));
+        assert_eq!(state()["apps"], json!([{ "app": "Slack", "key": "slack", "lines": false, "tone": null }, { "app": "thunderbird", "key": "thunderbird", "lines": true, "tone": null }]));
         let mut account = state()["account"].clone();
         account["line_breaks"]["slack"] = json!(true);
         a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
-        assert_eq!(state()["apps"][0], json!({ "app": "Slack", "key": "slack", "lines": true }));
+        assert_eq!(state()["apps"][0], json!({ "app": "Slack", "key": "slack", "lines": true, "tone": null }));
         // taken back under another spelling: refused, and kept once
         account["line_breaks"]["SLACK"] = json!(false);
         a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
         assert_eq!((&state()["apps"][0]["lines"], &state()["account"]["line_breaks"]), (&json!(false), &json!({ "slack": false })));
+        // a tone of its own, and back to that of all others
+        account["tones"]["Slack"] = json!("small");
+        a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
+        assert_eq!((&state()["apps"][0]["tone"], &state()["account"]["tones"]), (&json!("small"), &json!({ "slack": "small" })));
+        account["tones"] = json!({});
+        a.run(&json!({ "do": "setAccount", "account": account.clone() })).unwrap();
+        assert_eq!(state()["apps"][0]["tone"], json!(null));
+        let mut bad = account.clone();
+        bad["tones"]["bad\u{7}"] = json!("small");
+        assert!(a.run(&json!({ "do": "setAccount", "account": bad })).is_err());
         account["line_breaks"]["bad\u{7}"] = json!(true);
         assert!(a.run(&json!({ "do": "setAccount", "account": account })).is_err());
     }
