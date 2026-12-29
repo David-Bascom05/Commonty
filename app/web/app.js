@@ -771,16 +771,30 @@ async function openedByCode() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openedByNote(); openNote(); } });
 
-// a mail's notice pressed on the phone: the message, and what was asked. The
-// phone gives it once: locked as it comes, it is kept until the unlock
-let pressed = null;
+// mails' notices pressed on the phone: the message, and what was asked, one
+// after the other. The phone keeps each until the page says it is done: what a
+// lock takes away comes again after the unlock
+let noting = false, noteAgain = false;
 async function openedByNote() {
   if (!status?.unlocked) return;
-  try { pressed = await invoke("opened_note") ?? pressed; } catch { return; } // locked meanwhile: asked again once it is not
-  if (!pressed || !status?.unlocked) return;
-  const { id, act } = pressed;
-  pressed = null;
-  go("mail", { open: id, act });
+  if (noting) { noteAgain = true; return; }
+  noting = true;
+  try {
+    let done = null;
+    do {
+      noteAgain = false;
+      const note = await invoke("opened_note", { done });
+      done = note && status?.unlocked && await shown(note) ? note : null;
+    } while ((done || noteAgain) && status?.unlocked);
+  } catch { /* locked meanwhile: asked again once it is not */ }
+  noting = false;
 }
+// true once Mail did what was asked, or could not; false when the app locked
+const shown = ({ id, act }) => new Promise((said) => {
+  const locked = () => end(false), late = setTimeout(() => end(true), 30000);
+  const end = (is) => { clearTimeout(late); window.removeEventListener("commonty-locked", locked); said(is); };
+  window.addEventListener("commonty-locked", locked);
+  go("mail", { open: id, act, did: () => end(Boolean(status?.unlocked)) });
+});
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

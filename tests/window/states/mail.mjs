@@ -104,9 +104,11 @@ const APP = `(() => {
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
   })(answers.mail);
-  // a notice pressed on the phone, taken once
-  answers.opened_note = () => { const n = window.__note ?? null; window.__note = null; return n; };
+  // notices pressed on the phone, each there until the page has done it
+  window.__notes = [];
+  const pressed = (done) => { if (done && !window.__shut) window.__notes = window.__notes.filter((n) => n.id !== done.id || n.act !== done.act); return window.__shut ? Promise.reject("locked") : Promise.resolve(structuredClone(window.__notes[0] ?? null)); };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "opened_note") return pressed(args.done);
     if (name === "mail") {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
@@ -1052,7 +1054,7 @@ await look({
         await p.run(`document.querySelector("#view .label-field")?.remove()`);
         // its notice pressed: from another folder, and for a message that is
         // only now taken in
-        const notice = (act) => p.run(`window.__note = { id: "1", act: "${act}" }; document.dispatchEvent(new Event("visibilitychange"))`);
+        const notice = (act) => p.run(`window.__notes = [{ id: "1", act: "${act}" }]; document.dispatchEvent(new Event("visibilitychange"))`);
         await mail();
         await press("Sent");
         await notice("reply");
@@ -1066,6 +1068,14 @@ await look({
         await see(there("1"), "Undo does not bring back what a notice archived");
         await notice("open");
         await see(shows("About the boiler", "1"), "a notice does not open its message");
+        await see("!window.__notes.length", "a notice done is not let go");
+        // two at once, before the page asks
+        await mail();
+        await p.run(`window.__notes = [{ id: "1", act: "archive" }, { id: "2", act: "archive" }]; document.dispatchEvent(new Event("visibilitychange"))`);
+        await see(`!window.__notes.length && !${there("1")} && !${there("2")}`, "of two notices at once only one is archived");
+        await p.run(`(async () => { for (const id of ["1", "2"]) await window.__TAURI__.core.invoke("mail", { action: { do: "markAll", ids: [id], archived: false } }); })()`);
+        await mail();
+        await see(`${there("1")} && ${there("2")}`, "the two are not back");
         await mail();
       }
       await row("2");

@@ -142,7 +142,7 @@ crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, ind
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
 crate::commands: pub fn opened_code() -> Option<String>
-crate::commands: pub fn opened_note(device: State<'_, Device>) -> Result<Option<Noted>, String>
+crate::commands: pub fn opened_note(device: State<'_, Device>, done: Option<Noted>) -> Result<Option<Noted>, String>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
 crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
