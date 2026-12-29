@@ -5,13 +5,14 @@
 use crate::prelude::*;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::{Answer, Http, Transport};
+use commonty_accounts::users::hex32;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::SignIn;
 use commonty_app_core::org::Org;
 use commonty_app_device::device::Device;
-use commonty_app_device::signin::Config;
+use commonty_app_device::signin::{Config, Speak};
 use commonty_app_device::testing::{first_invite, serve_box, ssh_key, Kind};
 use commonty_app_keystore::FileStore;
 use commonty_app_device::testing::{box_gate, place_id, runtime};
@@ -35,6 +36,14 @@ impl Transport for Cut {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
         if self.1.load(SeqCst) { Err("no network".into()) } else { self.0.call(method, path, body) }
     }
+}
+
+// david owns the space with ann, by the yes of his device
+fn david_too(ann: &Device, id: &str) {
+    let david = ann.fresh_state().unwrap().account_named("david").unwrap();
+    let way = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    let op = json!({ "do": "add", "key": hex::encode(david), "role": "owner" });
+    ann.users().unwrap().comes_in(&hex32(id).unwrap(), (&ann.account_key().unwrap(), &Speak(way.as_ref())), (&david, &SigningKey::from_bytes(&[6; 32])), &op).unwrap();
 }
 
 // `then` gets the device, how to start it anew on its folder, and the cut
@@ -657,7 +666,7 @@ fn a_rename_the_space_refuses_is_said_and_let_go() {
         ann.set_setting("space", &json!(id)).unwrap();
         let t = ann.things().unwrap().remove(0);
         let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
-        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        david_too(&ann, id);
         let _ = org(json!({ "do": "leave", "id": id }));
         ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": t.namespace, "from": t.name, "to": "other.txt" }] })).unwrap()).unwrap();
         within("said", || {
@@ -680,7 +689,7 @@ fn the_list_of_a_space_goes_with_the_membership() {
         let lists = || files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.ends_with(format!("shared/lists/{id}.sealed"))).count();
         assert_eq!(lists(), 1);
         let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
-        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        david_too(&ann, id);
         // made, though what is shown of it after is refused to one who left
         let _ = org(json!({ "do": "leave", "id": id }));
         assert_eq!(org(json!({ "do": "spaces" })).unwrap()["spaces"].as_array().map(Vec::len), Some(1), "out of it");
@@ -794,7 +803,7 @@ fn a_shared_file_kept_here_opens_though_it_never_was() {
         cut.store(false, SeqCst);
         reached(&ann);
         let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
-        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        david_too(&ann, id);
         let _ = org(json!({ "do": "leave", "id": id }));
         within("out of the space, they go", || { let _ = ann.things(); copies(&ann) == 0 });
     });
@@ -809,7 +818,7 @@ fn an_opened_shared_file_goes_with_the_membership() {
         let plan = ann.things().unwrap().remove(0).namespace.unwrap();
         assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some());
         let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
-        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        david_too(&ann, id);
         let _ = org(json!({ "do": "leave", "id": id }));
         cut.store(true, SeqCst);
         assert!(ann.space_view("plan.txt", Some(&plan)).unwrap().text.is_some(), "no answer is not a no");
