@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -174,6 +175,8 @@ pub struct Joins {
     // an interface is only opened, never asked for: whoever can ask the
     // person makes it
     opens_only: bool,
+    // the device's one way through the system is the locked network's
+    app_only: Arc<AtomicBool>,
 }
 
 impl Joins {
@@ -181,6 +184,16 @@ impl Joins {
     /// the system from when the app has made the interface
     pub fn made_by_others() -> Joins {
         Joins { opens_only: true, ..Joins::default() }
+    }
+
+    /// A phone has one VPN at a time. While the locked network's service has
+    /// it, whatever this app is on itself is in the app alone, an
+    /// organisation's network above all; the person's choice is kept
+    pub fn in_app_only(&self, only: bool) {
+        if self.app_only.swap(only, SeqCst) != only {
+            // joined again the way that is left
+            self.joined.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
     }
 
     /// What is kept in `dir`, and the saved forwards' ports taken now
@@ -210,10 +223,10 @@ impl Joins {
     pub fn keep(&self, router: Arc<Router>) -> impl std::future::Future<Output = ()> + Send + 'static {
         let (joined, listening, settings) = (self.joined.clone(), self.listening.clone(), self.settings.clone());
         let ports = Ports { held: self.held.clone(), down: self.down.clone() };
-        let opens_only = self.opens_only;
+        let (opens_only, app_only) = (self.opens_only, self.app_only.clone());
         async move {
             loop {
-                keep_joined(&router, &joined, &listening, &settings, &ports, opens_only).await;
+                keep_joined(&router, &joined, &listening, &settings, &ports, opens_only, &app_only).await;
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
@@ -361,7 +374,7 @@ impl Joins {
         let anothers = system::anothers();
         #[cfg(not(windows))]
         let anothers = false;
-        json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered(), "systemAnothers": anothers })
+        json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered(), "appOnly": self.app_only.load(SeqCst), "systemAnothers": anothers })
     }
 }
 
@@ -456,21 +469,23 @@ async fn keep_joined(
     settings: &Arc<Mutex<Settings>>,
     ports: &Ports,
     opens_only: bool,
+    app_only: &AtomicBool,
 ) {
     let s = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let system = s.system && !app_only.load(SeqCst);
     let local: Vec<(NetId, String)> = router.local_nodes();
     joined.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, (how, _)| {
         // one that ended by itself is joined anew, and one in the app only
         // for want of an interface once that is there
-        let made = opens_only && s.system && matches!(how, Joined::InApp) && system::made(router, &k.0, &k.1);
-        local.contains(k) && !made && !matches!(how, Joined::System(_, h) if h.over())
+        let made = opens_only && system && matches!(how, Joined::InApp) && system::made(router, &k.0, &k.1);
+        local.contains(k) && !made && !matches!(how, Joined::System(_, h) if h.over() || !system)
     });
     let missing: Vec<(NetId, String)> = {
         let j = joined.lock().unwrap_or_else(|e| e.into_inner());
         local.iter().filter(|k| !j.contains_key(*k)).cloned().collect()
     };
     for (id, node) in missing {
-        let how = if s.system && (!opens_only || system::made(router, &id, &node)) { system::join(router, &id, &node).await } else { None };
+        let how = if system && (!opens_only || system::made(router, &id, &node)) { system::join(router, &id, &node).await } else { None };
         let entry = match how {
             Some((iface, held)) => (Joined::System(iface, held), None),
             None => {
@@ -813,6 +828,37 @@ mod tests {
         let ports = Ports { held: again.held.clone(), down: again.down.clone() };
         assert!(ports.take((f.local, Proto::Udp)).is_some());
         assert!(again.down.lock().unwrap().is_empty());
+    }
+
+    // while the locked network's service has a phone's one VPN
+    #[tokio::test]
+    async fn what_the_app_is_on_itself_is_in_the_app_alone_while_the_phones_vpn_is_anothers() {
+        use commonty_network::rules::{Entry, Kind, Network, Role};
+        use commonty_transport::{mem::Hub, NodeKey, Roster};
+        let entry = Entry { name: "phone".into(), owner: "alice".into(), carrier: NodeKey([1; 32]), device: None, role: Role::Full, hosted: false };
+        let net = Network::new(NetId::of("member", &[7; 32]), Kind::Member, "acme", vec![entry]);
+        let router = Router::new(Hub::new().node(NodeKey([1; 32]), Roster::new(), vec![commonty_network::ALPN.to_vec()]));
+        router.set(vec![net.clone()]);
+        let dir = tempfile::tempdir().unwrap();
+        let p = Joins::default();
+        p.open(dir.path());
+        p.set_system(true).unwrap();
+        let had = || (Joined::System("vpn".into(), Held::default()), None);
+        let k = router.local_nodes()[0].clone();
+        p.joined.lock().unwrap().insert(k.clone(), had());
+        p.in_app_only(true);
+        assert!(p.joined.lock().unwrap().is_empty(), "let go at once");
+        // one that was being joined just then
+        p.joined.lock().unwrap().insert(k.clone(), had());
+        let ports = Ports { held: p.held.clone(), down: p.down.clone() };
+        keep_joined(&router, &p.joined, &p.listening, &p.settings, &ports, false, &p.app_only).await;
+        assert!(matches!(p.joined.lock().unwrap()[&k].0, Joined::InApp));
+        let st = p.status(Some(&router));
+        assert_eq!((st["appOnly"].as_bool(), st["system"].as_bool()), (Some(true), Some(true)), "the person's choice is kept: {st}");
+        p.in_app_only(true);
+        assert!(!p.joined.lock().unwrap().is_empty(), "said again, it changes nothing");
+        p.in_app_only(false);
+        assert!(p.joined.lock().unwrap().is_empty());
     }
 
     #[cfg(target_os = "linux")]
