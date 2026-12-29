@@ -29,7 +29,15 @@ impl Pins {
 #[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Order {
     /// a new computer: its disks made, its first-boot seed settled
-    Create { settings: Computer, user: String, ssh_keys: Vec<String> },
+    /// `arriving`: a game server from another box, whose world has yet to
+    /// come (games.md, Moving a server)
+    Create {
+        settings: Computer,
+        user: String,
+        ssh_keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        arriving: bool,
+    },
     Start { id: String },
     Stop { id: String },
     SaveNow { id: String },
@@ -62,6 +70,16 @@ pub enum Order {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         closed: bool,
     },
+    /// a game server on its way to another box: shut down with its world
+    /// taken out beside its disks, and not started again before a `Stay`
+    Leave { id: String },
+    /// it stays after all: it may start again
+    Stay { id: String },
+    /// one made `arriving` has its whole world: shut down, with the settings
+    /// of the server it is from its next start on
+    Arrive { settings: Computer },
+    /// one made `arriving` that never became the server: gone
+    Discard { id: String },
 }
 
 impl Order {
@@ -77,19 +95,26 @@ impl Order {
             Order::Delete { .. } => "delete",
             Order::Restore { .. } => "restore",
             Order::Purge { .. } => "purge",
+            Order::Leave { .. } => "leave",
+            Order::Stay { .. } => "stay",
+            Order::Arrive { .. } => "arrive",
+            Order::Discard { .. } => "discard",
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Order::Create { settings, .. } | Order::Resize { settings } => &settings.id,
+            Order::Create { settings, .. } | Order::Resize { settings } | Order::Arrive { settings } => &settings.id,
             Order::Start { id }
             | Order::Stop { id }
             | Order::SaveNow { id }
             | Order::Rebuild { id, .. }
             | Order::Delete { id, .. }
             | Order::Restore { id }
-            | Order::Purge { id, .. } => id,
+            | Order::Purge { id, .. }
+            | Order::Leave { id }
+            | Order::Stay { id }
+            | Order::Discard { id } => id,
         }
     }
 }
@@ -106,12 +131,15 @@ pub fn verify(pins: &Pins, envelope: &Envelope, last: u64, now: u64) -> Result<O
         return Err("an order already taken, or older than one".into());
     }
     let order: Order = serde_json::from_str(&envelope.payload).map_err(|e| format!("not an order: {e}"))?;
-    if let Order::Create { settings, user, ssh_keys } = &order {
+    if let Order::Create { settings, user, ssh_keys, arriving } = &order {
         settings.check()?;
+        if *arriving && settings.os != Os::Games {
+            return Err("only a game server moves".into());
+        }
         check_user(user)?;
         check_keys(ssh_keys)?;
     }
-    if let Order::Resize { settings } = &order {
+    if let Order::Resize { settings } | Order::Arrive { settings } = &order {
         settings.check()?;
     }
     let id = order.id();
@@ -217,7 +245,7 @@ pub mod tests {
     fn only_the_controllers_fresh_orders() {
         let key = SigningKey::from_bytes(&[9; 32]);
         let p = pins(&key);
-        let create = Order::Create { settings: settings(), user: "dana".into(), ssh_keys: vec![SSH.into()] };
+        let create = Order::Create { settings: settings(), user: "dana".into(), ssh_keys: vec![SSH.into()], arriving: false };
         let e = signed(&key, &p, 5, &create, 1000);
         assert_eq!(verify(&p, &e, 4, 1000).unwrap(), create);
         assert!(verify(&p, &e, 5, 1000).is_err(), "never twice");
@@ -246,7 +274,7 @@ pub mod tests {
             ("dana", vec![format!("{SSH}\nssh-ed25519 AAAA")]),
             ("dana", vec!["ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC".into()]),
         ] {
-            let o = Order::Create { settings: settings(), user: user.into(), ssh_keys: keys };
+            let o = Order::Create { settings: settings(), user: user.into(), ssh_keys: keys, arriving: false };
             assert!(verify(&p, &signed(&key, &p, 9, &o, 1000), 0, 1000).is_err(), "{o:?}");
         }
         let bad = Order::Start { id: "../../etc".into() };

@@ -124,6 +124,8 @@ crate::games_mods: impl Games :: pub fn mod_code(&self, src: &dyn Source, id: &s
 crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf]) -> Result<Value, String>
 crate::games_mods: impl OfSitting for Dropped
 crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)
+crate::games_moves: impl Games
+crate::games_moves: pub fn carried(g: &Game, shown: &Value) -> Result<Value, String>
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Ark
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Ascended

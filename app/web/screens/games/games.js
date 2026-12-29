@@ -649,10 +649,11 @@ function sizeForm(s, g, again) {
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
+  if (s.moving) return el("p", { className: "spec", dataset: { waits: "move" }, text: "Its settings can be changed once it has moved." });
   // no form of the game's own defaults in their place: Save would send those
   if (!s.settings) {
     return el("div", { dataset: { waits: "settings" } }, el("p", { className: "spec", text: "The server's settings show here once its box answers." }),
-      s.size ? sizeForm(s, g, again) : null);
+      s.size ? sizeForm(s, g, again) : null, moveForm(s, again));
   }
   const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
   const auto = el("c-check", { label: "Stop when nobody has played for", checked: s.autoStop });
@@ -676,7 +677,7 @@ function settingsSection(s, again) {
   update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
   main(running ? "Save and restart" : "Save", undefined, { type: "submit" }));
-  return s.size ? el("div", {}, form, sizeForm(s, g, again)) : form;
+  return s.size ? el("div", {}, form, sizeForm(s, g, again), moveForm(s, again)) : form;
 }
 
 function chipSection(s, again) {
@@ -715,7 +716,7 @@ function worldsSection(s, again) {
     w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
-    ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
+    ...w.others.flatMap((o) => [el("h3", { text: o.away ? `From ${o.name}, whose box does not answer` : `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
 }
 
 // what was searched, found and is to be restarted for on a server's Mods, by
@@ -959,10 +960,39 @@ function head(s, again) {
       el("p", { className: "desc" }, stateWord(s.state), ...[g?.name ?? s.game, s.owner && `${s.owner}'s`].filter(Boolean).map((x) => ` · ${x}`)),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
+      movingRow(s, again),
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
+}
+
+const MOVES = {
+  stopping: () => "Stopping it and taking its world out of the old box.",
+  stopped: (b) => `Making room on ${b}.`, making: (b) => `Making room on ${b}.`,
+  filling: (b) => `Installing the game on ${b} and putting the world there, by way of your storage. Keep the app open.`,
+  checking: (b) => `${b} checks that the whole world is there.`, checked: (b) => `${b} has the whole world. It starts there now.`,
+};
+
+// how far a move to another box is, or why the last one ended
+function movingRow(s, again) {
+  if (!s.moving) return s.moveFailed ? el("p", { className: "spec", role: "status", text: `It did not move, and is where it was: ${s.moveFailed}` }) : null;
+  const m = s.moving;
+  return el("div", { className: "ending", role: "status" }, el("p", { text: (MOVES[m.step] ?? MOVES.making)(m.box || "the new box") }),
+    m.said ? el("p", { className: "spec", text: `Not there yet: ${m.said}` }) : el("p", { className: "spec", text: "It is off until it has moved. The old box keeps its copy." }),
+    el("div", { className: "row" },
+      m.said ? doing("Try again", { do: "moveAgain", id: s.id }, again) : null,
+      ["checking", "checked"].includes(m.step) ? null : doing("Keep it on its old box", { do: "moveStay", id: s.id }, again)));
+}
+
+// the owner moves the server to a box with room, or reads why it cannot now
+function moveForm(s, again) {
+  if (!s.moveTo) return null;
+  const where = s.moveTo.box ? `${s.moveTo.box}${s.moveTo.ours ? ", yours," : ""}` : null;
+  return el("div", { className: "panel-form move-form" }, el("h3", { text: "Move to another box" }),
+    el("p", { className: "spec", text: where ? `${where} has room for it. Its world, settings and mods go along and its address stays. It is off meanwhile, and this app must stay open.` : `Not now: ${s.moveTo.no}.` }),
+    where ? confirmed(`${s.id} move`, "Move it", "Move it now", { do: "move", id: s.id }, () => { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); again(); }) : null,
+    s.left?.length ? el("p", { className: "spec", text: `${s.left.map((l) => l.box).join(", ")} keeps the copy from before the move for 30 days, and until a newer backup is in your storage.` }) : null);
 }
 
 // said once for the whole page, whatever the tab: what is shown is what the
@@ -971,7 +1001,10 @@ function unheard(s, again) {
   const why = s.why?.includes("by that node") ? "its box does not have this server" : s.why ?? "its box has not answered";
   return el("div", { className: "unheard", role: "status", hidden: !s.unheard },
     s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}.${s.settings ? " This page shows what it said last." : ""}` }) : null,
-    s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
+    s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null,
+    s.unheard && s.fromBackup ? el("div", { className: "from-backup" },
+      el("p", { className: "spec", text: `If its box does not come back, a new server can start from the last backup, of ${when(s.fromBackup)}. Missing there: what was played after that, passwords this device has not seen, and who was invited.` }),
+      confirmed(`${s.id} again`, "Start a new server from it", "Start it", { do: "fromBackup", id: s.id }, (r) => { toast("Starting: the backup goes on it once the game is installed", "long"); go("gameServer", { id: r.id }); })) : null);
 }
 
 // the tabs this person's place has
@@ -997,7 +1030,7 @@ function serverPage(s, again, tab, pick) {
     const busy = body.contains(a) && a.matches("input, select, textarea");
     // a guest link just made stays until the page is left
     const linkShown = body.querySelector(".invite-link .copy");
-    if (t === "console" || (t === "schedule" && !(n.plan && body.querySelector("[data-waits]"))) || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
+    if (t === "console" || (t === "schedule" && !(n.plan && body.querySelector("[data-waits]"))) || (t === "settings" && !n.moving && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;

@@ -23,13 +23,14 @@
 //   disk key, opened only to make a spec or serve a piece.
 
 use commonty_compute_box::computer::Os;
-use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
-use commonty_compute_box::host::{self, Config, Host, Record, State};
+use commonty_compute_box::games::{forget_copy, ARRIVED, ASLEEP_COPY, ASLEEP_META, SETTINGS};
+use commonty_compute_box::host::{self, Config, Host, Moving, Record, State};
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
 use commonty_games_core::catalogue::Catalogue;
 use commonty_games_core::spec::{self, Kept, Settings};
 use serde::Deserialize;
+use sha2::Digest;
 use serde_json::{json, Value};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -412,6 +413,71 @@ fn copy_out(c: &Config, r: &Record) -> Result<(), String> {
     take_out(&key, id, newest, &host::dirs(c, id).disks, until, |req, limit| ask(c, r, req, limit, LINE_MAX))
 }
 
+/// The world as it is once its game has stopped, copied out before the VM
+/// goes off (compute's `TakeFn`): at an owner's stop, and for a move. A
+/// runner that does not answer costs a stop a few seconds, a move, which
+/// may have started the VM for this, all of `within`
+pub fn take_world(catalogue: &Catalogue, c: &Config, r: &Record, within: Duration) -> Result<(), String> {
+    let until = Instant::now() + within;
+    let spec = |r: &Record| give_spec(c, r, catalogue);
+    let took = world_out(c, r, until, spec, |req, limit| ask(c, r, req, limit, LINE_MAX), std::thread::sleep);
+    took.map_err(|e| if e.contains("too large") { "its world is larger than 2 GB, the most that is taken out whole".into() } else { e })
+}
+
+/// `take_world` through `fetch`, a request and how long it may take
+fn world_out(
+    c: &Config,
+    r: &Record,
+    until: Instant,
+    spec: impl Fn(&Record) -> Result<(), String>,
+    mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>,
+    sleep: impl Fn(Duration),
+) -> Result<(), String> {
+    let id = &r.settings.id;
+    let dir = host::dirs(c, id).disks;
+    forget_copy(&dir)?;
+    let left = |most: Duration| until.checked_duration_since(Instant::now()).map(|l| l.min(most)).ok_or("its game did not stop in time".to_string());
+    // a VM just started for this answers in a while; and a game still on its
+    // way up is not stopped by a stop: a runner of before moves would go on
+    // and start it
+    let leaving = r.moving.is_some();
+    loop {
+        match fetch(&json!({"do": "status"}), left(STATUS_WAIT)?) {
+            Ok(st) if st["spec"] == false => spec(r)?,
+            Ok(st) if !matches!(st["status"]["status"].as_str(), Some("starting" | "installing" | "retrying")) => break,
+            Ok(_) if !leaving => return Err("its game was not up yet".into()),
+            Ok(_) => {}
+            Err(e) if !leaving => return Err(e),
+            Err(_) => {}
+        }
+        left(Duration::MAX)?;
+        sleep(Duration::from_secs(2));
+    }
+    let stop = json!({"do": "stop"});
+    let st = fetch(&stop, left(deadline(&stop))?)?;
+    if st["status"]["status"] != "stopped" {
+        return Err("its game did not stop".into());
+    }
+    // the stop saves before the game ends, and the game writes as it ends
+    let save = json!({"do": "save"});
+    let n = fetch(&save, left(deadline(&save))?)?["save"].as_u64().ok_or("no backup to take out")?;
+    let list = fetch(&json!({"do": "backups"}), left(STATUS_WAIT)?)?;
+    let mut newest = list["backups"].as_array().and_then(|b| b.iter().find(|b| b["save"] == n)).cloned().ok_or("no backup to take out")?;
+    newest["final"] = json!(true);
+    take_out(&sealing_key(c, id)?, id, &newest, &dir, until, fetch)
+}
+
+/// Noted for the arrival's order: the runner read the whole world back. The
+/// server is on this box for good only once the controller says so
+fn note_arrived(c: &Config, r: &Record, st: &Value) {
+    let path = host::dirs(c, &r.settings.id).disks.join(ARRIVED);
+    if r.moving == Some(Moving::Arriving) && st["arrival"] == "whole" && !path.exists() {
+        if let Err(e) = host::replace_file(&path, b"{}", host::own_uid(), 0o600) {
+            eprintln!("game server {}: its arrival not noted: {e}", r.settings.id);
+        }
+    }
+}
+
 /// The copy of `newest` taken into `dir` through `fetch` (a request and how
 /// long it may take): by `until`, or nothing left behind
 pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String> {
@@ -468,17 +534,20 @@ fn copy_pieces(
     let mut f = fs::OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(part).map_err(|e| e.to_string())?;
     let mut offset = 0u64;
     let mut total = None;
+    let mut sum = sha2::Sha256::new();
     for i in 0..=COPY_MAX / PIECE {
         let left = until.checked_duration_since(Instant::now()).ok_or("taking the backup out took too long")?;
         let req = json!({"do": "backup-read", "save": save, "offset": offset});
         let p = fetch(&req, deadline(&req).min(left))?;
         let (bytes, last) = check_piece(&p, offset, &mut total)?;
         f.write_all(&seal(key, &piece_aad(id, save, i, last), &bytes)).map_err(|e| e.to_string())?;
+        sum.update(&bytes);
         offset += bytes.len() as u64;
         if last {
             f.sync_all().map_err(|e| e.to_string())?;
             fs::rename(part, dir.join(ASLEEP_COPY)).map_err(|e| e.to_string())?;
-            let meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": offset, "files": newest["files"].as_u64(), "copy": true});
+            let meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": offset, "files": newest["files"].as_u64(), "copy": true,
+                "final": newest["final"] == true, "sha256": hex::encode(sum.finalize())});
             return host::replace_file(&dir.join(ASLEEP_META), meta.to_string().as_bytes(), host::own_uid(), 0o600);
         }
     }
@@ -511,7 +580,12 @@ fn asleep_piece(c: &Config, id: &str, save: u64, offset: u64) -> Result<Value, S
 /// A running server's runner told its spec, when it says it has none
 fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String> {
     let Some(k) = kept(c, &r.settings.id)? else { return Ok(()) };
-    let spec = spec::spec(catalogue, &k, memory_mib(r))?;
+    let mut spec = spec::spec(catalogue, &k, memory_mib(r))?;
+    spec.purpose = match r.moving {
+        None => spec::Purpose::Play,
+        Some(Moving::Leaving) => spec::Purpose::Leave,
+        Some(Moving::Arriving | Moving::Arrived) => spec::Purpose::Arrive,
+    };
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
@@ -560,7 +634,15 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
         let st = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP);
         g.looked(&id, st.is_ok(), Instant::now());
         let Ok(st) = st else { return };
+        note_arrived(&c, &r, &st);
         if st["spec"] == false {
+            // as it is now: an order since this look began may have made one
+            // that arrived the server, and its spec says whether it plays
+            let now = {
+                let h = host::lock(&host);
+                h.state.computers.get(&id).filter(|_| !h.is_busy(&id)).cloned()
+            };
+            let Some(r) = now else { return };
             if let Err(e) = give_spec(&c, &r, &g.catalogue) {
                 eprintln!("game server {id}: its spec: {e}");
             }
@@ -642,7 +724,14 @@ pub enum Verb {
     Settings,
     Backups,
     BackupGet { save: u64, offset: u64 },
-    BackupPut { offset: u64, bytes_b64: String, end: bool },
+    BackupPut {
+        offset: u64,
+        bytes_b64: String,
+        end: bool,
+        /// the whole's, with its last piece
+        #[serde(default)]
+        sha256: String,
+    },
     /// a new system disk from the box's games image, with its runner; the
     /// game, its world, its backups and its settings stay
     Rebuild,
@@ -685,6 +774,9 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
         let id = r.settings.id.clone();
         let _places = games.places(&id, QUEUE_WAIT)?;
         let up = !busy && host::running(&c, &id);
+        if r.moving == Some(Moving::Leaving) && matches!(a.verb, Some(Verb::Configure { .. } | Verb::Rebuild)) {
+            return Err("that server is moving to another box".into());
+        }
         match (a.verb, a.req) {
             (Some(Verb::Configure { settings, number }), _) => {
                 // one form at a time: its number is compared and kept with it
@@ -708,8 +800,8 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupGet { save, offset }), _) => asleep_piece(&c, &id, save, offset),
-            (Some(Verb::BackupPut { offset, bytes_b64, end }), _) if up => {
-                let req = json!({"do": "backup-write", "offset": offset, "bytes_b64": bytes_b64, "end": end});
+            (Some(Verb::BackupPut { offset, bytes_b64, end, sha256 }), _) if up => {
+                let req = json!({"do": "backup-write", "offset": offset, "bytes_b64": bytes_b64, "end": end, "sha256": sha256});
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
@@ -740,7 +832,9 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
                 if req["do"] == "status" {
                     let k = kept(&c, &id)?;
                     let waiting = v["spec"] == false && k.is_none();
+                    note_arrived(&c, &r, &v);
                     let mut v = told(v, waiting)?;
+                    v["arrived"] = json!(r.moving.is_some_and(|m| m != Moving::Leaving) && host::dirs(&c, &id).disks.join(ARRIVED).exists());
                     v["game"] = game_of(k.as_ref());
                     v["renew"] = json!(host::behind(&c.images, &r));
                     v["rebuildFailed"] = json!(games.not_rebuilt(&id));
@@ -807,6 +901,7 @@ mod tests {
             events: vec![],
             asleep: true,
             closing_start: None,
+            moving: None,
         }
     }
 
@@ -1048,6 +1143,65 @@ mod tests {
         assert!(g.due("a", t + BACKOFF_MAX), "never longer than a minute");
         g.looked("a", true, t);
         assert!(g.due("a", t));
+    }
+
+    // a stop for good and a move take the world out once its game has
+    // stopped, never what an earlier stop left
+    #[test]
+    fn the_world_is_taken_out_as_its_game_left_it() {
+        let cfg = scratch_config("final");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(cfg.state.join("keys")).unwrap();
+        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        fs::write(dir.join(ASLEEP_META), r#"{"save":1,"at":1,"bytes":1,"final":true}"#).unwrap();
+        fs::write(dir.join(ASLEEP_COPY), b"old").unwrap();
+        let r = record(id, Os::Games, "craft.dana");
+        let leaving = Record { moving: Some(Moving::Leaving), ..r.clone() };
+        // as a runner of before moves is: its game comes up, whatever it is told
+        let run = |r: &Record, said: &mut Vec<&'static str>, up_after: usize, stops: bool| {
+            let given = std::cell::Cell::new(false);
+            let (mut asked, mut looks) = (vec![], 0);
+            let done = world_out(&cfg, r, Instant::now() + Duration::from_secs(5), |_| { given.set(true); Ok(()) }, |req, _| {
+                let what = req["do"].as_str().unwrap();
+                if what != "status" {
+                    asked.push(what.to_string());
+                }
+                Ok(match what {
+                    "status" => {
+                        looks += 1;
+                        match (looks, given.get()) {
+                            (n, _) if n <= up_after => return Err("no answer".into()),
+                            (_, false) => json!({"spec": false}),
+                            (n, _) if n < up_after + 3 => json!({"spec": true, "status": {"status": "installing"}}),
+                            _ => json!({"spec": true, "status": {"status": "running"}}),
+                        }
+                    }
+                    "stop" => json!({"status": {"status": if stops { "stopped" } else { "running" }}}),
+                    "save" => json!({"save": 3}),
+                    "backups" => json!({"backups": [{"save": 2, "at": 5}, {"save": 3, "at": 9}]}),
+                    "backup-read" => json!({"total": 5, "end": true, "bytes_b64": qmp::b64(b"world")}),
+                    other => panic!("{other}"),
+                })
+            }, |_| {});
+            said.extend(asked.iter().map(|a| match a.as_str() { "stop" => "stop", "save" => "save", "backups" => "backups", _ => "read" }));
+            done
+        };
+        let mut said = vec![];
+        run(&leaving, &mut said, 4, true).unwrap();
+        assert_eq!(said, ["stop", "save", "backups", "read"]);
+        let meta = asleep_meta(&cfg, id).unwrap();
+        assert_eq!((meta["save"].as_u64(), meta["final"].as_bool()), (Some(3), Some(true)));
+        assert_eq!(meta["sha256"], hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"world")));
+        assert!(commonty_compute_box::games::world_out(&dir).unwrap());
+        // a game that goes on: nothing is taken for its world, not the last
+        // stop's either
+        assert_eq!(run(&leaving, &mut vec![], 0, false).unwrap_err(), "its game did not stop");
+        assert!(!commonty_compute_box::games::world_out(&dir).unwrap() && !dir.join(ASLEEP_COPY).exists());
+        // an owner's stop never waits for a guest that says nothing
+        assert_eq!(run(&r, &mut vec![], 1, true).unwrap_err(), "no answer");
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 
     fn scratch_config(name: &str) -> Config {

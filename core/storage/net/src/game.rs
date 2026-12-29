@@ -46,6 +46,8 @@ pub fn needs(ask: &Value) -> Option<Action> {
             "start" | "stop" => Action::StartStop,
             "auto-stop" => Action::Settings,
             "save" | "saves" | "restore" | "backups" | "backup-read" | "backup-write" | "rollback" => Action::Worlds,
+            // the world of a server on its way to another box
+            "move-in" => Action::Delete,
             "mod-install" | "mod-write" | "mod-switch" | "mod-remove" | "mod-order" | "mod-id" => Action::Mods,
             _ => return None,
         });
@@ -249,6 +251,8 @@ mod tests {
             let n = needs(&ask(a)).unwrap();
             assert!(!may(Guest, n) && !may(Player, n) && may(Manager, n) && may(Owner, n), "{a}");
         }
+        let moved = needs(&ask(r#"{"node":"craft.alice","req":{"do":"move-in","save":3}}"#)).unwrap();
+        assert!(!may(Manager, moved) && may(Owner, moved));
         for a in [r#"{"node":"x","req":{"do":"spec","spec":{}}}"#, r#"{"node":"x","req":{"do":"rm"}}"#, r#"{"node":"x","box":{"do":"wake"}}"#, r#"{"node":"x"}"#] {
             assert!(needs(&ask(a)).is_none(), "{a}");
         }
