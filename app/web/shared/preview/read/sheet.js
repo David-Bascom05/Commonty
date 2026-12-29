@@ -33,6 +33,7 @@ export class Grid {
     this.frozen = [0, 0];
     this.lines = true;
     this.last = [-1, -1];
+    this.reach = [-1, -1]; // the cell where the last chart ends
     this.said = [];
     this.edit = false;
   }
@@ -64,19 +65,23 @@ export class Grid {
   }
   measured() {
     const [more, wider] = this.edit ? [MORE_ROWS, MORE_COLUMNS] : [0, 0];
-    const rows = Math.min(MOST_ROWS, Math.max(this.last[0] + 1 + more, 50)), columns = Math.min(MOST_COLUMNS, Math.max(this.last[1] + 1 + wider, 26));
+    const rows = Math.min(MOST_ROWS, Math.max(this.last[0] + 1 + more, this.reach[0] + 2, 50)), columns = Math.min(MOST_COLUMNS, Math.max(this.last[1] + 1 + wider, this.reach[1] + 2, 26));
     const lefts = new Uint32Array(columns + 1).fill(this.wide), tops = [0];
     for (const [from, to, px] of this.widths) lefts.fill(px, Math.min(from, columns), Math.min(to + 1, columns));
     let x = 0;
     for (let c = 0; c <= columns; c++) { const w = lefts[c]; lefts[c] = x; x += w; }
     const high = new Uint16Array(rows).fill(this.high);
     for (const [from, to, px] of this.heights) high.fill(px, Math.min(from, rows), Math.min(to + 1, rows));
+    [this.tall, this.lefts] = [high, lefts];
     let y = 0;
     for (let r = 0; r < rows && y < HIGHEST; r++) { y += high[r]; tops.push(y); }
     this.shown = tops.length - 1;
     this.columns = columns;
     return { rows: this.last[0] + 1, columns: this.last[1] + 1, shown: this.shown, lefts, tops: Uint32Array.from(tops), frozen: [Math.min(this.frozen[0], this.shown), Math.min(this.frozen[1], columns)], lines: this.lines, merged: this.merged };
   }
+  // px of a row and of a column, 0 where it is hidden
+  height(r) { return this.tall[r] ?? this.high; }
+  width(c) { return c + 1 < this.lefts.length ? this.lefts[c + 1] - this.lefts[c] : this.wide; }
   #at(r, c) {
     const k = this.find(r);
     if (k >= this.rows.n || this.rows.a[k] !== r) return -1;
@@ -168,7 +173,7 @@ export class Grid {
   // one cell as it reads, what it holds, and whether that is a day
   said_at(r, c) {
     const i = this.#at(r, c), kind = i < 0 ? EMPTY : this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
-    return { kind, value: i < 0 ? 0 : this.value.a[i], text: said ? said.text.replaceAll("\0", " ").trim() : "", day: Boolean(said?.day) };
+    return { kind, style: i < 0 ? 0 : this.style.a[i], value: i < 0 ? 0 : this.value.a[i], text: said ? said.text.replaceAll("\0", " ").trim() : "", day: Boolean(said?.day) };
   }
   // the place of row `r` among those there are, or of the first after it
   find(r) {

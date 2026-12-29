@@ -7,7 +7,8 @@ import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/tabs.js";
 import { editing } from "./sheets-edit.js";
-import { general } from "./read/format.js";
+import { format, general } from "./read/format.js";
+import { draw as paint, plot, pointed } from "./read/plot.js";
 import { where } from "./where.js";
 
 const HEAD = 26, ROWS = 64, COLUMNS = 32; // px of the letters over the columns; of what is asked for at once
@@ -37,6 +38,9 @@ adopt("preview-sheets", `
 .pv-sheet .c > :is(span, a) { flex: none; } .pv-sheet .c > span, .pv-sheet .c > a > span { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pv-sheet .c.full { overflow: hidden; } .pv-sheet .c.wrap > :is(span, a) { flex: 0 1 auto; max-width: 100%; } .pv-sheet .c.wrap > span, .pv-sheet .c.wrap > a > span { white-space: pre-wrap; overflow-wrap: break-word; }
 .pv-sheet .c.long { z-index: 1; }
+.pv-sheet .chart { z-index: 2; cursor: default; } .pv-sheet .chart canvas { display: block; width: 100%; height: 100%; }
+.pv-sheet .chart .say { position: absolute; max-width: 240px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--ink); color: var(--paper); font: var(--t-sm)/1.35 var(--sans); pointer-events: none; overflow-wrap: anywhere; }
+.pv-sheet .chart .say[hidden] { display: none; }
 .pv-sheet .c a { color: inherit; cursor: pointer; }
 .pv-sheets { flex: none; box-sizing: border-box; padding: 0 var(--s4); gap: var(--s5); border: 0; border-top: 1px solid var(--line); background: var(--bar); }
 .pv-sheets button { font-size: var(--t-sm); margin: 0; }
@@ -50,7 +54,7 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
-  let books = null, files = 0, by = 1, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
+  let books = null, files = 0, by = 1, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null, charts = [];
   const looks = { old: new Map(), now: new Map() }, kept = new Map(), used = new Set(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
@@ -117,6 +121,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
   const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.finder, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide), el("div", { className: "pv-tabs" }, tabs, edit.adds)] : [over, tabs]));
+  over.addEventListener("pointerdown", () => { for (const s of over.querySelectorAll(".chart .say")) s.hidden = true; }, true);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last
@@ -166,11 +171,41 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     inner.style.width = `${first + lefts[lefts.length - 1]}px`;
     told(sheet);
     [over.scrollLeft, over.scrollTop] = places.get(`${sheet.side} ${sheet.no}`) ?? [0, 0];
+    charts = [];
+    if (sheet.charts) drawings();
     // the row a search found, a third down
     if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
     root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
     edit?.laid(sheet.files);
     draw();
+  }
+
+  const drawings = () => { due(1); ask({ side: at.side, no: at.no, charts: true }); };
+  // where a chart lies on its sheet, in px here
+  function lies({ from, to, size }) {
+    const x = (c, off) => { const k = Math.min(c, lefts.length - 2); return Math.min(lefts[k + 1], lefts[k] + off * by); }, y = (r, off) => { const k = Math.min(r, at.shown - 1); return Math.min(at.tops[k + 1], at.tops[k] + off); };
+    const left = x(from[0], from[1]), top = y(from[2], from[3]);
+    return [left, top, (to ? x(to[0], to[1]) : left + size[0] * by) - left, (to ? y(to[2], to[3]) : top + size[1]) - top].map(Math.round);
+  }
+  // WebKitGTK leaves a canvas blank on the screen that was drawn on the graphics card
+  // before it was in the page, though its own pixels are right: this one stays in memory
+  const IN_MEMORY = { willReadFrequently: true };
+  // drawn once for each pane it is seen in, and again only when what it shows is another
+  function drawing(one, up, side_, w, h) {
+    const key = `${up}${side_} ${w} ${h} ${devicePixelRatio}`, had = one.made ??= new Map();
+    if (had.has(key)) return had.get(key);
+    const dense = Math.min(devicePixelRatio || 1, 4096 / w, 4096 / h), canvas = el("canvas", { width: Math.max(1, Math.round(w * dense)), height: Math.max(1, Math.round(h * dense)) }), g = canvas.getContext("2d", IN_MEMORY), formats = new Map();
+    const { out, hits } = plot(one.is, w, h, { wide: (text, px) => wide(text, `${px}px ${family}`), written: (code) => { if (!formats.has(code)) formats.set(code, format(code, one.from1904)); return (v) => formats.get(code)?.(v)?.text.replaceAll("\0", " ").trim(); } });
+    if (g) { g.scale(dense, dense); paint(g, out, family); }
+    const say = el("div", { className: "say", hidden: true }), names = one.is.groups.flatMap((g) => g.series.map((s) => s.name)).slice(0, 20).join(", ");
+    const e = el("div", { className: "chart", role: "img", ariaLabel: one.about || `Chart${one.is.title ? `: ${one.is.title}` : ""}. ${names}` }, canvas, say);
+    const point = (p) => { const b = e.getBoundingClientRect(), x = p.clientX - b.left, y = p.clientY - b.top, t = pointed(hits, x, y); say.hidden = !t; if (!t) return; say.textContent = t.say; say.style.left = `${Math.max(0, Math.min(x + 12, w - say.offsetWidth - 4))}px`; say.style.top = `${y + 14 + say.offsetHeight > h ? Math.max(0, y - say.offsetHeight - 8) : y + 14}px`; };
+    e.addEventListener("pointermove", point);
+    e.addEventListener("pointerdown", (p) => { point(p); p.stopPropagation(); }); // the cells under it are not what is meant
+    e.addEventListener("pointerleave", (p) => { if (p.pointerType !== "touch") say.hidden = true; }); // a finger lifted leaves what it asked for
+    if (had.size > 8) had.clear();
+    had.set(key, e);
+    return e;
   }
 
   const again = (from, left) => { due(1); ask({ side: at.side, no: at.no, block: [from, Math.min(at.shown, from + ROWS), left, Math.min(at.lefts.length - 1, left + COLUMNS)] }); };
@@ -282,6 +317,15 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         }
       }
     }
+    // charts over the cells, each in every pane it reaches into
+    for (const one of charts) {
+      const [x, y, w, h] = lies(one);
+      if (w < 8 || h < 8) continue;
+      for (const up of [0, 1]) for (const by_ of [0, 1]) {
+        const [a, z] = rows[up], [m, n] = cols[by_];
+        if (a < z && m < n && y < tops[z] && y + h > tops[a] && x < lefts[n] && x + w > lefts[m]) out[up][by_].push(put(up, by_, drawing(one, up, by_, w, h), x, y, w, h));
+      }
+    }
     // the corner stands 2 px out of its cell, but not out of its pane: where what stays in sight ends, or the sheet
     const past = (next, end) => (next === end ? 0 : 2);
     for (const [name, r, c, r2, c2] of edit?.marks() ?? []) {
@@ -304,6 +348,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         if (at && data.side === at.side && data.no === at.no && kept.has(data.key)) { kept.set(data.key, data.cells); drawnAs = ""; later(); }
         return false;
       }
+      if (data.is === "charts") { due(-1); if (at && data.side === at.side && data.no === at.no) { charts = data.charts.map((c) => ({ ...c, from1904: data.from1904 })); drawnAs = ""; later(); } return false; }
       if (edit?.heard(data)) return false;
       if (data.is === "changed") {
         if (data.no !== at?.no) return false;
@@ -313,6 +358,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         Object.assign(at, { rows: data.rows, columns: data.columns });
         told(at);
         for (const key of kept.keys()) again(...key.split(" ").map(Number));
+        if (at.charts) drawings();
         return false;
       }
       // the file read anew: no look of the one before is one of its

@@ -3,6 +3,7 @@
 "use strict";
 
 import { Bad } from "./read/bytes.js";
+import { now, sheetsOf } from "./read/chart.js";
 import { regional } from "./read/format.js";
 import { filtered, values } from "./read/filter.js";
 import { serve } from "./read/given.js";
@@ -12,7 +13,7 @@ import { xlsx } from "./read/xlsx.js";
 const books = {}, told = {};
 let last = Promise.resolve();
 let may = false; // whether cells may be changed (sheets-edit.js)
-const later = new Map(); // changed on sheets not read yet, by their number
+const later = new Map(); // changed on sheets not read yet, by their number, or by their name where they are hidden
 const date = regional();
 
 async function look(side, no) {
@@ -21,8 +22,8 @@ async function look(side, no) {
   const read = book.read ??= new Map(), had = read.get(no) ?? await book.sheet(no);
   if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
   read.set(no, had);
-  const { rows, columns, shown, lefts, tops, frozen, lines, left, merged } = had;
-  return { side, no, names: book.names, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
+  const { rows, columns, shown, lefts, tops, frozen, lines, left, merged, charts = [] } = had;
+  return { charts: charts.length, side, no, names: book.names, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
 }
 
 // of the bytes shown: those changed must be the same (core/sheets, sum)
@@ -54,8 +55,8 @@ function changed(no, { sheets, styles }) {
   let grown = false;
   for (const [name, list] of Object.entries(sheets)) {
     const at = book.names.indexOf(name), had = book.read.get(at);
-    if (at < 0) continue;
-    if (!had) { later.set(at, [...(later.get(at) ?? []), ...list]); continue; }
+    if (at < 0 && book.hidden?.get(name)) { const { grid } = book.hidden.get(name); if (grid.put(list)) grid.measured(); continue; }
+    if (!had) { later.set(at < 0 ? name : at, [...(later.get(at < 0 ? name : at) ?? []), ...list]); continue; }
     if (had.grid.put(list)) { Object.assign(had, had.grid.measured()); grown ||= at === no; }
     [had.rows, had.columns] = [had.grid.last[0] + 1, had.grid.last[1] + 1];
   }
@@ -74,8 +75,25 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
   postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
 }, (data) => { const turn = last.then(() => answer(data)); last = turn.catch(() => {}); return turn; }); // one after the other: a file read anew takes its time
 
-async function answer({ side, no, block, sum, put, words, look: style, filter, fits, find }) {
+// the charts of a sheet, with what is in their cells now, on whichever sheets those are
+async function charted(side, no) {
+  const book = books[side], had = book.read.get(no), of = new Map();
+  for (const name of new Set(had.charts.flatMap((c) => [...sheetsOf(c)]))) {
+    const at = book.names.indexOf(name);
+    try {
+      if (at >= 0) { if (!book.read.has(at)) await look(side, at); of.set(name, book.read.get(at)); continue; }
+      book.hidden ??= new Map();
+      if (!book.hidden.has(name)) { const one = await book.aside(name); if (one && side === "now") { if (one.grid.put(later.get(name) ?? [])) one.grid.measured(); later.delete(name); } book.hidden.set(name, one); }
+      of.set(name, book.hidden.get(name));
+    } catch (e) { if (!(e instanceof Bad)) throw e; } // too large to be read beside this one: what Excel last drew stands
+  }
+  const code = (style) => book.looks[style]?.code, sheets = (name) => { const s = of.get(name); return s ? { grid: s.grid, code } : null; };
+  return had.charts.map((c) => ({ from: c.from, to: c.to, size: c.size, about: c.about, is: now(c, sheets) }));
+}
+
+async function answer({ side, no, charts, block, sum, put, words, look: style, filter, fits, find }) {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
+  if (charts) { postMessage({ is: "charts", side, no, from1904: books[side].read.get(no).from1904, charts: await charted(side, no) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
   if (style !== undefined) { const { bold, italic, under, colour, ground, across, size } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across, size } }); return; }
   // the values of a column to choose from, or the rows hidden once some are; or what columns must have room for
@@ -93,6 +111,6 @@ async function answer({ side, no, block, sum, put, words, look: style, filter, f
   if (put) { const grown = changed(no, put); if (!put.file) { tells(no, grown); return; } side = "now"; }
   if (!block) { postMessage({ is: "sheet", sheet: { ...(await look(side, no)), was } }); return; }
   const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];
-  for (const n of cells.flatMap((c) => [c.look, ...(c.rim ?? [])])) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
+  for (const n of cells.flatMap((c) => [c.look, ...(c.rim ?? [])])) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, code, ...l } = book.looks[n] ?? {}; void write; void format; void seen; void code; looks.push([n, l]); }
   postMessage({ is: "cells", side, no, key: `${from} ${left}`, cells, looks });
 }

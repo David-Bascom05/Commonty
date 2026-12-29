@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }),
   // the same with a sheet more, named, moved: by the names of its tabs
   ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
   "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
@@ -487,6 +487,41 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const asked = await p.run("window.asked.filter((a) => ['add', 'rename', 'move', 'delete'].includes(a.do)).map(({ now, session, ...a }) => (typeof now === 'number' && session === 7 ? JSON.stringify(a) : 'bad')).join(' ')");
   hold(asked === '{"do":"add","sheet":"Merged"} {"do":"rename","sheet":"Sheet1","name":"Budget"} {"do":"rename","sheet":"Sheet1","name":"Plan"} {"do":"move","sheet":"Plan","before":"Merged"} {"do":"delete","sheet":"Plan"}', `each is asked for by its name ${at}: ${asked}`);
   // (what is not saved is kept for the file, and would be there in the next part)
+  await p.run("p.discard(), p.end()");
+  });
+  // a chart over the cells: it says its numbers, goes with the sheet, and is another once a cell is
+  piece("a chart on a sheet", async (p) => {
+  await p.run(`(${APP})()`);
+  await p.show("charted.xlsx");
+  await p.until("p.view.still", "the sheet");
+  hold(!(await p.run("p.querySelector('.size')?.textContent ?? document.querySelector('.size')?.textContent ?? ''")).includes("chart"), `it is not said to be left out ${at}`);
+  await p.run(`p.querySelector('.over').scrollLeft = ${width < 600 ? 540 : 420}`);
+  await p.until("p.view.still && p.querySelector('.chart canvas')", `the chart ${at}`);
+  await p.rest();
+  await p.keep(`sheet-chart-${width}`);
+  hold(await p.run("p.querySelector('.chart').getAttribute('aria-label')") === "Chart: Where it goes. Amount", `it has a name ${at}: ${await p.run("p.querySelector('.chart').getAttribute('aria-label')")}`);
+  // how many of its dots are the blue of the bars, and where the first one stands
+  const blue = () => p.run("(() => { const c = p.querySelector('.chart canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0, x = 0, y = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 68 && d[i + 1] === 114 && d[i + 2] === 196) { if (!n) { x = (i / 4) % c.width; y = Math.floor(i / 4 / c.width); } n++; } const b = c.getBoundingClientRect(); return [n, b.left + (x + 4) * b.width / c.width, b.top + (y + 6) * b.height / c.height]; })()");
+  const [had, x, y] = await blue();
+  hold(had > 500, `bars are drawn ${at}: ${had}`);
+  // (only a picture of WebKit's screen shows this fault; what keeps it away is held here)
+  hold(await p.run("p.querySelector('.chart canvas').getContext('2d').getContextAttributes().willReadFrequently"), `a chart is drawn in memory, or WebKitGTK leaves it blank ${at}`);
+  if (coarse) await p.tap(x, y); else await p.move(x, y);
+  await p.until("!p.querySelector('.chart .say').hidden", `the bar says its number ${at}`);
+  hold(await p.run("p.querySelector('.chart .say').textContent") === "Rent, Amount: $1,250.00", `the number as its cell writes it ${at}: ${await p.run("p.querySelector('.chart .say').textContent")}`);
+  // C2 is chosen and typed in
+  await p.run("(() => { const o = p.querySelector('.over'); o.scrollLeft = 0; o.focus(); })()");
+  await p.rest();
+  await p.run("(() => { const o = p.querySelector('.over'), c = [...o.querySelectorAll('.c')].find((e) => e.innerText === '$1,250.00').getBoundingClientRect(); o.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', button: 0, clientX: c.left + 9, clientY: c.top + 9 })); })()");
+  await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'C2' && !p.querySelector('.pv-line textarea').readOnly", `C2 chosen ${at}`);
+  await p.run("(() => { const t = p.querySelector('.pv-line textarea'); t.focus(); t.value = '4000'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()");
+  await p.until("p.holds() && p.view.still", `it is changed ${at}`);
+  await p.run(`p.querySelector('.over').scrollLeft = ${width < 600 ? 540 : 420}`);
+  await p.rest();
+  await p.until("p.view.still", "drawn");
+  const [then] = await blue();
+  hold(then < had * 0.75, `the other bars are lower beside one of 4,000 ${at}: ${had}, ${then}`);
+  await p.keep(`sheet-chart-changed-${width}`);
   await p.run("p.discard(), p.end()");
   });
   piece("cells changed", async (p, tab) => {

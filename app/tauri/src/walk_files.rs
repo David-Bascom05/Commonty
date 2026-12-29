@@ -36,7 +36,7 @@ pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>> {
         "stl" => commonty_app_git::gitworld::part(Some(18.0)).into_bytes(),
         "step" => step(),
         "csv" => TABLE.as_bytes().to_vec(),
-        // made by tests/web/preview/office.mjs: `budget({ many: 24 })` and `report`
+        // made by tests/web/preview/office.mjs: `budget({ many: 24, chart: true })` and `report`
         "xlsx" => include_bytes!("walk_files/budget.xlsx").to_vec(),
         "docx" => include_bytes!("walk_files/report.docx").to_vec(),
         "jpg" => return Some(crate::walk::photo("/walk/s/lake").map(|p| p.0)),

@@ -3,6 +3,7 @@
 "use strict";
 
 import { Bad, Budget, Grow } from "./bytes.js";
+import { floating } from "./chart.js";
 import { built, format, general } from "./format.js";
 import { DAMAGED, address, hex, named, ofType, on, opened, skipped, theme, tinted, words } from "./office.js";
 import { EMPTY, Grid, MOST_CELLS, MOST_COLUMNS, NUMBER, OWN, SAID, STALE, TEXT, WRONG, YES } from "./sheet.js";
@@ -85,6 +86,7 @@ async function styles(zip, file, colours, date, from1904) {
     look.seen = Boolean(look.ground || look.left || look.right || look.top || look.bottom);
     if (!made.has(code)) made.set(code, code === null ? null : format(code, from1904));
     look.write = made.get(code);
+    look.code = code;
     return look;
   });
   // the file's own formats, for a style made later
@@ -136,6 +138,7 @@ async function sheet(book, { file }) {
     return { text, colour: s?.colour };
   };
   const g = new Grid({ budget, wide: 64, high: 20, looks, text: said });
+  let charts = [];
   const t = new Tags(b, ["row", "c", "v", "is", "f", "sheetData", "col", "mergeCell", "pane", "sheetView", "sheetFormatPr", "drawing", "legacyDrawing", "conditionalFormatting", "hyperlink", "sparklineGroup", "oleObject", "control", "tablePart", "picture", "autoFilter", "customSheetViews"]);
   let r = -1, c = -1, had = false, needs = 0;
   // A row that says no height is as high as its words, as Excel makes it when it opens the file
@@ -214,13 +217,19 @@ async function sheet(book, { file }) {
       case "sparklineGroup": left.add("small charts in cells"); break;
       case "oleObject": case "control": left.add("embedded objects"); break;
       case "picture": left.add("a background picture"); break;
-      case "drawing": for (const what of await drawn(zip, names.get(t.text("id") ?? "")?.name)) left.add(what); break;
+      case "drawing": {
+        const over = await floating(zip, names.get(t.text("id") ?? "")?.name, book.colours);
+        for (const what of over.left) left.add(what);
+        ({ charts } = over);
+        for (const { from, to, size } of charts) g.reach = [Math.max(g.reach[0], to ? to[2] : from[2] + Math.ceil(size[1] / g.high)), Math.max(g.reach[1], to ? to[0] : from[0] + Math.ceil(size[0] / g.wide))];
+        break;
+      }
       default:
     }
   }
   for (const n of names.values()) if (n.type === "table" && n.name && zip.has(n.name)) { const own = await zip.read(n.name), x = new Tags(own, ["autoFilter"]); while (x.next()) if (!x.close) { const one = filterOf(own, x); if (one) g.filters.push(one); break; } }
   for (const n of names.values()) if (/^(comments|threadedComment)$/.test(n.type)) left.add("comments");
-  return { grid: g, ...g.done(), left: [...left], from1904: book.from1904 };
+  return { grid: g, ...g.done(), left: [...left], charts, from1904: book.from1904 };
 }
 // the words of a value, from its place in the file
 function word(b, at) { const t = new Tags(b, []); t.at = at; return words(t); }
@@ -243,15 +252,6 @@ function filterOf(b, at) {
     }
   }
   return { area, columns };
-}
-
-// what floats over a sheet
-async function drawn(zip, name) {
-  const out = new Set();
-  if (!name || !zip.has(name)) return out;
-  const t = new Tags(await zip.read(name), ["pic", "chart", "sp", "relIds", "cxnSp"]);
-  while (t.next()) { if (!t.close && t.name) out.add(t.name === "pic" ? "pictures" : t.name === "chart" ? "charts" : "shapes"); }
-  return out;
 }
 
 /// `date`: how this region writes a short date. Answers the sheets there are,
@@ -278,12 +278,15 @@ export async function xlsx(b, date) {
   if (sheets.some((s) => s.chart && !s.hidden)) left.push("sheets that are charts");
   if (ofType(names, "vbaProject")) left.push("macros");
   const shared = ofType(names, "sharedStrings"), budget = new Budget(MOST_CELLS, TOO_MANY);
-  const book = { zip, budget, from1904, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), await theme(zip, ofType(names, "theme")), date, from1904) };
+  const colours = await theme(zip, ofType(names, "theme"));
+  const book = { zip, budget, from1904, colours, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), colours, date, from1904) };
   return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]),
+    // one of any name, hidden ones too: a chart may take its numbers from it
+    aside: async (name) => { const s = sheets.find((x) => x.name === name && x.file && zip.has(x.file)); return s ? sheet(book, s) : null; },
     // a style made since: like another, but for what is said (core/sheets, Look)
     style: (n, like, { format: id, code: own, ...more }) => {
       const l = book.looks[n] = { ...(book.looks[like] ?? book.looks[0]) };
-      if (id !== undefined) { const code = own ?? book.looks.codes?.get(id) ?? built(id, date); l.format = undefined; l.write = code === null ? null : format(code, from1904); }
+      if (id !== undefined) { const code = own ?? book.looks.codes?.get(id) ?? built(id, date); l.format = undefined; l.code = code; l.write = code === null ? null : format(code, from1904); }
       for (const k of ["bold", "italic", "under", "colour", "ground", "across", "size", "left", "right", "top", "bottom"]) if (k in more) { if (more[k]) l[k] = more[k]; else delete l[k]; }
       if ("across" in more) delete l.indent;
       l.seen = Boolean(l.ground || l.left || l.right || l.top || l.bottom);
