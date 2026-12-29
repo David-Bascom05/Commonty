@@ -62,7 +62,9 @@ def begin(one, word):
 
 
 def said(one, lines):
-    box.wait_until_succeeds(f"test $(wc -l < /tmp/{one}.out) -ge {lines}", timeout=110)
+    box.wait_until_succeeds(f"test $(wc -l < /tmp/{one}.out) -ge {lines} || grep -q Traceback /tmp/{one}.out", timeout=110)
+    if "Traceback" in (all := box.succeed(f"cat /tmp/{one}.out")):
+        raise Exception(all + box.succeed(f"ls -laR {WITHIN}; journalctl --no-pager -u 'commonty-site-server@*'"))
     return box.succeed(f"sed -n {lines}p /tmp/{one}.out").strip()
 
 
