@@ -1153,6 +1153,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-notify" = rec {
+      packageId = "commonty-shared-notify";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-notify";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-shared-pdf" = rec {
       packageId = "commonty-shared-pdf";
       build = internal.buildRustCrateWithFeatures {
@@ -6387,6 +6397,10 @@ rec {
             packageId = "commonty-shapes";
           }
           {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
+          }
+          {
             name = "commonty-shared-pdf";
             packageId = "commonty-shared-pdf";
           }
@@ -7095,6 +7109,10 @@ rec {
           {
             name = "commonty-network";
             packageId = "commonty-network";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -12121,6 +12139,65 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-shared-notify" = rec {
+        crateName = "commonty-shared-notify";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/notify; };
+        libName = "commonty_shared_notify";
+        dependencies = [
+          {
+            name = "block2";
+            packageId = "block2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "NSArray" "NSBundle" "NSError" "NSObject" "NSString" ];
+          }
+          {
+            name = "objc2-user-notifications";
+            packageId = "objc2-user-notifications";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" "block2" "UNNotification" "UNNotificationContent" "UNNotificationRequest" "UNNotificationResponse" "UNNotificationTrigger" "UNUserNotificationCenter" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Data_Xml_Dom" "Foundation" "UI_Notifications" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" "async-io" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" "async-io" "p2p" ];
           }
         ];
 
@@ -33122,6 +33199,20 @@ rec {
         libName = "objc2_user_notifications";
         dependencies = [
           {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "block2";
+            packageId = "block2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
             name = "objc2";
             packageId = "objc2";
             usesDefaultFeatures = false;
@@ -33155,7 +33246,7 @@ rec {
           "objc2-core-location" = [ "dep:objc2-core-location" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "UNNotificationResponse" ];
+        resolvedDefaultFeatures = [ "UNNotification" "UNNotificationContent" "UNNotificationRequest" "UNNotificationResponse" "UNNotificationTrigger" "UNUserNotificationCenter" "alloc" "bitflags" "block2" "std" ];
       };
       "objc2-web-kit" = rec {
         crateName = "objc2-web-kit";
@@ -49327,7 +49418,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";
@@ -52440,7 +52531,7 @@ rec {
           "uuid" = [ "zvariant/uuid" ];
           "vsock" = [ "dep:vsock" "async-io" ];
         };
-        resolvedDefaultFeatures = [ "async-executor" "async-fs" "async-io" "async-lock" "async-process" "async-task" "blocking" "blocking-api" "default" ];
+        resolvedDefaultFeatures = [ "async-executor" "async-fs" "async-io" "async-lock" "async-process" "async-task" "blocking" "blocking-api" "default" "p2p" ];
       };
       "zbus_macros" = rec {
         crateName = "zbus_macros";
