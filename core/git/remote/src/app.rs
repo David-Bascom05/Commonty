@@ -2409,6 +2409,9 @@ impl Local {
             if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
                 eprintln!("git: {repo}: no id for issues and stars yet: {e}");
             }
+            if let Err(e) = repo::say_again(c, repo, &fresh) {
+                eprintln!("git: {repo}: what a device that left had signed is not signed again yet: {e}");
+            }
             match repo::repair_public(c, repo, &fresh, &self.bare(repo)) {
                 Ok(0) => {}
                 Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),

@@ -696,3 +696,48 @@ fn nothing_new_takes_the_name_of_what_waits() {
     environments::set(&mut c, "garden", environments::Environment { name: "Live".into(), branches: vec![], approve: true }, &f).unwrap();
     assert!(environments::get(&mut c, "garden", "live").unwrap().unwrap().approve);
 }
+
+// For boxes and apps that do not know the line: the newest records of a
+// public repository once more, by a device that is there. No branch moves,
+// nothing is beside one, and it is done once
+#[test]
+fn a_public_repository_s_newest_records_are_signed_again() {
+    let w = World::new();
+    w.push("phone", "main", "one");
+    w.push("phone", "beans", "two");
+    let mut c = w.open("phone");
+    let f = repo::Fresh::sync(&mut c, 0);
+    repo::move_to(&mut c, "garden", true, &f).unwrap();
+    c.sync().unwrap();
+    drop(c);
+    let read = |c: &Client, known: bool| {
+        let mut signers = commonty_git::storage::Storage::signers(c);
+        if !known {
+            signers.left = Default::default();
+        }
+        let l = repo::Loaded::load(&mut commonty_git::area::Public::of(c, "garden"), &c.owner(), "garden", &signers);
+        let times: Vec<u64> = l.refs.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.time).collect();
+        (l.meta.is_some(), l.listing(), times)
+    };
+    let before = read(&w.open("laptop"), false);
+    assert_eq!(before.1.len(), 2, "{before:?}");
+    w.leaves_well("phone", "laptop");
+    let mut c = w.open("laptop");
+    c.sync().unwrap();
+    assert_eq!(read(&c, false), (false, vec![], vec![]));
+    // not while a box is away
+    w.away("box2");
+    let mut without = w.open("laptop");
+    let f = repo::Fresh::sync(&mut without, 0);
+    assert_eq!(repo::say_again(&mut without, "garden", &f).unwrap(), 0);
+    drop(without);
+    w.back("box2");
+    let mut c = w.open("laptop");
+    c.sync().unwrap();
+    let f = repo::Fresh::sync(&mut c, 0);
+    assert_eq!(repo::say_again(&mut c, "garden", &f).unwrap(), 3);
+    assert_eq!(read(&c, false), before);
+    assert_eq!(read(&c, true), before);
+    let f = repo::Fresh::sync(&mut c, 0);
+    assert_eq!(repo::say_again(&mut c, "garden", &f).unwrap(), 0, "once");
+}
