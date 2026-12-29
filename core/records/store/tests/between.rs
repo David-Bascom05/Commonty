@@ -729,11 +729,16 @@ fn own_notes_outlast_long_histories_with_new_keys() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Eleven plays, over weeks and with new keys, are not counted as fourteen
+/// Plays, over weeks and with new keys, are not counted twice
 #[test]
 fn plays_are_counted_once_over_a_long_history_with_new_keys() {
     for _ in 0..4 {
         found(920912, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KINDS", 0)]);
+    }
+    // a checkpoint counts the first play past where the log was closed, and the
+    // new log adds both
+    for seed in [4100666, 4100699] {
+        found(seed, &[("BETWEEN_STEPS", 80), ("BETWEEN_COPIES", 2), ("BETWEEN_GUEST", 0), ("BETWEEN_KINDS", 0), ("BETWEEN_KEYS", 1), ("BETWEEN_DAYS", 1)]);
     }
 }
 

@@ -116,7 +116,7 @@ fn a_place_between_two_put_there_apart() {
 #[test]
 fn the_time_of_a_change_made_again() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
     let film = add(&mut a, "film");
@@ -144,7 +144,7 @@ fn the_time_of_a_change_made_again() {
 #[test]
 fn counts_after_a_log_closed_late() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let at = d.path().join("a");
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
@@ -159,7 +159,7 @@ fn counts_after_a_log_closed_late() {
     sync(&mut a, &boxes, days(1));
     drop(a);
     // the box answers c with what it had before
-    let older = DirStore::create_local(&before).unwrap();
+    let older = Once(DirStore::create_local(&before).unwrap());
     sync(&mut c, &[&older], days(1));
     damage(&at);
     let (mut a, _) = Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
@@ -200,7 +200,7 @@ fn damage(at: &Path) {
 #[test]
 fn a_fork_elsewhere_stops_no_one_writing() {
     let d = tempfile::TempDir::new().unwrap();
-    let (x, y) = (DirStore::create_local(&d.path().join("x")).unwrap(), DirStore::create_local(&d.path().join("y")).unwrap());
+    let (x, y) = (Once(DirStore::create_local(&d.path().join("x")).unwrap()), Once(DirStore::create_local(&d.path().join("y")).unwrap()));
     let both: [&dyn PieceStore; 2] = [&x, &y];
     let (at, other) = (d.path().join("a"), d.path().join("a2"));
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
@@ -236,7 +236,7 @@ fn a_fork_elsewhere_stops_no_one_writing() {
 #[test]
 fn counts_that_cannot_be_put_back_are_said() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
     let song = add(&mut a, "song");
@@ -295,7 +295,7 @@ impl PieceStore for Going<'_> {
 #[test]
 fn the_network_goes_while_a_device_comes_back() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let (mut a, mut b) = (open(&at, 11), open(&d.path().join("b"), 12));
@@ -329,7 +329,7 @@ fn the_network_goes_while_a_device_comes_back() {
 #[test]
 fn a_count_that_arrived_unanswered_is_counted_once() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let mut a = open(&at, 11);
@@ -344,7 +344,7 @@ fn a_count_that_arrived_unanswered_is_counted_once() {
     for calls in 0..40 {
         let there = d.path().join(format!("box{calls}"));
         copy_dir(&kept, &there);
-        let place = DirStore::create_local(&there).unwrap();
+        let place = Once(DirStore::create_local(&there).unwrap());
         copy(&at, &home);
         let a = open(&home, 11);
         let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
@@ -367,7 +367,7 @@ fn a_count_that_arrived_unanswered_is_counted_once() {
 #[test]
 fn a_folder_that_lacks_a_file_is_recovered() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let mut a = open(&at, 11);
@@ -408,7 +408,7 @@ fn a_folder_that_lacks_a_file_is_recovered() {
 #[test]
 fn what_a_sync_makes_again_is_shown() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
@@ -429,7 +429,7 @@ fn what_a_sync_makes_again_is_shown() {
     damage(&at);
     drop(Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap());
     // the box answers c with what it had before, for half a year
-    let older = DirStore::create_local(&before).unwrap();
+    let older = Once(DirStore::create_local(&before).unwrap());
     sync(&mut c, &[&older], days(200));
     add(&mut c, "c goes on");
     for _ in 0..3 {
@@ -441,7 +441,7 @@ fn what_a_sync_makes_again_is_shown() {
         copy(&at, &home);
         let there = d.path().join(format!("box{calls}"));
         copy_dir(&d.path().join("box"), &there);
-        let place = DirStore::create_local(&there).unwrap();
+        let place = Once(DirStore::create_local(&there).unwrap());
         let mut a = open(&home, 11);
         a.store().unwrap().replica.spare_pages = 0;
         let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
@@ -471,7 +471,7 @@ fn what_a_sync_makes_again_is_shown() {
 #[test]
 fn a_count_before_the_app_has_looked() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
     let song = add(&mut a, "song");
@@ -561,7 +561,7 @@ enum Lie {
 
 fn read_by_a_new_device(lie: Lie) -> Option<String> {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut bad) = (open(&d.path().join("a"), 11), open(&d.path().join("bad"), 12));
     let song = add(&mut a, "song");
@@ -633,7 +633,7 @@ fn a_member_who_agrees_blind_takes_no_ones_changes() {
 
 fn after_an_agreement(blind: bool) -> String {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     // what a learns of who writes, these keys know too
     let read = keys(11);
@@ -712,7 +712,7 @@ fn a_member_who_claims_what_was_never_sent_takes_no_ones_changes() {
 
 fn after_a_claim(calls: i64, more: u64) -> (Option<String>, Result<(), String>) {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut b, mut h) = (open(&d.path().join("b"), 12), open(&d.path().join("h"), 13));
     let song = add(&mut b, "one");
@@ -751,7 +751,7 @@ fn a_checkpoint_of_nothing_stops_no_later_one() {
 
 fn settles(of_nothing: bool) -> bool {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
     sync(&mut a, &boxes, days(1));
@@ -786,7 +786,7 @@ fn a_journal_that_could_not_be_joined() {
 
 fn joined_with_room(room: bool) -> String {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let at = d.path().join("a");
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
@@ -822,7 +822,7 @@ fn joined_with_room(room: bool) -> String {
 #[test]
 fn what_is_put_back_is_whole() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
     let note = add(&mut a, "a long note");
@@ -852,7 +852,7 @@ fn what_is_put_back_is_whole() {
 fn what_may_have_been_sent_is_never_joined() {
     for calls in 0..60 {
         let d = tempfile::TempDir::new().unwrap();
-        let (x, y) = (DirStore::create_local(&d.path().join("x")).unwrap(), DirStore::create_local(&d.path().join("y")).unwrap());
+        let (x, y) = (Once(DirStore::create_local(&d.path().join("x")).unwrap()), Once(DirStore::create_local(&d.path().join("y")).unwrap()));
         let boxes: [&dyn PieceStore; 2] = [&x, &y];
         let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
         let song = add(&mut a, "song");
@@ -900,7 +900,7 @@ fn batches_on(box_: &Path) -> usize {
 #[test]
 fn batches_stay_until_another_device_has_agreed() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let mut a = open(&d.path().join("a"), 11);
     for i in 0..5 {
@@ -925,7 +925,7 @@ fn batches_stay_until_another_device_has_agreed() {
 fn no_checkpoint_beside_one_that_does_not_open() {
     let d = tempfile::TempDir::new().unwrap();
     let there = d.path().join("box");
-    let place = DirStore::create_local(&there).unwrap();
+    let place = Once(DirStore::create_local(&there).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
     for i in 0..300 {
@@ -961,7 +961,7 @@ fn no_checkpoint_beside_one_that_does_not_open() {
 fn an_old_log_is_not_closed_below_what_the_box_has() {
     let d = tempfile::TempDir::new().unwrap();
     let there = d.path().join("box");
-    let place = DirStore::create_local(&there).unwrap();
+    let place = Once(DirStore::create_local(&there).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let at = d.path().join("a");
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
@@ -1172,7 +1172,7 @@ fn a_bad_byte_in_the_read_copy() {
 #[test]
 fn a_bad_byte_where_no_file_is_recovered_from() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (whole, at) = (d.path().join("whole"), d.path().join("a"));
     let mut a = open(&whole, 11);
@@ -1568,8 +1568,8 @@ fn written_on_a_folder_put_back_before_it_synced() {
 #[test]
 fn a_count_after_one_gone_bad_is_not_counted_twice() {
     let d = tempfile::TempDir::new().unwrap();
-    let place = DirStore::create_local(&d.path().join("box")).unwrap();
-    let deaf = Unanswered(DirStore::create_local(&d.path().join("box")).unwrap());
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let deaf = Unanswered(Once(DirStore::create_local(&d.path().join("box")).unwrap()));
     let boxes: [&dyn PieceStore; 1] = [&place];
     let at = d.path().join("a");
     let mut a = open(&at, 11);
@@ -1601,7 +1601,7 @@ fn a_count_after_one_gone_bad_is_not_counted_twice() {
 }
 
 /// A directory that takes all it is given, and whose answer to that is lost
-struct Unanswered(DirStore);
+struct Unanswered(Once);
 
 impl PieceStore for Unanswered {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -3771,7 +3771,7 @@ fn a_folder_put_back_writes_on_wherever_its_first_sync_breaks_off() {
             let [there, beside] = ["box", "second"].map(|name| {
                 let went = d.path().join(format!("{name}{calls}"));
                 copy_dir(&d.path().join(name), &went);
-                DirStore::create_local(&went).unwrap()
+                Once(DirStore::create_local(&went).unwrap())
             });
             fs::remove_dir_all(&at).unwrap();
             copy_dir(&kept, &at);
@@ -4795,7 +4795,7 @@ fn what_is_made_again_in_a_new_log_takes_nothing_it_had_not_seen() {
     // it joins where the others have cleaned up a deleted note
     for way in ["none", "first box away", "away for long", "put back", "second box away", "joins late"] {
         let d = tempfile::TempDir::new().unwrap();
-        let (one, two) = (DirStore::create_local(&d.path().join("one")).unwrap(), DirStore::create_local(&d.path().join("two")).unwrap());
+        let (one, two) = (Once(DirStore::create_local(&d.path().join("one")).unwrap()), Once(DirStore::create_local(&d.path().join("two")).unwrap()));
         let both: [&dyn PieceStore; 2] = [&one, &two];
         let (home, kept) = (d.path().join("b"), d.path().join("copy"));
         let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
@@ -4888,7 +4888,7 @@ fn a_password_written_after_a_folder_is_put_back_shows_at_once() {
     let mut wrong = Vec::new();
     for (offers, call) in [false, true].into_iter().flat_map(|o| (0..30).map(move |c| (o, c))) {
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let (home, kept) = (d.path().join("b"), d.path().join("copy"));
         let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
@@ -4943,7 +4943,7 @@ fn what_is_written_where_a_record_was_cleaned_up_shows_the_same_everywhere() {
     let mut wrong = Vec::new();
     for (way, writer) in (0..4).flat_map(|w| (0..3).map(move |d| (w, d))) {
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
         let round = |all: &mut Vec<Db>| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
@@ -4979,7 +4979,7 @@ fn what_is_written_where_a_record_was_cleaned_up_shows_everywhere_though_the_app
     let mut wrong = Vec::new();
     for (way, writer) in (0..4).flat_map(|w| (0..3).map(move |d| (w, d))) {
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
         let round = |all: &mut Vec<Db>| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
@@ -5020,7 +5020,7 @@ fn a_record_named_and_brought_back_shows_the_same_everywhere() {
     for way in 0..32 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let id = [9; 16];
         let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
@@ -5072,7 +5072,7 @@ fn a_writer_again_is_not_asked_about_what_it_shows() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let reads = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut b = {
@@ -5141,7 +5141,7 @@ fn a_note_brought_back_keeps_the_name_another_gave_it_meanwhile() {
     for way in 0..8 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
         let round = |all: &mut [Db]| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
@@ -5201,7 +5201,7 @@ fn what_was_sent_to_a_log_closed_unheard_outlasts_a_folder_put_back() {
     for way in 0..16 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let mut b = open_with_keys(&home("b"), 12, 0);
@@ -5258,7 +5258,7 @@ fn what_is_written_while_two_checkpoints_settle_shows_to_both() {
     for way in 0..32 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let mut c = open_with_keys(&home("c"), 13, 0);
@@ -5312,7 +5312,7 @@ fn a_play_under_a_checkpoint_not_yet_readable_is_not_asked_about_for_good() {
     for way in 0..32 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
@@ -5378,7 +5378,7 @@ fn what_was_sent_as_its_log_was_closed_outlasts_a_folder_put_back() {
     let mut wrong = Vec::new();
     for call in 0..60i64 {
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let there: &[&dyn PieceStore] = &[&place];
         let home = |n: &str| d.path().join(n);
         let (mut b, mut c) = (open(&home("b"), 12), open(&home("c"), 13));
@@ -5426,7 +5426,7 @@ fn a_play_made_again_is_not_made_again_for_a_checkpoint_of_others() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let (mut a, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("c"), 13, 0));
@@ -5493,8 +5493,8 @@ fn a_note_a_box_has_outlasts_a_folder_put_back_and_syncs_broken_off() {
     let mut wrong = Vec::new();
     for (sent, first, second) in [20i64, 999].into_iter().flat_map(|s| (12..24i64).step_by(4).flat_map(move |a| (26..50i64).step_by(2).map(move |b| (s, a, b)))) {
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
-        let other = DirStore::create_local(&d.path().join("second")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let other = Once(DirStore::create_local(&d.path().join("second")).unwrap());
         let there: &[&dyn PieceStore] = &[&place, &other];
         let home = |n: &str| d.path().join(n);
         let (mut b, mut c) = (open(&home("b"), 12), open(&home("c"), 13));
@@ -5519,7 +5519,7 @@ fn a_note_a_box_has_outlasts_a_folder_put_back_and_syncs_broken_off() {
         copy_dir(&d.path().join("box"), &home("box2"));
         copy_dir(&d.path().join("second"), &home("second2"));
         copy_dir(&home("b"), &home("w"));
-        let (x, y) = (DirStore::create_local(&home("box2")).unwrap(), DirStore::create_local(&home("second2")).unwrap());
+        let (x, y) = (Once(DirStore::create_local(&home("box2")).unwrap()), Once(DirStore::create_local(&home("second2")).unwrap()));
         let mut w = open(&home("w"), 12);
         let _ = w.syncer().unwrap().sync_at(&[&x, &y], days(0));
         w.refresh().unwrap();
@@ -5556,7 +5556,7 @@ fn a_note_that_missed_a_clean_up_outlasts_a_second_putting_back() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         drop(open_with_keys(&home("a"), 11, 0));
@@ -5630,7 +5630,7 @@ fn a_note_under_a_number_already_counted_is_not_taken_for_that_batch() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
@@ -5704,7 +5704,7 @@ fn what_was_written_on_notes_that_do_not_count_shows() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
@@ -5777,7 +5777,7 @@ fn plays_found_on_the_box_outlast_a_checkpoint_that_shuts_their_log_out() {
     for way in 0..64 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let play = |db: &mut Db| db.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
@@ -5846,7 +5846,7 @@ fn a_log_closed_by_one_who_cannot_read_the_checkpoint_keeps_its_plays() {
     for way in 0..32 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
-        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let home = |n: &str| d.path().join(n);
         let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
@@ -5909,6 +5909,134 @@ fn a_log_closed_by_one_who_cannot_read_the_checkpoint_keeps_its_plays() {
         let asked = b.unsent().iter().filter(|u| u.field == "plays").count();
         if total.iter().any(|t| *t > 2 || *t < 2 && asked == 0) {
             wrong.push(format!("way {way:05b}: {total:?} of 2 plays, asked {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A log is closed under the new keys, unheard by its writer. A note not yet sent
+/// when the folder was copied goes up after that, with one more. Put back, the
+/// folder reads both from the box, and cannot say in the list that it goes on in
+/// a new log. With the keys the note is made again, or asked about
+#[test]
+fn a_note_sent_past_a_closing_and_read_back_is_not_lost() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut e) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("e"), 14, 1));
+        for db in [&mut a, &mut b, &mut e] {
+            sync(db, &boxes, days(0));
+        }
+        if on(0) {
+            add(&mut a, "first");
+            sync(&mut a, &boxes, days(0));
+        }
+        add(&mut a, "note");
+        for n in if on(1) { &[190][..] } else { &[60, 120, 190] } {
+            sync(&mut e, &boxes, days(*n));
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "more");
+        sync(&mut a, &boxes, days(190));
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        for _ in 0..if on(2) { 2 } else { 1 } {
+            // it cannot read who may write by now
+            let _ = a.syncer().unwrap().sync_at(&boxes, days(190));
+            a.refresh().unwrap();
+        }
+        if on(3) {
+            sync(&mut b, &boxes, days(190));
+        }
+        if on(4) {
+            sync(&mut e, &boxes, days(190));
+        }
+        let before = db_has(&a, "note");
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut b, &mut e];
+            if on(5) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(191));
+            }
+        }
+        let shown = [&a, &b, &e].map(|db| db_has(db, "note"));
+        if shown != [true; 3] && !a.unsent().iter().any(|u| u.value.as_deref() == Some(b"note")) {
+            wrong.push(format!("way {way:06b}: its own device showed it: {before}; now a, b, e {shown:?}, not asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+fn db_has(db: &Db, text: &str) -> bool {
+    db.list(&T, 30).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some(text))
+}
+
+/// A device sends a password, and its folder is put back from before that. It
+/// writes another, never having seen the first: both stay, as they do when two
+/// devices write one each, or the person is asked
+#[test]
+fn a_password_written_after_a_folder_is_put_back_takes_no_other_away() {
+    let code = Kept::new("code");
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b) = (open(&home("a"), 11), open(&home("b"), 12));
+        let id = add(&mut b, "song");
+        sync(&mut b, &boxes, days(0));
+        if on(0) {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        let mut a = open(&home("a"), 11);
+        a.edit(&T, |e| e.put(id, code, "first")).unwrap();
+        sync(&mut a, &boxes, days(0));
+        if on(1) {
+            sync(&mut b, &boxes, days(0));
+        }
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        let mut a = open(&home("a"), 11);
+        if on(2) {
+            a.edit(&T, |e| e.count(id, PLAYS, 1)).unwrap();
+        }
+        assert!(a.kept(&T, id, code).is_empty());
+        a.edit(&T, |e| e.put(id, code, "second")).unwrap();
+        if on(3) {
+            a.edit(&T, |e| e.count(id, PLAYS, 1)).unwrap();
+        }
+        for _ in 0..3 {
+            let mut all = [&mut a, &mut b];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(0));
+            }
+        }
+        for db in [&a, &b] {
+            let mut there = db.kept(&T, id, code);
+            there.sort();
+            if there != ["first", "second"] && a.unsent().is_empty() {
+                wrong.push(format!("way {way:05b}: {there:?}, not asked"));
+            }
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
