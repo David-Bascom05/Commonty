@@ -36,6 +36,10 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   // an app it has a file of (KDE, an AppImage), the file is made
   const keyRow = el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
     end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) });
+  // the second shortcut, only where there is one (X11, Windows)
+  const commandRow = el("c-row", { icon: "key", title: "Command shortcut", hidden: true, meta: "Hold it and say what to do with the text selected in any app: shorter, fix the grammar, as a list, as an email",
+    end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) });
+  const commandNote = el("c-notice", { hidden: true });
   const KEY_NAMES = { Scroll_Lock: "Scroll Lock" };
   const name = (k) => KEY_NAMES[k] ?? k;
   const ownRow = el("div", { className: "dic-own", hidden: true });
@@ -70,8 +74,11 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   };
   const tellKey = async () => {
     try {
-      const { hotkey, trigger, own } = await ask({ do: "status" });
+      const { hotkey, trigger, own, command } = await ask({ do: "status" });
       drawOwn(own);
+      commandRow.hidden = !command;
+      commandNote.hidden = !command || command === "on";
+      if (!commandNote.hidden && commandNote.text !== command) commandNote.update({ tone: "warn", text: command });
       // a shortcut the desktop gave (Wayland: the person may have changed it in the desktop's own dialog) is shown as it is
       const text = hotkey && hotkey !== "on" ? hotkey : trigger ? `Your desktop set the shortcut as ${trigger}.` : "";
       keyNote.hidden = !text;
@@ -138,8 +145,8 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
         end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
       el("c-row", { icon: "clock", title: "Keep what you dictate",
         end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) })),
-    block("This device", keyNote, el("div", { className: "card rows" },
-      keyRow, ownRow,
+    block("This device", keyNote, commandNote, el("div", { className: "card rows" },
+      keyRow, ownRow, commandRow,
       modelRow,
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }))),

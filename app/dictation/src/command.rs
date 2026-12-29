@@ -1,0 +1,322 @@
+//! Commands on the text selected in another app (docs/design/dictation.md, Commands on selected text). The second shortcut, held: the
+//! selected text is read, and what is said meanwhile is recognised, typed nowhere and kept in no history. Then the window comes forward
+//! with both; its page asks whoever answers as Monty (app/tauri/src/rewrite.rs), shows the answer, and asks here to write it over the
+//! words, which are still selected in that app, or to bring the old ones back.
+use super::host::Platform;
+use super::*;
+use commonty_voice::dictator::{Dictator, Edge, Host, Said, TypeError};
+use commonty_voice::pipeline::Mode;
+use commonty_voice::select::{self, May, Unread};
+use commonty_voice::settings::Account;
+use std::time::{Duration, Instant};
+
+/// How long another app has to show what was done in it
+const SHOWS: Duration = Duration::from_millis(1500);
+
+/// The app with the keyboard, as a system knows it.
+pub(crate) trait There: Platform {
+    fn window(&mut self) -> Option<u64>;
+    fn selected(&mut self) -> Result<String, Unread>;
+    /// Gives that window the keyboard again; whether it has it
+    fn go_to(&mut self, window: u64) -> bool;
+    /// Selects so many characters back from the cursor
+    fn select_back(&mut self, n: usize) -> Result<(), TypeError>;
+    /// The cursor to the end of what is selected
+    fn let_go(&mut self);
+}
+
+/// Another app's text, and what was said of it.
+#[derive(Clone)]
+pub(crate) struct Taken {
+    id: u64,
+    app: Option<String>,
+    window: u64,
+    text: String,
+    say: String,
+    /// whether it may be sent before the person has seen it here
+    send: bool,
+    /// nothing was taken
+    why: Option<String>,
+    /// what stands there now in its place
+    written: Option<String>,
+}
+
+type Read = Arc<std::sync::Mutex<Option<Result<(u64, May, String), String>>>>;
+
+/// The second shortcut's part of a recording.
+pub(crate) struct Asks<'a, T> {
+    pub sitting: &'a Sitting,
+    pub id: &'a str,
+    pub there: &'a mut T,
+    /// makes one for another thread: an app may take its time to say what is selected in it, and the shortcut's thread waits for nobody
+    pub make: fn(&Sitting) -> Option<Box<dyn There + '_>>,
+    /// what was selected as the recording began
+    pub read: &'a mut Read,
+}
+
+fn accounts(sitting: &Sitting, id: &str) -> Result<commonty_voice::settings::Account, String> {
+    let own = Own::new(sitting.device());
+    Api { files: &own, now: now(), sure: None, device: id, mac: cfg!(target_os = "macos") }.current().map(|c| c.0)
+}
+
+/// Keeps it for the page, and brings the window forward
+fn show(sitting: &Sitting, make: impl FnOnce(u64) -> Taken) {
+    let shown = sitting.memory(|l: &mut Live| {
+        l.takes += 1;
+        l.taken = Some(make(l.takes));
+    });
+    if let (Some(()), Some(front)) = (shown, FRONT.get()) {
+        front(true);
+    }
+}
+
+fn nothing(sitting: &Sitting, app: Option<String>, why: String) {
+    show(sitting, |id| Taken { id, app, window: 0, text: String::new(), say: String::new(), send: false, why: Some(why), written: None });
+}
+
+fn read_there(there: &mut dyn There, account: &Account, app: Option<&str>) -> Result<(u64, May, String), String> {
+    let may = select::allowed(account, app);
+    if may == May::No {
+        return Err("Text is not taken from that app".into());
+    }
+    let window = there.window().ok_or("No window has the keyboard")?;
+    let text = there.selected().map_err(|e| e.to_string())?;
+    Ok((window, may, text))
+}
+
+/// What the shortcut is to be; Err: why it cannot be held
+pub(crate) fn chord(settings: &commonty_voice::settings::Device) -> Result<Option<String>, String> {
+    let (own, other) = (settings.command_hotkey.trim(), settings.hotkey.trim());
+    if own.is_empty() {
+        return Ok(None);
+    }
+    match (commonty_voice::keys::parse(own), commonty_voice::keys::parse(other)) {
+        (Err(_), _) => Err(format!("{own} is not a shortcut")),
+        (Ok(a), Ok(b)) if a == b => Err(format!("{own} is the shortcut for dictating already")),
+        _ => Ok(Some(own.to_string())),
+    }
+}
+
+impl<T: There> Host for Asks<'_, T> {
+    fn account(&self) -> Result<Account, String> {
+        accounts(self.sitting, self.id)
+    }
+
+    fn microphone(&self) -> Option<String> {
+        let own = Own::new(self.sitting.device());
+        Api { files: &own, now: now(), sure: None, device: self.id, mac: cfg!(target_os = "macos") }.current().ok().and_then(|c| c.1.microphone)
+    }
+
+    fn active_app(&mut self) -> Option<String> {
+        self.there.active_app()
+    }
+
+    fn start(&mut self, microphone: Option<&str>) -> Result<u64, String> {
+        let device = self.sitting.device();
+        can_hear(device)?;
+        let own = Own::new(device);
+        let run = begin_recording(device, &Api { files: &own, now: now(), sure: sure(device), device: self.id, mac: cfg!(target_os = "macos") }, Kind::Dictation, microphone)?;
+        let _ = self.sitting.memory(|l: &mut Live| l.asks = Some(run));
+        *self.read = Read::default();
+        let (read, make, id, app) = (self.read.clone(), self.make, self.id.to_string(), self.there.active_app());
+        device.behind(APP, move |sitting| {
+            let got = accounts(sitting, &id).and_then(|a| {
+                let mut there = make(sitting).ok_or("The app with the keyboard cannot be asked")?;
+                read_there(there.as_mut(), &a, app.as_deref())
+            });
+            // there is nothing to say a command of
+            if let Err(why) = &got {
+                if let Ok(rec) = recorder(sitting.device()) {
+                    rec.cancel_run(run);
+                }
+                nothing(sitting, app, why.clone());
+            }
+            *read.lock().unwrap_or_else(|e| e.into_inner()) = Some(got);
+        });
+        Ok(run)
+    }
+
+    fn recording(&self, run: u64) -> bool {
+        recorder(self.sitting.device()).is_ok_and(|r| r.goes_on(run))
+    }
+
+    fn hand_over(&mut self, said: Said) {
+        let device = self.sitting.device();
+        let own = Own::new(device);
+        let api = Api { files: &own, now: now(), sure: sure(device), device: self.id, mac: cfg!(target_os = "macos") };
+        let spoken = match end_recording(device, &api, self.id, true, Take::Talk(said.run)) {
+            Ok(s) => s,
+            Err(e) => return self.note(&e),
+        };
+        let (read, id) = (self.read.clone(), self.id.to_string());
+        device.behind(APP, move |sitting| {
+            let device = sitting.device();
+            let own = Own::new(device);
+            let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
+            let heard = work_out(device, &api, &id, said.app.as_deref(), spoken);
+            // it was asked for as the recording began, and answers or gives up within a second or two
+            let got = loop {
+                if let Some(g) = read.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    break g;
+                }
+                if !working(sitting) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            // said already
+            let Ok((window, may, text)) = got else { return };
+            if !working(sitting) {
+                return;
+            }
+            match heard {
+                Ok(v) => {
+                    let say = v["text"].as_str().unwrap_or("").to_string();
+                    show(sitting, |id| Taken { id, app: said.app, window, text, say, send: may == May::Send, why: None, written: None });
+                }
+                Err(e) => nothing(sitting, said.app, e),
+            }
+        });
+    }
+
+    // nothing said to this shortcut is typed or kept
+    fn finish(&mut self, _: u64, _: Option<&str>) -> Result<String, String> {
+        Err("a command is not typed".into())
+    }
+
+    fn keys_held(&mut self) -> bool {
+        false
+    }
+
+    fn type_text(&mut self, _: &str, _: Mode) -> Result<(), TypeError> {
+        Ok(())
+    }
+
+    fn paste_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn note(&mut self, what: &str) {
+        // not while a dictation goes on: its text is for the window that is in front
+        let busy = recorder(self.sitting.device()).is_ok_and(|r| r.recording().is_some());
+        if busy { notice(self.sitting.device(), what.to_string()) } else { nothing(self.sitting, None, what.to_string()) }
+    }
+}
+
+/// The second shortcut's state between its presses.
+pub(crate) struct Commands {
+    pub dictator: Dictator,
+    pub read: Read,
+}
+
+impl Default for Commands {
+    fn default() -> Self {
+        Commands { dictator: Dictator::default(), read: Read::default() }
+    }
+}
+
+impl Commands {
+    pub fn edge<T: There>(&mut self, sitting: &Sitting, id: &str, there: &mut T, make: fn(&Sitting) -> Option<Box<dyn There + '_>>, edge: Edge) {
+        self.dictator.edge(&mut Asks { sitting, id, there, make, read: &mut self.read }, edge);
+    }
+}
+
+/// For the page: what was taken last
+pub(crate) fn taken(sitting: &Sitting) -> Value {
+    let t = sitting.memory(|l: &mut Live| l.taken.clone()).flatten();
+    t.map_or(Value::Null, |t| json!({ "id": t.id, "app": t.app, "text": t.text, "say": t.say, "send": t.send, "why": t.why, "written": t.written.is_some() }))
+}
+
+fn this(sitting: &Sitting, id: u64) -> Result<Taken, String> {
+    sitting.memory(|l: &mut Live| l.taken.clone()).flatten().filter(|t| t.id == id && t.why.is_none()).ok_or_else(|| "That text is not here any more".into())
+}
+
+pub(crate) fn leave(sitting: &Sitting, id: u64) {
+    let _ = sitting.memory(|l: &mut Live| l.taken.take_if(|t| t.id == id));
+}
+
+/// Line ends as each system gives them
+fn same(a: &str, b: &str) -> bool {
+    let lines = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+    lines(a) == lines(b)
+}
+
+/// Back in the window it was taken from, with no key held and the same app in front
+fn back(there: &mut dyn There, t: &Taken) -> Result<(), String> {
+    if !there.go_to(t.window) {
+        return Err("The window the text came from did not come back".into());
+    }
+    let until = Instant::now() + SHOWS;
+    while there.keys_held() {
+        if Instant::now() > until {
+            return Err("Ctrl, Alt, Shift or Super is held down, so nothing was changed".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if there.active_app() != t.app {
+        return Err("Another app is in front now, so nothing was changed".into());
+    }
+    Ok(())
+}
+
+fn put(there: &mut dyn There, text: &str) -> Result<(), String> {
+    match there.type_text(text, Mode::Raw) {
+        Ok(()) => Ok(()),
+        Err(TypeError::Refused(why)) => Err(why),
+        Err(TypeError::Unsuitable) => there.paste_text(text),
+    }
+}
+
+/// Writes `text` over the words it was taken for, if they are still what is selected there. `Ok`: what the page says of it
+pub(crate) fn write(sitting: &Sitting, there: &mut dyn There, account: &Account, id: u64, text: &str) -> Result<Value, String> {
+    let t = this(sitting, id)?;
+    if select::allowed(account, t.app.as_deref()) == May::No {
+        return Err("Dictation is off in that app".into());
+    }
+    let text = text.trim_end_matches('\n');
+    if text.trim().is_empty() || text.chars().count() > select::MOST * 4 {
+        return Err("There is nothing to write".into());
+    }
+    let lines = account.takes_lines(t.app.as_deref());
+    let written = if lines { text.to_string() } else { commonty_voice::typing::on_one_line(text) };
+    back(there, &t)?;
+    if !there.selected().is_ok_and(|s| same(&s, &t.text)) {
+        return Err("Other words are selected there now, so nothing was replaced".into());
+    }
+    let done = put(there, &written);
+    // typed in part: it is not known what stands there
+    let kept = done.is_ok().then(|| written.clone());
+    let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == id) { n.written = kept });
+    done?;
+    Ok(json!({ "lines": lines || !text.contains('\n') }))
+}
+
+/// Brings the old words back, if what was written still stands right before the cursor
+pub(crate) fn write_back(sitting: &Sitting, there: &mut dyn There, account: &Account, id: u64) -> Result<Value, String> {
+    let t = this(sitting, id)?;
+    if select::allowed(account, t.app.as_deref()) == May::No {
+        return Err("Dictation is off in that app".into());
+    }
+    let written = t.written.clone().ok_or("Nothing was replaced")?;
+    back(there, &t)?;
+    there.select_back(written.chars().count()).map_err(|e| match e {
+        TypeError::Refused(why) => why,
+        TypeError::Unsuitable => "The words could not be selected there".into(),
+    })?;
+    // the app says what is selected a moment later
+    let until = Instant::now() + SHOWS;
+    while !there.selected().is_ok_and(|s| same(&s, &written)) {
+        if Instant::now() > until {
+            there.let_go();
+            return Err("The text was changed since, so it stays".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    put(there, &t.text)?;
+    let _ = sitting.memory(|l: &mut Live| if let Some(n) = l.taken.as_mut().filter(|n| n.id == id) { n.written = None });
+    Ok(json!({}))
+}
+
+#[cfg(test)]
+#[path = "command_tests.rs"]
+mod tests;

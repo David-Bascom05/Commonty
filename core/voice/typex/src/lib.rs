@@ -5,6 +5,7 @@
 //! characters the keyboard has a key for: ASCII, the Return key. Anything
 //! else is the clipboard's job (`typing::strategy`), never a guessed key.
 pub mod hotkey;
+mod front;
 mod selected;
 use commonty_voice::typing::{while_still, Action};
 use libloading::{Library, Symbol};

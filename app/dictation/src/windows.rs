@@ -4,16 +4,44 @@
 //! and hands its press and release to the dictator. Text is typed with Unicode
 //! `SendInput`; where Windows takes none of it (a window that runs as administrator)
 //! it says so, and where an app drops the events the clipboard and Ctrl+V are used.
+use super::command::{self, Commands, There};
 use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
+use commonty_voice::select::Unread;
 use commonty_voice::typing;
-use commonty_voice_typewin::{active_app, keys_held, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
+use commonty_voice_typewin::{active_app, go_to, keys_held, select_back, selected, to_the_end, window, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
 struct Win<'a>(&'a Sitting);
+
+impl There for Win<'_> {
+    fn window(&mut self) -> Option<u64> {
+        window()
+    }
+
+    fn selected(&mut self) -> Result<String, Unread> {
+        selected()
+    }
+
+    fn go_to(&mut self, it: u64) -> bool {
+        go_to(it, Duration::from_millis(1500))
+    }
+
+    fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
+        select_back(n, &|| working(self.0)).map_err(|e| TypeError::Refused(e.to_string()))
+    }
+
+    fn let_go(&mut self) {
+        let _ = to_the_end();
+    }
+}
+
+pub(crate) fn there(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
+    Some(Box::new(Win(sitting)))
+}
 
 impl Platform for Win<'_> {
     fn active_app(&mut self) -> Option<String> {
@@ -39,9 +67,9 @@ impl Platform for Win<'_> {
 }
 
 /// None: it cannot be read now
-fn chord_of(device: &Device, id: &str) -> Option<String> {
+fn chords_of(device: &Device, id: &str) -> Option<(String, Result<Option<String>, String>)> {
     let own = Own::new(device);
-    Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().ok().map(|c| c.1.hotkey)
+    Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().ok().map(|c| (c.1.hotkey.clone(), command::chord(&c.1)))
 }
 
 pub(crate) fn run(sitting: &Sitting) {
@@ -49,12 +77,16 @@ pub(crate) fn run(sitting: &Sitting) {
     let Ok(id) = device_id(device) else { return };
     let mut platform = Win(sitting);
     let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut Win(sitting)));
-    let mut dictator = Dictator::default();
+    let (mut dictator, mut commands) = (Dictator::default(), Commands::default());
     while working(sitting) {
-        let Some(chord) = chord_of(device, &id) else {
+        let Some(chords) = chords_of(device, &id) else {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         };
+        let (chord, second) = &chords;
+        command_state(device, Some(second.as_ref().err().cloned().unwrap_or_else(|| "on".into())));
+        let mut all = vec![chord.as_str()];
+        all.extend(second.as_ref().ok().and_then(|s| s.as_deref()));
         // held until the sitting ends or the person changes the shortcut (looked at every few seconds)
         let looked = std::cell::Cell::new(Instant::now());
         // first asked when the shortcut is held: only then is it said to work
@@ -68,15 +100,18 @@ pub(crate) fn run(sitting: &Sitting) {
             }
             if looked.get().elapsed() > Duration::from_secs(3) {
                 looked.set(Instant::now());
-                return chord_of(device, &id).is_none_or(|c| c == chord);
+                return chords_of(device, &id).is_none_or(|c| c == chords);
             }
             true
         };
-        let result = hook_run(&chord, &still, |e| {
+        let result = hook_run(&all, &still, |which, e| {
             let edge = match e {
                 WEdge::Down => Edge::Down,
                 WEdge::Up => Edge::Up,
             };
+            if which == 1 {
+                return commands.edge(sitting, &id, &mut platform, there, edge);
+            }
             dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
         });
         if let Err(e) = result {

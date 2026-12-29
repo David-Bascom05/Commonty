@@ -48,16 +48,16 @@ pub enum Edge {
 }
 
 // What the hook procedure needs: Windows calls it with no argument of ours, so
-// the one hook of this process keeps its chord and its channel here. It holds
-// a key code, two flags and a sender: nothing of a person's.
+// the one hook of this process keeps its chords and their channel here. It holds
+// key codes, flags and senders: nothing of a person's.
 struct Hooked {
     vk: u16,
     mods: Mods,
-    tx: Sender<Edge>,
+    tx: Sender<(usize, Edge)>,
     down: AtomicBool,
 }
 
-static HOOKED: Mutex<Option<Hooked>> = Mutex::new(None);
+static HOOKED: Mutex<Vec<Hooked>> = Mutex::new(Vec::new());
 
 fn held(vk: u16) -> bool {
     // SAFETY: GetAsyncKeyState takes a key code and has no other effect.
@@ -80,18 +80,18 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         let msg = wparam.0 as u32;
         let (is_down, is_up) = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, msg == WM_KEYUP || msg == WM_SYSKEYUP);
         if let Ok(guard) = HOOKED.lock() {
-            if let Some(h) = guard.as_ref() {
+            for (i, h) in guard.iter().enumerate() {
                 if k.vkCode == u32::from(h.vk) {
                     if is_down && w::mods_match(&mods_now(), &h.mods) {
                         // a held key repeats its press: only the first is an edge
                         if !h.down.swap(true, Ordering::SeqCst) {
-                            let _ = h.tx.send(Edge::Down);
+                            let _ = h.tx.send((i, Edge::Down));
                         }
                         // the chord's own key is taken; nothing else is
                         return LRESULT(1);
                     }
                     if is_up && h.down.swap(false, Ordering::SeqCst) {
-                        let _ = h.tx.send(Edge::Up);
+                        let _ = h.tx.send((i, Edge::Up));
                         return LRESULT(1);
                     }
                 }
@@ -102,19 +102,21 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// Holds the chord: `run` blocks on the calling thread (a thread of the sitting, which
+/// Holds the chords: `run` blocks on the calling thread (a thread of the sitting, which
 /// the lock ends: `still` is asked each moment), pumping the messages a low-level hook needs,
-/// and reports the chord's press and release to `on`. The hook is taken off when it returns.
-pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error> {
-    let c: Chord = keys::parse(chord).map_err(|_| Error::NotAChord)?;
-    let vk = w::vk(c.key).ok_or(Error::NotAChord)?;
-    let (tx, rx): (Sender<Edge>, Receiver<Edge>) = mpsc::channel();
-    *HOOKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Hooked { vk, mods: c.mods, tx, down: AtomicBool::new(false) });
+/// and reports the press and release of each to `on`, by its place among them. The hook is taken off when it returns.
+pub fn run(chords: &[&str], still: &dyn Fn() -> bool, mut on: impl FnMut(usize, Edge)) -> Result<(), Error> {
+    let (tx, rx): (Sender<(usize, Edge)>, Receiver<(usize, Edge)>) = mpsc::channel();
+    let all = chords.iter().map(|chord| {
+        let c: Chord = keys::parse(chord).map_err(|_| Error::NotAChord)?;
+        Ok(Hooked { vk: w::vk(c.key).ok_or(Error::NotAChord)?, mods: c.mods, tx: tx.clone(), down: AtomicBool::new(false) })
+    });
+    *HOOKED.lock().unwrap_or_else(|e| e.into_inner()) = all.collect::<Result<_, Error>>()?;
     // SAFETY: the procedure is `hook` above; module and thread are this process's own.
     let h: HHOOK = match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(HINSTANCE::default()), 0) } {
         Ok(h) => h,
         Err(e) => {
-            *HOOKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            HOOKED.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return Err(Error::Hook(e.to_string()));
         }
     };
@@ -129,22 +131,22 @@ pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> R
             }
         }
         while let Ok(e) = rx.try_recv() {
-            on(e);
+            on(e.0, e.1);
         }
     }
     // SAFETY: the hook set above, removed once.
     unsafe {
         let _ = UnhookWindowsHookEx(h);
     }
-    *HOOKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    HOOKED.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(())
 }
 
-fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+pub(crate) fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
 }
 
-fn send(inputs: &[INPUT]) -> Result<(), Error> {
+pub(crate) fn send(inputs: &[INPUT]) -> Result<(), Error> {
     if inputs.is_empty() {
         return Ok(());
     }
