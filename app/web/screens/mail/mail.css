@@ -90,7 +90,6 @@
 .turn-body { display: flex; flex-direction: column; gap: 14px; padding: 6px 16px 16px 46px; }
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
-.files .looked { width: 100%; min-width: 0; }
 .earlier { align-self: center; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
@@ -230,9 +229,9 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 }
 @media (min-width: 721px) { .phone-acts { display: none; } }
 
-/* a PDF attachment shown over the mail screen */
+/* an attachment open over the mail screen */
 .mail { position: relative; }
-.mail .pdf-over { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
+.mail .file-over { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
 
 /* the narrowest phones: the bar of a mail being written keeps its heading whole */
 @media (max-width: 400px) {

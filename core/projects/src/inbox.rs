@@ -73,7 +73,7 @@ impl Workspace {
                 let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;
                 let reach: Reach = serde_json::from_value(a.get("reach").cloned().unwrap_or(Value::Null)).map_err(|_| "off, inbox or popup")?;
                 self.personal.settings.reach.insert(kind, reach);
-                self.personal.settings.at = now;
+                self.personal.settings.changed(now);
                 self.save_personal()?;
                 Ok(self.notify_settings())
             }
@@ -323,7 +323,7 @@ impl Workspace {
                 st.off.remove(&(scope, k));
             }
         }
-        st.at = now;
+        st.changed(now);
         self.save_personal()?;
         Ok(self.notify_settings())
     }

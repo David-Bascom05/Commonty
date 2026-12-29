@@ -8,13 +8,15 @@
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
    scrolls by itself after its last row */
-:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .licences),
+:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .licences, .friends),
 :is(c-settings, .settings) > .page, .pages-screen :is(.psearch, .phist),
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
-:is(.items, .pdfv-sheet, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main)::after,
+:is(.items, .pdfv-sheet, .fs-body, .fs-pane, .fv-page, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main)::after,
 .viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h);
   /* the view is held by what is in the list, never by the room under it: more rows would come in over the reader */
   overflow-anchor: none; }
+/* a film in Files ends over him: its own controls are along its lower edge */
+.fv-box:has(> .fv-video) { border-bottom: var(--corner-h) solid transparent; }
 /* a list in Projects is as high as its box already: the room is inside that,
    or the box would always scroll. A board goes on to the window's end */
 .pj-listwrap:not(:has(> .pj-board:not(.away))) { box-sizing: border-box; border-bottom: var(--corner-h) solid transparent; }
@@ -63,6 +65,10 @@
 .ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s6); --give: clamp(0px, 2 * (var(--corner-w) - var(--edge-by)) - (100% - 760px), var(--corner-w) - var(--edge-by));
   width: calc(100% - var(--give)); margin-right: var(--give); }
 @media (max-width: 720px) { .ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s3); } }
+/* a new chat's stands in the middle: as much free over it as under it, until a
+   long text in a low window leaves only his room */
+.ai-main.middle::before, .ai-main.middle::after { content: ""; flex: 1 0 0; }
+.ai-main.middle::after { min-height: calc(var(--corner-h) - var(--s5)); }
 
 /* The way there, once each time he comes out; the whole scene (corner-scene)
    the first time in an app. It is in its place at once: the ::after of each
