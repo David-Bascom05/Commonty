@@ -2052,6 +2052,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         // but where its own were joined into what counts, it saw those
         let to = if aside && along.to == (from, 0) { (0, 0) } else { along.to };
+        // a folder put back takes over from its later self what that had seen, also
+        // where the batch itself is no longer to be had. What is not here was seen
+        // only if one of these changes names it
+        let knew = |n: u64, k: &Key, v: &crate::state::Value| !k.kind.replaces() || v.at.log == self.log || self.held.contains_key(&(v.at.log, v.at.n)) || v.at.n < count(&under.frontier, &v.at.log) || named.get(&v.at).is_some_and(|first| *first <= n);
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
@@ -2096,7 +2100,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(k, v));
                 // its own count, where what of it counts is known, adds to any
                 let adds = along.known && op.kind == Kind::Counter && op.member == self.log;
-                if exists && !deleted_unseen && (adds || now.get(&key).is_none_or(|v| seen(&key, &v))) {
+                if exists && !deleted_unseen && (adds || now.get(&key).is_none_or(|v| seen(&key, &v) && v.iter().all(|v| knew(n, &key, v)))) {
                     safe.push(op);
                 } else if !(exists && !deleted_unseen && op.kind != Kind::Counter && now.get(&key).is_some_and(|v| v.last().is_some_and(|v| Some(&v.bytes) == op.value.as_ref()))) {
                     // what is shown there already is no question

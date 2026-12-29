@@ -7647,3 +7647,92 @@ fn a_password_of_another_self_is_not_taken_away_from_the_box() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A device had read a password of another's, and its folder is put back from
+/// before that. It reads its own batch back from the box, which says so, but the
+/// password went into a checkpoint it has no key for. What it writes in that
+/// place then does not take away what it could not see
+#[test]
+fn a_password_only_an_earlier_self_had_read_is_not_taken_away() {
+    const CODE: Kept = Kept::new("code");
+    let id = [1; 16];
+    let (mut wrong, mut went) = (Vec::new(), 0);
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let open = |who: &str, id: u8, gen: u64| open_with_keys(&home(who), id, gen);
+        let code = |db: &mut Db, text: &str| db.edit(&T, |e| e.put(id, CODE, text)).unwrap();
+        let try_sync = |db: &mut Db, at: u64| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(at));
+            db.refresh().unwrap();
+        };
+        let (a, mut b, mut c, mut d) = (open("a", 11, 0), open("b", 12, 0), open("c", 13, 0), open("d", 14, 0));
+        drop(a);
+        copy_dir(&home("a"), &home("copy"));
+        sync(&mut b, &boxes, days(0));
+        sync(&mut d, &boxes, days(0));
+        let mut a = open("a", 11, 0);
+        code(&mut c, "of c");
+        sync(&mut c, &boxes, days(0));
+        sync(&mut a, &boxes, days(0));
+        c.checkpoint(&boxes).unwrap();
+        // all have read that, and say so
+        sync(&mut b, &boxes, days(0));
+        if on(0) {
+            add(&mut a, "of a");
+        }
+        drop((c, d));
+        let (mut c, mut d) = (open("c", 13, 1), open("d", 14, 1));
+        sync(&mut d, &boxes, days(0));
+        a.checkpoint(&boxes).unwrap();
+        drop(a);
+        std::fs::remove_dir_all(home("a")).unwrap();
+        copy_dir(&home("copy"), &home("a"));
+        // settled under the new keys, and off the box
+        for _ in 0..if on(1) { 3 } else { 2 } {
+            let _ = c.checkpoint(&boxes);
+            try_sync(&mut d, 1);
+        }
+        let mut a = open("a", 11, 0);
+        try_sync(&mut a, 1);
+        if on(2) {
+            try_sync(&mut b, 1);
+        }
+        // else it knows what it replaces
+        if !a.kept(&T, id, CODE).is_empty() {
+            continue;
+        }
+        went += 1;
+        code(&mut a, "of a");
+        if on(3) {
+            try_sync(&mut a, 1);
+        }
+        if on(4) {
+            try_sync(&mut c, 1);
+        }
+        drop((a, b));
+        // nothing new is heard of it for half a year, and its log is closed
+        for at in [100, 200] {
+            try_sync(&mut c, at);
+            try_sync(&mut d, at);
+        }
+        let (mut a, mut b) = (open("a", 11, 1), open("b", 12, 1));
+        for _ in 0..4 {
+            for db in [&mut d, &mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(200));
+            }
+        }
+        for text in ["of c", "of a"] {
+            let shown = [&a, &b, &c].map(|db| db.kept(&T, id, CODE).iter().any(|v| v == text));
+            let asked = a.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
+            if shown != [true; 3] && !asked {
+                wrong.push(format!("way {way:05b}: \"{text}\" shows to a, b and c {shown:?}, not asked"));
+            }
+        }
+    }
+    assert!(went > 0);
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

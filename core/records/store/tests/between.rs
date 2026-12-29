@@ -1105,6 +1105,9 @@ fn an_own_page_outlasts_a_long_history_with_one_box() {
 #[test]
 fn a_kept_value_reaches_all_over_a_long_history_with_one_box() {
     found(28201007, &ONE_BOX);
+    for _ in 0..3 {
+        found(29200959, &ONE_BOX);
+    }
 }
 
 /// What was deleted stays so
