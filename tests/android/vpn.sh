@@ -1,0 +1,230 @@
+# shellcheck shell=bash
+# What Android does with a VPN like ours, asked of an emulator before the code
+# that counts on it is written (docs/design/network-way-out.md, On a phone).
+# It answers questions and judges none: it fails only if it could not ask.
+# Everything it asks is on this machine (vpn.py).
+#   vpn.sh <apk> <sdk> <vpn.py> <emulator.sh>   (tests/default.nix, android-vpn-vm)
+set -euo pipefail
+apk=$1
+# shellcheck disable=SC2034 # emulator.sh's
+sdk=$2/libexec/android-sdk
+at=$TMPDIR/world
+mkdir -p "$at"
+# shellcheck disable=SC1090
+. "$4"
+own=org.commonty.vpntrial
+python3 "$3" "$at" > "$at/log" 2>&1 &
+world=$!
+
+emulator android-33/google_apis/x86_64 720 1280 320
+# shellcheck disable=SC2154 # emu: emulator.sh's
+trap 'kill $world $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
+
+missing=0
+answer() { say "answer: $1: ${2:-nothing}"; }
+# no answer of the phone's may hold the others up
+phone() { timeout 60 "$adb" shell "$@" 2>&1 < /dev/null | tr -d '\r' || true; }
+root() { phone "su 0 sh -c '$1'"; }
+# the VPN's own process (Net) or the app's (App) does `$2` with `$3`
+tell() {
+  phone "am broadcast --receiver-foreground --include-stopped-packages -n '$own/.Told\$$1' --es do '$2' --es with '${3:-}'" |
+    sed -n 's/.*data="\(.*\)".*/\1/p'
+}
+make() { local r; r=$(tell Net make "$1"); [ "$r" = yes ] || say "made with $1: ${r:-no answer}"; sleep 1; }
+count() { grep -c -- "$1" "$at/heard" 2>/dev/null || true; }
+nth=0
+# a name nobody asked for before, so that no answer is kept
+fresh() { nth=$((nth + 1)); name=n$nth.site.test; }
+# what any program gets, and by which way its question went
+names() {
+  local by
+  fresh
+  by=$(phone "ping -c1 -W3 $name" | head -1)
+  case $by in PING*) by=works ;; *) by="fails (${by:-no answer})" ;; esac
+  answer "$1, a program" "$by; asked at $(sed -n "s/ name $name\$//p" "$at/heard" | sort | uniq -c | tr -s ' \n' ' ')"
+  fresh
+  answer "$1, the app itself" "$(tell App name "$name")"
+}
+pings() { local r; r=$(phone "ping -c1 -W3 $1"); if [[ $r == *" 0% packet loss"* ]]; then echo yes; else echo no; fi; }
+ways() {
+  answer "$1: the service to its box" "$(tell Net udp 81.2.69.142:7482:!hello)"
+  answer "$1: the service to a relay, by name" "$(tell Net tcp relay$((nth += 1)).site.test:443:hello)"
+  answer "$1: the app itself to a site" "$(tell App udp 93.184.215.14:9009:app)"
+  answer "$1: a program to a site" "$(phone "echo shell | nc -u -w 3 93.184.215.14 9009")"
+}
+# what goes out while `$2...` happens: many datagrams, each from a socket of its own
+during() {
+  local tag=$1; shift
+  # from a program that is not the app's: the app ends in some of these
+  $adb shell "i=0; while [ \$i -lt 200 ]; do (echo $tag-\$i | nc -u -w 1 93.184.215.14 9009 >/dev/null 2>&1 &); i=\$((i+1)); sleep 0.1; done" > /dev/null 2>&1 < /dev/null &
+  local loop=$!
+  sleep 4
+  "$@" >&2 || true
+  wait $loop || true
+  sleep 2
+  echo "through home $(count "^home udp .* $tag-"), beside it $(count "^direct udp $tag-"), of 200"
+}
+up() { [[ $(phone 'ip -o link') == *tun[0-9]* ]]; }
+
+# the phone's own network leads to vpn.py: names, the site, the box, the relay.
+# Only what leaves by a real interface, so what goes into the VPN is untouched
+leads() {
+  local to
+  for to in "udp --dport 53 :5353" "udp -d 93.184.215.14 --dport 9009 :9009" "tcp -d 93.184.215.14 --dport 80 :8081" "udp -d 81.2.69.142 --dport 7482 :7482" "tcp -d 81.2.69.143 --dport 443 :8443"; do
+    root "iptables -w -t nat -A trial -p ${to% :*} -j DNAT --to-destination 10.0.2.2:${to##*:}"
+  done
+}
+rules() {
+  root "iptables -w -t nat -N trial; iptables -w -t nat -F trial; iptables -w -t nat -A trial -o lo -j RETURN; iptables -w -t nat -A trial -o tun+ -j RETURN; iptables -w -t nat -I OUTPUT -j trial"
+  leads
+  # the emulator's name server by IPv6 is nobody here
+  root "ip6tables -w -I OUTPUT ! -o tun+ -p udp --dport 53 -j REJECT"
+}
+settle() {
+  most=600 until_ok "the emulator booting" booted
+  most=120 until_ok "the package manager" "$adb" shell pm path android
+  rules
+  most=60 until_ok "a network" online
+}
+online() { fresh; [[ $(phone "ping -c1 -W3 $name" | head -1) == PING* ]]; }
+
+root "settings put global captive_portal_mode 0; settings put global captive_portal_use_https 0"
+root "settings put global captive_portal_http_url http://check.site.test/generate_204; settings put global captive_portal_fallback_url http://check.site.test/generate_204"
+settle
+install "$apk"
+phone "appops set $own ACTIVATE_VPN allow; pm grant $own android.permission.POST_NOTIFICATIONS" >&2
+say "the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
+
+# without a VPN all of it must work, or nothing below says anything
+fresh
+[[ $(phone "ping -c1 -W3 $name" | head -1) == PING* ]] || missing=1
+[ "$(tell Net udp 81.2.69.142:7482:!hello)" = "the box" ] || missing=1
+[ "$(tell App udp 93.184.215.14:9009:app)" = direct ] || missing=1
+if [ $missing = 1 ]; then
+  say "it could not be asked: without a VPN the made-up world is not reached"
+  tell Net state >&2; tell Net udp 81.2.69.142:7482:!hello >&2; tell App udp 93.184.215.14:9009:app >&2
+  root "iptables -t nat -L -n -v" >&2; phone "ip rule; ip route show table all" | head -60 >&2; tail -30 "$at/heard" "$at/log" >&2
+  why
+  exit 1
+fi
+
+say "1. names while the own network is on"
+make "names=ours"
+up || { say "it could not be asked: no VPN"; $adb logcat -d -s trial:* >&2; exit 1; }
+answer "our name server is asked and answers its own" "$(phone "ping -c1 -W1 desk.internal" | head -1)"
+names "names, our server refusing the others (as built)"
+make "names=pass bound=1"
+names "names, our server passing the others on"
+make "names=none"
+names "names, no server of ours given"
+
+say "2. the service's connections beside its own VPN"
+make "names=pass all=1"
+ways "everything through home, the service not bound"
+answer "the service's own packets that came back in" "$(tell Net state)"
+make "names=pass all=1 bound=1"
+ways "everything through home, the service bound to the phone's network"
+answer "the same" "$(tell Net state)"
+
+say "3. everything through home"
+answer "a ping by IPv4, by IPv6" "$(pings 93.184.215.14), $(pings 2606:2800::14)"
+names "names through home"
+root "timeout 40 tcpdump -i any -nn -q -l not port 5555 > /data/local/tmp/seen 2>&1 &"
+$adb shell am start -a android.intent.action.VIEW -d http://n0.site.test/ > /dev/null 2>&1 || true
+ways "recorded"
+sleep 35
+answer "what left the phone meanwhile, by interface and place" "$(root "cat /data/local/tmp/seen" | grep -vE ' (lo|tun[0-9]) ' | sed -nE 's/^[^ ]+ +([a-z0-9]+) +(In|Out) .* > ([^ ]+): .*/\1 \2 \3/p' | grep Out | sort | uniq -c | sort -rn | head -12 | tr -s ' \n' ' ')"
+root "head -3 /data/local/tmp/seen" >&2
+
+say "4. another network"
+phone "svc wifi disable" > /dev/null
+sleep 8
+ways "Wi-Fi off"
+phone "svc wifi enable" > /dev/null
+sleep 15
+ways "Wi-Fi back"
+
+say "5. one interface in the place of another"
+remade() { for i in 1 2 3 4 5; do make "names=pass all=1 bound=1 n=$i"; done; }
+tell App stream 93.184.215.14:9009:gapless:20 > "$at/sent" & streams=$!
+sleep 2
+remade
+wait $streams
+answer "five new interfaces" "$(cat "$at/sent"), through home $(count '^home udp .* gapless-'), beside it $(count '^direct udp gapless-')"
+
+say "6. the box is off"
+touch "$at/off"
+answer "a ping, and beside it" "$(pings 93.184.215.14), $(during off true)"
+rm "$at/off"
+answer "the box is back" "$(pings 93.184.215.14)"
+
+# shellcheck disable=SC2016 # the phone's shell reads it
+kills() { root 'kill -9 $(pidof org.commonty.vpntrial:network)'; }
+back() {
+  local t
+  for t in $(seq 60); do if up && [ "$(pings 93.184.215.14)" = yes ]; then echo "after ${t}s or more"; return; fi; sleep 1; done
+  echo "not within 60 tries"
+}
+updated() { install "$apk"; }
+say "7. the service killed, and the app updated"
+answer "killed" "$(during killed kills)"
+answer "back by itself" "$(back)"
+answer "updated" "$(during updated updated)"
+answer "back by itself" "$(back)"
+
+say "8. Always-on VPN with Block connections without VPN"
+phone "dpm set-device-owner $own/.Admin" | head -3 >&2
+answer "set" "$(tell App always block)"
+sleep 5
+answer "the service sees it" "$(tell Net state)"
+ways "blocking, everything through home"
+answer "killed" "$(during blockkilled kills)"
+answer "back by itself" "$(back)"
+answer "updated" "$(during blockupdated updated)"
+answer "back by itself" "$(back)"
+make "names=pass bound=1"
+ways "blocking, the own networks alone"
+names "blocking, the own networks alone: names"
+
+say "9. a Wi-Fi with a sign-in page"
+hotel() {
+  touch "$at/portal"
+  root "settings put global captive_portal_mode 1"
+  phone "svc data disable; svc wifi disable" > /dev/null; sleep 3
+  phone "svc wifi enable" > /dev/null; sleep 20
+  answer "$1: Android finds the page" "$(phone "dumpsys connectivity" | grep -c 'CAPTIVE_PORTAL') times named, asked: $(count '^direct http check')"
+  phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
+  local spot
+  spot=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -iE 'text="sign in to' | head -1 |
+    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
+  # shellcheck disable=SC2086
+  if [ -n "$spot" ]; then $adb shell input tap $spot; sleep 15; fi
+  answer "$1: its notice, and the page seen" "${spot:+a notice}, $(count '^direct http hotel') times"
+  phone "input keyevent KEYCODE_HOME; cmd statusbar collapse" > /dev/null
+  rm "$at/portal"
+  sed -i 's/^direct http/before http/' "$at/heard"
+  phone "svc wifi disable" > /dev/null; sleep 2; phone "svc wifi enable; svc data enable" > /dev/null; sleep 10
+}
+make "names=pass all=1 bound=1"
+hotel "blocking"
+answer "set back" "$(tell App always off)"
+make "names=pass all=1 bound=1"
+hotel "not blocking"
+root "settings put global captive_portal_mode 0"
+
+say "10. the phone restarted"
+restarts() {
+  $adb reboot
+  sleep 10
+  most=600 until_ok "the emulator booting" booted
+  sleep 30
+  answer "$1: the VPN is there 30s after the start, nothing opened" "$(up && echo yes || echo no)"
+  settle || true
+  answer "$1: through home" "$(back)"
+}
+make "names=pass all=1 bound=1"
+restarts "not blocking"
+answer "set" "$(tell App always block)"
+restarts "blocking"
+grep '^wrong' "$at/heard" | sort | uniq -c >&2 || true
+say "all was asked"

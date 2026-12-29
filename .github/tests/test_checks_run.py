@@ -45,6 +45,7 @@ ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
     "android-vm": "the phone walk under an emulator (KVM): by hand (vm.yml, check) until it has passed on a hosted runner",
     "android-tv-vm": "the app on an Android TV emulator (KVM): by hand, as android-vm",
+    "android-vpn-vm": "what Android does with a VPN like ours (KVM): by hand, questions answered and none judged",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
     "ci-image-android": "a 40 GB runner image, built by the box that offers it",
@@ -108,7 +109,8 @@ FILES = {
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/android/tv.sh": None,  # the android-tv-vm check, above
-    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh and lost.sh
+    "tests/android/vpn.sh": None,  # the android-vpn-vm check, above
+    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh, vpn.sh and lost.sh
     "tests/android/phone.sh": None,  # sourced by walk.sh and lost.sh
     "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above

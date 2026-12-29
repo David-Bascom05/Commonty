@@ -1112,6 +1112,17 @@ in
     bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
     touch $out
   '';
+  # what Android does with a VPN like ours, by hand (tests/android/vpn.sh)
+  android-vpn-vm =
+    pkgs.runCommand "commonty-android-vpn"
+      {
+        requiredSystemFeatures = [ "kvm" ];
+        nativeBuildInputs = [ pkgs.python3 ];
+      }
+      ''
+        bash ${./android/vpn.sh} ${android.vpnTrial}/vpn.apk ${android.emulatorSdk} ${./android/vpn.py} ${./android/emulator.sh}
+        touch $out
+      '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator

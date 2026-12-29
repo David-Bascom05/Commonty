@@ -254,7 +254,9 @@ let
         "-Pcommonty.versionName=${version}"
         "-Pcommonty.versionCode=${versionCode}"
       ];
-      gradleBuildTask = "assemble${lib.toUpper (lib.substring 0 1 buildType)}${lib.substring 1 (-1) buildType}";
+      gradleBuildTask = "assemble${
+        lib.toUpper (lib.substring 0 1 buildType)
+      }${lib.substring 1 (-1) buildType}";
       # updating deps.json runs the whole build, which fetches what it uses
       gradleUpdateTask = finalAttrs.gradleBuildTask;
       preBuild = ''
@@ -271,7 +273,12 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { inherit after; standIn = abi == "x86_64"; }}/${abi} app/src/main/jniLibs/
+          cp -r ${
+            rustLib abi {
+              inherit after;
+              standIn = abi == "x86_64";
+            }
+          }/${abi} app/src/main/jniLibs/
         '') abis}
         ${
           # the translator runs on a phone's GPU; an emulator has none, and says so
@@ -294,6 +301,36 @@ let
         binaryBytecode
       ];
     });
+
+  # a small app of the emulator tests' own
+  testApp =
+    name: src:
+    pkgs.stdenv.mkDerivation {
+      pname = "commonty-test-${name}";
+      version = "1";
+      inherit src;
+      nativeBuildInputs = [
+        gradle
+        apkgs.jdk17
+      ];
+      # the app's pinned Maven files hold all it uses
+      inherit ((apk { abis = [ ]; })) mitmCache;
+      env = {
+        ANDROID_HOME = sdkRoot;
+        ANDROID_SDK_ROOT = sdkRoot;
+        JAVA_HOME = apkgs.jdk17.home;
+      };
+      gradleFlags = [
+        "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
+        "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
+      ];
+      gradleBuildTask = "assembleDebug";
+      preBuild = "export HOME=$TMPDIR";
+      installPhase = ''
+        mkdir -p $out
+        cp app/build/outputs/apk/debug/app-debug.apk $out/${name}.apk
+      '';
+    };
 in
 {
   inherit
@@ -315,32 +352,9 @@ in
     after = emulatorSdk;
   };
   # a UnifiedPush distributor for the emulator test only (tests/android/distributor)
-  testDistributor = pkgs.stdenv.mkDerivation {
-    pname = "commonty-test-distributor";
-    version = "1";
-    src = ../tests/android/distributor;
-    nativeBuildInputs = [
-      gradle
-      apkgs.jdk17
-    ];
-    # the app's pinned Maven files hold all it uses
-    inherit ((apk { abis = [ ]; })) mitmCache;
-    env = {
-      ANDROID_HOME = sdkRoot;
-      ANDROID_SDK_ROOT = sdkRoot;
-      JAVA_HOME = apkgs.jdk17.home;
-    };
-    gradleFlags = [
-      "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
-      "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
-    ];
-    gradleBuildTask = "assembleDebug";
-    preBuild = "export HOME=$TMPDIR";
-    installPhase = ''
-      mkdir -p $out
-      cp app/build/outputs/apk/debug/app-debug.apk $out/distributor.apk
-    '';
-  };
+  testDistributor = testApp "distributor" ../tests/android/distributor;
+  # and the smallest app with a VPN like ours (tests/android/vpn.sh)
+  vpnTrial = testApp "vpn" ../tests/android/vpn;
   # the same, for a real phone (the test phone; arm64)
   phone = apk {
     abis = [ "arm64-v8a" ];
