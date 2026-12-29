@@ -214,6 +214,9 @@ platform:
   based on. If the name moved on since (another device's version arrived
   after the file was opened), the new bytes are kept as a conflict beside
   it, as storage does for two devices now; nothing is overwritten unseen.
+- Every change sent for the folder names the version that was seen, and does
+  nothing where the file has moved on; and what a version became, saved over or
+  renamed since (`core/storage/store/src/seen.rs`; nothing calls it yet).
 - Empty folders: a folder entry in the catalog, so a new empty folder made
   in the drive exists on every device.
 - A file's original read by range from Photos: `mp4.rs` maps a range of the
