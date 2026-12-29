@@ -151,6 +151,16 @@ pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) ->
     }) else {
         return Place::Nobody;
     };
+    device_place(f, h, device)
+}
+
+/// The same by the server's thing, as its guests' record names it.
+pub fn thing_place(f: &Facts, carrier: &NodeKey, thing: &str, device: &NodeKey) -> Place {
+    let h = f.hosted.iter().find(|h| h.kind == HostedKind::GameServer && h.carrier == *carrier && h.thing == thing);
+    h.map_or(Place::Nobody, |h| device_place(f, h, device))
+}
+
+fn device_place(f: &Facts, h: &Hosted, device: &NodeKey) -> Place {
     let Some(p) = f.people.iter().find(|p| p.devices.iter().any(|(n, k)| k == device && !label(n).is_empty())) else {
         return Place::Nobody;
     };

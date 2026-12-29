@@ -1358,6 +1358,11 @@ impl Keeper {
         all.into_iter().map(|(n, t, on, r)| (t, n, on, r)).collect()
     }
 
+    /// The record of one server's guests held: its number, and the record.
+    pub fn server_record(&self, thing: &str) -> Option<(u64, Vec<u8>)> {
+        self.held().guests_at.get(thing).map(|a| (a.version, a.rec.encode()))
+    }
+
     /// How long the log held is, and how many records of each other kind.
     pub fn counts(&self) -> (usize, usize, usize, bool, usize) {
         let h = self.held();

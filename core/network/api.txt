@@ -124,6 +124,7 @@ crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn rule_changed(&self)
+crate::kept: impl Keeper :: pub fn server_record(&self, thing: &str) -> Option<(u64, Vec<u8>)>
 crate::kept: impl Keeper :: pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)>
 crate::kept: impl Keeper :: pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
@@ -227,6 +228,7 @@ crate::records: pub const ORG_RUNG: Rung
 crate::records: pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) -> Place
 crate::records: pub fn networks(f: &Facts) -> Vec<Network>
 crate::records: pub fn place_at(f: &Facts, h: &Hosted, p: &Person) -> Place
+crate::records: pub fn thing_place(f: &Facts, carrier: &NodeKey, thing: &str, device: &NodeKey) -> Place
 crate::records: pub type Key = [u8; 32]
 crate::router: #[derive(Default)] pub struct NetTrust(std::sync::OnceLock<std::sync::Weak<Router>>)
 crate::router: impl NetTrust

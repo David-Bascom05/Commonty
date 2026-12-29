@@ -185,6 +185,7 @@ crate::guests: pub trait GuestsExt :: fn guest_servers(&self, account: &Key) -> 
 crate::guests: pub trait GuestsExt :: fn guest_step(&self, account: &Key, act: &Act) -> Result<(), String>
 crate::guests: pub trait GuestsExt :: fn guests(&self, action: &Value) -> Result<Value, String>
 crate::guests: pub trait GuestsExt :: fn guests_at(&self, thing: &str) -> Vec<Value>
+crate::guests: pub trait GuestsExt :: fn guests_shown(&self, thing: &str) -> Vec<Value>
 crate::guests: pub trait GuestsExt :: fn ledger_read(&self, account: &Key)
 crate::guests: pub trait GuestsExt :: fn ledger_taken(&self, ledger: &Value)
 crate::guests: pub trait GuestsExt :: fn me(&self) -> Result<Arc<dyn DeviceKey>, String>

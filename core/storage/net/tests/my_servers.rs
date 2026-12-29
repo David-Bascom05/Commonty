@@ -76,6 +76,7 @@ struct World {
     his: Vec<Vec<u8>>,
     keeper: Arc<Keeper>,
     server: DiskServers,
+    my: Arc<MyServers>,
     _dir: tempfile::TempDir,
 }
 
@@ -143,9 +144,10 @@ fn world() -> World {
     let mut reach = Book::default();
     assert!(reach.take(Record::from_json(&record, &public(&w), t).unwrap()));
     let server = DiskServers::new(key(HERE), vec![], vec![]);
-    server.set_my_servers(Arc::new(MyServers { guests: BoxGuests { keeper: keeper.clone(), feed }, book: Box::new(move || reach.clone()) }));
+    let my = Arc::new(MyServers { guests: BoxGuests { keeper: keeper.clone(), feed }, book: Box::new(move || reach.clone()) });
+    server.set_my_servers(my.clone());
     let his = told.remove(1);
-    World { u, service, alice, gus, zoe, his, keeper, server, _dir: dir }
+    World { u, service, alice, gus, zoe, his, keeper, server, my, _dir: dir }
 }
 
 fn sent(w: &World, by: &SigningKey, body: Vec<u8>, time: u64) -> Answer {
@@ -386,4 +388,66 @@ fn a_box_reads_for_itself_who_was_taken_off() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(w.keeper.guest_servers(&public(&w.zoe.device), now()).len(), 1, "nobody else is off");
+}
+
+// the owner's device brings the server's box, on the game protocol, the
+// record of a guest it took off: the box holds it from then on and says so;
+// whoever may not invite there gets no word, and nothing is taken from them
+#[tokio::test]
+async fn the_owner_hears_from_the_box_that_a_guest_is_off() {
+    use commonty_storage_net::game::{Game, ALPN};
+    use commonty_transport::{mem, Kind as PeerKind, NodeAddr, Peer, Roster, Transport};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let w = world();
+    let me = public(&w.gus.device);
+    let there = NodeKey(public(&key(THERE)));
+    let hub = mem::Hub::new();
+    let devices = Roster::new();
+    for d in [&w.alice.device, &w.gus.device, &w.zoe.device, &key(222)] {
+        devices.set(NodeKey(public(d)), Peer { kind: PeerKind::Device, name: "d".into(), owner: String::new() });
+    }
+    let at_box = hub.node(there, devices, vec![ALPN.to_vec()]);
+    let game = Arc::new(Game { socket: "/nowhere".into(), router: commonty_network::Router::new(at_box.clone()), keeper: w.keeper.clone(), mine: Some(w.my.clone()) });
+    tokio::spawn(async move {
+        while let Some(conn) = at_box.accept().await {
+            tokio::spawn(game.clone().answer(conn));
+        }
+    });
+    let by = async |d: &SigningKey, record: &str| -> Value {
+        let boxes = Roster::new();
+        boxes.set(there, Peer { kind: PeerKind::Box, name: "box".into(), owner: String::new() });
+        let conn = hub.node(NodeKey(public(d)), boxes, vec![]).dial(&NodeAddr::new(there), ALPN).await.unwrap();
+        let mut s = conn.open().await.unwrap();
+        s.send.write_all(json!({ "guests": record }).to_string().as_bytes()).await.unwrap();
+        s.send.shutdown().await.unwrap();
+        let mut out = Vec::new();
+        (&mut s.recv).take(1 << 20).read_to_end(&mut out).await.unwrap();
+        serde_json::from_slice(&out).unwrap()
+    };
+
+    ask(&w, &w.gus.device, &w.gus.chain, &w.his);
+    assert_eq!(w.keeper.guest_servers(&me, now()).len(), 1);
+    let thing = game_thing(&w.alice.id(), "craft");
+    let (old, before) = w.keeper.server_record(&thing).unwrap();
+    let before = String::from_utf8(before).unwrap();
+    let gone = Step::Revoke { guest: hex::encode(w.gus.id()), thing: thing.clone() };
+    let after = kept::guest_records(&w.u.guest_step(&w.alice.id(), &w.alice.device, &gone).unwrap());
+    let newer = after.iter().find(|r| matches!(Rec::decode(r), Some(Rec::GuestsAt { .. }))).unwrap();
+    let newer = std::str::from_utf8(newer).unwrap();
+    // the guest, another server's guest, a stranger
+    for d in [&w.gus.device, &w.zoe.device, &key(222)] {
+        assert_eq!(by(d, newer).await["error"], "no game server of yours on this box");
+    }
+    assert_eq!(by(&w.alice.device, "hello").await["error"], "not a record of a server's guests");
+    // what the names key did not sign, and an older one, change nothing: the
+    // owner reads the number of what the box still holds
+    let sig = newer.rfind("\"sig\":\"").unwrap() + 7;
+    let forged = format!("{}{}{}", &newer[..sig], if newer[sig..].starts_with('0') { '1' } else { '0' }, &newer[sig + 1..]);
+    for r in [forged.as_str(), &before] {
+        assert_eq!(by(&w.alice.device, r).await, json!({ "ok": { "version": old } }));
+    }
+    assert_eq!(w.keeper.guest_servers(&me, now()).len(), 1);
+    let said = by(&w.alice.device, newer).await;
+    assert!(said["ok"]["version"].as_u64().unwrap() > old, "{said}");
+    assert!(w.keeper.guest_servers(&me, now()).is_empty(), "off the network as the box says so");
 }

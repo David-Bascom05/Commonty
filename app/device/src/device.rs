@@ -358,6 +358,8 @@ pub struct Parts {
     pub privnet: crate::privnet::Privnet,
     /// a guest's game servers (my_servers.rs)
     pub my_servers: crate::my_servers::MyServers,
+    /// guests taken off a server whose box has not heard (taken_off.rs)
+    pub taken_off: crate::taken_off::TakenOff,
     /// signing in another way to set this device up again (a forgotten PIN,
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
@@ -755,6 +757,7 @@ impl Device {
             telling: Default::default(),
             privnet: Default::default(),
             my_servers: Default::default(),
+            taken_off: Default::default(),
             again: Default::default(),
             mail_key_due: Default::default(),
             setting_up: Default::default(),

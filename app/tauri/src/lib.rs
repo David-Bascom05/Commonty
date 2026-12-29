@@ -745,6 +745,7 @@ pub fn run() {
                 // a guest's servers, asked of a box when due (my_servers.rs)
                 if !walk::on() {
                     device.guest_turn();
+                    device.taken_off_turn();
                 }
                 // the map's weekly check, on computers, while unlocked
                 if device.with_client(|_| Ok(())).is_ok() {

@@ -534,6 +534,7 @@ crate::my_servers: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub
 crate::my_servers: impl MyServers
 crate::my_servers: impl MyServers :: pub fn answer(&self, req: &Request) -> Answer
 crate::my_servers: impl MyServers :: pub fn list(&self, from: &Key, ask: &Value) -> Value
+crate::my_servers: impl MyServers :: pub fn told(&self, here: &NodeKey, from: &NodeKey, record: &str) -> Result<Option<u64>, String>
 crate::my_servers: pub fn ask(store: &crate::remote::RemoteStore, asking: &Value) -> std::io::Result<Value>
 crate::my_servers: pub fn asking(chain: &Account, records: &[Vec<u8>]) -> Value
 crate::my_servers: pub fn mine(v: &Value, me: &Key, controller: &ed25519_dalek::VerifyingKey, boxes: &[Key], now: u64) -> Option<Mine>

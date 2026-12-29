@@ -34,6 +34,7 @@ pub mod instance;
 pub mod invites;
 pub mod kept;
 pub mod my_servers;
+pub mod taken_off;
 pub mod net;
 pub mod notes;
 pub mod notify;

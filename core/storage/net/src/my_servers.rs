@@ -22,9 +22,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use commonty_network::addr::{node4, node6, NetId};
 use commonty_network::book::{self, Signed};
+use commonty_accounts_guests::access::{may, Action};
 use commonty_network::kept::Rec;
+use commonty_network::records::thing_place;
 use commonty_network::rules::{Kind, Network, Node, Role};
 use commonty_storage::account::{Account, MOST_ACCOUNT_BYTES};
+use commonty_transport::NodeKey;
 use serde_json::{json, Value};
 
 /// records of its servers' guests a device may bring in one ask
@@ -51,6 +54,21 @@ impl MyServers {
         // and does not say which (transport.md). To a guest of a server only
         let relays = if servers.is_empty() { json!([]) } else { (self.book)().for_guest().to_json()["records"].clone() };
         json!({ "servers": servers, "relays": relays })
+    }
+
+    /// A record of the guests of a server on this box (`here`), brought by a
+    /// device that may invite to it: taken as any record is, so only what
+    /// the names key signed and only if newer, and passed on. The number of
+    /// the one held after that
+    pub fn told(&self, here: &NodeKey, from: &NodeKey, record: &str) -> Result<Option<u64>, String> {
+        let Some(Rec::GuestsAt { body, .. }) = Rec::decode(record.as_bytes()) else { return Err("not a record of a server's guests".into()) };
+        let thing = serde_json::from_str::<Value>(&body).ok().and_then(|b| b["thing"].as_str().map(String::from)).unwrap_or_default();
+        let place = thing_place(&self.guests.keeper.facts(now()), here, &thing, from);
+        if !may(place, Action::Invite) {
+            return Err("no game server of yours on this box".into());
+        }
+        self.guests.feed.offer(vec![record.as_bytes().to_vec()]);
+        Ok(self.guests.keeper.server_record(&thing).map(|(n, _)| n))
     }
 
     fn servers(&self, from: &Key, ask: &Value) -> Option<Vec<Value>> {

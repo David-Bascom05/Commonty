@@ -358,10 +358,14 @@ Taking it back:
   within a tenth of a second (`follow_records`), refuses the asks, and has
   the runner kick the player. A relay closes the key at its next sweep, two
   seconds at most, if it was the guest's last server.
-- The device that revokes sends the record to the server's own box first,
-  then to the others by the feed. The page says "Removed" only once the
-  server's box has answered that it holds the record; until then it says
-  that the box has not heard yet.
+- The device that revokes brings the record to the server's own box
+  (`{"guests":<record>}` on the game protocol, answered with the number of
+  the record the box holds; only to a device that may invite there) while
+  the feed takes it to the others. The page says "Removed" only once that
+  box holds it; until then the guest's row says that the server has not
+  heard yet. The device keeps whom it took off and asks again, 15 seconds
+  to 10 minutes apart and at once when the page is opened, also after the
+  app was closed (`taken_off.rs`). The step itself never waits for the box.
 - A box that missed it learns it from any box it links to, and reads the
   ledger itself when it starts, when the users service answers again after
   it did not, and every six hours (`network.rs`, `feed_own`). It asks the

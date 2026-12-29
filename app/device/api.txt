@@ -46,6 +46,7 @@ crate: pub mod shared
 crate: pub mod shelf
 crate: pub mod signin
 crate: pub mod sitting
+crate: pub mod taken_off
 crate: pub mod trust
 crate: pub mod tv_page
 crate: pub mod tvs
@@ -413,6 +414,7 @@ crate::device: pub struct Parts :: pub seen: Mutex<Option<State>>
 crate::device: pub struct Parts :: pub sender: crate::send::Sender
 crate::device: pub struct Parts :: pub set_up_seen: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub store: Box<dyn KeyStore>
+crate::device: pub struct Parts :: pub taken_off: crate::taken_off::TakenOff
 crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
 crate::device: pub struct Parts :: pub views: crate::reads::Views
 crate::device: pub type Page = Box<dyn Fn(&[&'static str]) + Send + Sync>
@@ -1184,6 +1186,14 @@ crate::sitting: pub struct Kept<V>
 crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
+crate::taken_off: #[derive(Default)] pub struct TakenOff
+crate::taken_off: impl Device
+crate::taken_off: impl Device :: pub fn taken_off_ask(&self)
+crate::taken_off: impl Device :: pub fn taken_off_now(&self, thing: &str, guest: &Key, name: &str, username: Option<String>)
+crate::taken_off: impl Device :: pub fn taken_off_of(&self, thing: &str, on: &[Value]) -> Vec<Value>
+crate::taken_off: impl Device :: pub fn taken_off_turn(&self)
+crate::taken_off: impl Turn
+crate::taken_off: pub const FILE: &str
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
