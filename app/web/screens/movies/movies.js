@@ -344,27 +344,7 @@ async function openTitle(id, at, quiet = false) {
   // the picture sits behind; the words start over its lower part
   card.append(top, el("div", { className: "mv-t-room", ariaHidden: "true" }), close, copy);
   if (show) {
-    const list = el("ul", { className: "mv-eps" });
-    const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
-    const season = (n) => {
-      for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
-      list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
-        const q = v.place;
-        const still = el("span", { className: "mv-still" });
-        still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
-        if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
-        if (q?.started && q.of) still.append(bar(q.at / q.of));
-        const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
-        const b = el("button", { type: "button", className: "mv-ep", onclick: () => play(t, v, true) },
-          el("span", { className: "n", text: String(v.episode ?? "·") }), still,
-          el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
-          el("span", { className: "len", text: left }));
-        if (v.id === next?.id) b.ariaCurrent = "true";
-        return el("li", {}, b);
-      }));
-    };
-    for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
-    seasons.hidden = r.seasons.length < 2;
+    const { seasons, list, season } = episodesOf(t, r, next?.id, (v) => play(t, v, true));
     card.append(el("div", { className: "mv-t-eps" }, seasons, list));
     requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
   }
@@ -390,6 +370,33 @@ function keepButton(t, show, next, season) {
 
 // Download a family's film or season to this device (movies.md, Downloads); a
 // second press takes it off again
+// A show's episodes, a season at a time, in its title and in the player:
+// `at` is the one it goes on with or that plays, `pick` what a press does
+function episodesOf(t, r, at, pick) {
+  const list = el("ul", { className: "mv-eps" });
+  const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
+  const season = (n) => {
+    for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
+    list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
+      const q = v.place;
+      const still = el("span", { className: "mv-still" });
+      still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
+      if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
+      if (q?.started && q.of) still.append(bar(q.at / q.of));
+      const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
+      const b = el("button", { type: "button", className: "mv-ep", onclick: () => pick(v) },
+        el("span", { className: "n", text: String(v.episode ?? "·") }), still,
+        el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
+        el("span", { className: "len", text: left }));
+      if (v.id === at) b.ariaCurrent = "true";
+      return el("li", {}, b);
+    }));
+  };
+  for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
+  seasons.hidden = r.seasons.length < 2;
+  return { seasons, list, season };
+}
+
 function downloadButton(show, videos, season) {
   if (!videos.length) return null;
   const held = () => lib?.downloads?.videos || {};
@@ -828,7 +835,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     inLanguage();
     if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
   });
-  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; soundsBtn.ariaExpanded = "false"; awake(); };
+  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; soundsBtn.ariaExpanded = "false"; epsBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
     const item = (c, i) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(i === chosen), text: c.label, onclick: () => { closeMenu(); showSubs(i, true); } });
@@ -918,13 +925,31 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   onFull();
   // an episode's next one, once the library has said which
   let after = null;
-  const goOn = () => { if (after) { stopPlaying(false, true); play(t, after, true); } };
+  const goTo = (e) => { stopPlaying(false, true); play(t, e, true); };
+  const goOn = () => { if (after) goTo(after); };
+  // the show's episodes, from the player: the one that plays is marked
+  let show = null;
+  const epsBtn = btn({ className: "mv-ic", ariaLabel: "Episodes", ariaHasPopup: "dialog", ariaExpanded: "false", hidden: true }, icon("list"));
+  epsBtn.addEventListener("click", () => {
+    if (menu) { const mine = menu.dataset.for === "episodes"; closeMenu(); if (mine) return; }
+    const { seasons, list, season } = episodesOf(t, show, v.id, (e) => (e.id === v.id ? closeMenu() : goTo(e)));
+    season(v.season ?? 1);
+    menu = el("div", { className: "mv-menu mv-pick", role: "dialog", ariaLabel: "Episodes" }, seasons, list);
+    menu.dataset.for = "episodes";
+    controls.append(menu);
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
+    epsBtn.ariaExpanded = "true";
+    awake();
+  });
   const nextBtn = btn({ className: "mv-ic", ariaLabel: "Next episode", hidden: true, onclick: goOn }, icon("next"));
+  nextBtn.classList.add("next");
   const nextWide = btn({ className: "mv-btn outline", hidden: true, onclick: goOn }, icon("next", 18), "Next episode");
   if (t.kind === "show") ask({ do: "title", id: t.id }).then((r) => {
     const at = r.videos.findIndex((x) => x.id === v.id);
     after = (at >= 0 && r.videos[at + 1]) || null;
     nextBtn.hidden = nextWide.hidden = !after;
+    show = r;
+    epsBtn.hidden = r.videos.length < 2;
   }, () => {});
   // An episode's last seconds: the next one is shown in a corner and begins by
   // itself at the end, unless the person stays. After a few with nobody there it waits
@@ -954,7 +979,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
       nextBtn,
       el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
-      soundsBtn, subsBtn, speedBtn, castBtn, smallBtn,
+      epsBtn, soundsBtn, subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
   // what plays, over the bar: its name, what is known of it, what it is about and what
   // to do, while it is paused
