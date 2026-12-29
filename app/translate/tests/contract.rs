@@ -1431,3 +1431,35 @@ fn a_translation_comes_back_to_the_one_who_typed_it_after_it_is_there_to_read() 
     soon("the line's", || line()["back"] == "12 Garden Road");
     assert_eq!(line()["said"], "花园路12号");
 }
+
+#[test]
+fn two_people_type_to_each_other_in_a_language_nobody_listens_for() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let tell = |side: &str, text: &str| t.handle(&json!({ "do": "tell", "side": side, "text": text }));
+    assert!(tell("yours", "no").is_err() && t.handle(&json!({ "do": "open", "with": "en" })).is_err());
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    assert_eq!(ask(&t, json!({ "do": "open", "with": "es" }))["with"], "es");
+    tell("yours", "Where is the station?").unwrap();
+    let line = |i: usize| state(&t)["lines"][i].clone();
+    soon("theirs to read", || line(0)["back"] == "Where is the station?");
+    assert_eq!((&line(0)["side"], &line(0)["said"]), (&json!("yours"), &json!("¿Dónde está la estación?")));
+    tell("theirs", "¿Dónde está la estación?").unwrap();
+    soon("mine to read", || line(1)["said"] == "Where is the station?");
+    assert_eq!((&line(1)["side"], &line(1)["back"]), (&json!("theirs"), &Value::Null));
+    // said aloud in the language of the one who reads it
+    ask(&t, json!({ "do": "again", "line": line(0)["line"] }));
+    soon("said", || p.said.lock().unwrap().iter().any(|u| u.lang == "es" && u.text.contains("estación")));
+    // nobody listens, and no talk that is listened to begins over it
+    assert!(t.handle(&json!({ "do": "start" })).is_err() && !p.mic.load(Ordering::SeqCst));
+    assert!(t.handle(&json!({ "do": "open", "with": "fr" })).is_err());
+    assert_eq!(state(&t)["unsaved"], true);
+    let closed = ask(&t, json!({ "do": "clear" }));
+    assert_eq!((&closed["with"], &closed["lines"]), (&Value::Null, &json!([])));
+    // a talk that is listened to: the other one speaks
+    ask(&t, json!({ "do": "start" }));
+    assert!(tell("theirs", "no").is_err());
+    t.over();
+    assert!(t.handle(&json!({ "do": "open", "with": "es" })).is_err());
+}
