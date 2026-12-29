@@ -364,7 +364,7 @@ function dropDraft(name) {
 async function readDrafts(page) {
   let found;
   try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
-  const list = reconcile(found, everyItem());
+  const list = reconcile(found, everyItem(), data?.shared);
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
     openDraft(first, rest);
@@ -666,7 +666,7 @@ function editor(page, r) {
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
   const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
   return el("div", { className: "pw-item", oninput: typed, onchange: typed },
-    r._gone ? el("div", { className: "pw-note", text: "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
     el("div", { className: "pw-ihead" }, tile(r), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),

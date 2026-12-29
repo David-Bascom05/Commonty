@@ -536,7 +536,10 @@ Commonty decides; Bitwarden displays.
   apps sealed to the device's RSA key.
 - Moving an item into a shared folder in a Bitwarden app (`/share`) or in
   the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order.
+  deletes it from the vault, in that order. An app sends its own copy of the
+  entry: one that has not seen the newest version is refused, and so is one
+  that does not say which it saw and leaves out anything the entry has. An
+  entry with attached files is not moved.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The
@@ -845,7 +848,9 @@ them.
 It goes when the entry is saved, discarded or trashed, when Passwords has been
 turned off on this device, when its key no longer opens it, and after thirty days. A
 draft of an entry another device deleted is not lost: it comes back as a new
-entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+entry, and says so. One typed in a shared folder is kept with that folder's id
+and goes on there; where the person may no longer write to it, it comes back as
+an entry of their own, and says so. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
 
 ### Copying

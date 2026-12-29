@@ -360,12 +360,14 @@ impl Api {
     /// Every unfinished entry saved as if Save were pressed on it, before
     /// Passwords is turned off on this device; how many are left that could not
     /// be: all of them while closed, one changed on another device since, one
-    /// in a folder that is gone, or none written at all. Those stay as they are
+    /// in a folder that is gone (a shared one: that takes no change now), or none written at all. Those stay as they are
     pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
         let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
         for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
             let mut item = d["item"].clone();
-            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
+            // typed in a shared folder: saved there or nowhere, never among the person's own
+            let folder = item["_shared"]["folder"].clone();
+            let gone = folder.is_null() && item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
             if let Some(m) = item.as_object_mut() {
                 // what the screen adds to an entry is not of it
                 m.retain(|k, _| !k.starts_with('_'));
@@ -380,7 +382,8 @@ impl Api {
                 }
             }
             let known = item["revisionDate"].clone();
-            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+            let what = if folder.is_null() { "save" } else { "sharedSave" };
+            if self.screen(&json!({ "do": what, "folder": folder, "item": item, "revisionDate": known })).is_ok() {
                 self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
             }
         }
@@ -1517,7 +1520,7 @@ impl Api {
                     let (f, old) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     let sh = self.shared_writable(&f)?;
                     // as with one's own: an app that has not seen the newest version reads again first
-                    Vault::seen_newest(&old, body.get("lastKnownRevisionDate").and_then(Value::as_str)).map_err(vault_error)?;
+                    Vault::seen_newest(&old, last_known(&body)).map_err(vault_error)?;
                     let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
                     if r.as_object().is_none_or(Vault::key_fields) {
                         return Err(error(400, "an item never carries keys"));
@@ -1556,6 +1559,17 @@ impl Api {
                         return Err(error(400, "an item never carries keys"));
                     }
                     let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    // what the app sends is all that stays: it has seen the newest version, or, where it
+                    // does not say which it saw, sends all that is in it
+                    let known = last_known(&body);
+                    Vault::seen_newest(&old, known).map_err(vault_error)?;
+                    crate::vault::keep_highest_counters(&old, &mut r);
+                    if known.is_none() && !holds_all(&old, &r) {
+                        return Err(vault_error(VaultError::Stale));
+                    }
+                    if !crate::vault::attachments(&old).is_empty() {
+                        return Err(error(400, "Take its attached files off first: a shared folder keeps none."));
+                    }
                     r["id"] = (*id).into();
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = Value::Null;
@@ -1872,6 +1886,36 @@ pub(crate) fn keep_password_before(old: &Value, new: &mut Value) {
     if new["login"].is_object() {
         new["login"]["passwordRevisionDate"] = now.into();
     }
+}
+
+// the version of an item an app says it changes: beside its fields, which some calls send inside `cipher`
+fn last_known(body: &Value) -> Option<&str> {
+    body.get("cipher").and_then(|c| c.get("lastKnownRevisionDate")).or_else(|| body.get("lastKnownRevisionDate")).and_then(Value::as_str)
+}
+
+// whether everything `old` says is in `new` too. Not looked at: what a move sets anew, and the
+// attachments, which are asked for by themselves
+fn holds_all(old: &Value, new: &Value) -> bool {
+    fn empty(v: &Value) -> bool {
+        match v {
+            Value::Null => true,
+            Value::Bool(b) => !b,
+            Value::String(s) => s.is_empty(),
+            Value::Array(l) => l.is_empty(),
+            Value::Object(m) => m.values().all(empty),
+            Value::Number(n) => n.as_i64() == Some(0),
+        }
+    }
+    fn within(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            _ if empty(old) => true,
+            (Value::Object(a), Value::Object(b)) => a.iter().all(|(k, v)| within(v, b.get(k).unwrap_or(&Value::Null))),
+            (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| within(x, y)),
+            _ => old == new,
+        }
+    }
+    let anew = ["id", "creationDate", "revisionDate", "deletedDate", "folderId", "favorite", cipher::ATTACHMENTS];
+    old.as_object().is_some_and(|m| m.iter().all(|(k, v)| anew.contains(&k.as_str()) || within(v, new.get(k).unwrap_or(&Value::Null))))
 }
 
 // an item of its own (not a conflict copy, which is not edited), by the id in a path
