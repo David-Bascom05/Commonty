@@ -91,6 +91,7 @@ MAY = {
     },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
+    "app/dictation/src/known.rs": {ASKED: "remove", OWN: "set_up"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},

@@ -3,7 +3,9 @@
 # sentence said with the shortcut held or tapped, and the text typed into another program and a terminal while its keys are still
 # held. Not in CI: it takes 2 GB, root and a speech model. FOLDER, MODELS, RECORDINGS and what it writes are as for gnome.sh.
 #
-#   sudo tests/dictation/plasma.sh FOLDER MODELS RECORDINGS
+#   sudo tests/dictation/plasma.sh FOLDER MODELS RECORDINGS [DEB]
+#
+# With DEB, a built package, that is installed for the first scene, and the desktop file is the one it brings.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$1 models=$2 recordings=$3
@@ -26,11 +28,30 @@ cp "$program" "$root/root/dictation-session"
 cp "$here"/{plasma_session.sh,plasma_person.py,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
 cp "$recordings"/05-[0-3].* "$root/root/sp/"
-# as the packages install it
-install -Dm644 "$here/../../app/tauri/known.desktop" "$root/usr/share/applications/org.commonty.app.desktop"
-ln -sf /root/dictation-session "$root/usr/bin/commonty-app"
-rm -f "$root/tmp/term" "$root/tmp/field"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
-timeout 150 chroot "$root" env LIMIT=130 bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
-! grep -q panicked "$root/tmp/out/dictation.log"
+scene() {
+  rm -f "$root/tmp/term" "$root/tmp/field"
+  timeout 150 chroot "$root" env LIMIT=130 "$@" bash /root/plasma_session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
+  ! grep -q panicked "$root/tmp/out/dictation.log"
+}
+desktop=$root/usr/share/applications/org.commonty.app.desktop
+if [ -n "${4:-}" ]; then
+  cp "$4" "$root/root/commonty.deb"
+  DEBIAN_FRONTEND=noninteractive chroot "$root" apt-get install -y -q --no-install-recommends /root/commonty.deb > "$root/tmp/deb.log" 2>&1
+  chroot "$root" dpkg -S /usr/share/applications/org.commonty.app.desktop
+else
+  install -Dm644 "$here/../../app/tauri/known.desktop" "$desktop"
+  ln -sf /root/dictation-session "$root/usr/bin/commonty-app"
+fi
+scene
+if [ -n "${4:-}" ]; then
+  chroot "$root" dpkg --purge commonty > /dev/null
+else
+  rm -f "$desktop" "$root/usr/bin/commonty-app"
+fi
+[ ! -e "$desktop" ]
+echo "as an AppImage, which installs nothing:"
+mkdir -p "$root/root/My Apps"
+ln -sf /root/dictation-session "$root/root/My Apps/Commonty.AppImage"
+scene BUTTON=1 APPIMAGE="/root/My Apps/Commonty.AppImage"

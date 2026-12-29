@@ -61,6 +61,14 @@ crate::gnome: pub trait Settings :: fn run(&self, args: &[&str]) -> Result<Strin
 crate::gnome: pub type Layout = fn(&[char]) -> Option<Vec<Vec<Sym>>>
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
+crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known
+crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known :: pub set: bool
+crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known :: pub works: bool
+crate::known: pub fn ours(path: &Path) -> Result<bool, String>
+crate::known: pub fn path() -> Option<PathBuf>
+crate::known: pub fn remove(path: &Path) -> Result<(), String>
+crate::known: pub fn set_up(path: &Path, program: &str) -> Result<(), String>
+crate::known: pub fn shown(path: &Path) -> String
 crate::mac: impl Platform for Mac
 crate::mic: impl Capture for Open
 crate::mic: impl Drop for Open

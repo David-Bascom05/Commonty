@@ -33,6 +33,8 @@ mod windows;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub mod gnome;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod known;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod wayland;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod x11;
@@ -74,6 +76,9 @@ struct Live {
     /// where the desktop lets no app set a shortcut (`gnome`): the key of the person's own, if one is set up
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     own_key: Option<Option<String>>,
+    /// where the desktop gives a shortcut only to an app it has a desktop file of (`known`)
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    known: Option<known::Known>,
     /// how often that was set up or taken out here
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     asked: u64,
@@ -264,28 +269,48 @@ fn layout(chars: &[char]) -> Option<Vec<Vec<gnome::Sym>>> {
     LAYOUT.get().and_then(|read| read(chars))
 }
 
-/// The shortcut of the person's own set up with `key`, or taken out.
+/// What the button in Settings does where the shortcut needs one, and its opposite: the shortcut of the person's own with `key`
+/// (`gnome`), or the desktop file (`known`).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
-fn own_shortcut(device: &Device, key: Option<&str>) -> Result<Value, String> {
+fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, String> {
     let s = sitting(device)?;
-    if s.memory(|l: &mut Live| l.own_key.is_some()) != Some(true) {
+    let (own, known) = s.memory(|l: &mut Live| (l.own_key.is_some(), l.known)).ok_or("locked")?;
+    if own {
+        let key = if set { Some(key.ok_or("which key")?) } else { None };
+        match key {
+            Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
+            None => gnome::remove(&gnome::Gsettings)?,
+        }
+        s.memory(|l: &mut Live| {
+            l.own_key = Some(key.map(String::from));
+            l.asked += 1;
+        });
+        return Ok(json!({ "key": key }));
+    }
+    if known.is_none() {
         return Err("This desktop has no shortcut to set up".into());
     }
-    match key {
-        Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
-        None => gnome::remove(&gnome::Gsettings)?,
-    }
-    s.memory(|l: &mut Live| {
-        l.own_key = Some(key.map(String::from));
+    let at = known::path().ok_or("Your home folder is not known")?;
+    if set { known::set_up(&at, &gnome::program()?)? } else { known::remove(&at)? }
+    // the desktop is asked again: a shortcut it gave ends with its connection
+    let closers = s.memory(|l: &mut Live| {
+        l.known = Some(known::Known { set, works: set });
         l.asked += 1;
+        l.turns += 1;
+        std::mem::take(&mut l.closers)
     });
-    Ok(json!({ "key": key }))
+    drop(closers);
+    Ok(json!({ "ok": true }))
 }
 
 /// What Settings shows of it: none where the desktop lets the app set its shortcut.
 fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
-    return l.own_key.as_ref().map_or(Value::Null, |k| json!({ "key": k, "keys": gnome::KEYS }));
+    return match (&l.own_key, l.known) {
+        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
+        (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
+        (None, None) => Value::Null,
+    };
     #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
     {
         let _ = l;
@@ -1082,9 +1107,9 @@ impl DictationExt for Device {
             }
             Some("keepNotes") => keep_left_over(self, &api, &own, action["id"].as_str().ok_or("which notes")?),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("setShortcut") => own_shortcut(self, Some(action["key"].as_str().ok_or("which key")?)),
+            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str()),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("dropShortcut") => own_shortcut(self, None),
+            Some("dropShortcut") => set_shortcut(self, false, None),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
                 let (state, notice, trigger, said, own_key) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l))).unwrap_or_default();
