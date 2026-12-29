@@ -6,6 +6,7 @@
 // last letter, and the words. Names are not kept here: a comment carries the writing device's
 // key and the window shows who that is
 use super::*;
+use crate::now_ms;
 
 pub const MAX_COMMENT: usize = 10_000;
 const MAX_REPLIES: usize = 500;
@@ -17,10 +18,6 @@ const MAX_WORDS: usize = 300;
 pub fn comments_id(page: &DocId) -> DocId {
     let h = Sha256::digest([b"commonty pages comments v1/".as_slice(), page].concat());
     h[..16].try_into().unwrap()
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 impl Pages {

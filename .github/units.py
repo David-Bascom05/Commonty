@@ -100,6 +100,7 @@ PAGES = ["app/web", "app/isolation"]
 WALK_FILES = {
     "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
+    "app/tauri/src/walk_jumps.js": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_pdf.rs": ["files"],

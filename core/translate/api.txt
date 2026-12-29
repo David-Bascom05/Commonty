@@ -146,6 +146,7 @@ crate::text: pub fn pieces(s: &str) -> Vec<(&str, &str)>
 crate::text: pub fn units(s: &str) -> Vec<String>
 crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue
 crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub code: &'static str
+crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub english: &'static str
 crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub name: &'static str
 crate::tongues: #[derive(Debug, PartialEq, Eq)] pub struct Tongue :: pub spaced: bool
 crate::tongues: impl From<Lang> for &'static Tongue

@@ -65,7 +65,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
 }
 
 pub(super) struct Away {
-    lines: [Arc<AtomicU8>; 2],
+    pub(super) lines: [Arc<AtomicU8>; 2],
     pub(super) ann_box: PathBuf,
 }
 
@@ -252,7 +252,7 @@ const OTHER: &str = "0123456789abcdef0123456789abcdee";
 
 fn keep_as(d: &Device, id: &str, t: &DraftText) -> DraftRef {
     let on = d.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["stamp"].as_str().map(String::from);
-    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on, now: true }).unwrap();
+    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on }).unwrap();
     DraftRef { id: id.into(), stamp: saved["stamp"].as_str().unwrap().into() }
 }
 

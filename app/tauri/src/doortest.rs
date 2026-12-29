@@ -323,6 +323,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "mark", "id": id, "read": true, "spam": null }),
         json!({ "do": "markAll", "ids": [id], "archived": true }),
         json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
+        json!({ "do": "star", "ids": [id], "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "people" }),
         json!({ "do": "attach" }),
@@ -336,8 +337,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "checkSend", "to": "bob", "subject": "x", "body": "y" }),
         json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
+        json!({ "do": "saveAll", "id": id }),
         json!({ "do": "look", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
+        json!({ "do": "pictures", "id": id }),
+        json!({ "do": "print", "id": id, "when": "x", "pictures": true }),
         json!({ "do": "aliases" }),
         json!({ "do": "makeAlias", "name": "shop.k7d2" }),
         json!({ "do": "switchAlias", "name": "shop.k7d2", "on": false }),
@@ -467,15 +471,15 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "serverWarm", "subsonic",
         ]),
         ("movies", &[
-            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
-            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
+            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "convert", "convertStop",
+            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
