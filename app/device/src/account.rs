@@ -379,6 +379,7 @@ impl Device {
             admin: st.current_admin(&account),
             kind: st.declared_kind(&account).map(String::from),
             recovery_check_due: self.recovery_check_due(now()),
+            recovery_test: self.recovery_test(),
             root_ask: st.signin.accounts[i].root_ask.map(|r| commonty_app_core::commands::RootAskView {
                 by: names.iter().find(|(k, _)| *k == r.by).map(|(_, n)| n.clone()).unwrap_or_else(|| "a device".into()),
                 by_me: Some(r.by) == me,
@@ -425,6 +426,7 @@ impl Device {
             checkpoint_due: false,
             old_boxes: Vec::new(),
             recovery_check_due: false,
+            recovery_test: self.recovery_test(),
             root_ask: None,
             closed: None,
             kind: None,
@@ -1947,6 +1949,10 @@ impl Device {
                     done: true,
                     ..Step::default()
                 }
+            }
+            Manage::TestRecovery { key } => {
+                self.test_recovery(key)?;
+                Step { done: true, ..Step::default() }
             }
             Manage::DecideRemoval { key, recovery, remove, pin } => {
                 self.ask_again(pin)?;
