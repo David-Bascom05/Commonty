@@ -5,7 +5,6 @@
 use commonty_app_core::names;
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
-use std::collections::BTreeSet;
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -31,22 +30,13 @@ fn own(i: &Item, (y, m, d): (i64, i64, i64), second: i64) -> String {
 /// Files does it, "lake (2).jpg", the earlier taken keeping the plain one
 pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)> {
     items.sort_by(|a, b| a.taken.cmp(&b.taken).then(a.id.cmp(&b.id)));
-    let mut taken = BTreeSet::new();
-    items.into_iter().map(|i| {
+    let plain: Vec<String> = items.iter().map(|i| {
         // where it was taken, as the timeline's months are
         let local = i.taken + i64::from(i.offset_minutes) * 60;
         let day = civil(local.div_euclid(86_400));
-        let folder = format!("Photos/{:04}/{:02} {}", day.0, day.1, MONTHS[(day.1 - 1) as usize]);
-        let plain = format!("{folder}/{}", own(i, day, local.rem_euclid(86_400)));
-        // told apart whatever the case, as a computer's folders may not be
-        let mut name = plain.clone();
-        let mut n = 2;
-        while !taken.insert(name.to_lowercase()) {
-            name = names::numbered(&plain, n);
-            n += 1;
-        }
-        (name, i)
-    }).collect()
+        format!("Photos/{:04}/{:02} {}/{}", day.0, day.1, MONTHS[(day.1 - 1) as usize], own(i, day, local.rem_euclid(86_400)))
+    }).collect();
+    names::told_apart(plain).into_iter().zip(items).collect()
 }
 
 #[cfg(test)]

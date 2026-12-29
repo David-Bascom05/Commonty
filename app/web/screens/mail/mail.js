@@ -17,6 +17,7 @@ import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
 import { namesIn, suggest } from "./people.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
+import * as device from "../../here.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
@@ -221,6 +222,9 @@ async function resume(mine) {
   if (at?.id && screen === mine && !outgoing.some((o) => o.id === at.id)) go("compose", { draft: at.id, at });
 }
 
+// every message but spam and the Trash, to read with no connection
+const ALL_MAIL = [{ app: "mail", id: "all", title: "All mail" }];
+
 // on a phone there is no folder pane: what else it and the list's head offer
 function picks() {
   const plain = tab() !== null;
@@ -235,6 +239,7 @@ function picks() {
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
     ...(plain ? [] : [{ label: "Whole inbox", onpick: () => pick({}) }]),
     "-", { label: "Manage addresses", icon: "at", onpick: () => go("addresses") },
+    { heading: "All mail" }, device.item(ALL_MAIL),
   ];
 }
 
@@ -308,7 +313,10 @@ function drawFolders() {
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "Addresses" }),
     ...(screen.addresses ?? []).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
-    item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"));
+    item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"),
+    el("div", { className: "rule" }),
+    el("span", { className: "head", text: "All mail" }),
+    screen.keepAll ??= device.button(ALL_MAIL));
 }
 
 // the rows asked for at a time: a mailbox of any size draws a page
