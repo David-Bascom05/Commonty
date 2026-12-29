@@ -1844,11 +1844,11 @@ function drawIssue() {
     ...v.relations.map((x) => el("div", { className: "pj-rel" },
       el("span", { className: "kind", text: relWord(x) }),
       el("button", { type: "button", className: "pj-link", title: `${x.key ?? ""} ${x.title ?? ""}`, onclick: () => openIssue(x.other) }, x.status ? markOfStatus(m, statusOf(m, x.status)) : null, el("span", { className: "key", text: x.key ?? "" }), el("span", { className: "t", text: x.title ?? "" })),
-      el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: () => {
+      el("c-iconbutton", { icon: "x", label: "Remove relation", size: "small", onclick: () => {
         v.relations = v.relations.filter((y) => y !== x);
         draw();
         behindPage(ask({ do: "unrelate", issue: r.id, id: x.id }));
-      } }, icon("x", 12)))),
+      } }))),
     addLine("Add relation", () => addRelation(r, v)));
   wrap.append(head, el("div", { className: "pj-issue-cols" },
     el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, ex.issueTime(v), drawThread(v)), bar));
