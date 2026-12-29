@@ -214,6 +214,9 @@ platform:
   based on. If the name moved on since (another device's version arrived
   after the file was opened), the new bytes are kept as a conflict beside
   it, as storage does for two devices now; nothing is overwritten unseen.
+- Every change sent for the folder names the version that was seen, and does
+  nothing where the file has moved on; and what a version became, saved over or
+  renamed since (`core/storage/store/src/seen.rs`; nothing calls it yet).
 - Empty folders: a folder entry in the catalog, so a new empty folder made
   in the drive exists on every device.
 - A file's original read by range from Photos: `mp4.rs` maps a range of the
@@ -284,7 +287,8 @@ platform:
   open handles). The lock is not the budget: on Windows and macOS it
   dehydrates pinned files too, which come back from their sealed copy at
   the unlock (Locked).
-- Pinning, "Keep on this device":
+- Pinning, "Keep on this device" (storage.md, Kept on this device: the drive
+  sets and reads the same list, and has none of its own):
   - Windows: Explorer's own "Always keep on this device" (the pinned
     attribute) is the pin; "Free up space" is the unpin. The app reads and
     sets the same attribute.
@@ -523,6 +527,33 @@ listed while locked; no file's bytes are handed out until the unlock.
   locked already is (app.md); Photos imports wait for the unlock. On
   Windows and macOS such a file is moved into the sealed staging and its
   placeholder dehydrated, so it does not stay in plaintext either.
+
+### What a quit leaves
+
+The app may stop at any point: a quit, a crash, a power cut.
+
+- The bytes of every file that was closed are on the disk, and are saved at the
+  next start on the version they were made on.
+- A rename or a deletion not sent yet is forgotten: the file is back where it
+  was. New bytes on a file whose rename is forgotten are a file of their own
+  under the new name.
+- One that was sent may have been made. So each call is written down before it
+  is sent (`sent/` in the storage folder, sealed as a file saved while locked
+  is), with what it makes: in the person's own files the number of the next
+  version of this device, in a space the version itself (from the file's name,
+  bytes and second: files alike saved together are each their own). A call that
+  cannot be written down is not made, and waits.
+- The first listing after the restart, of every root those calls touch, tells
+  which were made (`core/drive/src/quit.rs`). A save that was made is not saved
+  again, and one on a file that was renamed goes on that file. A rename or a
+  deletion that was not made is made now, unless the file has another version by
+  then or its new name is taken: then it stays as it is. In the person's own
+  files a save is taken for made only where the version holds the same bytes.
+- Names that swap need one file put aside for a moment (`a (moving).txt`). It
+  has its own name again after a quit, beside another file there by then.
+- The notes go once every call has its answer, and not before.
+
+Nothing in the app uses this yet.
 
 ## Offline
 

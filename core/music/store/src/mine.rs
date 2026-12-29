@@ -424,6 +424,8 @@ impl Queue {
     }
 }
 
+fn is_zero(n: &i64) -> bool { *n == 0 }
+
 /// Settings, Music (`music/p/settings`), the same on every device.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -435,12 +437,19 @@ pub struct Settings {
     pub download_cap: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_cap: Option<u64>,
-    /// MusicBrainz, the Cover Art Archive and LRCLIB are asked: once the
-    /// person says so
+    /// LRCLIB is asked for lyrics, once the person says so; and for covers
+    /// too where `covers` says nothing (they were one choice)
     #[serde(default)]
     pub lookups: bool,
+    /// MusicBrainz and the Cover Art Archive are asked for covers: none
+    /// until the person has chosen
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers: Option<bool>,
     #[serde(default)]
     pub history_paused: bool,
+    /// what was listened to before this is cleared, on every device (seconds since 1970)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub history_from: i64,
     #[serde(default)]
     pub changed: i64,
 }
@@ -451,4 +460,11 @@ impl Settings {
     /// Whether the services are asked: what nobody ever chose (an earlier
     /// default said on) is off
     pub fn looks_up(&self) -> bool { self.lookups && self.changed > 0 }
+    /// What the person chose for covers; none: they were never asked
+    pub fn covers_chosen(&self) -> Option<bool> { self.covers.or(self.looks_up().then_some(true)) }
+    /// Lyrics on or off; what holds for covers stays
+    pub fn look_for_lyrics(&mut self, on: bool) {
+        if self.lookups != on && self.covers.is_none() { self.covers = Some(self.lookups); }
+        self.lookups = on;
+    }
 }

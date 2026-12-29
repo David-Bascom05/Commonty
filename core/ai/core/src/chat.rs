@@ -4,8 +4,10 @@
 //! pin). Synced by storage like any file: two devices answering in one
 //! chat make two branches, never a lost answer. Editing a message or
 //! regenerating an answer is a new record under the same parent.
+use crate::files::{self, File};
 use crate::provenance::Provenance;
 use crate::route::Limit;
+use crate::search::Source;
 use commonty_ai_runtime::backend::{Message, Part, Role, ToolCall};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,6 +40,24 @@ pub fn meta_path(chat: &str) -> Option<String> {
     id_ok(chat).then(|| format!("{FOLDER}{chat}/meta"))
 }
 
+/// One of the person's own things: whose it is, what its app opens it by, and its name
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thing {
+    pub service: String,
+    pub item: String,
+    pub title: String,
+}
+
+/// Whose things the answers left out were made from, and whether that was for a web search
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Without {
+    pub apps: Vec<String>,
+    pub search: bool,
+}
+
+/// Sent in the place of an answer left out, so that the turns stay in order
+pub const LEFT_OUT: &str = "(This answer is left out here. If it is needed, say that it was made from things that may not be sent with this question.)";
+
 /// One message, as kept
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,12 +67,31 @@ pub struct Record {
     pub parent: Option<String>,
     pub role: Role,
     pub parts: Vec<Part>,
+    /// given with a question. Beside its parts: an app that knows none still shows the words
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
+    /// the pages its links go to, found by a web search
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+    /// the person's own things whose passages were sent for it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub things: Option<Vec<Thing>>,
+    /// the apps whose things an answer's words may hold: of the passages sent for it, and of the earlier
+    /// answers it was given
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// the earlier answers that were not sent for it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without: Option<Without>,
+    /// the projects whose instructions or files were sent for it. Not among `from`: they are for whoever answers its chats
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::project::Used>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -84,11 +123,30 @@ impl Record {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub title: String,
+    /// the person gave it that title; else it is the first question's words, which may have been edited since
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
+    /// the project it is in (project.rs), or none
     #[serde(default)]
     pub folder: String,
     /// a chat pinned to a route, a model or a provider key
     #[serde(default)]
     pub pin: Limit,
+    /// its model thinks longer before it answers
+    #[serde(default)]
+    pub thorough: bool,
+    /// it may search the web
+    #[serde(default)]
+    pub search: bool,
+    /// the person's own things are looked through for it
+    #[serde(default)]
+    pub things: bool,
+    /// what the person has remembered is left out of it
+    #[serde(default)]
+    pub no_memory: bool,
+    /// its copies in shared spaces, one of each (share.rs)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<crate::share::Copy>,
     pub at: u64,
 }
 
@@ -146,23 +204,54 @@ impl Chat {
             .max_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)))
     }
 
+    /// The branch of `leaf` without the words of answers made from apps that are not `allowed` where it goes: the
+    /// chat to send, the apps those that stay were made from, and the apps of those left out
+    pub fn only(&self, leaf: &str, allowed: &dyn Fn(&str) -> bool) -> (Chat, Vec<String>, Vec<String>) {
+        let (mut out, mut from, mut left) = (Chat::default(), vec![], vec![]);
+        for r in self.path(leaf) {
+            let mut r = r.clone();
+            let goes = r.from.iter().all(|a| allowed(a));
+            for a in &r.from {
+                let to = if goes { &mut from } else if allowed(a) { continue } else { &mut left };
+                if !to.contains(a) {
+                    to.push(a.clone());
+                }
+            }
+            if !goes {
+                r.parts = vec![Part::Text { text: LEFT_OUT.into() }];
+            }
+            out.add(r);
+        }
+        (out, from, left)
+    }
+
     /// The other answers or edits beside a record, itself included, in order
     pub fn siblings(&self, id: &str) -> Vec<&Record> {
         let Some(r) = self.records.get(id) else { return vec![] };
         self.children(r.parent.as_deref())
     }
 
-    /// The messages a model is sent for a branch
-    pub fn messages(&self, leaf: &str) -> Vec<Message> {
-        self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).map(Record::message).collect()
+    /// What a model is sent of a branch: not the answers that failed before their first word
+    pub fn branch(&self, leaf: &str) -> Vec<&Record> {
+        self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).collect()
+    }
+
+    /// The messages a model is sent for a branch. `budget`: files::messages
+    pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message> {
+        files::messages(&self.branch(leaf), budget)
     }
 
     /// A short title from the first question
     pub fn title(&self) -> String {
-        let first = self.children(None).into_iter().find(|r| r.role == Role::User).map(|r| r.message().joined()).unwrap_or_default();
-        let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
-        if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
+        title_of(&self.children(None))
     }
+}
+
+/// The same from the first question of `all`: of one branch, say, when another holds words taken back
+pub fn title_of(all: &[&Record]) -> String {
+    let first = all.iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
+    let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
 }
 
 #[cfg(test)]
@@ -174,7 +263,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at, unfinished: false }
     }
 
     #[test]
@@ -185,7 +274,7 @@ mod tests {
         c.add(rec(3, Some(1), Role::Assistant, "A programming language.", 3));
         assert_eq!(c.siblings(&h(2)).len(), 2);
         assert_eq!(c.latest_leaf().unwrap().id, h(3));
-        assert_eq!(c.messages(&h(2)).iter().map(|m| m.joined()).collect::<Vec<_>>(), vec!["What is Rust?", "A language."]);
+        assert_eq!(c.messages(&h(2), None).iter().map(|m| m.joined()).collect::<Vec<_>>(), vec!["What is Rust?", "A language."]);
         assert_eq!(c.title(), "What is Rust?");
     }
 

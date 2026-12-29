@@ -192,7 +192,7 @@ pub struct Scanner {
     pass: usize,
     // this pass's spaces, and other members' batches found in them (talk.rs)
     spaces: BTreeMap<Key, Arc<dyn PieceStore>>,
-    found: BTreeMap<(Key, String), Vec<crate::talk::Found>>,
+    found: BTreeMap<(Key, String), Vec<(Key, String)>>,
 }
 
 impl Scanner {
@@ -474,14 +474,7 @@ impl Scanner {
         // issues, pull requests and comments: once the repository has an id
         let talk = match meta.rid {
             Some(rid) => {
-                let mut others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
-                // written under a name it had before: signed for its id, so
-                // another repository's are not taken
-                for was in commonty_git::repo::former_keys(&mut live) {
-                    if was != repo {
-                        others.extend(self.found.get(&(*owner, was)).cloned().unwrap_or_default());
-                    }
-                }
+                let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
                 crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept, self.names.names_key().as_ref())
             }
             None => crate::talk::Talk::default(),
@@ -627,6 +620,7 @@ impl Scanner {
             fork_of: meta.fork_of.as_ref().filter(|f| self.fork_holds(f)).map(|f| format!("{}/{}", f.username, f.repo)),
             // members' only, as an app counts them
             stars: talk.shown.stars.iter().filter(|s| self.names.name_of(&s.who).is_some()).count(),
+            coming: None,
         };
         let stars = card.stars;
         let people: BTreeMap<Key, String> = crate::talk::people(&talk.shown).into_iter().filter_map(|k| Some((k, self.names.name_of(&k)?))).collect();

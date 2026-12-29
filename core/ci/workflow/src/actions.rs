@@ -98,6 +98,47 @@ pub fn all(document: &Value) -> Vec<String> {
     out
 }
 
+/// The repositories of others the job `job` of a workflow runs actions from,
+/// as (owner, repository, how it is written): its own `uses:`, and those of the
+/// actions in the repository itself (`./path`), whose files `read` gives.
+/// Read loosely: a name counts, its `uses:` well written or not.
+/// One that names GitHub (`github.com/...`) is left out
+pub fn used(workflow: &[u8], job: &str, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Vec<(String, String, String)>, String> {
+    let document: Value = yaml_serde::from_slice(workflow).map_err(|e| e.to_string())?;
+    let own = document.get("jobs").and_then(|j| j.get(job)).unwrap_or(&document);
+    let mut waiting = all(own);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
+    while let Some(uses) = waiting.pop() {
+        if !seen.insert(uses.clone()) || uses.starts_with("docker://") || uses.starts_with("github.com/") {
+            continue;
+        }
+        if uses.starts_with('.') {
+            let mut path: Vec<&str> = Vec::new();
+            for part in uses.split(['/', '\\']) {
+                match part {
+                    "" | "." => {}
+                    ".." => drop(path.pop()),
+                    part => path.push(part),
+                }
+            }
+            for name in ["action.yml", "action.yaml"] {
+                let file = path.iter().copied().chain([name]).collect::<Vec<_>>().join("/");
+                if let Some(inner) = read(&file) {
+                    waiting.extend(all_of(&inner).unwrap_or_default());
+                }
+            }
+            continue;
+        }
+        let mut parts = uses.split('@').next().unwrap_or_default().split('/');
+        if let (Some(owner), Some(repo)) = (parts.next(), parts.next()) {
+            found.push((owner.to_string(), repo.to_string(), uses.clone()));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
     /// a repository on Commonty, by its owner's username
@@ -366,6 +407,23 @@ mod tests {
         for bad in ["actions/checkout", "a@v1", "../x/y@v1", "a/b@${{ x }}", "a/b@ v1", "a/../b@v1"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_jobs_actions_are_read_through_the_repositorys_own() {
+        let workflow = b"jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./tools/./setup/\n      - uses: github.com/david/tool@v1\n      - uses: docker://alpine\n  b:\n    steps: [{uses: david/other@v1}]\n";
+        let mut read = |path: &str| -> Option<Vec<u8>> {
+            Some(match path {
+                // it uses another of the repository's, which uses it again
+                "tools/setup/action.yml" => "runs: {using: composite, steps: [{uses: ./tools/x/../deep}, {uses: ann/kit/sub@v2}]}",
+                "tools/deep/action.yaml" => "runs: {using: composite, steps: [{uses: ./tools/setup}, {uses: David/Secret}]}",
+                _ => return None,
+            }.into())
+        };
+        let found = used(workflow, "a", &mut read).unwrap();
+        let names: Vec<_> = found.iter().map(|(o, r, _)| format!("{o}/{r}")).collect();
+        assert_eq!(names, ["David/Secret", "actions/checkout", "ann/kit"]);
+        assert_eq!(used(workflow, "b", &mut read).unwrap(), [("david".into(), "other".into(), "david/other@v1".into())]);
     }
 
     #[test]

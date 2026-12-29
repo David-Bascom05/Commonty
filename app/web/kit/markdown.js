@@ -6,7 +6,8 @@ import { FENCE, HEADING, ITEM, QUOTE, RULE, SETEXT, TABLE_SEP, bracket, brackets
 // out (its tags dropped, the words between kept), and a link is a link only
 // when `opts.link(url)` gives it an address: by default http(s) and mailto
 // only. `opts.image(src, alt)` may give an element for an image; by default
-// an image is its alt text. Headings, paragraphs, lists (nested, ordered,
+// an image is its alt text. `opts.code(pre, language)` is told of each fenced
+// code, by the language it says it is. Headings, paragraphs, lists (nested, ordered,
 // tasks), quotes, fenced and indented code, rules, tables, and inline code,
 // emphasis, strong, strikethrough, links and autolinks. `opts.typed`: words a
 // person typed in the app, not a document: each line break stays one, a
@@ -15,6 +16,7 @@ export function markdown(source, opts = {}) {
   const ctx = {
     link: opts.link ?? defaultLink,
     image: opts.image ?? null,
+    code: opts.code,
     typed: Boolean(opts.typed),
   };
   const plain = String(source ?? "").replace(/\r\n?/g, "\n");
@@ -57,7 +59,9 @@ function blocks(lines, ctx, depth) {
       i++;
       while (i < lines.length && !new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(lines[i])) body.push(lines[i++]);
       i++;
-      out.push(el("pre", {}, el("code", { text: body.join("\n") })));
+      const pre = el("pre", {}, el("code", { text: body.join("\n") }));
+      ctx.code?.(pre, m[2] ?? "");
+      out.push(pre);
       continue;
     }
     if (/^( {4}|\t)/.test(line)) {
