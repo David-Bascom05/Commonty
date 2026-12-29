@@ -85,8 +85,13 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len(), "own": s.own })),
-        // a GNOME that lets no app set a shortcut, for the settings page
+        // a GNOME that lets no app set a shortcut, or a KDE that does not know the app, for the settings page
         "gnome" | "setShortcut" | "dropShortcut" => {
+            if action["file"] == true || s.own["file"].is_string() {
+                let set = asked("do") == "setShortcut";
+                s.own = json!({ "file": "~/.local/share/applications/org.commonty.app.desktop", "set": set, "works": set });
+                return Ok(json!({ "ok": true }));
+            }
             s.own = json!({ "key": action["key"], "keys": ["F9", "F8", "Scroll_Lock"] });
             Ok(json!({ "key": action["key"] }))
         }

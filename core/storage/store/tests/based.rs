@@ -129,6 +129,36 @@ fn a_kept_save_is_one_version_and_never_another_s() {
     assert_eq!(w.c.list().len(), 4);
 }
 
+// A save that waited for days, on a device that was away, does not stand
+// before what another device changed since: it is beside that
+#[test]
+fn a_save_that_waited_is_as_old_as_it_is() {
+    let (mut w, day) = (world(), 86_400);
+    let v1 = w.c.put("bank.json", b"v1").unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    phone.clock = Some(1_000_000 + 200 * day);
+    phone.put_saved("bank.json", b"later", Some(v1), Saved { at: 1_000_000 + 200 * day, after: None }).unwrap();
+    phone.sync().unwrap();
+    // typed on the laptop after a day, and taken in when it is back
+    w.c.clock = Some(1_000_000 + 201 * day);
+    let old = Saved { at: 1_000_000 + day, after: None };
+    let mine = w.c.put_saved("bank.json", b"older", Some(v1), old).unwrap();
+    assert_eq!(w.c.put_saved("bank.json", b"older", Some(v1), old).unwrap(), mine, "given twice");
+    assert_eq!(w.c.get("bank.json").unwrap(), b"older");
+    w.c.sync().unwrap();
+    phone.sync().unwrap();
+    for c in [&w.c, &phone] {
+        assert_eq!((c.get("bank.json").unwrap(), c.list().len()), (b"later".to_vec(), 2));
+    }
+    // a clock that ran wrong: after what it was made from, and not ahead of now
+    let early = w.c.put_saved("bank.json", b"on it", Some(mine), Saved { at: 5, after: None }).unwrap();
+    let ahead = w.c.put_saved("fresh.json", b"x", None, Saved { at: u64::MAX, after: None }).unwrap();
+    let time = |id| w.c.every_version().into_iter().find(|v| v.id == id).unwrap().time;
+    assert_eq!((time(early), time(ahead)), (1_000_000 + day, 1_000_000 + 201 * day));
+}
+
 #[test]
 fn a_file_made_again_after_it_was_deleted_is_there() {
     let mut w = world();
