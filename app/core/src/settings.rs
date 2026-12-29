@@ -27,6 +27,9 @@ pub struct Settings {
     /// on the boxes (the map's tiles and glyphs), in MB, the least recently
     /// used going first; nothing large is kept on a device beyond it
     pub cache_mb: u64,
+    /// what is kept on this device comes over mobile data too (docs/design/
+    /// storage.md, Kept on this device)
+    pub keep_mobile: bool,
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
@@ -109,6 +112,7 @@ impl Default for Settings {
             apps: Default::default(),
             home_order: Default::default(),
             cache_mb: DEFAULT_CACHE_MB,
+            keep_mobile: false,
             previews: Default::default(),
             services: None,
             crash_reports: false,
@@ -180,6 +184,7 @@ impl Settings {
                 }
                 self.cache_mb = mb;
             }
+            "keepMobile" => self.keep_mobile = value.as_bool().ok_or("mobile data is on or off")?,
             "drive" => self.drive = value.as_bool().ok_or("the folder is on or off")?,
             "terminalHere" => self.terminal_here = value.as_bool().ok_or("the terminal opens in the app or not")?,
             // the form's own limits: what is asked for is checked again when made

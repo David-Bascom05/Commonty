@@ -177,6 +177,13 @@ pub fn phone_locked() -> bool {
     commonty_app_core::lock::phone_locked(answer.as_ref().map_err(String::as_str))
 }
 
+/// The network now is one that counts what is used (mobile data, or a
+/// hotspot set so); yes, when the phone cannot say
+pub fn on_mobile_data() -> bool {
+    let answer = call("metered", "");
+    answer.ok().and_then(|a| a["metered"].as_bool()).unwrap_or(true)
+}
+
 /// Whether the app is unlocked, told to the phone when it changes: while it
 /// is, a foreground service ("Commonty is unlocked") keeps the app running
 /// off the screen, so syncs and new mail go on until the idle lock

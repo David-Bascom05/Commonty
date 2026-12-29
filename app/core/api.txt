@@ -362,6 +362,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing 
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub time: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub unsent: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage :: pub limit: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage :: pub used: u64
@@ -740,6 +741,7 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub files_apps: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub keep_mobile: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub new_computer: Option<NewComputer>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_fingerprint: bool

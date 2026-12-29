@@ -54,6 +54,7 @@
     "allow-passwords",
     "allow-people",
     "allow-explain",
-    "allow-files"
+    "allow-files",
+    "allow-here"
   ]
 }

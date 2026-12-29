@@ -349,6 +349,14 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // Whether the network now counts what is used: what is kept on the phone
+    // waits for another, unless the person allows it (here.rs)
+    @JvmStatic
+    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        return JSONObject().put("metered", network.isActiveNetworkMetered).toString()
+    }
+
     // The app closes itself (hooks.rs, end_app). The window goes first: a
     // process that ends with one in front is started again by the system
     @JvmStatic
