@@ -108,7 +108,8 @@ test (`core/movies/store/tests/devices.rs`):
   (`core/movies/store/src/outlived.rs`). What a person changed (name, match,
   episode, in or out of Trash) brings it back, the title with its files, as
   long as the file is there; the entry then refers to the file, so it is not
-  freed. What the app writes by itself (a place, tracks read late, a still)
+  freed. A file neither listed nor known to be deleted, or a view of storage
+  over a day old, settles nothing. What the app writes by itself (a place, tracks read late, a still)
   brings nothing back. With the file gone the entry goes too, and the device
   the change was made on says once "<title> was deleted on another device."
   That device alone writes; the others only do not show an entry that will go.

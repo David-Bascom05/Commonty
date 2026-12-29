@@ -511,3 +511,38 @@ fn a_film_deleted_elsewhere_comes_back_for_a_persons_change_alone() {
         }
     }
 }
+
+// Its file neither listed nor known to be deleted, or a view of storage that is
+// old: the entry stays as it is, nothing is said, and it is settled once that
+// is known
+#[test]
+fn an_entry_whose_file_is_not_known_to_be_deleted_is_kept() {
+    struct Partly<'a>(&'a Device, bool);
+    impl Blobs for Partly<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { panic!("written on half a view") }
+        fn delete(&self, n: &str) -> Result<(), String> { panic!("deleted on half a view: {n}") }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { if p == "movies/o/" { Ok(vec![]) } else { self.0.list(p) } }
+        fn age(&self) -> Option<i64> { if self.1 { None } else { Some(0) } }
+        fn outlived(&self, p: &str) -> Result<Vec<merged::Outlived>, String> { self.0.outlived(p) }
+        fn stands(&self, n: &str) -> Result<bool, String> { panic!("settled on half a view: {n}") }
+        fn deleted(&self, p: &str) -> Result<Vec<String>, String> { if p == "movies/o/" { Ok(vec![]) } else { self.0.deleted(p) } }
+    }
+    let mut w = world();
+    let t = w.title.clone();
+    w.look(1);
+    let (b, m) = &mut w.devices[0];
+    m.trash(b, &t, 200).unwrap();
+    m.purge(b, 200 + 30 * DAY).unwrap();
+    let (b, m) = &mut w.devices[1];
+    m.change_title(b, &t, |t| t.name = "Another".into()).unwrap();
+    w.sync();
+    let b = &w.devices[1].0;
+    assert_eq!(b.outlived("movies/").unwrap().len(), 1);
+    for old in [false, true] {
+        assert_eq!(commonty_movies_store::outlived::settle(&Partly(b, old), &|_| None).unwrap(), Default::default(), "old {old}");
+    }
+    assert_eq!(b.outlived("movies/").unwrap().len(), 1);
+    let lib = w.look(1);
+    assert!(lib.titles[&t].name == "Another" && lib.videos.len() == 1, "once all of it is read");
+}
