@@ -300,9 +300,7 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.rev }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       # no Rust cache: a build for David's laptop reads nothing other runs wrote
       - name: Linux libraries
         run: |
