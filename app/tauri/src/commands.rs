@@ -283,6 +283,15 @@ pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, 
     })
 })}
 
+/// Dictation's commands on selected text, carried out by the model that answers as Monty: one app never uses another, the window puts
+/// them together
+#[tauri::command(async)]
+pub fn rewrite(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.account_key()?;
+    let sitting = device.this_sitting().ok_or("locked")?;
+    crate::rewrite::command(&*crate::rewrite::turn(&sitting)?, &crate::monty::Mine::new(&sitting), &action)
+})}
+
 /// The inbox: listing (after taking in what the boxes hold), opening,
 /// marking, labels, member mail, aliases
 /// Attaching, saving and opening a link go through the system's own

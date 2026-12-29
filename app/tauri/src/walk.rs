@@ -465,6 +465,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "music" => what == "open",
         // what was said and written is in the device's own copy, the recorder in its memory
         "dictation" => true,
+        "rewrite" => args["action"]["do"] == "who",
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
@@ -553,6 +554,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "movies" => crate::walk_movies::movies(&args["action"]),
         "music" => crate::walk_music::music(&args["action"]),
         "dictation" => crate::walk_dictation::dictation(&args["action"]),
+        "rewrite" => crate::walk_dictation::rewrite(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -2191,6 +2193,17 @@ fn desktop() -> Vec<Step> {
         s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Your notes of a meeting that was not saved,Harbour plan'"),
         s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
         s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
+        // a part of a text changed as it is told, seen first, written over only while it is selected, and brought back
+        s("DictationSelected", "import('./app.js').then((m) => m.go('dictationSelected'))", "=document.querySelector('.dic-try') && [...document.querySelectorAll('.dic-tools c-button button')].filter((b) => b.checkVisibility()).map((b) => `${b.textContent.trim()} ${b.disabled}`).join() === 'Shorter true,Fix the grammar true,As a list true,As an email true' && document.querySelector('.dic-tools .dic-meta').textContent === 'Answered by this device'"),
+        s("DictationSelectedAsked", "{ const t = document.querySelector('.dic-try'); __w.type('.dic-try', 'Dear Ann, it are late. Bye'); t.focus(); t.setSelectionRange(10, 22); t.dispatchEvent(new Event('select')); setTimeout(() => __w.click('.dic-tools c-button button', 'Fix the grammar'), 100); }", "=document.querySelector('.dic-answer')?.checkVisibility() && document.querySelector('.dic-answer .dic-say').textContent === 'It is late.' && document.querySelector('.dic-try').value === 'Dear Ann, it are late. Bye'"),
+        s("DictationSelectedElsewhere", "document.querySelector('.dic-try').setSelectionRange(0, 4); __w.click('.dic-answer c-button button', 'Replace')", "=document.querySelector('.dic-try').value === 'Dear Ann, it are late. Bye' && document.body.textContent.includes('Other words are selected now, so nothing was replaced')"),
+        s("DictationSelectedOver", "document.querySelector('.dic-try').setSelectionRange(10, 22); __w.click('.dic-answer c-button button', 'Replace')", "=document.querySelector('.dic-try').value === 'Dear Ann, It is late. Bye' && document.querySelector('.dic-answer').hidden"),
+        s("DictationSelectedUndo", "__w.click('.dic-tools c-button button', 'Undo')", "=document.querySelector('.dic-try').value === 'Dear Ann, it are late. Bye' && ![...document.querySelectorAll('.dic-tools c-button button')].some((b) => b.checkVisibility() && b.textContent.trim() === 'Undo')"),
+        // another device chooses a company meanwhile: it is named, and gets the text only by one more press
+        s("DictationSelectedChosen", "window.__TAURI__.core.invoke('rewrite', { action: { do: 'walk_company', on: true } }).then(() => { document.querySelector('.dic-try').setSelectionRange(10, 22); __w.click('.dic-tools c-button button', 'Fix the grammar'); })", "=document.body.textContent.includes('Work key answers now, so nothing was sent') && document.querySelector('.dic-answer').hidden && document.querySelector('.dic-tools .dic-meta').textContent === 'Answered by Work key, which gets the selected text'"),
+        s("DictationSelectedAsksIt", "__w.click('.dic-tools c-button button', 'Ask Work key')", "=document.querySelector('.dic-answer')?.checkVisibility() && document.querySelector('.dic-answer .dic-say').textContent === 'It is late.' && !document.body.textContent.includes('Ask Work key')"),
+        s("DictationSelectedBack", "__w.click('.dic-answer c-button button', 'Discard'); window.__TAURI__.core.invoke('rewrite', { action: { do: 'walk_company', on: false } })", "=document.querySelector('.dic-answer').hidden"),
+        s("DictationSelectedSaid", "document.querySelector('.dic-tools .talk button').click(); setTimeout(() => document.querySelector('.dic-tools .talk button').click(), 900)", "=document.body.textContent.includes('is not a command') && document.querySelector('.dic-answer').hidden && !document.querySelector('.talk.live')"),
         s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
         // the faster of the two small speech models, chosen in the place of the other, and back
         s("DictationFaster", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'base'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper base: faster, with more mistakes'))"),

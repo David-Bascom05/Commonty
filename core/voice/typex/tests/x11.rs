@@ -241,3 +241,40 @@ fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
 }
+
+/// An xterm that has `text` selected, as a mouse would: it takes the selection when it is told so by what runs in it.
+fn selects(name: &str, at: &str, text: &str) -> Kill {
+    let say = "printf '\\033]52;p;%s\\007' \"$(printf %s \"$0\" | base64 -w0)\"; sleep 60";
+    Kill(Command::new("xterm").args(["-display", name, "-geometry", at, "-xrm", "XTerm*allowWindowOps: true", "-xrm", "XTerm*disallowedWindowOps:", "-e", "sh", "-c", say, text]).env("LC_ALL", "C.UTF-8").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xterm on the path"))
+}
+
+#[test]
+fn the_selected_text_is_read_only_from_the_app_that_has_the_keyboard() {
+    use commonty_voice::select::{Unread, MOST};
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).expect("the display opens");
+    pointer_in(&mut t, &rx);
+    assert_eq!(t.selected(), Err(Unread::Nothing), "nothing is selected anywhere yet");
+    // reads until it is what is awaited, or ten seconds are over
+    let until = |t: &Typer, want: &dyn Fn(&Result<String, Unread>) -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = t.selected();
+            if want(&got) || std::time::Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    {
+        let _term = selects(&name, "30x10+400+0", "it are late, wörld 会");
+        t.pointer_to(450, 50);
+        assert_eq!(until(&t, &|r| r.is_ok()).as_deref(), Ok("it are late, wörld 会"));
+        // the other window has the keyboard now, and the terminal's selection is still there
+        pointer_in(&mut t, &rx);
+        assert_eq!(t.selected(), Err(Unread::Nothing));
+    }
+    let _term = selects(&name, "30x10+400+0", &"0123456789".repeat(MOST / 10 + 1));
+    t.pointer_to(450, 50);
+    assert_eq!(until(&t, &|r| *r != Err(Unread::Nothing)), Err(Unread::TooLong));
+}

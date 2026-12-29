@@ -6,4 +6,8 @@
 #[cfg(windows)]
 mod imp;
 #[cfg(windows)]
+mod selected;
+#[cfg(windows)]
 pub use imp::*;
+#[cfg(windows)]
+pub use selected::selected;
