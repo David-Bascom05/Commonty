@@ -174,6 +174,25 @@ await look({
       }
     }
     if (mode === "full") {
+      if (width === 390) {
+        // the phone's keyboard is up: room to write, and what is typed is seen
+        await p.run(`import("./app.js").then((m) => m.go("compose"))`);
+        await p.until(`document.querySelector(".compose-form textarea")`);
+        await p.resize(390, 380);
+        const room = () => p.run(`(() => { const f = document.querySelector(".compose-form"), t = f.querySelector("textarea"), a = f.getBoundingClientRect(), b = t.getBoundingClientRect(); return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); })()`);
+        await p.run(`(() => { const t = document.querySelector(".compose-form textarea"); t.focus(); t.setSelectionRange(0, 0); })()`);
+        if (await room() < 110) found.push(`with the keyboard up ${await room()} px are left to write in`);
+        await p.send("Input.insertText", { text: Array.from({ length: 14 }, (_, i) => `Line ${i}`).join("\n") });
+        await p.settled();
+        if (await room() < 180) found.push(`with the keyboard up ${await room()} px of a longer mail are seen`);
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/keyboard.png`, await p.shot());
+        if (await p.run(`(() => { const b = document.querySelector("#monty .m-btn"); return b && b.checkVisibility({ visibilityProperty: true }); })()`)) found.push("Monty's button is on the words while the keyboard is up");
+        if (await p.run(`[...document.querySelectorAll("#compose-to, #compose-cc, #compose-bcc")].some((i) => i.inputMode !== "email" || i.autocapitalize !== "none")`)) found.push("the keyboard is not told that names are typed");
+        await p.resize(390, 844);
+        await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
+        await p.until(`!document.querySelector(".compose-form")`);
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
+      }
       const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
       const pause = () => p.settled();
       const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);

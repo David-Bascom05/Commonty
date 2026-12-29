@@ -1829,14 +1829,16 @@ window.addEventListener("commonty-locked", () => { signature = ""; });
 // discarded
 function writer(p, over, under = null) {
     let id = p.draft ?? newId();
-    const to = el("input", { id: "compose-to", ariaLabel: "To (members)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
-    const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", autocomplete: "off", spellcheck: false, value: p.cc ?? "" }); // lines of the mail's head, as To is
-    const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", autocomplete: "off", spellcheck: false, value: p.bcc ?? "" }); // and this one
+    // what a phone's keyboard is told: no capital in a name, and the @ at hand
+    const NAMES = { autocomplete: "off", spellcheck: false, inputMode: "email", autocapitalize: "none", enterKeyHint: "next" };
+    const to = el("input", { id: "compose-to", ariaLabel: "To (members)", ...NAMES, value: p.to ?? "", autofocus: !p.to && !p.draft });
+    const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", ...NAMES, value: p.cc ?? "" }); // lines of the mail's head, as To is
+    const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", ...NAMES, value: p.bcc ?? "" }); // and this one
     const asked = () => mailDo({ do: "people" });
     const groups = () => mailDo({ do: "groups" });
     for (const f of [to, cc, bcc]) suggest(f, asked, groups);
-    const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
-    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
+    const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", autocapitalize: "sentences", enterKeyHint: "next", value: p.subject ?? "" });
+    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autocapitalize: "sentences", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
     // the person's own emoji in the text, drawn: the text has their names
     const pictured = el("div", { className: "pictured", role: "group", ariaLabel: "Your emoji in this mail", hidden: true });

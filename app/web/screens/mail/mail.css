@@ -311,7 +311,11 @@
   .compose-bar .buttons { gap: 6px; flex-shrink: 0; }
   /* a phone's width holds their icons: the names stay for a screen reader */
   .compose-bar c-button:not(.send) button > span:not(.icon), .reply-acts .sign button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .compose-form { padding: 8px 16px; }
+  /* all of it scrolls as one, so that with the keyboard up the words have the room */
+  .compose-form { padding: 8px 16px; overflow-y: auto; }
+  .compose-form > * { flex-shrink: 0; }
+  .compose-form textarea { flex: 1 0 auto; min-height: 120px; field-sizing: content; }
+  .compose-form .others { max-height: none; }
   /* the header has the way back */
   .compose-bar c-button.closing { display: none; }
 }
@@ -353,3 +357,10 @@
 .filter-hit .what { flex: 1; min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-here:not([hidden]) { margin-right: auto; }
 @media (max-width: 600px) { .filter-form { grid-template-columns: 1fr; } .filter-here:not([hidden]) { flex: 1 0 100%; } }
+
+/* a phone with its keyboard up: what stands above the words is low */
+@media (max-width: 720px) and (max-height: 480px) {
+  .compose-bar { height: 52px; }
+  .compose-form .line { height: 44px; }
+  .compose-form .foot { padding-bottom: 8px; }
+}
