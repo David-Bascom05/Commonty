@@ -199,8 +199,13 @@ pub(crate) fn met(d: &Device, missing: Vec<Entry>, deleted: Vec<String>, found: 
 /// Messages read, for whatever reason: their texts, by id
 pub(crate) fn seen(d: &Device, read: BTreeMap<String, String>) {
     texts::add(d, &read);
+    begun(d, in_short(read.iter()));
+}
+
+/// The first words of messages, by id
+pub(crate) fn begun(d: &Device, mut found: BTreeMap<String, String>) {
     let Some(known) = here(d) else { return };
-    let found = in_short(read.iter().filter(|(id, _)| !known.words.contains_key(*id)));
+    found.retain(|id, _| !known.words.contains_key(id));
     if let (false, Some(s)) = (found.is_empty(), d.this_sitting()) {
         s.memory(|l: &mut Looking| {
             l.found.extend(found);

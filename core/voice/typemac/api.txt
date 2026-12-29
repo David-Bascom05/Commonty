@@ -18,5 +18,6 @@ crate::imp: pub fn keys_held() -> bool
 crate::imp: pub fn paste_keys() -> Result<(), Error>
 crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
 crate::imp: pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error>
+crate::imp: pub fn secure_input() -> bool
 crate::imp: pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate::imp: pub struct SystemClipboard

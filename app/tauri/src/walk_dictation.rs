@@ -70,7 +70,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     let asked = |name: &str| action[name].as_str().unwrap_or_default().to_string();
     let has = |v: &Value, q: &str| ["title", "text"].iter().any(|k| v[*k].as_str().unwrap_or_default().to_lowercase().contains(&q.to_lowercase()));
     match asked("do").as_str() {
-        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
+        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false, "tone": s.account["tones"]["slack"] }, { "app": "thunderbird", "key": "thunderbird", "lines": true, "tone": null }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
         "models" => {
             let small = |role: &str, name: &str, size: u64, faster: bool, note: &str| {
                 let mut m = model(role, name, size, s.model && s.faster == faster, !faster && !s.model, note);
@@ -90,7 +90,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.faster = asked("role") == "base";
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": s.own.is_null().then_some("on") })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": s.kept, "trigger": null, "said": s.history.len(), "own": s.own, "command": s.own.is_null().then_some("on"), "secretUnknown": true })),
         // what the command shortcut took from another app, and what became of it there
         "walk_take" => {
             s.taken = action["taken"].clone();
@@ -184,6 +184,14 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             let ask = known.to_ask(r["text"].as_str().unwrap_or(""), &to);
             r["text"] = json!(to);
             Ok(json!({ "record": r, "ask": ask }))
+        }
+        "learnFrom" => {
+            if action["say"].as_str().is_some_and(|w| !commonty_voice::rewrite::learns(w)) {
+                return Ok(json!({ "other": true }));
+            }
+            let known: commonty_voice::vocab::Vocabulary = serde_json::from_value(s.vocabulary.clone()).map_err(|e| e.to_string())?;
+            let r = json!({ "id": s.history.first().map(|r| r["id"].clone()), "ask": known.to_ask_of("I use common tea every day.", &asked("text")) });
+            Ok(if r["ask"] == json!([]) { json!({ "ask": [], "why": commonty_voice::api::NOTHING_TO_LEARN }) } else { r })
         }
         "learn" => {
             let rule = json!({ "heard": action["heard"], "written": action["written"], "edited": 1_790_001_000u64, "deleted": false, "learnt": true });

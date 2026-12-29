@@ -690,7 +690,7 @@ pub fn with_invited(mut v: Value, r: &dyn Records, id: &Key, names: &Names) -> V
 /// One invitation of this person's own
 pub fn invitation_view(i: &Invited, title: &str, by: Option<String>) -> Value {
     let (role, label) = gives(i);
-    json!({ "id": hex::encode(i.record), "title": title, "kind": i.kind, "role": role, "gives": label, "by": by, "accepted": i.what.yes.is_some() })
+    json!({ "id": hex::encode(i.record), "title": title, "kind": i.kind, "role": role, "gives": label, "by": by, "accepted": i.what.yes.is_some(), "shown": i.what.said.signature })
 }
 
 /// The users Worker's records, read and changed by this device
@@ -935,11 +935,14 @@ impl OrgExt for Device {
                     .collect();
                 Ok(v)
             }
-            Org::Answer { id, yes } => {
+            Org::Answer { id, shown, yes } => {
                 let id = hex_key(id)?;
                 let by = Speak(me.as_ref());
                 let all = users.access_invited(None, &account, &by)?;
                 let i = all.iter().find(|i| i.record == id).ok_or("that invitation is gone")?;
+                if i.what.said.signature != *shown {
+                    return Err("that invitation has changed: look at it again".into());
+                }
                 users.access_answer(i, if *yes { Say::Accept } else { Say::Decline }, &account, &by)?;
                 Ok(Value::Null)
             }

@@ -81,8 +81,9 @@ pub enum Org {
         pin: Option<Zeroizing<String>>,
     },
     Leave { id: String },
-    /// this person's answer to an invitation
-    Answer { id: String, yes: bool },
+    /// this person's answer to the invitation that was `shown` (its
+    /// inviter's signature)
+    Answer { id: String, shown: String, yes: bool },
     /// an invitation taken back
     Withdraw { id: String, person: String },
     /// a team, its people and one grant, made together

@@ -563,7 +563,7 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
         },
         // the yes to an invitation is the yes to what being in it brings; no
         // second question once they are in
-        Org::Answer { id, yes: true } => device.org_agreed(id, true).unwrap_or_else(|e| eprintln!("organisations: said yes, and it will be asked again: {e}")),
+        Org::Answer { id, yes: true, .. } => device.org_agreed(id, true).unwrap_or_else(|e| eprintln!("organisations: said yes, and it will be asked again: {e}")),
         Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
         _ => {}
     }
@@ -1519,7 +1519,7 @@ pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
         let translator = commonty_app_translate::phone(dir, &device)?;
         if action["do"] == "save" {
-            return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
+            return translator.save(action["when"].as_str().unwrap_or_default(), action["called"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
         }
         translator.handle(&action)
     }

@@ -3,11 +3,15 @@
 // pressed. One text at a time; it stops at a lock, before the keys are gone
 "use strict";
 
-const synth = () => globalThis.speechSynthesis;
+// what speaks where the window cannot: getVoices, speak and cancel, as the window's own has them
+let other = null;
+export function speakWith(it) { other = it; told(); }
+const local = (s) => { try { return s?.getVoices().filter((v) => v.localService === true) ?? []; } catch { return []; /* a window that cannot speak */ } };
+const synth = () => (other && !local(globalThis.speechSynthesis).length ? other : globalThis.speechSynthesis);
 const base = (tag) => { const b = String(tag).toLowerCase().split(/[-_]/)[0]; return { cmn: "zh", zho: "zh", nb: "no", nn: "no", iw: "he" }[b] ?? b; };
 
 // the voices on this device itself. `localService` false: its words go to a server
-export const voices = () => { try { return synth().getVoices().filter((v) => v.localService === true); } catch { return []; /* a window that cannot speak */ } };
+export const voices = () => local(synth());
 
 const LETTERS = [["ja", /[\u3040-\u30ff]/g], ["ko", /[\uac00-\ud7af]/g], ["zh", /[\u4e00-\u9fff]/g], ["ru", /[\u0400-\u04ff]/g], ["ar", /[\u0600-\u06ff]/g],
   ["he", /[\u0590-\u05ff]/g], ["el", /[\u0370-\u03ff]/g], ["hi", /[\u0900-\u097f]/g], ["th", /[\u0e00-\u0e7f]/g]];
@@ -69,14 +73,15 @@ export function pieces(node) {
   return out;
 }
 
-let now = null; // { id, say }: `say` is kept, or a window may forget it half way
+let now = null; // { id, by, say }: `say` is kept, or a window may forget it half way
 const told = () => globalThis.dispatchEvent?.(new Event("commonty-aloud"));
 export const reads = (id) => now?.id === id;
 
 export function hush() {
   if (!now) return;
+  const { by } = now;
   now = null;
-  synth()?.cancel();
+  by.cancel();
   told();
 }
 
@@ -85,16 +90,16 @@ export function hush() {
 export function read(id, texts, failed) {
   hush();
   if (!texts.length) return;
-  const lang = languageOf(texts.join(" ")), voice = voiceFor(lang, voices());
+  const by = synth(), lang = languageOf(texts.join(" ")), voice = voiceFor(lang, voices());
   if (!voice) { failed(lang); return; }
-  const mine = now = { id, say: null };
+  const mine = now = { id, by, say: null };
   let at = 0;
   const next = () => {
     if (now !== mine) return;
     if (at === texts.length) { now = null; told(); return; }
-    mine.say = Object.assign(new SpeechSynthesisUtterance(texts[at++]), { voice, lang: voice.lang, onend: next,
+    mine.say = Object.assign(by === other ? { text: texts[at++] } : new SpeechSynthesisUtterance(texts[at++]), { voice, lang: voice.lang, onend: next,
       onerror() { if (now === mine) { hush(); failed(""); } } });
-    synth().speak(mine.say);
+    by.speak(mine.say);
   };
   next();
   told();
@@ -103,4 +108,4 @@ export function read(id, texts, failed) {
 // every lock and every closing from outside the page says so first; the page's own lock says it after
 for (const e of ["commonty-ending", "commonty-locked"]) globalThis.addEventListener?.(e, hush);
 // some windows learn of their voices only after they were asked
-try { voices(); synth()?.addEventListener?.("voiceschanged", told); } catch { /* a window that cannot speak */ }
+try { voices(); globalThis.speechSynthesis?.addEventListener?.("voiceschanged", told); } catch { /* a window that cannot speak */ }

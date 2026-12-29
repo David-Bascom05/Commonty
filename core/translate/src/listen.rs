@@ -33,6 +33,10 @@ const PAUSE_MS: usize = 640;
 /// While words still come nobody has paused, however quiet it sounds: a voice
 /// across the table can lie under the noise threshold
 const WORDLESS_MS: usize = 480;
+/// Without a word for so long a line is over however loud it is: in a café
+/// nothing ever falls silent. The longest pause between a voice's words that
+/// are one line, with what the recogniser takes to write
+const SPEECHLESS_MS: usize = 1000;
 /// Silence after which the recogniser is given more of it at once: it writes
 /// the last word only when it has heard on, and would wait for that as long
 /// as it takes to come. Shorter, and it falls inside words
@@ -49,6 +53,7 @@ const ANSWER: usize = 3;
 pub struct Follower {
     asr: Box<dyn Recogniser>,
     noise: audio::Noise,
+    place: audio::Place,
     /// samples since the last sound, and since the recogniser last wrote
     quiet: usize,
     wordless: usize,
@@ -62,7 +67,7 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(asr: Box<dyn Recogniser>) -> Self {
-        Follower { asr, noise: audio::Noise::default(), quiet: 0, wordless: 0, ahead: 0, text: String::new(), given: 0, line: 0 }
+        Follower { asr, noise: audio::Noise::default(), place: audio::Place::default(), quiet: 0, wordless: 0, ahead: 0, text: String::new(), given: 0, line: 0 }
     }
 
     pub fn into_recogniser(self) -> Box<dyn Recogniser> {
@@ -79,6 +84,7 @@ impl Follower {
             if !new.trim().is_empty() {
                 self.wordless = 0;
             }
+            self.place.words(text::units(&new).len());
             self.text += &new;
         }
         if end {
@@ -106,9 +112,15 @@ impl Follower {
         Ok(phrases)
     }
 
+    /// Voices hardly stand out here: much is misheard
+    pub fn noisy(&self) -> bool {
+        self.place.noisy
+    }
+
     /// What the recogniser writes on hearing `pcm`
     fn write(&mut self, pcm: &[i16]) -> Result<String, Error> {
         self.noise.hear(pcm);
+        self.place.hear(pcm);
         let threshold = self.noise.threshold();
         let had = self.quiet;
         match audio::speech_end(pcm, threshold) {
@@ -145,7 +157,7 @@ impl Follower {
     /// Where the words so far end a line, in bytes, if they do
     fn cut(&self, end: bool) -> Option<usize> {
         let ms = |samples: usize| samples * 1000 / RATE;
-        let silent = ms(self.quiet) >= PAUSE_MS || (self.asr.pause() && ms(self.wordless) >= PAUSE_MS);
+        let silent = ms(self.quiet) >= PAUSE_MS || ms(self.wordless) >= SPEECHLESS_MS || (self.asr.pause() && ms(self.wordless) >= PAUSE_MS);
         if end || (silent && ms(self.wordless) >= WORDLESS_MS) {
             return Some(self.text.len());
         }
@@ -282,6 +294,32 @@ mod tests {
             assert_eq!(got[0].1, script);
             assert!(got[0].0 <= before + 2_600 + SETTLE_MS + WORDLESS_MS + 80, "{before}: {got:?}");
         }
+    }
+
+    /// Writes a word for each of the first five blocks, and hears only noise then
+    struct Five(usize);
+    impl Recogniser for Five {
+        fn hear(&mut self, pcm: &[i16]) -> Result<String, Error> {
+            let had = self.0 / BLOCK;
+            self.0 += pcm.len();
+            Ok(if self.0 / BLOCK > had && had < 5 { " word".into() } else { String::new() })
+        }
+        fn finish(&mut self) -> Result<String, Error> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn a_line_is_over_after_its_last_word_where_it_is_never_quiet() {
+        let mut f = Follower::new(Box::new(Five(0)));
+        let mut over = Vec::new();
+        for n in 1..=100 {
+            let mut loud: Vec<i16> = (0..RATE * 80 / 1000).map(|i| if i / 40 % 2 == 0 { 3000 } else { -3000 }).collect();
+            over.extend(f.hear(&mut loud, false).unwrap().into_iter().filter(|p| p.last).map(|p| (n * 80, p.text)));
+        }
+        assert_eq!(over.len(), 1, "{over:?}");
+        assert_eq!(over[0].1, "word word word word word");
+        assert!((2_400 + SPEECHLESS_MS..=2_400 + SPEECHLESS_MS + 160).contains(&over[0].0), "{over:?}");
     }
 
     #[test]
