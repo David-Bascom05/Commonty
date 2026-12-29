@@ -45,6 +45,9 @@ import { startBox, templateNote } from "./start.js";
 import { blank } from "./offers.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
+import { address } from "../../shared/editor/marks.js";
+import { shapeOf, showing } from "./live.js";
+import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -1968,11 +1971,57 @@ async function askPreview(b, mirror) {
   const { askLink } = await import("../../shared/editor/bar.js");
   askLink(mirror.v.ed.rowOf(b.id), { label: "Show preview", done: (to) => to && showPreview(b, mirror, to) });
 }
+// a web address pasted into an empty line is a link, and the line asks what else it could
+// be. Nobody is asked for anything until one is picked
+function addressAlone(e, into, at, mirror) {
+  const words = e.clipboardData.getData("text/plain").trim(), v = mirror.v;
+  if (!into || into.type !== "text" || into.text || at.start !== 0 || at.end !== 0 || !/^https?:\/\/\S+$/i.test(words) || address(words) !== words) return false;
+  v.ed.putLink(into, 0, 0, words, words);
+  const line = () => mirror.blocks.find((b) => b.id === into.id && linkIn(b) === words);
+  openMenu(v.ed.rowOf(into.id), [{ heading: "Show it as" },
+    { label: "Link", icon: "link", onpick: () => {} },
+    { label: "Card with a preview", icon: "globe", onpick: () => { const b = line(); if (b) showPreview(b, mirror, words); } },
+    ...(showing(words) ? [{ label: "Embed", icon: "full", onpick: () => { const b = line(); if (b) askLive(b, mirror).catch(fail); } }] : [])], { label: "The pasted address" });
+  return true;
+}
+// "/embed": the line becomes the link's card. Nobody is asked for anything yet
+async function askLive(b, mirror) {
+  const { askLink } = await import("../../shared/editor/bar.js");
+  const put = (url) => mirror.v.own.keep(mirror, cardEdits(b, url, { title: url.replace(/^https?:\/\//i, "").replace(/\/$/, ""), about: "" }, { column: mirror.v.ed.columnOf(b, mirror) })).catch(fail);
+  if (linkIn(b)) { put(linkIn(b)); return; }
+  askLink(mirror.v.ed.rowOf(b.id), { label: "Embed", done: (to) => to && put(to) });
+}
+// the website in the card's place, from the person's press until they leave the page or
+// put it away. It goes along when the lines are drawn again, as a table does; with
+// another address in the line it is a card again
+function liveCard(b, mirror, src, to) {
+  const { insets } = mirror.v, key = `live ${b.id}`, url = b.spans[0].link, had = insets.get(key);
+  if (had && had.url === url) { had.says(b, mirror); return had.row; }
+  insets.delete(key);
+  if (!src) return null;
+  let now = b, on = mirror;
+  const away = () => { insets.delete(key); on.v.ed.redraw(on); }, frame = liveFrame(src, `${b.text} (${siteOf(url)})`);
+  // (its address was good once: where the line was moved the frame begins anew, with nothing)
+  let begun = false;
+  frame.addEventListener("load", () => { if (begun) away(); begun = true; });
+  const row = el("div", { className: "blk pweb live", dataset: { id: b.id } },
+    el("div", { className: "pwhead" }, el("span", { className: "pwsite", text: siteOf(url) }),
+      el("c-button", { variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: () => ask({ do: "open_link", url }).catch(fail) }),
+      el("c-iconbutton", { icon: "minus", size: "small", label: "Show as a card", onclick: away }),
+      el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => { insets.delete(key); on.v.ed.takeOut(now, on); } })),
+    el("div", { className: "pwlive", dataset: { shape: shapeOf(to) } }, frame),
+    el("span", { className: "pwabout", text: "Nothing to see? Some websites can only be opened in the browser." }));
+  insets.set(key, { row, url, draw() {}, says: (x, m) => { now = x; on = m; row.dataset.id = x.id; } });
+  return row;
+}
 function previewCard(b, mirror, beside) {
-  const url = b.spans[0].link, open = () => ask({ do: "open_link", url }).catch(fail);
+  const url = b.spans[0].link, open = () => ask({ do: "open_link", url }).catch(fail), to = showing(url);
+  const live = liveCard(b, mirror);
+  if (live) return live;
   const row = el("div", { className: "blk pweb", dataset: { id: b.id }, onkeydown: beside },
     el("button", { type: "button", className: "pwcard", title: url, onclick: open }, // the whole card opens it
       el("span", { className: "pwsays" }, el("b", { text: b.text }), b.preview ? el("span", { className: "pwabout", text: b.preview }) : null, el("span", { className: "pwsite", text: siteOf(url) }))),
+    to ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", label: "Show here", title: `Loads ${siteOf(url)} in this page`, onclick: () => ask({ do: "live", url: to }).then(({ src }) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, src, to); mirror.v.ed.redraw(mirror); }).catch(fail) }) : null,
     el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   if (isOwn(b.name)) mirror.v.own.src(b.name).then((src) => { if (src) row.firstChild.append(el("img", { alt: "", decoding: "async", src })); });
   return row;
@@ -2216,6 +2265,7 @@ const hostOf = (v, aside) => ({
     get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
+    live: (b, mirror) => askLive(b, mirror).catch(fail),
     show: (b, mirror) => showTable(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
@@ -2223,6 +2273,7 @@ const hostOf = (v, aside) => ({
   },
   // a page's link, or files
   pasted(e, into, at, mirror) {
+    if (addressAlone(e, into, at, mirror)) return true;
     const to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
     if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end); return true; }
     if (syncs.paste(e.clipboardData?.getData("text/plain") ?? "", into, mirror)) return true;

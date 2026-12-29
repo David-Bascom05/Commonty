@@ -62,12 +62,14 @@ crate::apps: pub fn parse(bytes: &[u8], now: u64) -> Choices
 crate::apps: pub fn parse_order(bytes: &[u8], now: u64) -> Order
 crate::apps: pub type Choices = BTreeMap<String, Choice>
 crate::audit: pub const FRAME_SENDER: &str
+crate::audit: pub const LIVE: (&str, &str)
 crate::audit: pub const OWN_WORKER_CALLS: &[(&str, &str, usize)]
 crate::audit: pub const VENDORED: &[Vendored]
 crate::audit: pub fn audit(conf: &Value, capabilities: &[(String, Value)], fleet: &Value) -> Vec<String>
 crate::audit: pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String>
 crate::audit: pub fn expected_csp(fleet: &Value) -> Result<String, String>
 crate::audit: pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String>
+crate::audit: pub fn frame_src(isolation: &str, live: &str) -> String
 crate::audit: pub struct Vendored
 crate::audit: pub struct Vendored :: pub name: &'static str
 crate::audit: pub struct Vendored :: pub sha256: &'static str

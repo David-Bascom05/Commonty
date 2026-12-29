@@ -1081,6 +1081,53 @@ the document model in JavaScript).
   and keep the rest, as files saved by 0.14 and a later one show in the tests;
   their Duplicate drops the card.
 
+## Live content
+
+A video, a map or another website shown in the page itself, as Notion's Embed
+(decided 2026-12-29: only after a click, each one by itself).
+
+- A web link's card has "Show here"; "/embed" makes such a card of an address
+  and asks nobody. The card names the website. Opening a page loads nothing,
+  and nothing is stored: who opens the page, on this device or another, sees
+  the card again. "Show as a card" and leaving the page end it.
+- **The window's policy names no website.** Mail's frame has the same policy
+  and must not be able to leave for one. The window may load one more thing than
+  before: a page of the app's own (`live:`, `app/tauri/src/live.rs`), at an
+  address of 128 random bits that the press makes, good once and for 20
+  seconds. That page has no script and holds the website's frame; its own
+  policy is the only one with `https:`.
+- **The website** has the sandbox `allow-scripts allow-same-origin`: its
+  scripts and its own origin, which is never one of the app's, and no forms,
+  popups, downloads or moving of the window. Its origin is what players and maps
+  need to work at all; with it the site can keep cookies on this device, as in a
+  browser. The camera, the microphone, the place, the clipboard, the full screen
+  and the rest are refused by name. It is sent no referrer. https alone, a
+  public name, no port, no sign-in in the address.
+- **No command.** The website is on the other side of an origin from the
+  window, the isolation frame and the commands' door, which also asks for a key
+  that only the window's page has. The framework would hand on a message that
+  looks like one of its own frame's, whoever sent it; `shared/live.js` stops
+  every message that isn't the window's own or its two built-in frames' before
+  any other listener. `commonty-app --frame-test` holds a page to this that
+  tries them all, in the real engine.
+- `shared/live.js` alone makes a frame; the audit pins it by its bytes.
+- Some sites have an address of their own for this (YouTube, Vimeo, Loom,
+  Spotify, CodePen, Figma, Google Maps, OpenStreetMap): the card leads there,
+  with no key and no account of ours. Others are loaded as they are, and many
+  refuse to stand in another page; the line under the frame says so.
+- YouTube asks for a referrer and shows an error without one, so its videos may
+  not play here; "Open in the browser" does.
+
+- Not run yet on Windows, Android or a Mac: the test needs xdotool. On Windows
+  (and in part on Android) the engine gives the framework's start scripts to
+  frames too, so a website may learn the key the door asks for. What holds there
+  is the rest: the door goes by the origin, no capability names a remote one,
+  and what a command is given is sealed with a key that never leaves the
+  isolation frame, which answers to the window's origin alone.
+
+For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
+`LIVE` in `audit.rs`, and the tries in `frametest.rs`.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
@@ -1439,7 +1486,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 169 are the same, 43 differ, 85 are missing. A pull request that closes
+297 lines: 169 are the same, 45 differ, 83 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1465,7 +1512,7 @@ then the rest from the top.
 | `~` around words strikes them | same |  |
 | Markdown typed in front of words that are there | same |  |
 | A web address pasted over chosen words makes them a link | same |  |
-| A pasted address asks: mention, bookmark or embed | missing | a preview is asked for by a command |
+| A pasted address asks: mention, bookmark or embed | differs | in an empty line; among words it is a link at once |
 | Tab and Shift+Tab nest and un-nest | same |  |
 | Ctrl+B, I, U, E | same |  |
 | Ctrl+Shift+S strikes through | same |  |
@@ -1548,7 +1595,7 @@ then the rest from the top.
 | File from the device | same |  |
 | Files dropped into the page from the desktop | same |  |
 | Bookmark of a web page | differs | ours is called Show preview |
-| Live embed of a video, map or another site | missing |  |
+| Live embed of a video, map or another site | differs | loaded by a click each time; its size is not one's own; YouTube may refuse |
 | Size of a picture drawn by its edges | same |  |
 | Alignment of a picture | same |  |
 | Caption | differs | on pictures, not on films, sounds or files |

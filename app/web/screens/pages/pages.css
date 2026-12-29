@@ -409,6 +409,14 @@
 .pages-screen .pwabout { -webkit-line-clamp: 2; font-size: var(--t-sm); }
 .pages-screen .pwsite { font-size: var(--t-xs); color: var(--ink-4); }
 .pages-screen .pwcard img { flex: none; width: 30%; max-width: 180px; max-height: 140px; object-fit: cover; }
+.pages-screen .pweb.live { display: block; }
+.pages-screen .pwhead { display: flex; align-items: center; gap: var(--s1); }
+.pages-screen .pwhead .pwsite { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .pwlive { height: 480px; border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; background: var(--paper); }
+.pages-screen .pwlive[data-shape="film"] { height: auto; aspect-ratio: 16 / 9; }
+.pages-screen .pwlive[data-shape="sound"] { height: 152px; }
+.pages-screen .pwlive > * { display: block; width: 100%; height: 100%; border: 0; }
+.pages-screen .pweb.live .pwabout { display: block; margin-top: 4px; font-size: var(--t-xs); color: var(--ink-4); }
 .pages-screen .pwait { padding: 3px 0; font-size: var(--t-sm); color: var(--ink-4); }
 .pbuttonform { display: flex; flex-direction: column; gap: var(--s4); }
 .pbuttonform .adds { display: flex; flex-direction: column; gap: 6px; }

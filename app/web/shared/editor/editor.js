@@ -1242,12 +1242,20 @@ export function editor(host) {
     setDepth(nb, d[i]);
     redraw(now, nb.id, 0);
   }
+  // the rows in the page. One that was there stays where it stands and the others go
+  // around it: a website shown in the page would load again if it were taken out
+  function put(rows) {
+    const stay = new Set(rows);
+    for (const n of [...body.childNodes]) if (!stay.has(n)) n.remove();
+    let at = body.firstChild;
+    for (const n of rows) if (n === at) at = at.nextSibling; else body.insertBefore(n, at);
+  }
   // the lines, drawn anew; then the cursor in the line `focus`
   function redraw(mirror, focus, at) {
     now = mirror;
     // a field in a row of the host's goes along, with what is typed in it
     const field = host.keep?.();
-    body.replaceChildren(...aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
+    put(aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
     if (field?.isConnected && !focus) field.focus();
     nest(mirror);
     many?.drawn();
