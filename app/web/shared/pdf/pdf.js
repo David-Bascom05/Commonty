@@ -40,6 +40,7 @@ import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
 import { pdfLayers } from "./layers.js";
+import { pdfLinks } from "./linked.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
@@ -136,6 +137,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Save pages as pictures", icon: "photos", open: () => pagesAsPictures({ ask, count: sizes.length, at: spot(40).i, onDone: (says) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); } }) },
     { label: "Several pages on a sheet", icon: "grid", many: true, open: () => sheetCopy({ ask, onSaved: saved }) },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
+    { label: "Add or change links", icon: "link", open: () => openLinks() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Words on every page", icon: "text", open: () => openRuns("words") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
@@ -574,6 +576,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     redact.load(box, i, sizes[i]);
     crop.load(box, i, sizes[i]);
     make.load(box, i, sizes[i]);
+    linked.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     shift.load(box, i, sizes[i]);
     if (!tileUrl) return;
@@ -658,6 +661,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     redact.unload(i);
     crop.unload(i);
     make.unload(i);
+    linked.unload(i);
     retype.unload(i);
     shift.unload(i);
     waits.delete(i);
@@ -861,6 +865,15 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     onSaved: (id, form) => { session = id; fills.none = !form; fit(); again(); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
+  const linked = pdfLinks(root, pages, {
+    ask, sizes: () => sizes,
+    onSaved: (id) => {
+      session = id;
+      state.forEach((st) => { st.texted = false; });
+      again();
+    },
+    onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
   // the pages as they are with text changed and not saved yet
   let draft = null;
   const again = () => state.forEach((st, i) => { st.scale = 0; load(pages.children[i], i); });
@@ -990,6 +1003,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       await make.open();
       reading("make", make);
       state.forEach((_, i) => make.load(pages.children[i], i, sizes[i]));
+    });
+  }
+  function openLinks() {
+    begin(async () => {
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its links would break the signature." })); return; }
+      reading("links", linked);
+      linked.open();
+      state.forEach((_, i) => linked.load(pages.children[i], i, sizes[i]));
     });
   }
   function openForm() {
@@ -1146,6 +1167,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     redact.close();
     crop.close();
     make.close();
+    linked.close();
     retype.close();
     shift.close();
     outline.close();
@@ -1153,5 +1175,5 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds() || shift.holds() || outline.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || linked.holds() || retype.holds() || shift.holds() || outline.holds()) };
 }
