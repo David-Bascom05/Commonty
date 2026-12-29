@@ -85,7 +85,7 @@ MAY = {
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
-    "app/device/src/shared/across.rs": {"a move kept here: it is done, taken back, or given up; both copies of the file stay": "across_done"},
+    "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
