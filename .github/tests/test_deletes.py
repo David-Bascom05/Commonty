@@ -84,6 +84,7 @@ MAY = {
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
         "a copy of it was set aside": "set_aside_damaged",
     },
+    "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
     "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
@@ -115,11 +116,15 @@ MAY = {
         "a copy of it was set aside": "note_at",
     },
     "app/mail/src/mail.rs": {"the boxes hold the message and the inbox safely; not known is no": "take_in_mail"},
+    # the opened messages kept on this device (a cache: each is in storage too)
+    "app/mail/src/opened.rs": {OWN: "drop keep remove shelf", ASKED: "clear"},
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    # Passwords turned off, or this device removed: its copy of the shared folders
+    "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
         CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
@@ -262,7 +267,7 @@ MAY = {
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
     "core/passwords/src/api.rs": {
-        ASKED: "api screen",
+        ASKED: "api screen shared_screen",
         OWN: "upload",
         "thirty days in Trash by a time another computer confirmed": "empty_trash",
     },
@@ -271,7 +276,7 @@ MAY = {
         "a draft thirty days old, or cut short; one that cannot be read stays": "read_all",
     },
     "core/passwords/src/icons.rs": {OWN: "clear"},
-    "core/passwords/src/recent.rs": {ASKED: "drop_all"},
+    "core/passwords/src/recent.rs": {ASKED: "drop_all remove"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
         # a person made one entry of the two versions; what it was made from stays in storage's history
@@ -417,7 +422,6 @@ COMING = {
     "app/git/src/gitworld.rs": {OWN: "push_site"},
     "app/mail/src/drafts.rs": {SPENT: "waits_no_more"},
     "app/mail/src/send.rs": {"the message went, or was deleted by its writer: its draft's files": "go send"},
-    "app/mail/src/texts.rs": {OWN: "remove with"},
     "app/people/src/post.rs": {SPENT: "give look"},
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},
     "core/accounts/worker/src/allowance.rs": {"a day's count, past its day": "token_check"},

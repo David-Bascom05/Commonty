@@ -112,7 +112,8 @@ if (!globalThis.commonty.page) {
 
   // in the window's page: which frame is it that speaks to the worker? It
   // says a word made for this once to its parent, and the browser says which
-  // window that came from
+  // window that came from. One that the page made itself (not trusted) says
+  // whatever window the page likes
   const awaited = new Map();
   const frameOf = (w, root = document) => {
     for (const e of root.querySelectorAll("*")) {
@@ -122,7 +123,7 @@ if (!globalThis.commonty.page) {
     }
     return null;
   };
-  if (window === top) addEventListener("message", (e) => { const n = e.data?.commonty; if (typeof n === "string" && awaited.has(n)) { const done = awaited.get(n); awaited.delete(n); done(frameOf(e.source)); } }, true);
+  if (window === top) addEventListener("message", (e) => { const n = e.isTrusted && e.data?.commonty; if (typeof n === "string" && awaited.has(n)) { const done = awaited.get(n); awaited.delete(n); done(frameOf(e.source)); } }, true);
   const spoke = new Map();
   const listen = (n) => spoke.set(n, new Promise((done) => { awaited.set(n, done); setTimeout(() => { awaited.delete(n); done(null); spoke.delete(n); }, 1000); }));
   /** Whether that frame is in sight; with a token, the menu put under its field */

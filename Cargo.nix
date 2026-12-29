@@ -7969,6 +7969,12 @@ rec {
             packageId = "ring";
           }
           {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -7988,9 +7994,19 @@ rec {
             features = [ "rustls" ];
           }
           {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [
@@ -8024,6 +8040,10 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
           }
           {
             name = "tempfile";
@@ -8445,6 +8465,18 @@ rec {
             packageId = "commonty-accounts";
           }
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8455,6 +8487,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-loopback";
@@ -8478,6 +8514,10 @@ rec {
             usesDefaultFeatures = false;
             features = [ "rustls" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
         ];
         devDependencies = [
           {
@@ -8488,6 +8528,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "tempfile";

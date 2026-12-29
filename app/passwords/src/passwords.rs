@@ -3,6 +3,7 @@
 //! own storage, sealed like any other; its PIN step is the key store's own
 //! check of the device's Bitwarden keys; its questions reach the window as
 //! events, through the `Shell` the window gives it
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::devkey::DEVICE_KEY;
 use commonty_app_device::sitting::OfSitting;
@@ -77,11 +78,33 @@ pub(crate) fn locked(dir: &Path) {
 pub(crate) fn left() {
     if let Some(p) = SERVER.get() {
         commonty_passwords::recent::drop_all(p.dir());
+        crate::folders::drop_all(p.dir());
     }
 }
 
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
+}
+
+/// The shared folders read again, one or all, behind whatever goes on; the
+/// screen and the connected apps are told when something is different
+pub(crate) fn folders_read(d: &Device, one: Option<&Namespace>) {
+    if !d.settings().passwords {
+        return;
+    }
+    let read = match one {
+        Some(ns) => crate::folders::refresh_one(d, ns),
+        None => crate::folders::refresh(d),
+    };
+    match read {
+        Ok(true) => {
+            if let Some(api) = server(&d.dir).api() {
+                api.shared_changed();
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("passwords: the shared folders were not read: {e}"),
+    }
 }
 
 /// The server's host: the window's events and the member's storage
@@ -125,6 +148,14 @@ impl Host for PwHost {
 
     fn closed(&self) {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
+    }
+
+    fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
+        Some(Arc::new(crate::folders::Folders(self.0.clone())))
+    }
+
+    fn shared_changed(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-shared'));");
     }
 
     fn behind(&self, work: Box<dyn FnOnce() + Send>) {
@@ -709,6 +740,7 @@ impl PasswordsExt for Device {
                     // unfinished entries are not kept for a Passwords that is off
                     commonty_passwords::draft::drop_all(&self.dir);
                     commonty_passwords::recent::drop_all(&self.dir);
+                    crate::folders::forget(self);
                 }
                 follow(p);
                 view(p, on)
@@ -816,6 +848,18 @@ impl PasswordsExt for Device {
             Some("trash") => {
                 let done = p.api().ok_or("the app is still starting")?.screen(action)?;
                 look_through(self);
+                Ok(done)
+            }
+            // the shared folders themselves, only while Passwords is open like its entries
+            Some("sharedPlaces" | "sharedRefresh" | "sharedNew" | "sharedPeople" | "sharedInvite" | "sharedUninvite") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                if !api.is_open() {
+                    return Err("Passwords is closed".into());
+                }
+                let done = crate::folders::ask(self, action).ok_or("not a request")??;
+                if done["changed"] == true || action["do"] == "sharedNew" {
+                    api.shared_changed();
+                }
                 Ok(done)
             }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
@@ -1396,7 +1440,7 @@ mod tests {
         *service.lock().unwrap() = Some(0);
         d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
         wait("the password noted", &seen);
-        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+        for ends in [&|| crate::Passwords.revoked(&d), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
             d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");

@@ -173,3 +173,76 @@ fn a_look_is_given_told_to_the_page_and_saved() {
     ask(&d, json!({ "do": "save", "session": s })).unwrap();
     assert_eq!((heads(&d), holds(&d, 0, 7)), (before, Holds::Empty));
 }
+
+// renamed while it is open, here or on another device, once and again, with its
+// folder, changed there as well, or with another file under its old name
+#[test]
+fn a_save_goes_into_the_file_under_its_new_name() {
+    use commonty_app_device::testing::{second, until_whole, with_slow_box};
+    const TO: &str = "School/Budget 2027.xlsx";
+    for elsewhere in [false, true] {
+        for case in ["renamed", "twice", "folder", "changed", "taken"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, slow) = with_slow_box(&tmp.path().join("a"));
+            d.save_file(N, FILE).unwrap();
+            until_whole(&d);
+            let mut other = second(&d, &tmp.path().join("b"), &slow);
+            let s = opened(&d);
+            set(&d, s, json!([[0, 7, "4711"]])).unwrap();
+            let to = if case == "folder" { "Work/Budget.xlsx" } else { TO };
+            let moves = |c: &mut commonty_storage::client::Client| {
+                match case {
+                    "folder" => drop(c.rename_folder("School", "Work").unwrap()),
+                    "twice" => drop((c.rename(N, "Other.xlsx").unwrap(), c.rename("Other.xlsx", TO).unwrap())),
+                    _ => drop(c.rename(N, TO).unwrap()),
+                }
+                match case {
+                    "changed" => drop(c.put(TO, b"another").unwrap()),
+                    "taken" => drop(c.put(N, b"another").unwrap()),
+                    _ => {}
+                }
+            };
+            if elsewhere {
+                moves(&mut other);
+                other.sync().unwrap();
+                until_whole(&d);
+            } else {
+                d.with_client_mut(|c| { moves(c); Ok(()) }).unwrap();
+            }
+            let changed = case == "changed";
+            let out = ask(&d, json!({ "do": "save", "session": s })).unwrap();
+            assert_eq!(out, json!({ "beside": changed, "named": to }), "{case}, elsewhere {elsewhere}");
+            let mine = d.with_client(|c| {
+                assert_eq!(c.heads_of(N).len(), usize::from(case == "taken"), "{case}, elsewhere {elsewhere}");
+                let all: Vec<Vec<u8>> = c.heads_of(to).iter().map(|v| c.read_version(v).unwrap()).collect();
+                assert_eq!((all.len(), all.contains(&b"another".to_vec())), (1 + usize::from(changed), changed));
+                Ok(all.into_iter().find(|b| b != b"another").unwrap())
+            }).unwrap();
+            let b = Book::open(mine).unwrap();
+            assert_eq!(b.value(b.sheet("Budget").unwrap(), 0, 7), Holds::Number(4711.0));
+            if case == "taken" { assert_eq!(d.get_file(N).unwrap(), b"another"); }
+            // and the next save goes on top of it
+            ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+            assert_eq!(ask(&d, json!({ "do": "save", "session": s })).unwrap()["named"], Value::Null);
+            assert_eq!(d.with_client(|c| Ok(c.heads_of(to).len())).unwrap(), 1 + usize::from(changed));
+        }
+    }
+}
+
+// the page still has the old name when the first cell is changed
+#[test]
+fn a_file_renamed_before_its_first_change_opens_by_its_old_name() {
+    const TO: &str = "Budget 2027.xlsx";
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let sum = commonty_sheets::sum(FILE);
+    d.with_client_mut(|c| c.rename(N, TO).map_err(|e| e.to_string())).unwrap();
+    let s = ask(&d, json!({ "do": "open", "name": N, "sum": sum })).unwrap()["session"].as_u64().unwrap();
+    set(&d, s, json!([[0, 7, "4711"]])).unwrap();
+    // the page is told its name though the file moved before it was opened here
+    assert_eq!(ask(&d, json!({ "do": "save", "session": s })).unwrap(), json!({ "beside": false, "named": TO }));
+    assert!(d.get_file(N).is_err() && d.get_file(TO).unwrap() != FILE);
+    // one thrown away is no longer there to change
+    d.with_client_mut(|c| c.delete(TO).map(drop).map_err(|e| e.to_string())).unwrap();
+    assert!(ask(&d, json!({ "do": "open", "name": N, "sum": sum })).is_err());
+}

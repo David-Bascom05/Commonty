@@ -299,6 +299,11 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(files, &paths)
         }
+        #[cfg(not(target_os = "android"))]
+        Mail::BringOld => {
+            let picked = app.dialog().file().set_title("Choose old email").add_filter("Mail files", &["mbox", "zip"]).add_filter("All files", &["*"]).blocking_pick_files();
+            device.bring_old(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+        }
         // (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Mail::AttachDropped { files } => {
@@ -475,6 +480,20 @@ pub fn opened_code() -> Option<String> {
     #[cfg(target_os = "android")]
     {
         commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// What a mail's notice was pressed for, once: the page opens the message,
+/// and archives or answers it. Refused while locked, and kept until then
+#[tauri::command(async)]
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_note()
     }
     #[cfg(not(target_os = "android"))]
     {

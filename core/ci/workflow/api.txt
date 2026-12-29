@@ -96,6 +96,7 @@ crate::actions: pub fn key(github: bool, owner: &str, repo: &str, reference: &st
 crate::actions: pub fn parse(uses: &str) -> Result<Uses, String>
 crate::actions: pub fn resolve(lock: &Lock, uses: &[String], resolver: &mut dyn Resolver) -> Result<Lock, String>
 crate::actions: pub fn rewrite(document: &mut Value, lock: &Lock) -> Result<Vec<(String, String)>, String>
+crate::actions: pub fn used(workflow: &[u8], job: &str, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Vec<(String, String, String)>, String>
 crate::actions: pub fn visible_change(older: &Lock, newer: &Lock) -> bool
 crate::actions: pub trait Resolver
 crate::actions: pub trait Resolver :: fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String>

@@ -133,6 +133,32 @@ async function fresh(things, folders = []) {
 }
 
 const tests = {
+  async "a file renamed while it is open has its new name in the bar, and no other file has"() {
+    await fresh(["In/lease.pdf", "In/note.bin"]);
+    const { go } = await import("/app.js"), bar = () => document.querySelector(".fv-bar .name").textContent;
+    let asked = null;
+    answers.open_pdf = () => 7;
+    // as a save answers (app/tauri/src/pdf.rs)
+    answers.pdf = ({ action }) => (action.do === "info" ? new Promise((d) => { asked = () => d({ locked: true, named: "Home/lease 2027.pdf" }); }) : null);
+    const among = [{ name: "In/lease.pdf" }, { name: "In/note.bin" }];
+    go("file", { name: "In/lease.pdf", among });
+    await until("the PDF is asked for", () => asked);
+    check("as it was opened", bar() === "lease.pdf", bar());
+    asked();
+    await until("the answer", () => document.querySelector(".pdfv-locked"));
+    check("its new name", bar() === "lease 2027.pdf", bar());
+    check("known by it from here on", among[0].name === "Home/lease 2027.pdf", among);
+    // an answer that comes once another file is open
+    asked = null;
+    go("file", { name: "Home/lease 2027.pdf", among });
+    await until("asked again", () => asked);
+    document.querySelector(".fv-bar .next").click();
+    asked();
+    await frame(); await frame();
+    check("the other file keeps its own", bar() === "note.bin", bar());
+    delete answers.open_pdf; delete answers.pdf;
+    go("files");
+  },
   // before anything is done that Undo is offered for: it has the same place
   async "a file is found by what is in it, with the line, after those found by name"() {
     await fresh(["b.txt", "lake.txt", "a.txt"]);

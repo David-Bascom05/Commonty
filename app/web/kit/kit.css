@@ -121,7 +121,8 @@ button { font: inherit; color: inherit; }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
-.i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
+.i-reply-all { --i: url(icons/reply-all.svg); } .i-forward { --i: url(icons/forward.svg); }
+.i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); } .i-emoji { --i: url(icons/emoji.svg); }
 .i-highlight { --i: url(icons/highlight.svg); } .i-text { --i: url(icons/text.svg); } .i-stamp { --i: url(icons/stamp.svg); }
 .i-sign { --i: url(icons/sign.svg); } .i-print { --i: url(icons/print.svg); } .i-download { --i: url(icons/download.svg); }
 .i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-spread { --i: url(icons/spread.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-redact { --i: url(icons/redact.svg); }
