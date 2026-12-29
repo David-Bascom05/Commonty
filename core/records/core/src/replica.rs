@@ -953,7 +953,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The same for changes made before: each keeps its writer's time
     pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused> {
-        let (n, plain, batch) = self.next(ops)?;
+        let (n, plain, batch) = self.next(ops, false)?;
         // what it replaces was not all read
         if self.broken() {
             return Err(Refused::Disk);
@@ -1013,7 +1013,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.refold();
         for (_, ops) in own {
             // what it stands on was not all read: written so, it would replace less
-            let (n, plain, batch) = match self.next(ops).and_then(|next| if self.broken() { Err(Refused::Disk) } else { Ok(next) }) {
+            let (n, plain, batch) = match self.next(ops, true).and_then(|next| if self.broken() { Err(Refused::Disk) } else { Ok(next) }) {
                 Ok(next) => next,
                 Err(e) => {
                     self.held.retain(|(log, _), _| *log != self.log);
@@ -1205,8 +1205,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         out
     }
 
-    /// The batch these changes make here and now
-    fn next(&mut self, mut ops: Vec<Op>) -> Result<(u64, Vec<u8>, Batch), Refused> {
+    /// The batch these changes make here and now. `again`: they were written here
+    /// before, and replace nothing they did not replace then
+    fn next(&mut self, mut ops: Vec<Op>, again: bool) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
         let n = head.count;
         if n >= self.access.upto(&self.log) && !self.keeps_own {
@@ -1220,7 +1221,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             if op.kind.replaces() {
                 // what this writer sees: the cell now
                 let key = self.fold.cells.key(op);
-                op.replaces = self.fold.cells.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).collect());
+                let place = |r: &OpRef| rules::Place { log: u128::from_le_bytes(r.log), n: r.n, index: r.index };
+                let before: Vec<rules::Place> = op.replaces.iter().map(place).collect();
+                let own = u128::from_le_bytes(self.log);
+                op.replaces = self.fold.cells.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).filter(|at| !again || rules::replaces_again(own, place(at), &before)).collect());
             }
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
