@@ -1156,6 +1156,28 @@ impl Store {
         Ok((over && self.on_disk(), cut))
     }
 
+    /// Makes again what the settled state left behind counted of this device's
+    /// earlier logs past their end. Its batches are gone from everywhere, and a
+    /// later self of this folder may have written them: only that state has them
+    fn left_in_settled(&mut self, old: &Replica<Journal, crate::seal::Keys>) -> Result<(), Error> {
+        let me = self.keys.device.public();
+        let settled = old.settled().map(|c| c.frontier.clone()).unwrap_or_default();
+        let mine: Vec<_> = settled.into_iter().filter(|(log, _)| *log != old.log && self.chain.signers.get(log) == Some(&me)).collect();
+        for (log, head) in mine {
+            let Some(cut) = self.chain.access.cut(&log).map(|c| c.0).filter(|cut| *cut < head.count) else { continue };
+            // where the new log stands on that state too, it still counts
+            if self.replica.settled().is_some_and(|c| c.frontier.get(&log).is_some_and(|h| h.count >= head.count)) {
+                continue;
+            }
+            let mut earlier = self.laid_out(log)?;
+            earlier.take_over(old);
+            self.remake(&earlier, cut, true, false)?;
+            drop(earlier);
+            std::fs::remove_file(self.dir.join("again"))?;
+        }
+        Ok(())
+    }
+
     /// Whether all that `old`, an earlier log of this device, holds is here as
     /// well: its batches, and what its settled checkpoint covers. Its own from
     /// `from` on were made again or put to the person; what is past a cut
@@ -1237,6 +1259,7 @@ impl Store {
             self.replica.replace_access(own(&self.chain, self.replica.log));
         }
         remade?;
+        self.left_in_settled(old)?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)?;
         Ok(taken)

@@ -7129,3 +7129,96 @@ fn a_note_taken_to_count_and_shut_out_later_is_made_again() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// One with the new keys closes the logs of two who lack them, and settles by
+/// itself. The two do not know and settle what they wrote since; one of them is
+/// put back from a copy and begins a new log on that. With the keys all go on
+/// from one state: nothing shows to one that does not show to the others
+#[test]
+fn two_settled_states_become_one_as_the_keys_come() {
+    let (mut wrong, mut beside, mut settled) = (Vec::new(), 0, 0);
+    for (way, call) in (0..32).flat_map(|w| (4..60).step_by(8).map(move |c| (w, c + w % 8))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let try_sync = |db: &mut Db| {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(200));
+            db.refresh().unwrap();
+        };
+        let (mut a, mut b, mut e) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("e"), 14, 1));
+        add(&mut a, "of a");
+        for _ in 0..2 {
+            for db in [&mut a, &mut b, &mut e] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        // both were silent for e, which closes their logs
+        sync(&mut e, &boxes, days(200));
+        add(&mut b, "first of b");
+        try_sync(&mut b);
+        drop(b);
+        copy_dir(&home("b"), &home("copy"));
+        let mut b = open_with_keys(&home("b"), 12, 0);
+        add(&mut b, "second of b");
+        add(&mut a, "more of a");
+        let mut acted = false;
+        for _ in 0..2 {
+            let meanwhile = || {
+                add(&mut e, "of e");
+                let _ = e.checkpoint(&boxes);
+            };
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(meanwhile))) };
+            let _ = a.checkpoint(&[&between]);
+            // the sync was over before that call
+            acted |= between.act.lock().unwrap().is_none();
+            drop(between);
+            let _ = b.checkpoint(&boxes);
+        }
+        settled += u32::from(a.store().unwrap().replica.settled().is_some_and(|c| !c.frontier.is_empty()));
+        if on(0) {
+            let _ = e.checkpoint(&boxes);
+        }
+        if on(1) {
+            add(&mut b, "third of b");
+            try_sync(&mut b);
+        }
+        drop(b);
+        std::fs::remove_dir_all(home("b")).unwrap();
+        copy_dir(&home("copy"), &home("b"));
+        let mut b = open_with_keys(&home("b"), 12, 0);
+        if on(2) {
+            add(&mut b, "after the copy");
+        }
+        try_sync(&mut b);
+        if on(3) {
+            add(&mut e, "more of e");
+            let _ = e.checkpoint(&boxes);
+        }
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut b, &mut e];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(200));
+            }
+        }
+        let stands: Vec<_> = [&a, &b, &e].iter().map(|db| db.store().unwrap().replica.settled_id()).collect();
+        beside += u32::from(stands.iter().any(|x| *x != stands[0]));
+        let all = [("of a", true), ("more of a", true), ("of e", acted), ("first of b", true), ("second of b", true), ("third of b", on(1)), ("after the copy", on(2)), ("more of e", on(3))];
+        for (text, _) in all.iter().filter(|x| x.1) {
+            let shown = [&a, &b, &e].map(|db| db_has(db, text));
+            let asked = [&a, &b].iter().any(|db| db.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes())));
+            if shown != [true; 3] && !(shown == [false; 3] && asked) {
+                wrong.push(format!("way {way:05b}, at call {call}: \"{text}\" shows to a, b and e {shown:?}, asked {asked}"));
+            }
+        }
+    }
+    assert!(settled > 0, "the two never settled anything");
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+    assert_eq!(beside, 0, "they stand on states apart");
+}
