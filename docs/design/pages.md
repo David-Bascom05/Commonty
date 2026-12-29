@@ -1439,7 +1439,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 168 are the same, 43 differ, 86 are missing. A pull request that closes
+297 lines: 169 are the same, 43 differ, 85 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1691,7 +1691,7 @@ then the rest from the top.
 |---|---|---|
 | On a page and on a line, answers | same |  |
 | Resolve and reopen | same |  |
-| On chosen words | missing |  |
+| On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | missing |  |
 | Filter: open, resolved, a person | missing |  |
