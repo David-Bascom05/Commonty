@@ -247,7 +247,8 @@ impl Store {
     pub(crate) fn move_on(&mut self, counted: bool, closing: bool, there: There) -> Result<(), Error> {
         let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
         let mut ends = [cut, self.fork()].into_iter().flatten().min();
-        if let (Some(at), Some(_)) = (&mut ends, self.fork()) {
+        if let (Some(noted), Some(_)) = (&mut ends, self.fork()) {
+            let mut at = *noted;
             // noted lower than it need be where all that was known is that it
             // parted: what a box holds the same is not made again. Not so what can
             // never count, wherever it is
@@ -255,14 +256,22 @@ impl Store {
             let log = self.replica.log;
             let on_box = |n: u64| there.batches.iter().filter(move |x| x.0 == log && x.1 == n);
             let same = |n: u64| self.replica.batches().any(|(l, m, mine)| l == log && m == n && on_box(n).any(|x| x.2 == mine));
-            while *at < shut.min(cut.unwrap_or(u64::MAX)) && same(*at) && on_box(*at).all(|x| self.replica.wrote(&log, *at, &x.2)) {
-                *at += 1;
+            while at < shut.min(cut.unwrap_or(u64::MAX)) && same(at) && on_box(at).all(|x| self.replica.wrote(&log, at, &x.2)) {
+                at += 1;
             }
             // another stands right there: nothing of it was counted unseen
-            if on_box(*at).next().is_some() {
+            let there_too = on_box(at).any(|x| !self.replica.wrote(&log, at, &x.2));
+            // else what counts under these numbers may be others that no box
+            // holds any more: that this one's are there tells nothing then
+            let others = self.chain.access.cut(&log).is_some_and(|(count, last)| self.replica.own_ends_otherwise(count, &last, self.sent()))
+                || there.heads.iter().any(|head| self.replica.own_differs(head, self.sent()).is_some());
+            if there_too {
                 self.keep_local("uncounted", &[])?;
             }
-            self.keep_fork(*at)?;
+            if there_too || !others {
+                *noted = at;
+            }
+            self.keep_fork(*noted)?;
         }
         // what may have reached a box goes on under the old log and is sent
         // from there; if that is closed below it, it is made again then

@@ -987,7 +987,7 @@ impl Syncing<'_> {
             // its writer went on from another than the one before it here: they
             // parted before that, under batches that are gone from the box
             if there.get(&from).is_some_and(|bytes| !self.replica.goes_on(from, bytes)) {
-                self.parted()?;
+                self.parted(from)?;
             }
             // what is under a checkpoint is no longer there to compare: it may
             // part earlier than the batches show
@@ -999,7 +999,7 @@ impl Syncing<'_> {
         // older copy, and what is here under their numbers counts nowhere yet
         if let Some((count, last)) = self.chain.access.cut(&self.replica.log) {
             if self.replica.own_ends_otherwise(count, &last, self.sent()) {
-                self.parted()?;
+                self.parted(count)?;
             }
         }
         // on no box yet, where this device had another log before it: a folder
@@ -1421,19 +1421,24 @@ impl Syncing<'_> {
     /// device's log than those here: noted, to be made again in a new one
     fn apart(&mut self, head: &[u8]) -> Result<bool, Error> {
         let differs = self.replica.own_differs(head, self.sent());
-        if differs {
-            self.parted()?;
+        if let Some(count) = differs {
+            self.parted(count)?;
         }
-        Ok(differs)
+        Ok(differs.is_some())
     }
 
-    /// Others count other batches of this device's log than those here
-    fn parted(&mut self) -> Result<(), Error> {
+    /// Others count other batches of this device's log than those here: of the
+    /// first `count`, at least the last is another
+    fn parted(&mut self, count: u64) -> Result<(), Error> {
         let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
         // what of it was counted cannot be told: the person says for those
         // that would add up twice
         self.keep_local("uncounted", &[1])?;
-        self.note_fork(self.sent().min(agreed.max(self.shared())))
+        // what no box had otherwise as it was sent from here may have been
+        // counted, and gone from there, before: then nothing past what this
+        // device itself agreed to is known to be the same
+        let shared = Some(self.shared()).filter(|shared| *shared < count).unwrap_or(0);
+        self.note_fork(self.sent().min(agreed.max(shared)))
     }
 
     /// The same, asked of the latest checkpoint on `b` a listed writer put there
@@ -1564,8 +1569,9 @@ impl Syncing<'_> {
             // is gone from the box, and was not what is here
             if log == mine && (self.accepts)(&self.keys.device.public()) == Standing::Now {
                 if let Some(at) = fetched.iter().position(|(n, bytes)| !self.replica.goes_on(*n, bytes)) {
+                    let from = fetched[at].0;
                     fetched.truncate(at);
-                    self.parted()?;
+                    self.parted(from)?;
                 }
             }
             for (n, bytes) in fetched {

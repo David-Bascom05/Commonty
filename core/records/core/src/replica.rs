@@ -364,10 +364,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Whether a box's settled checkpoint counted other batches of this
     /// device's own log than the ones held: the first `sent` of them are known
-    /// to be on a box, the rest were never sent
-    pub fn own_differs(&self, head: &[u8], sent: u64) -> bool {
-        let Some(cp) = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)) else { return false };
-        cp.frontier.get(&self.log).is_some_and(|h| self.own_ends_otherwise(h.count, &h.last, sent))
+    /// to be on a box, the rest were never sent. How many it counted, if so
+    pub fn own_differs(&self, head: &[u8], sent: u64) -> Option<u64> {
+        let cp = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest))?;
+        cp.frontier.get(&self.log).filter(|h| self.own_ends_otherwise(h.count, &h.last, sent)).map(|h| h.count)
     }
 
     /// The same, of anything that says how many batches of this log count and
