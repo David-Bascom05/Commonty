@@ -376,7 +376,12 @@ Allowance).
   own allowance: cores, memory, or metered time. A server with enough given
   can run a heavier game on other people's boxes.
 - They can take it back at any time. If the server then falls short, it
-  warns everyone on it, then backs up its world and stops.
+  warns everyone on it, then backs up its world and stops. The box does
+  the warning before a stop the controller orders with players on: it
+  says so in the game and stops 30 seconds later, holding up no other
+  order meanwhile, and at once if another order comes for that server (a
+  game with no way to list its players or say a thing stops at once). A
+  person's Stop on the page stops the game first, with no wait.
 - The owner sees who chipped in and how much; others see only the total.
 - Guests cannot chip in.
 
@@ -729,7 +734,9 @@ Built:
   placed; the box makes the passwords, which the owner alone sees on
   Settings. Start, Stop, Restart, Delete (to Trash, listed under My
   servers until it is deleted forever), Restore and Delete
-  forever for the owner, the game started and stopped for managers;
+  forever for the owner, the game started and stopped for managers (a
+  stopped game stays stopped when its VM or box boots again, until it is
+  started or the owner stops or restarts the server);
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
   kick, ban and say where the game has them; mods searched on Modrinth or
@@ -873,8 +880,7 @@ Not yet:
   record sent with the request, and placed on the organisation's own boxes
   or its pool on other people's, which waits on how members contribute to
   that pool (compute.md, Open).
-- The warning to players before a server stops for a chip-in taken back,
-  and an invite list carried with a chip-in held to the request's size
+- An invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
   Dockerfile, mod files by link, the players'
