@@ -19,13 +19,12 @@ APPS = {"computers", "images", "files", "games", "git", "mail", "movies", "pages
 # (importing app, imported folder): what still crosses. Take one out with the change that takes the
 # import out; never add one
 STILL = {
-    ("movies", "photos"),    # the film player is Photos' (video.js)
     ("pages", "photos"),     # Pages embeds a photo through Photos' addresses
     ("passwords", "signin"), # the lock card
 }
 
 # what a shared part takes from another shared part, always this way round
-USES = {("editor", "emoji")}
+USES = {("editor", "emoji"), ("file", "pdf"), ("file", "preview"), ("file", "video")}
 # a shared part that still reaches into the shell: only ever fewer
 STILL_SHELL = {("editor", "app.js")}
 

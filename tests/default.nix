@@ -934,6 +934,10 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1045,6 +1049,8 @@ in
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
+  # and whole, over two made-up members, the real users Worker and a made-up clock
+  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1106,6 +1112,30 @@ in
     node ${./window}/editor.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
+  '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
   '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -1192,6 +1222,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then
