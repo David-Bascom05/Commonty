@@ -71,7 +71,9 @@ crate::mail: pub use crate::words::WORDS
 crate::old: impl From<String> for End
 crate::old: impl OfSitting for Bringing
 crate::old: impl<'a> New<'a>
-crate::old: impl<R: Read> Read for Counted<R>
+crate::old_files: impl Picked
+crate::old_files: impl Place
+crate::old_files: impl Run
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
