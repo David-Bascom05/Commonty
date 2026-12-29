@@ -2,12 +2,25 @@
 crate: impl Service for Passwords
 crate: pub fn register()
 crate: pub mod checks
+crate: pub mod folders
 crate: pub mod passwords
 crate: pub mod prelude
 crate: pub use commonty_passwords::import
 crate::checks: pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String>
 crate::checks: pub fn leaks_with(prefix: &str) -> Result<String, String>
 crate::checks: pub fn of(items: &Value) -> Value
+crate::folders: impl Folders
+crate::folders: impl OfSitting for Mem
+crate::folders: impl Shared for Folders
+crate::folders: pub fn ask(d: &Device, action: &Value) -> Option<Result<Value, String>>
+crate::folders: pub fn drop_all(dir: &Path)
+crate::folders: pub fn forget(d: &Device)
+crate::folders: pub fn is_one(ns: &Namespace) -> bool
+crate::folders: pub fn kept(d: &Device) -> Vec<Kept>
+crate::folders: pub fn places(d: &Device) -> Result<Value, String>
+crate::folders: pub fn refresh(d: &Device) -> Result<bool, String>
+crate::folders: pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String>
+crate::folders: pub struct Folders(pub Arc<dyn Shell>)
 crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened
 crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: AsItWas
 crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: Asks { sealed: Sealed, earlier: bool }

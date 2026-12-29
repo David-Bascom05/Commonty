@@ -1,4 +1,4 @@
-// The mail service (docs/design/email.md). Four jobs:
+// The mail service (docs/design/email.md). Five jobs:
 //
 // - Receiving: Cloudflare Email Routing hands every message for the domain
 //   to email(). The address is looked up in the directory; mail to an
@@ -18,6 +18,7 @@
 // - Notices to members' outside addresses: invites, new devices and address changes only,
 //   asked for by the users Worker (USERS_KEY), sent through Cloudflare to
 //   addresses Cloudflare has verified.
+// - Mail to people outside Commonty, given to a relay: outside.js.
 //
 // The address rules are commonty-mail-core's (core/mail/core), copied here
 // and checked against the Rust in worker.test.mjs with fixture.json.
@@ -39,6 +40,7 @@
 // device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
+import { Outside } from './outside.js';
 import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
 const SKEW = 120;
@@ -84,8 +86,8 @@ const HEAD_MOST = 64 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const now = () => Math.floor(Date.now() / 1000);
-const text = (status, body = '') => new Response(body, { status });
-const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+export const text = (status, body = '') => new Response(body, { status });
+export const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
 
 export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -479,7 +481,7 @@ export async function openSealed(secret, bytes) {
 
 export const CONTEXT = 'commonty mail worker v1\n';
 
-async function checkSigned(storage, { key, message, sig }, allowed) {
+export async function checkSigned(storage, { key, message, sig }, allowed) {
   if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
     return [null, text(400, 'not a signed message')];
   }
@@ -670,7 +672,10 @@ export class Directory {
         const answer = await hold(this.env, account).fetch(new Request('https://mail/internal/policy', {
           method: 'POST', headers: { 'x-account': JSON.stringify({ id: account }) },
         }));
-        if (answer.ok) await this.storage.delete(key);
+        const queued = !this.env.OUTSIDE || (await outside(this.env).fetch(new Request('https://mail/internal/purge', {
+          method: 'POST', headers: { 'x-account': JSON.stringify({ id: account }) },
+        }))).ok;
+        if (answer.ok && queued) await this.storage.delete(key);
       } catch { /* persisted pending hint remains for the next alarm */ }
     }
     if ((await this.storage.list({ prefix: 'purge:', limit: 1 })).size) await this.storage.setAlarm(Date.now() + 60000);
@@ -1385,6 +1390,7 @@ export class Hold {
 // ---- the front: Email Routing, and requests
 
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
+const outside = (env) => env.OUTSIDE.get(env.OUTSIDE.idFromName('outside'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
 const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD).toWellFormed();
@@ -1492,6 +1498,38 @@ async function accountOf(env, account) {
 const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
+const OUTSIDE_OPS = ['outside-send', 'outside-state', 'outside-drop'];
+
+export { Outside };
+
+// a device's request about mail to people outside: whose device it is, and
+// that the mail is from an address of theirs, before the queue hears of it
+async function toOutside(request, env, op) {
+  if (!env.OUTSIDE) return text(501, 'not switched on');
+  const send = op === 'outside-send';
+  const body = send ? request.body : await request.text();
+  let msg;
+  try {
+    msg = JSON.parse(JSON.parse(send ? request.headers.get('x-commonty-signed') ?? '' : body).message);
+  } catch {
+    return text(400, 'not a signed message');
+  }
+  if (!HEX64.test(String(msg?.account))) return text(400, 'account: hex');
+  const a = await accountOf(env, msg.account);
+  if (!a) return text(404, 'no such account');
+  if (!policyAllows(a.policy, op === 'outside-state' ? 'read' : 'write', now(), a.issued)) return text(403, 'mail operation refused');
+  if (send) {
+    const from = String(msg.from ?? '');
+    const at = from.lastIndexOf('@');
+    const mine = at > 0 && from === lower(from) && from.slice(at + 1) === String(env.DOMAIN).toLowerCase()
+      && await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(from.slice(0, at))}`)).json();
+    if (mine?.account !== msg.account) return text(403, 'not an address of yours');
+  }
+  const headers = new Headers(request.headers);
+  headers.set('x-account', JSON.stringify({ id: msg.account, devices: a.devices }));
+  return outside(env).fetch(new Request(request.url, { method: 'POST', headers, body, duplex: 'half' }));
+}
+
 export default {
   async email(message, env) {
     await receive(message, env);
@@ -1504,7 +1542,9 @@ export default {
     if (path === '/mail/watch') return await watchHold(request, env);
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);
+    if (path === '/outside/events') return env.OUTSIDE ? await outside(env).fetch(request) : text(404, 'no such path');
     const op = path.replace(/^\/mail\//, '');
+    if (OUTSIDE_OPS.includes(op)) return await toOutside(request, env, op);
     if (DIRECTORY_OPS.includes(op)) return await directory(env).fetch(request);
     if (op === 'deliver') {
       // a member's sealed mail to another member: the recipient by address,

@@ -22,6 +22,7 @@ crate: impl Recorder :: pub fn hint(&self, languages: Vec<String>, context: Vec<
 crate: impl Recorder :: pub fn is_full(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
+crate: impl Recorder :: pub fn quiet(&self, run: u64) -> Option<std::time::Duration>
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn run(&self) -> Option<u64>

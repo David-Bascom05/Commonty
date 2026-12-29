@@ -1,20 +1,24 @@
 ---
 title: Write, reply and attach
-description: Send mail to another member.
+description: Send mail to one or several members.
 ---
 
 ![A new email](write.png)
 
 1. Click **New email**.
-2. In **To**, type the member's username.
-3. Write the **Subject** and your message.
-4. To add a file, click **Attach**.
-5. Click **Send**.
+2. In **To**, type the member's username. For several, put a comma between them, at most 50.
+3. For copies, click **Cc Bcc**. Nobody else sees who is in **Bcc**.
+4. Write the **Subject** and your message.
+5. To add a file, click **Attach**.
+6. Click **Send**.
 
-**Reply** on an open message fills these in. **Discard** throws the draft away.
+**Reply** on an open message answers its sender, **Reply all** everyone it names.
+**Forward** makes a new mail with its text and files. **Discard** throws the draft away.
 
 ## If something goes wrong
 
 - It says the name is an alias: check the member it names, then click the button to send to them.
 - **Reply** is greyed out: the message says why, for example mail from outside cannot be answered.
+- Some have the mail and some do not: it is under **Drafts** and says who has it. **Send** goes to the others only.
+- You are offline: the mail is under **Drafts** as "Waiting to send" and goes by itself once you are online.
 - It says the copy in Sent was not kept: the mail went; only your copy is missing.

@@ -299,6 +299,11 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(files, &paths)
         }
+        #[cfg(not(target_os = "android"))]
+        Mail::BringOld => {
+            let picked = app.dialog().file().set_title("Choose old email").add_filter("Mail files", &["mbox", "zip"]).add_filter("All files", &["*"]).blocking_pick_files();
+            device.bring_old(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+        }
         // (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Mail::AttachDropped { files } => {

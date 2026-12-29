@@ -19,7 +19,7 @@ description: Open messages, view and save attachments, follow links and search.
 
 ## Read without a connection
 
-Under the folders, press **Download** below **All mail**. On a phone, open the menu beside the tabs and choose **Keep on this device**. Every message with its attachments is then here, and new mail follows. Spam is left out.
+Under the folders, press **Download** below **All mail**. On a phone, open the menu beside the tabs and choose **Keep on this device**. Every message with its attachments is then here, and new mail follows. Spam and the Trash are left out.
 
 ## Links and pictures
 

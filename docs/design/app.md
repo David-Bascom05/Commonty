@@ -172,8 +172,11 @@ Decided 2026-12-08 (David): most people will not want every app.
   name, `![:party_cat:](its place)`. The copy goes where the text's pictures go,
   so whoever reads the text sees it. An app that gives the editor a place for
   pictures (`attach` and `image`) has them; any other offers letters alone.
-- Not yet: a family's or an organisation's own; in the icon of a page, and in
-  Mail (the picker is there for them: `pickEmoji` with `own`).
+- **In a mail** the text and the draft keep the name alone. Sending puts each
+  picture the text names inside the message, as a part of its own beside the text
+  as HTML, so any mail program shows it; Commonty draws it in the text. A picture
+  that cannot be read then stays a name: no mail waits for it.
+- Not yet: a family's or an organisation's own.
 
 ## The editor
 

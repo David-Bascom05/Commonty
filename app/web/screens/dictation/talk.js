@@ -8,6 +8,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, fail, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
 import { placer } from "./place.js";
+import { allowed, refuse } from "./dictation.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -79,10 +80,11 @@ export function talkButton(field, { size } = {}) {
       if (going) { watch.disconnect(); await going.stop(); } else {
         words = placer(field);
         going = await talk({ here, gone: over, heard: place, done: (t) => { if (t) words.put(t); over(); }, failed: (e) => { over(); if (here()) fail(e); } });
+        allowed();
         watch.observe(field);
         paint();
       }
-    } catch (e) { over(); fail(e); }
+    } catch (e) { over(); refuse(e); }
     b.disabled = false;
     if (here()) field.focus();
   };
