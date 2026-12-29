@@ -9,15 +9,19 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::{now, Device};
+use commonty_app_device::shared::{sections, MUSIC};
 use commonty_app_device::signin::{Speak, Users};
 use commonty_app_device::trust;
 use commonty_accounts_core::access::{
-    act, allows, belongs, level, role_of, rung_level, sections, Access, Grant, Kind, Op, Refused, Rung, Service,
+    act, allows, belongs, level, role_of, rung_level, Access, Grant, Kind, Op, Refused, Rung, Service,
     Where, Who as AWho,
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_accounts::access::Invited;
+use commonty_accounts_worker::invited::{taken_in, Say};
+use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
@@ -37,6 +41,22 @@ pub struct Read {
 pub trait Records {
     fn read(&self, id: &Key) -> Result<Read, String>;
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>;
+    /// Whether nobody comes in without their own yes (the users service's
+    /// word: one from before invitations adds at once)
+    fn invites(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// The person is invited to what `op` gives them
+    fn invite(&self, _id: &Key, _next: u64, _person: &Key, _op: &Value) -> Result<(), String> {
+        Err("this users service has no invitations".into())
+    }
+    /// The invitations it waits on
+    fn invited(&self, _id: &Key) -> Result<Vec<Invited>, String> {
+        Ok(vec![])
+    }
+    fn withdraw(&self, _i: &Invited) -> Result<(), String> {
+        Err("this users service has no invitations".into())
+    }
 }
 
 /// The checked names log, as the views and changes need it
@@ -91,15 +111,16 @@ fn words(r: Refused) -> String {
     }
 }
 
-/// A change as the Worker will parse it, tried on a copy of the record
-fn tried(a: &Access, me: &Key, op: &Value) -> Result<Op, String> {
+/// A change as the Worker will parse it, tried on a copy of the record: the
+/// change, and the record after it
+fn tried(a: &Access, me: &Key, op: &Value) -> Result<(Op, Access), String> {
     let parsed = op_from(&op.to_string()).map_err(|_| "not a change the users service takes".to_string())?;
     let Parsed::Op(op) = parsed else {
         return Err("not a change to a record".into());
     };
     let mut copy = a.clone();
     act(&mut copy, me, &op, now(), &[]).map_err(words)?;
-    Ok(op)
+    Ok((op, copy))
 }
 
 /// Whether the rules let `me` make this change now
@@ -133,6 +154,8 @@ fn service_label(s: Service) -> &'static str {
         Service::Git => "Git",
         Service::Photos => "Photos",
         Service::Movies => "Movies",
+        MUSIC => "Music",
+        PASSWORDS => "Passwords",
         Service::Later(_) => "An app this version does not know",
     }
 }
@@ -143,7 +166,8 @@ fn thing_word(s: Service) -> &'static str {
         Service::Files => "Folder",
         Service::Git => "Repository",
         Service::Photos => "Album",
-        Service::Movies => "Library",
+        Service::Movies | MUSIC => "Library",
+        PASSWORDS => "Folder",
         Service::Later(_) => "Item",
     }
 }
@@ -162,7 +186,7 @@ fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
 fn shown(at: &Where) -> bool {
     match at {
         Where::Everything => true,
-        Where::Service(s) | Where::Thing(s, _) => !matches!(s, Service::Later(_)),
+        Where::Service(s) | Where::Thing(s, _) => matches!(*s, MUSIC | PASSWORDS) || !matches!(s, Service::Later(_)),
     }
 }
 
@@ -208,13 +232,19 @@ fn removers_name(r: Removers) -> &'static str {
     }
 }
 
-const SERVICES: [Service; 4] = [Service::Files, Service::Git, Service::Photos, Service::Movies];
+const SERVICES: [Service; 5] = [Service::Files, Service::Git, Service::Photos, Service::Movies, MUSIC];
+
+// the app's name in the window: the record has a later kind by its number
+fn app_name(s: Service) -> &'static str {
+    if s == MUSIC { "music" } else { service_name(s) }
+}
 
 // someone not in the organisation, for asking the rules what a newcomer may be given
 const NEWCOMER: Key = [0xee; 32];
 
-/// One organisation in the list: its name and what the person is in it
-pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
+/// One organisation in the list: its name and what the person is in it;
+/// `founded`: by them
+pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key, founded: bool) -> Value {
     json!({
         "id": hex::encode(id),
         "name": name,
@@ -222,12 +252,26 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "title": name,
         "role": role_of(a, me).map(role_name),
         "grantsOnly": role_of(a, me).is_none(),
-        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "sections": sections(a, me).into_iter().map(app_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
+        // whether they may add files
+        "adds": allows(a, me, &Where::Service(Service::Files), Rung::Write),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),
         "canHide": may(a, me, &Op::Hide(a.org.settings.hidden)),
+        // somebody added them to all of it: `ask_first`
+        "added": !founded && allows(a, me, &Where::Everything, Rung::Read),
     })
+}
+
+/// In what `List` or `Spaces` gave: `asked`, whether an organisation still
+/// waits for this person's own yes, by those they said yes to
+pub fn ask_first(v: &mut Value, yes: &dyn Fn(&str) -> bool) {
+    let all = if v.is_array() { v.as_array_mut() } else { v["spaces"].as_array_mut() };
+    for o in all.into_iter().flatten() {
+        let waits = o["added"] == true && !o["id"].as_str().is_some_and(yes);
+        o["asked"] = json!(waits);
+    }
 }
 
 /// The spaces to switch between: the person's own (every service), then
@@ -237,10 +281,10 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
 pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
     let own = json!({
         "id": null, "name": username, "kind": "person", "title": username,
-        "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
+        "sections": SERVICES.iter().map(|s| app_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "adds": o["adds"], "hidden": o["hidden"], "canHide": o["canHide"], "added": o["added"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -253,7 +297,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
     let username = |k: &Key| (names.name_of)(k).unwrap_or_else(|| hex::encode(&k[..4]));
     let mine_role = role_of(a, me);
     let rungs: Vec<(String, u8)> = std::iter::once(("everything".to_string(), rung_level(a, me, &Where::Everything)))
-        .chain(SERVICES.iter().map(|s| (service_name(*s).to_string(), rung_level(a, me, &Where::Service(*s)))))
+        .chain(SERVICES.iter().map(|s| (app_name(*s).to_string(), rung_level(a, me, &Where::Service(*s)))))
         .collect();
     let manage_any = rungs.iter().any(|(_, l)| *l >= level(Rung::Manage));
     let reaches_me = |g: &Grant| match g.who {
@@ -341,7 +385,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let j = where_json(&at);
             if !things.iter().any(|t| t["at"] == j) {
                 let (_, label, _) = place(&at, &title);
-                things.push(json!({ "at": j, "service": service_name(s), "label": label }));
+                things.push(json!({ "at": j, "service": app_name(s), "label": label }));
             }
         }
     }
@@ -352,7 +396,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
         "title": title,
         "role": mine_role.map(role_name),
         "grantsOnly": mine_role.is_none(),
-        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "sections": sections(a, me).into_iter().map(app_name).collect::<Vec<_>>(),
         "rungs": rungs.into_iter().map(|(k, l)| (k, json!(l))).collect::<serde_json::Map<String, Value>>(),
         "mine": mine,
         "people": people,
@@ -394,7 +438,22 @@ fn apply(r: &dyn Records, me: &Key, id: &Key, build: &dyn Fn(&Access) -> Result<
             Some(c) if *c != op => return Err("the organisation changed meanwhile: look again".into()),
             _ => confirmed = Some(op.clone()),
         }
-        tried(&rd.access, me, &op)?;
+        let (parsed, after) = tried(&rd.access, me, &op)?;
+        // who is not in yet is invited; the change is made after their yes
+        let new = if rd.access.kind == Kind::Personal { vec![] } else { taken_in(&rd.access, &after, &parsed) };
+        if !new.is_empty() && r.invites()? {
+            return match (&parsed, new.as_slice()) {
+                (Op::Grant(Grant { who: AWho::Team(_), .. }), _) => Err("some of this team are not in the organisation yet: add them first".into()),
+                (_, [one]) => match r.invite(id, rd.next, one, &op) {
+                    Err(e) if lost_place(&e) && tries < 4 => {
+                        tries += 1;
+                        continue;
+                    }
+                    other => other,
+                },
+                _ => Err("one person at a time".into()),
+            };
+        }
         match r.change(id, rd.next, &op) {
             Err(e) if lost_place(&e) && tries < 4 => tries += 1,
             other => return other,
@@ -421,7 +480,7 @@ pub fn change(
 ) -> Result<Key, String> {
     action.check()?;
     let id = match action {
-        Org::List | Org::Spaces | Org::Found { .. } => return Err("not a change to a record".into()),
+        Org::List | Org::Spaces | Org::Found { .. } | Org::Answer { .. } => return Err("not a change to a record".into()),
         Org::Read { id }
         | Org::Add { id, .. }
         | Org::SetRole { id, .. }
@@ -429,6 +488,7 @@ pub fn change(
         | Org::Ungrant { id, .. }
         | Org::Remove { id, .. }
         | Org::Leave { id }
+        | Org::Withdraw { id, .. }
         | Org::AddTeam { id, .. }
         | Org::DropTeam { id, .. }
         | Org::Join { id, .. }
@@ -446,7 +506,14 @@ pub fn change(
     let one = |op: Value| apply(r, me, &id, &move |_: &Access| Ok(op.clone()));
     let made = |build: &dyn Fn(&Access) -> Result<Value, String>| apply(r, me, &id, build);
     match action {
-        Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } => {}
+        Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } | Org::Answer { .. } => {}
+        Org::Withdraw { person: p, .. } => {
+            let k = hex_key(p)?;
+            // gone already is what was asked for
+            if let Some(i) = r.invited(&id)?.iter().find(|i| i.person == k) {
+                r.withdraw(i)?;
+            }
+        }
         Org::Add { username, role, rung, at, .. } => {
             let k = person(names, username)?;
             made(&|a: &Access| {
@@ -573,13 +640,50 @@ pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String> {
     }
 }
 
-// an organisation the Worker now lists only under another record
-fn other_record(pinned: &Key, name: &str) -> Value {
+// an organisation listed for this account whose record is not shown, and why
+fn not_shown(record: &Key, name: &str, why: &str) -> Value {
     json!({
-        "id": hex::encode(pinned), "name": name, "kind": "work", "title": name, "role": null,
+        "id": hex::encode(record), "name": name, "kind": "work", "title": name, "role": null,
         "grantsOnly": true, "sections": [], "manage": false,
-        "error": "The users service shows another record than before",
+        "error": why,
     })
+}
+
+// a users service from before invitations has none
+fn none_before(r: Result<Vec<Invited>, String>) -> Result<Vec<Invited>, String> {
+    match r {
+        Err(e) if e.contains("(404)") => Ok(vec![]),
+        other => other,
+    }
+}
+
+/// What an invitation gives, in words
+fn gives(i: &Invited) -> (Value, String) {
+    match op_from(&i.what.op) {
+        Ok(Parsed::Op(Op::Add(_, r))) => (json!(role_name(r)), label_of(role_name(r))),
+        Ok(Parsed::Op(Op::Grant(g))) => (Value::Null, format!("Everything · {}", label_of(rung_name(g.rung)))),
+        _ => (Value::Null, "Team".into()),
+    }
+}
+
+/// An organisation's page with those it waits for
+pub fn with_invited(mut v: Value, r: &dyn Records, id: &Key, names: &Names) -> Value {
+    let all = if v["can"]["add"] == true { r.invited(id) } else { Ok(vec![]) };
+    let all = all.unwrap_or_else(|e| {
+        eprintln!("an organisation's invitations: {e}");
+        vec![]
+    });
+    v["invited"] = all
+        .iter()
+        .map(|i| json!({ "key": hex::encode(i.person), "username": (names.name_of)(&i.person), "gives": gives(i).1, "accepted": i.what.yes.is_some() }))
+        .collect();
+    v
+}
+
+/// One invitation of this person's own
+pub fn invitation_view(i: &Invited, title: &str, by: Option<String>) -> Value {
+    let (role, label) = gives(i);
+    json!({ "id": hex::encode(i.record), "title": title, "kind": i.kind, "role": role, "gives": label, "by": by, "accepted": i.what.yes.is_some() })
 }
 
 /// The users Worker's records, read and changed by this device
@@ -594,6 +698,18 @@ impl Records for Live<'_> {
         let ch = self.users.access_read(id, &self.account, &Speak(self.me.as_ref()))?;
         Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access })
     }
+    fn invites(&self) -> Result<bool, String> {
+        self.users.invites()
+    }
+    fn invite(&self, id: &Key, next: u64, person: &Key, op: &Value) -> Result<(), String> {
+        self.users.access_invite(id, next, person, op, &self.account, &Speak(self.me.as_ref()))
+    }
+    fn invited(&self, id: &Key) -> Result<Vec<Invited>, String> {
+        none_before(self.users.access_invited(Some(id), &self.account, &Speak(self.me.as_ref())))
+    }
+    fn withdraw(&self, i: &Invited) -> Result<(), String> {
+        self.users.access_answer(i, Say::Withdraw, &self.account, &Speak(self.me.as_ref()))
+    }
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String> {
         self.users.access_change(id, index, &self.account, &Speak(self.me.as_ref()), op)
     }
@@ -607,9 +723,68 @@ pub trait OrgExt {
     fn save_org_pins(&self, pins: &Pins) -> Result<(), String>;
     fn load_access_seen(&self, users: &Users) -> Result<(), String>;
     fn save_access_seen(&self, users: &Users) -> Result<(), String>;
+    /// The checked record a shared space is of, this account, and whose it is
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
+    /// Who sees one shared thing, with what they may do, and who may be added:
+    /// an album's people, a password folder's
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String>;
+    /// Somebody given one shared thing, to read it or to write in it, or
+    /// (None) taken off it again: asks for the PIN. The people as they are then
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String>;
 }
 
 impl OrgExt for Device {
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let record = ns.parsed().map_err(|e| e.message())?.0;
+        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
+        Ok((chain.access, account, chain.create.whose))
+    }
+
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String> {
+        let (a, me, _) = self.thing_access(ns)?;
+        let (_, service, thing) = ns.parsed().map_err(|e| e.message())?;
+        let at = Where::Thing(service, thing);
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]));
+        let mut people: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
+        for g in &a.grants {
+            if let AWho::Person(p) = g.who { if !people.contains(&p) { people.push(p); } }
+        }
+        let manage = allows(&a, &me, &at, Rung::Manage);
+        let mut members = Vec::new();
+        let mut others = Vec::new();
+        for k in people {
+            let l = rung_level(&a, &k, &at);
+            let invited = a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == k) && g.at == at);
+            if l >= level(Rung::Read) {
+                members.push(json!({ "key": hex::encode(k), "username": name_of(&k), "me": k == me,
+                    "rung": if l >= level(Rung::Write) { "write" } else { "read" },
+                    "invited": invited, "canRemove": manage && invited && k != me }));
+            } else if manage {
+                others.push(json!({ "key": hex::encode(k), "username": name_of(&k) }));
+            }
+        }
+        Ok(json!({ "members": members, "others": others, "canManage": manage }))
+    }
+
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String> {
+        hex_key(person)?;
+        let (id, at, who) = (ns.record.clone(), commonty_app_core::org::At::Thing(ns.service.clone(), ns.thing.clone()), commonty_app_core::org::Who::Person(person.into()));
+        let made = self.org(&match rung {
+            Some(r) => Org::Grant { id, who, rung: if r == "write" { "write" } else { "read" }.into(), at, pin },
+            None => Org::Ungrant { id, who, at, pin },
+        })?;
+        // the grant is made: what cannot be read back is not its failure
+        let mut v = self.thing_people(ns).unwrap_or_else(|e| json!({ "unkept": e }));
+        if let Some(e) = made["syncError"].as_str() {
+            v["unkept"] = json!(e);
+        }
+        Ok(v)
+    }
+
     /// Settings, an organisation: listing, reading, founding and every
     /// change. The action was checked at the window's edge (core's org.rs)
     fn org(&self, action: &Org) -> Result<Value, String> {
@@ -618,10 +793,24 @@ impl OrgExt for Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         self.load_access_seen(&users)?;
+        // the page of an organisation shows who said yes as in it
+        if matches!(action, Org::Read { .. }) {
+            let by = Speak(me.as_ref());
+            self.take_in(&users, &users.access_mine(&account, &by, now())?, &account, &by);
+        }
+        let held = || users.access_held().iter().map(|(id, c)| (*id, c.len())).collect::<std::collections::BTreeMap<_, _>>();
+        let before = held();
         let out = self.org_with(action, &users, account, me);
+        if held() != before {
+            self.hand_over();
+        }
         // what was read stands only once it is remembered; a change made at
         // the users service is made, whatever this disk says
         let kept = self.save_access_seen(&users);
+        let out = match action {
+            Org::Spaces => self.spaces_or_last(out),
+            _ => out,
+        };
         let mut value = out?;
         match kept {
             Err(e) if value.is_object() => value["syncError"] = json!(e),
@@ -635,7 +824,8 @@ impl OrgExt for Device {
             match self.shared_choices(&id) {
                 Ok(choices) => {
                     let things = value["things"].as_array_mut().ok_or("invalid shared item list")?;
-                    for choice in choices {
+                    // what an app keeps among the files is its own to share (Pages' share panel)
+                    for choice in choices.into_iter().filter(|c| c["label"] != ".commonty") {
                         if let Some(old) = things.iter_mut().find(|old| old["at"] == choice["at"]) { *old = choice; }
                         else { things.push(choice); }
                     }
@@ -675,7 +865,7 @@ impl OrgExt for Device {
                 for l in &listed {
                     if let Some(r) = pins.get(&l.whose) {
                         if *r != l.record && !wanted.iter().any(|(_, w)| *w == l.whose) && !refused.iter().any(|x| x["id"] == hex::encode(r)) {
-                            refused.push(other_record(r, &named(&l.whose)));
+                            refused.push(not_shown(r, &named(&l.whose), "The users service shows another record than before"));
                         }
                     }
                 }
@@ -699,12 +889,20 @@ impl OrgExt for Device {
                     .iter()
                     .zip(read)
                     .filter_map(|((id, whose), r)| {
-                        let r = r?;
+                        // said, not passed over: what is kept of it here stays
+                        let Some(r) = r else { return Some(not_shown(id, &named(whose), "Its record could not be read just now")) };
                         let shown = r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed;
                         if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
                             return None;
                         }
-                        shown.then(|| summary_view(id, &named(whose), &r.access, &account))
+                        let founded = names_log::account_of(&st.names.accounts, whose)
+                            .is_some_and(|i| matches!(st.names.accounts[i].kind, names_log::Kind::Organisation(f) if f == account));
+                        shown.then(|| {
+                            let mut o = summary_view(id, &named(whose), &r.access, &account, founded);
+                            // the window offers what adds or takes back only with it
+                            if !self.space_writes() { o["adds"] = json!(false); }
+                            o
+                        })
                     })
                     .collect();
                 self.save_org_pins(&pins)?;
@@ -715,7 +913,27 @@ impl OrgExt for Device {
                 let orgs = self.org_with(&Org::List, users, account, me)?;
                 let orgs: Vec<Value> = orgs.as_array().cloned().unwrap_or_default().into_iter().filter(|o| o["error"].is_null()).collect();
                 let username = st.username(&account).unwrap_or_default();
-                Ok(spaces(&username, &orgs, self.settings().space.as_deref()))
+                let mut v = spaces(&username, &orgs, self.settings().space.as_deref());
+                // what is not told of now is told of next time: the spaces show anyway
+                let own = none_before(users.access_invited(None, &account, &Speak(live.me.as_ref()))).unwrap_or_else(|e| {
+                    eprintln!("invitations into organisations: {e}");
+                    vec![]
+                });
+                let org = |k: &Key| names_log::account_of(&st.names.accounts, k).is_some_and(|i| !names_log::is_person(&st.names.accounts[i]));
+                v["invited"] = own
+                    .iter()
+                    .filter(|i| org(&i.whose))
+                    .map(|i| invitation_view(i, &named(&i.whose), hex_key(&i.what.account).ok().and_then(|k| st.username(&k))))
+                    .collect();
+                Ok(v)
+            }
+            Org::Answer { id, yes } => {
+                let id = hex_key(id)?;
+                let by = Speak(me.as_ref());
+                let all = users.access_invited(None, &account, &by)?;
+                let i = all.iter().find(|i| i.record == id).ok_or("that invitation is gone")?;
+                users.access_answer(i, if *yes { Say::Accept } else { Say::Decline }, &account, &by)?;
+                Ok(Value::Null)
             }
             Org::Read { id } => {
                 let id = hex_key(id)?;
@@ -723,7 +941,7 @@ impl OrgExt for Device {
                 let mut pins = self.org_pins()?;
                 pin(&mut pins, &r.whose, &id)?;
                 self.save_org_pins(&pins)?;
-                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+                Ok(with_invited(view(&id, &named(&r.whose), &r.access, &account, &names), &live, &id, &names))
             }
             Org::Found { name, kind } => {
                 let kind = if kind == "family" { Kind::Family } else { Kind::Work };
@@ -747,7 +965,7 @@ impl OrgExt for Device {
                 let again = |pin: &Option<Zeroizing<String>>| self.ask_again(pin);
                 let id = change(action, &live, &account, &names, &again)?;
                 let r = live.read(&id)?;
-                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+                Ok(with_invited(view(&id, &named(&r.whose), &r.access, &account, &names), &live, &id, &names))
             }
         }
     }
@@ -953,8 +1171,8 @@ mod tests {
         assert_eq!(view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, &names)["can"]["hide"], false);
         hide(&DAVID, json!(["git", "photos"])).unwrap();
         let a = mem.read(&ID).unwrap().access;
-        assert_eq!(summary_view(&ID, "acme", &a, &SAM)["hidden"], json!(["photos", "git"]));
-        assert_eq!(summary_view(&ID, "acme", &a, &DAVID)["canHide"], true);
+        assert_eq!(summary_view(&ID, "acme", &a, &SAM, false)["hidden"], json!(["photos", "git"]));
+        assert_eq!(summary_view(&ID, "acme", &a, &DAVID, true)["canHide"], true);
         // the other settings leave them hidden
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
@@ -1060,18 +1278,18 @@ mod tests {
     #[test]
     fn spaces_are_ones_own_then_each_organisation() {
         let a = new_access(DAVID, Kind::Work, now());
-        let acme = summary_view(&ID, "acme", &a, &DAVID);
+        let acme = summary_view(&ID, "acme", &a, &DAVID, true);
         let id = hex::encode(ID);
         let s = spaces("david", &[acme], Some(&id));
         assert_eq!(s["current"], id);
         assert_eq!(s["spaces"][0]["kind"], "person");
-        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies"]));
+        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies", "music"]));
         assert_eq!(s["spaces"][1]["title"], "acme");
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
         // families before the rest
-        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID);
-        let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID), fam], None);
+        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID, true);
+        let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID, true), fam], None);
         assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "ourfamily", "acme"]);
     }
 

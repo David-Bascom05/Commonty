@@ -254,13 +254,35 @@ fn replace(image: &std::path::Path, package: &[u8]) -> std::io::Result<()> {
 /// package signed with another APK key, or older than what is installed
 #[cfg(target_os = "android")]
 pub fn start<R: Runtime>(app: AppHandle<R>) {
+    start_when(app, || true);
+}
+
+/// The same, where the system's installer comes up only while `free`: on a TV
+/// it would stand over the film that plays
+#[cfg(target_os = "android")]
+pub fn start_when<R: Runtime>(app: AppHandle<R>, free: impl Fn() -> bool + Send + 'static) {
     std::thread::spawn(move || loop {
-        match check_android(&app) {
+        match check_android(&app, &free) {
             Ok(said) => eprintln!("updates: {said}"),
             Err(e) => eprintln!("updates: {e}"),
         }
         std::thread::sleep(EVERY);
     });
+}
+
+/// Returns once `free` was so twice, `pause` apart: between two episodes it
+/// is so for a moment only
+#[cfg(any(target_os = "android", test))]
+fn once_free(free: &dyn Fn() -> bool, pause: Duration) {
+    let mut before = false;
+    loop {
+        let now = free();
+        if now && before {
+            return;
+        }
+        before = now;
+        std::thread::sleep(pause);
+    }
 }
 
 /// An index and its signature are a few hundred bytes, a manifest a few thousand
@@ -282,7 +304,7 @@ fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("{url}: not https"));
     }
-    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut r = agent().get(url).call().map_err(|e| commonty_app_device::away::asking(url, &e))?;
     r.body_mut().with_config().limit(cap).read_to_vec().map_err(|e| format!("{url}: {e}"))
 }
 
@@ -292,7 +314,7 @@ fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
 fn download(url: &str, apk: &std::path::Path, signature: &str, key: &str, listed: Version) -> Result<(), String> {
     use std::io::Write;
     let part = apk.with_extension("part");
-    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut r = agent().get(url).call().map_err(|e| commonty_app_device::away::asking(url, &e))?;
     let body = r.body_mut().with_config().limit(update::MOST_APK as u64).reader();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&part).map_err(|e| e.to_string())?);
     let checked = update::check_package_from(body, signature, key, listed, &mut |piece| {
@@ -310,7 +332,7 @@ fn download(url: &str, apk: &std::path::Path, signature: &str, key: &str, listed
 }
 
 #[cfg(target_os = "android")]
-fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+fn check_android<R: Runtime>(app: &AppHandle<R>, free: &dyn Fn() -> bool) -> Result<String, String> {
     use tauri::Manager;
     let Some(key) = release_key(app) else {
         return Ok("no release key in this build: not checking".into());
@@ -341,6 +363,7 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     if !kept {
         download(&package, &apk, &package_sig, &key, listed)?;
     }
+    once_free(free, Duration::from_secs(10));
     commonty_app_device::android::offer_update(&apk)?;
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     Ok(format!("{listed} is ready to install"))
@@ -355,6 +378,15 @@ mod tests {
     use base64::Engine;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn an_update_waits_for_the_film_that_plays() {
+        // plays, ends, the next episode begins, ends for good
+        let seen = [false, false, true, false, false, true, true];
+        let asked = std::cell::Cell::new(0);
+        once_free(&|| { asked.set(asked.get() + 1); seen[asked.get() - 1] }, Duration::ZERO);
+        assert_eq!(asked.get(), seen.len());
+    }
 
     fn b64(s: &str) -> String {
         base64::engine::general_purpose::STANDARD.encode(s)

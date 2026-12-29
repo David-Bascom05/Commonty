@@ -127,6 +127,12 @@ crate: pub struct Files<'a>
 crate: pub struct Files<'a> :: pub commit: String
 crate: pub struct Repo
 crate: pub use gix::ObjectId
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub again: bool
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub commits: Option<u64>
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub name: Option<String>
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub public: bool
+crate::search: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Coming :: pub said: Option<String>
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub languages: BTreeMap<String, usize>
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub owners: BTreeMap<String, usize>
@@ -140,6 +146,7 @@ crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub stru
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub branches: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub clone_url: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub coming: Option<Coming>
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub commits: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub conflicts: Vec<String>
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub default_branch: String

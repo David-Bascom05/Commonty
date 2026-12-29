@@ -22,12 +22,12 @@ globalThis.page = {
   el: (_, props, ...children) => node(props, ...children),
   library: () => library,
   invoke: async (_, { action }) => (action.do === "places" ? [["a", 52, 5, 1]] : {}),
+  watchSizes: () => ({ observe() {}, disconnect() {} }),
   go() {}, fail: (e) => { throw e; }, ready: async () => {}, side: () => node(), tileBase: () => "", land: (s) => s, layers: () => ({ over: [], words: [] }),
 };
 globalThis.window = globalThis;
 globalThis.document = { createElement: () => ({ getContext() { contexts++; return null; } }), head: { appendChild: (x) => x }, body: node(), querySelector: () => node() };
 globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
 globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
