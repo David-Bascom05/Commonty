@@ -45,7 +45,7 @@ function publicCard(name, shown, done) {
 // the questions of keys that ask first; unanswered for a day is a no
 function waitingRows(waiting, done) {
   return (waiting ?? []).map((w) => {
-    const row = el("c-row", { icon: "key", title: w.what, meta: `${w.key ?? ""} asks`,
+    const row = el("c-row", { icon: "recovery", title: w.what, meta: `${w.key ?? ""} asks`,
       action: "Don't allow", action2: "Allow" });
     const answer = async (yes) => { try { done(await ask({ do: "answer", id: w.id, yes })); } catch (e) { fail(e); } };
     row.onaction = () => answer(false);

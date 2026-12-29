@@ -131,6 +131,15 @@ The words under a link stay as they are. A signed PDF is left alone. A link that
 
 They are part of the PDF, so other programs show and print them. To change them, do the same again. To remove them, choose **Take off** there. After you move or delete pages, save the numbers once more so that they count right.
 
+To let the numbers run on over several PDFs, such as the papers of one case:
+
+1. In Files, put the PDFs in the order you want and pick them all.
+2. Right-click one of them and choose **Number the pages**.
+3. Write what stands before the number, and with which number to begin. The list shows which numbers each PDF gets.
+4. Choose **Save**. Each PDF gets a numbered copy beside it, and stays as it is.
+
+If one of them cannot be numbered, because it is signed, damaged or has a password, Commonty names it and numbers none.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.

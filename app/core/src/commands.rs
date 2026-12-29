@@ -652,6 +652,8 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a star on each of these messages, or off them
+    Star { ids: Vec<String>, on: bool },
     /// a label's colour, one of the window's names for them; none: grey
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
@@ -694,9 +696,8 @@ pub enum Mail {
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new);
-    /// `now` when the screen goes (left, hidden, locking), with no pause
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String> },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
     /// what the messages opened here take on this device (`size`, bytes)
@@ -818,9 +819,13 @@ pub enum Role {
     Bcc,
 }
 
-/// A file attached to a draft, kept by the hash of its bytes
+/// A file attached to a draft, kept under `id`, a random name: one made from
+/// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    /// none in a draft of the version before: its files are kept by hash
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub name: String,
     pub mime: String,
     pub size: u64,
@@ -911,6 +916,8 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// it, or another of its conversation, has a star
+    pub starred: bool,
     /// put off until then
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed: Option<u64>,
@@ -1067,6 +1074,8 @@ pub struct MailMessage {
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
     pub links: Vec<String>,
+    /// which of `links` a mailing is left by (message::Shown)
+    pub unsubscribe: Option<usize>,
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,

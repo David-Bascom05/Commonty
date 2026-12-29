@@ -329,7 +329,7 @@ function fleetBoxes() {
   const render = (v) => {
     shown = true;
     const row = el("c-row", {
-      icon: "key", title: "Your key to see whose each box is",
+      icon: "recovery", title: "Your key to see whose each box is",
       badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
       action: v.published || v.publishing ? undefined : "Publish",
       // its device has a key of its own that no other device can read with
@@ -464,7 +464,7 @@ async function setting(name, value) {
 
 function pinRow() {
   if (!needsPin()) return null;
-  const row = el("c-row", { icon: "key", title: "Device PIN", action: "Change" });
+  const row = el("c-row", { icon: "password", title: "Device PIN", action: "Change" });
   row.onaction = () => go("changePin");
   return row;
 }
@@ -580,7 +580,7 @@ function device() {
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
-      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore?.replace(/^(?:the|a) (.)/, (_, c) => c.toUpperCase()), badgeTone: "grey" }),
+      el("c-row", { icon: "recovery", title: "Device key", badge: status.keyStore?.replace(/^(?:the|a) (.)/, (_, c) => c.toUpperCase()), badgeTone: "grey" }),
       el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
       el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
@@ -656,7 +656,7 @@ function developer() {
         catch (err) { fail(err); }
         await draw();
       });
-      const row = el("c-row", { icon: "code", title: sv.label, meta: sv.app ? undefined : "Off in Apps", end: t });
+      const row = el("c-row", { icon: catalog.find((a) => a.key === sv.name)?.icon ?? "code", title: sv.label, meta: sv.app ? undefined : "Off in Apps", end: t });
       row.dataset.service = sv.name;
       return row;
     }));
@@ -739,12 +739,12 @@ export const settings = {
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
-    if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
+    if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "disk" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "comment" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
-    if (status.account) tabs.push({ key: "keys", label: "API keys", icon: "key" });
+    if (status.account) tabs.push({ key: "keys", label: "API keys", icon: "recovery" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     // the keys' name until 0.14

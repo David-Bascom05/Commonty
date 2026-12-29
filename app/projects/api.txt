@@ -51,6 +51,7 @@ crate::log: impl SavedLog :: pub fn take(&mut self, name: &Name, part: Part, on:
 crate::log: impl std::fmt::Display for Name
 crate::log: pub const FULL: usize
 crate::log: pub const MOST: usize
+crate::log: pub const MOST_BYTES: usize
 crate::log: pub struct SavedLog
 crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
 crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>

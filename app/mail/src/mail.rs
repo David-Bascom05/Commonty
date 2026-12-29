@@ -160,10 +160,11 @@ pub(crate) fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
             return Ok(raw);
         }
     }
-    let raw = d.get_file(&file).map_err(|err| {
+    let read = crate::drafts::saves(d).read(&file);
+    let raw = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         NOT_HERE.to_string()
-    })?;
+    })?.bytes;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
@@ -276,7 +277,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), starred: labels::starred(e, whole), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
             }).collect(),
             unread: lists::unread(c, &awake),
             addresses: Vec::new(),
@@ -378,6 +379,7 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         start: String::new(),
         snoozed: None,
         back: None,
+        starred: e.starred(),
     }
 }
 
@@ -763,12 +765,12 @@ impl MailExt for Device {
         if spam.is_some() {
             let account = self.account_key()?;
             let (index, _) = lists::here(self, &last_list(self, &account))?;
+            let ids: std::collections::HashSet<&String> = ids.iter().collect();
             for e in index.all().into_iter().filter(|e| ids.contains(&e.id)) {
                 raws.insert(e.id.clone(), raw_of(self, e).unwrap_or_default());
             }
         }
-        let one = |index: &mut Index, id: &String, changed: &mut Vec<String>| {
-            let e = index.get_mut(id).ok_or("no such message")?;
+        let one = |e: &mut Entry, changed: &mut Vec<String>| {
             let before = e.clone();
             // the filter would learn from the member's own words
             if e.sent && spam.is_some() && (spam == Some(true) || e.spam != Some(true)) {
@@ -797,15 +799,15 @@ impl MailExt for Device {
                 e.labels.retain(|l| l != "filtered");
             }
             if *e != before {
-                changed.push(id.clone());
+                changed.push(e.id.clone());
             }
-            Ok((was, guessed, spam_text(e, raws.get(id).map_or(&[][..], Vec::as_slice))))
+            Ok((was, guessed, spam_text(e, raws.get(&e.id).map_or(&[][..], Vec::as_slice))))
         };
         let mut all = |index: &mut Index| {
             changed.clear();
-            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id, &mut changed)).partition(Result::is_ok);
+            let (done, not): (Vec<_>, Vec<_>) = lists::those(index, ids).map(|e| one(e, &mut changed)).partition(Result::is_ok);
             match not.into_iter().find_map(Result::err) {
-                Some(why) if done.is_empty() => Err(why),
+                why if done.is_empty() && !ids.is_empty() => Err(why.unwrap_or_else(|| "no such message".into())),
                 _ => Ok(done.into_iter().flatten().collect::<Vec<_>>()),
             }
         };
@@ -837,7 +839,7 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on, now } => return crate::drafts::save(self, id, text, on.as_deref(), *now),
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }
@@ -898,7 +900,7 @@ impl MailExt for Device {
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
                 let (late, now) = (records::here::<Later>(self, LATER), records::now());
-                let entry = MailEntry { conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
+                let entry = MailEntry { starred: labels::starred(&e, whole), conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
                 let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
@@ -919,6 +921,7 @@ impl MailExt for Device {
                     text: shown.text,
                     html: shown.html,
                     links: shown.links,
+                    unsubscribe: shown.unsubscribe,
                     parts: shown.parts,
                     emoji: shown.emoji,
                     attachments: shown.attachments,
@@ -956,8 +959,7 @@ impl MailExt for Device {
                 lists::change(self, |index| {
                     let mut any = false;
                     // one of several that is gone meanwhile is passed over
-                    for id in ids {
-                        let Some(e) = index.get_mut(id) else { continue };
+                    for e in lists::those(index, ids) {
                         any = true;
                         e.labels.retain(|l| l != label);
                         if *on {
@@ -966,6 +968,10 @@ impl MailExt for Device {
                     }
                     any.then_some(()).ok_or_else(|| "no such message".into())
                 })?;
+                json!({ "ok": true })
+            }
+            Mail::Star { ids, on } => {
+                labels::star(self, ids, *on)?;
                 json!({ "ok": true })
             }
             Mail::Snooze { emails } => json!({ "was": later::snooze(self, emails)? }),

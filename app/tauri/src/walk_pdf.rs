@@ -261,6 +261,15 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
         return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));
     }
+    if action["do"] == "numberable" || action["do"] == "numbered" {
+        let (name, cancel) = (action["name"].as_str().unwrap_or_default(), commonty_pdf::Cancel::new());
+        let viewer = Viewer::open(file(if name.ends_with("receipt.pdf") { 2 } else { 4 }), &cancel).map_err(|e| e.to_string())?;
+        if action["do"] == "numberable" {
+            return Ok(json!({ "pages": viewer.numberable(&cancel).map_err(|e| e.to_string())? }));
+        }
+        let next = viewer.numbered(action, &cancel).map_err(|e| e.to_string())?.1;
+        return Ok(json!({ "name": name.replace(".pdf", " (numbered).pdf"), "next": next }));
+    }
     if action["do"] == "asPicture" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
         let page = action["page"].as_u64().ok_or("no page")?;

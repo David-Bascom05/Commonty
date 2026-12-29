@@ -323,6 +323,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "mark", "id": id, "read": true, "spam": null }),
         json!({ "do": "markAll", "ids": [id], "archived": true }),
         json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
+        json!({ "do": "star", "ids": [id], "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "people" }),
         json!({ "do": "attach" }),
@@ -415,7 +416,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
             "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview",
         ]),
-        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
+        ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
@@ -467,8 +468,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
         ]),
         ("movies", &[
-            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
-            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
+            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "convert", "convertStop",
+            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
             "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
         ("dictation", &[

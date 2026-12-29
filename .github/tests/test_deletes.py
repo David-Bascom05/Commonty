@@ -81,8 +81,12 @@ MAY = {
     },
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "a copy of it was set aside": "look_at",
+        CARRIES: "delete unlink",
+        "storage has the text, or the removal, on its disk": "given",
+        "the boxes have it; not known is no": "sent",
+        "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
-        "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
@@ -117,7 +121,6 @@ MAY = {
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
-        ASKED: "remove",
         SPENT: "keep_open not_sent",
         "a copy of it was set aside": "note_at",
     },
@@ -135,7 +138,6 @@ MAY = {
     # Passwords turned off, or this device removed: its copy of the shared folders
     "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
-        CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
@@ -355,6 +357,9 @@ MAY = {
         "the backup is committed: its upload's own notes": "backup_commit",
         "an upload's own notes, untouched for 14 days": "backup_expire",
     },
+    "core/storage/store/src/based.rs": {
+        "the versions a save given again takes the place of, once the save itself is there": "put_for",
+    },
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",
@@ -430,7 +435,7 @@ COMING = {
     "app/device/src/downloads.rs": {OWN: "drop save"},
     "app/dictation/src/lib.rs": {ASKED: "remove"},
     "app/git/src/gitworld.rs": {OWN: "push_site"},
-    "app/mail/src/drafts.rs": {SPENT: "waits_no_more"},
+    "app/mail/src/drafts.rs": {SPENT: "no_note"},
     "app/mail/src/send.rs": {"the message went, or was deleted by its writer: its draft's files": "go send"},
     "app/people/src/post.rs": {SPENT: "give look"},
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},

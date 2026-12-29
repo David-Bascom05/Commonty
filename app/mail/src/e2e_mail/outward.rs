@@ -86,7 +86,7 @@ fn people_outside_each_have_a_mail_once_and_sent_says_what_came_of_it() {
     let mut t = text("eve@example.org", "", "", "At ten");
     (t.subject, t.answers) = ("Re: Garden".into(), Some(hers));
     let own = "cd".repeat(16);
-    let saved = ann.0.mail(&Mail::DraftSave { id: own.clone(), text: t.clone(), on: None, now: true }).unwrap();
+    let saved = ann.0.mail(&Mail::DraftSave { id: own.clone(), text: t.clone(), on: None }).unwrap();
     assert_eq!(ann.0.mail(&Mail::DraftOpen { id: own.clone() }).unwrap()["answers"], json!(t.answers));
     assert_eq!(go(&ann.0, &t, DraftRef { id: own, stamp: saved["stamp"].as_str().unwrap().into() }).unwrap()["ok"], true);
     let last = taken(&real).pop().unwrap();

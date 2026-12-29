@@ -121,17 +121,26 @@ appears. Replies to outside addresses are not built yet; the message says so.
   through spam from there. Each word typed has to be said somewhere in a
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
-  `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
-  mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
+  `label:`, `has:attachment`, `is:unread`, `is:read` and `is:starred` mean what
+  they do in other mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
   to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
-  archived, marked spam or marked read as one change of the list.
+  archived, marked spam or marked read as one change of the list. All takes
+  the rows that are listed; where there are more, a line under the bar offers
+  all of the folder, or all a search finds. Those further down are read then,
+  and drawn as the person gets there. More than 500 are not marked spam at
+  once, as each is read for the filter.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
   is under Archive, its labels, its address and a search. It is kept as the
   label `" archived"`, with a space before it that no one can type, so it syncs
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- A star is on a message and shows on its whole conversation; taking it off
+  takes it off all of it. It is the label `" starred"`, kept as `" archived"` is,
+  and moves nothing: under Starred is what has one, sent mail too, but not Spam
+  and the Trash. A star in old mail brought in is one here. A version that does
+  not know it lists `starred` among the labels.
 - Snooze puts received mail out of the inbox and its count until a time; under
   Snoozed it is listed with that, the soonest first. A label, its address and a
   search have it as before. The time is kept in `mail/later.json`, sealed and
@@ -147,8 +156,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   discarded, or has two versions. A device that has not synced since shortly
   before the time waits for that first, 3 minutes at most, so that it knows what
   the others did. Two that send it all the same send the same ids, and it
-  arrives once. An older app shows an ordinary draft; saved there unchanged it
-  still goes, once.
+  arrives once. A version that does not know of the time does not open the
+  draft (Drafts, below).
+  Of Send with no line, a time given and a time taken back, the later choice
+  stands, on whichever device it was made: a draft that waits and is given a
+  time does not go before it, and Send ends the time.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known
@@ -297,13 +309,12 @@ that goes to the end looks through every text once.
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
-while the person types, at once when the screen is left or the app hides, and
-before the app closes, quits or is locked by hand. A lock the app makes by
-itself keeps the last pause's save. It is on this device's disk first (sealed
-to the device's key, written beside, synced, renamed, the folder synced),
-offline and during a sync too, and goes into the account's storage after. A draft
+while the person types, and at once when the screen is left, the app hides,
+closes or locks. It is on this device's disk first (sealed to the device's key,
+written beside, synced, renamed, the folder synced), which works locked,
+offline and during a sync, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
-list of attached files, each file kept once by the hash of its bytes (text is
+list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
 place. A reply is written under the message it answers, and
@@ -315,7 +326,8 @@ it.
 
 The first versions with drafts know a To, a subject, a text and files, and
 save a draft again with those alone. So one that holds more (Cc, Bcc, what it
-answers, a forward whose files are not in it yet, who already has it), or that
+answers, a forward whose files are not in it yet, who already has it, a file
+kept under a name of its own), or that
 waits or goes by itself at a time, is saved in a form they refuse: `to` is
 null there, and the draft stands beside it under `draft` (`form` 1). They say
 that a draft cannot be read by that version and leave it, and its files, as
@@ -329,7 +341,10 @@ typed elsewhere since stays.
 
 Saving is core's one way to save (`device.saves("mail")`, layers.md), which
 takes no files: an attached file goes into storage when it is picked
-(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+(`mail/drafts-files/<random>`; its hash is in the sealed draft alone, so the disk
+does not tell which file it is), and goes when no draft names it. While a draft
+cannot be read (its text on a box, or written by a newer version), it may name
+any file, so none goes. While a save
 fails, the screen says so and tries again until it is saved.
 
 A send is written down on this device before the message goes and again once
@@ -384,7 +399,7 @@ its words stand; other words are another mail. The keys are new each time.
 |---|---|---|
 | before the service has it | the draft, said to be perhaps sent | sends it |
 | after, the answer unheard | the same | one message arrives |
-| after the Sent copy is kept | the draft | adds nothing |
+| after the Sent copy is kept | the draft | adds nothing, and lists the copy if it was not listed yet |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
 To several people (To, Cc and Bcc, at most 50 together), each person's copy is

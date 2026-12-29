@@ -12,6 +12,7 @@ description: Open messages, view and save attachments, follow links and search.
 - **Mark unread** or **Mark read** changes its mark.
 - Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
 - On a computer, press `?` to see the keys.
+- **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it.
 
 ## Attachments
 
