@@ -43,6 +43,9 @@ crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)
 crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>)
 crate::access: impl Access :: pub fn vouched(&self, id: &Hash) -> Option<&[LogId]>
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp :: pub at: OpRef
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp :: pub num: u64
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Both = 1
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Counter = 4
@@ -53,6 +56,9 @@ crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub 
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub index: u32
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub log: LogId
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub n: u64
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra :: pub first: Option<Stamp>
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra :: pub unknown: Vec<(u64, Vec<u8>)>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub ack: Option<Hash>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub log: LogId
@@ -63,6 +69,7 @@ crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub pre
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub seen: Vec<(LogId, u64)>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub creates: bool
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub extra: Option<Box<Extra>>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub field: String
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub kind: Kind
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub member: Vec<u8>
@@ -75,11 +82,15 @@ crate::batch: impl Batch
 crate::batch: impl Batch :: pub fn decode(bytes: &[u8]) -> Option<Batch>
 crate::batch: impl Batch :: pub fn encode(&self) -> Vec<u8>
 crate::batch: impl Batch :: pub fn saw(&self, log: &LogId) -> u64
+crate::batch: impl Extra
+crate::batch: impl Extra :: pub fn decode(bytes: &[u8]) -> Option<Extra>
+crate::batch: impl Extra :: pub fn encode(&self) -> Vec<u8>
 crate::batch: impl Kind
 crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
 crate::batch: impl Kind :: pub fn replaces(self) -> bool
 crate::batch: impl Op
 crate::batch: impl Op :: pub fn anothers_count(&self, log: &LogId) -> bool
+crate::batch: impl Op :: pub fn first(&self) -> Option<Stamp>
 crate::batch: pub const MOST_BATCH: usize
 crate::batch: pub const MOST_MEMBER: usize
 crate::batch: pub const MOST_NAME: usize
@@ -222,11 +233,12 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn waits(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, mut ops: Vec<Op>) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn head_id(head: &[u8]) -> Option<Hash>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
+crate::replica: pub fn stamp_time(ops: &mut[Op], time: u64)
 crate::replica: pub struct Cleaned
 crate::replica: pub struct Cleaned :: pub base_unopened: Option<Vec<u8>>
 crate::replica: pub struct Cleaned :: pub journal: Vec<u8>
@@ -241,6 +253,7 @@ crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub spare_pages: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub at: OpRef
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub extra: Option<Box<Extra>>
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub num: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub time: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key
@@ -264,7 +277,8 @@ crate::state: impl Cells :: pub fn record(&self, table: &str, record: &RecordId)
 crate::state: impl Eq for Cells
 crate::state: impl PartialEq for Cells
 crate::state: impl Value
-crate::state: impl Value :: pub fn stamp(&self) -> (u64, LogId, u64, u32)
+crate::state: impl Value :: pub fn first(&self) -> Stamp
+crate::state: impl Value :: pub fn order(&self, other: &Value) -> Ordering
 crate::state: impl std::fmt::Debug for Cells
 crate::state: pub const DELETED: &str
 crate::state: pub fn marks_deleted<'a>(cells: impl IntoIterator<Item = (&'a Key, &'a[Value])>) -> bool

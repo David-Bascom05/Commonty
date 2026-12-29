@@ -21,6 +21,15 @@ crate: #[derive(Clone, Copy)] pub struct Place
 crate: #[derive(Clone, Copy)] pub struct Place :: pub index: u32
 crate: #[derive(Clone, Copy)] pub struct Place :: pub log: u128
 crate: #[derive(Clone, Copy)] pub struct Place :: pub n: u64
+crate: #[derive(Clone, Copy)] pub struct Ranked
+crate: #[derive(Clone, Copy)] pub struct Ranked :: pub first: Stamp
+crate: #[derive(Clone, Copy)] pub struct Ranked :: pub own: Stamp
+crate: #[derive(Clone, Copy)] pub struct Ranked :: pub repeats: bool
+crate: #[derive(Clone, Copy)] pub struct Stamp
+crate: #[derive(Clone, Copy)] pub struct Stamp :: pub index: u32
+crate: #[derive(Clone, Copy)] pub struct Stamp :: pub log: u128
+crate: #[derive(Clone, Copy)] pub struct Stamp :: pub n: u64
+crate: #[derive(Clone, Copy)] pub struct Stamp :: pub num: u64
 crate: #[derive(Clone, Copy)] pub struct Vote
 crate: #[derive(Clone, Copy)] pub struct Vote :: pub held: bool
 crate: #[derive(Clone, Copy)] pub struct Vote :: pub other: bool
@@ -30,10 +39,13 @@ crate: #[derive(Clone, Copy)] pub struct Word :: pub covered: u64
 crate: #[derive(Clone, Copy)] pub struct Word :: pub now: bool
 crate: #[derive(Clone, Copy)] pub struct Word :: pub then: bool
 crate: pub const MOST_STEP: u64
+crate: pub fn counts_as(w: Ranked) -> Stamp
+crate: pub fn gives_way(a: Ranked, b: Ranked) -> bool
 crate: pub fn leave(l: Leaving) -> Left
 crate: pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool
 crate: pub fn may_switch(lower: bool, votes: &[Vote]) -> bool
 crate: pub fn most_num(n: u64, seen: &[Need], closed: u64) -> u64
 crate: pub fn replaces_again(own: u128, there: Place, before: &[Place]) -> bool
 crate: pub fn saw_all(needs: &[Need]) -> bool
+crate: pub fn stamp_before(a: Stamp, b: Stamp) -> bool
 crate: pub fn vouched(writers: &[Word]) -> bool
