@@ -48,6 +48,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let at = |n: &str| dir.path().join(n);
         fs::create_dir(at("vms")).unwrap();
+        fs::set_permissions(at("vms"), fs::Permissions::from_mode(0o2755)).unwrap();
         fs::create_dir(at("disks")).unwrap();
         let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/told\necho $$ > {0}/number\n{then}\n", dir.path().display());
         fs::write(at("hypervisor"), script).unwrap();
@@ -150,7 +151,9 @@ async fn a_server_runs_from_its_first_word_to_its_last_and_leaves_nothing() {
     let told = fs::read_to_string(w.dir.path().join("told")).unwrap();
     assert!(!told.contains("--net") && !told.contains("--api-socket") && told.contains("--landlock"), "{told}");
     assert!(told.lines().filter(|l| l.starts_with("path=")).all(|l| l.contains("readonly=on")), "{told}");
-    assert!(fs::read_dir(&w.config.disks).unwrap().next().is_none());
+    let left: Vec<_> = fs::read_dir(&w.config.disks).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(fs::read_link(&left[0]).unwrap(), w.folder(1), "which folder to clear if this one is killed");
     assert!(w.runs());
     vms.stop(&id(1)).await;
     assert!(!w.runs() && w.nothing_left());

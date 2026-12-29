@@ -1,7 +1,8 @@
 # The servers of members' sites (docs/design/sites.md, A site with a server):
 # each in a VM of its own, started by a program of its own when the sites
-# program asks on a local socket, and gone when that connection is. Neither
-# that program nor the VM is root's or has a network. Off, and the sites
+# program asks on a local socket, and gone when that connection is. Each is run
+# by a user of its own that is made for it and gone with it; neither that
+# program nor the VM is root's or has a network. Off, and the sites
 # program does not ask yet.
 {
   config,
@@ -14,7 +15,9 @@ let
   cfg = config.commonty.sites.servers;
   name = "commonty-site-servers";
   within = "/run/${name}";
-  kept = "/var/lib/${name}";
+  starters = "commonty-site-starters";
+  # each one's own (PrivateTmp), on the disk
+  kept = "/var/tmp";
   file = pkgs.writeText "${name}.json" (
     builtins.toJSON {
       hypervisor = lib.getExe' pkgs.cloud-hypervisor "cloud-hypervisor";
@@ -61,23 +64,20 @@ in
     gid = lib.mkOption {
       type = lib.types.ints.between 1 65535;
       default = 62405;
-      description = "The group that may connect to a server: its VMs' own and the sites program.";
+      description = "The group that may connect to a server: the sites program's alone.";
     };
   };
 
   config = lib.mkIf cfg.enable {
-    users.users.${name} = {
-      isSystemUser = true;
-      group = name;
-    };
     users.groups.${name}.gid = cfg.gid;
+    users.groups.${starters} = { };
     # it connects to the VMs, and makes nothing in their folders
     users.users.commonty-sites.extraGroups = [ name ];
     systemd.tmpfiles.rules = [
-      "d ${within} 0750 ${name} ${name} -"
-      # an archive waits here until its VM has it open: one left by a box that
-      # stopped in between is of no use to anybody
-      "D! ${kept} 0700 ${name} ${name} -"
+      # a server's starter makes its folder here, sees no other's, and cannot
+      # take one away; the folder is the sites program's group's
+      "d ${within} 3750 root ${name} -"
+      "a+ ${within} - - - - group:${starters}:-wx"
     ];
     systemd.sockets.commonty-site-server = {
       description = "Asks for a site's server";
@@ -101,15 +101,23 @@ in
         StandardInput = "socket";
         StandardOutput = "journal";
         StandardError = "journal";
-        User = name;
-        Group = name;
-        SupplementaryGroups = [ "kvm" ];
+        # what one that was killed left: nobody else may clear it away
+        ExecStopPost = pkgs.writeShellScript "site-server-gone" ''
+          for mark in ${kept}/*.folder; do
+            [ -L "$mark" ] && ${pkgs.coreutils}/bin/rm -rf -- "$(${pkgs.coreutils}/bin/readlink "$mark")"
+          done
+          exit 0
+        '';
+        # a user of its own, so that one hypervisor broken out of has nothing of
+        # another site's
+        DynamicUser = true;
+        SupplementaryGroups = [
+          "kvm"
+          starters
+        ];
         TimeoutStopSec = 10;
         ProtectSystem = "strict";
-        ReadWritePaths = [
-          within
-          kept
-        ];
+        ReadWritePaths = [ within ];
         ProtectHome = true;
         InaccessiblePaths = [
           "-/data"
@@ -147,7 +155,7 @@ in
         ProtectHostname = true;
         RestrictNamespaces = true;
         RestrictRealtime = true;
-        RestrictSUIDSGID = false; # its folders give what is made in them their group
+        RestrictSUIDSGID = true;
         LockPersonality = true;
         MemoryDenyWriteExecute = true;
         SystemCallArchitectures = "native";

@@ -13,7 +13,7 @@ use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{chown, DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
@@ -68,15 +68,19 @@ impl Channels {
         if id { Ok(self.within.join(deployment)) } else { Err(refused("not a deployment's id")) }
     }
 
-    /// Makes the folder: the VM's `user` makes its socket there, `group` (the
-    /// sites program's) may connect to it once it is `lent`, nobody else may
-    /// even look. Whoever starts the VM calls this.
-    pub fn make(&self, deployment: &str, user: u32, group: u32) -> io::Result<PathBuf> {
+    /// Makes the folder: whoever calls this starts the VM, which makes its
+    /// socket there; `group` (the sites program's) may connect to it once it is
+    /// `lent`, nobody else may even look. The caller need not be of that group
+    /// and must not be, or it could connect to other sites' servers: the folder
+    /// gets it from the one all are in, and gives it to what is made inside.
+    pub fn make(&self, deployment: &str, group: u32) -> io::Result<PathBuf> {
         let folder = self.folder(deployment)?;
-        fs::DirBuilder::new().mode(0o700).create(&folder)?;
-        chown(&folder, Some(user), Some(group))?;
-        // what is made in it gets its group
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o2750))?;
+        fs::DirBuilder::new().mode(0o750).create(&folder)?;
+        let it = fs::symlink_metadata(&folder)?;
+        if it.gid() != group || it.mode() & 0o7777 != 0o2750 {
+            let _ = fs::remove_dir(&folder);
+            return Err(refused("the VM's folder is not the sites program's to reach"));
+        }
         Ok(folder)
     }
 

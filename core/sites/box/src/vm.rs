@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -71,10 +71,13 @@ pub struct Config {
     pub firmware: PathBuf,
     /// The guest's system, the same for all and never written.
     pub image: PathBuf,
-    /// Where the VMs' folders are, for the sites program's `group` to reach.
+    /// Where the VMs' folders are, for the sites program's `group` to reach: a
+    /// folder that gives its group to what is made in it.
     pub within: PathBuf,
     pub group: u32,
-    /// Where the archives wait until the VM has them open.
+    /// Where the archive waits until the VM has it open, and a link says which
+    /// folder is this server's: whoever clears up after one that was killed
+    /// goes by it.
     pub disks: PathBuf,
     pub cpus: u64,
     pub memory_mib: u64,
@@ -87,6 +90,7 @@ pub struct Config {
 struct Left {
     folder: PathBuf,
     disk: PathBuf,
+    mark: PathBuf,
     _held: File,
 }
 
@@ -94,6 +98,7 @@ impl Drop for Left {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.disk);
         let _ = fs::remove_dir_all(&self.folder);
+        let _ = fs::remove_file(&self.mark);
     }
 }
 
@@ -103,6 +108,13 @@ fn hold(folder: &File) -> io::Result<()> {
     match unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
         0 => Ok(()),
         _ => Err(io::Error::new(io::ErrorKind::AlreadyExists, "it runs already")),
+    }
+}
+
+fn gone(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -119,15 +131,14 @@ fn place(config: &Config, channels: &Channels, id: &str) -> io::Result<Left> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    // SAFETY: asks who runs this, and cannot fail
-    channels.make(id, unsafe { libc::getuid() }, config.group)?;
+    let mark = config.disks.join(format!("{id}.folder"));
+    gone(&mark)?;
+    symlink(&folder, &mark)?;
+    channels.make(id, config.group)?;
     let held = File::open(&folder)?;
     hold(&held)?;
-    match fs::remove_file(&disk) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    Ok(Left { folder, disk, _held: held })
+    gone(&disk)?;
+    Ok(Left { folder, disk, mark, _held: held })
 }
 
 async fn take(asked: &mut UnixStream, head: &[u8], size: u64, disk: &Path) -> io::Result<()> {

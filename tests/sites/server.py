@@ -54,7 +54,8 @@ while True:
     b = f.read()
     if b: print(b.split(b'\\r\\n\\r\\n', 1)[1].decode(), flush=True)
 """
-WITHIN, KEPT = "/run/commonty-site-servers", "/var/lib/commonty-site-servers"
+WITHIN = "/run/commonty-site-servers"
+KEPT = "/var/tmp/systemd-private-*-commonty-site-server*/tmp"
 
 
 def begin(one, word):
@@ -73,7 +74,7 @@ def tell(one, path):
 
 
 def nothing_left(one):
-    box.wait_until_succeeds(f"! ls -d {WITHIN}/{one}* {KEPT}/{one}* 2>/dev/null", timeout=20)
+    box.wait_until_succeeds(f"! ls -d {WITHIN}/{one}* {KEPT}/{one}* 2>/dev/null | grep .", timeout=20)
 
 
 box.start()
@@ -99,7 +100,7 @@ with subtest("a server starts, answers, and reaches nothing"):
 
 with subtest("the box opened no port, and the archive's space is free"):
     t.assertEqual(box.succeed("ss -Htuln | sort"), ports)
-    box.succeed(f"test -z \"$(ls {KEPT})\"")
+    box.succeed(f"test -d {KEPT}", f"test -z \"$(ls {KEPT} | grep -v folder)\"")
 
 with subtest("nobody else asks for one or gets to one"):
     box.succeed("useradd --system other 2>/dev/null || true")
@@ -113,7 +114,7 @@ with subtest("the program and its VM are nobody's in particular"):
         status = box.succeed(f"cat /proc/{pid}/status")
         t.assertIn("CapEff:\t0000000000000000", status)
         t.assertIn("NoNewPrivs:\t1", status)
-        t.assertEqual(box.succeed(f"stat -c %U /proc/{pid}").strip(), "commonty-site-servers")
+        t.assertIn(int(box.succeed(f"stat -c %u /proc/{pid}")), range(61184, 65520))
         # a network of its own, with nothing in it but itself
         t.assertNotEqual(box.succeed(f"readlink /proc/{pid}/ns/net"), box.succeed("readlink /proc/1/ns/net"))
 
@@ -129,6 +130,28 @@ with subtest("a second runs beside it, a third is not taken"):
     t.assertEqual(json.loads(said("b", 2))["word"], "second")
     again = json.loads(said("a", 3))
     t.assertEqual((again["word"], again["kept"]), ("first", "true"))
+
+with subtest("each is a user of its own, who gets to no other's"):
+    owns = {one: box.succeed(f"stat -c %u {WITHIN}/{one * 64}").strip() for one in "ab"}
+    t.assertNotEqual(owns["a"], owns["b"])
+    starters = box.succeed("getent group commonty-site-starters | cut -d: -f3").strip()
+    as_a = f"setpriv --reuid {owns['a']} --regid {owns['a']} --groups {starters} --"
+    box.succeed(f"{as_a} ls {WITHIN}/{'a' * 64}")
+    for no in (f"ls {WITHIN}", f"ls {WITHIN}/{'b' * 64}", f"mv {WITHIN}/{'b' * 64} {WITHIN}/x", f"python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{WITHIN}/{'b' * 64}/vsock.sock')\""):
+        said_ = box.fail(f"{as_a} {no} 2>&1")
+        t.assertRegex(said_, "ermission denied|not permitted")
+
+with subtest("one that is killed leaves nothing either"):
+    tell("b", "close")
+    nothing_left("b")
+    begin("e", "third")
+    t.assertEqual(json.loads(said("e", 1))[0], "up")
+    owner = box.succeed(f"stat -c %u {WITHIN}/{'e' * 64}").strip()
+    box.succeed(f"pkill -KILL -U {owner}")
+    t.assertEqual(said("e", 2), "ended")
+    nothing_left("e")
+    begin("b", "second")
+    t.assertEqual(json.loads(said("b", 1))[0], "up")
 
 with subtest("it is gone with whoever asked, and with itself"):
     tell("b", "close")

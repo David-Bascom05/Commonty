@@ -134,17 +134,16 @@ say so. The others need nothing.
 - **Reached** (`core/sites/box/src/channel.rs`; the box's program does not use it
   yet) over the VM's own vsock, whose host side is a Unix socket (decided by
   David 2026-12-28): the box opens no port. Each deployment's VM has a folder of
-  its own for it. The VM's user makes the socket there and lets the
-  sites program's group connect once the server answers; nobody else can look
-  inside. The box only ever
-  connects: the hypervisor hands a guest that connects outwards to a file beside
+  its own for it. The VM's user makes the socket there and lets the sites
+  program's group connect once the server answers; nobody else can look inside,
+  the users of other servers neither. The box only ever connects: the hypervisor hands a guest that connects outwards to a file beside
   the socket, none is ever made, and the sites program could not make one. What
   is in the folder is taken for a stranger's, so a link there is not followed. A
   VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
   carries 100 MB in and 1 GB out.
 
-- **Started** (`core/sites/box/src/vm.rs`) by a program of its own for each server, `commonty-site-server`.
-  The sites program, which strangers talk to, starts no VM: it asks on a local
+- **Started** (`core/sites/box/src/vm.rs`) by a program of its own for each
+  server, `commonty-site-server`. The sites program, which strangers talk to, starts no VM: it asks on a local
   socket and hands over the archive. The starter needs no root, and the VM lasts
   as long as that connection, so nothing runs on when either program is gone.
   The VM has the guest's system and its archive, both read-only, and no network
@@ -154,10 +153,10 @@ say so. The others need nothing.
 
 - **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
   program for each connection to a socket that only the sites program may open,
-  16 at once at most. All run as one user that is nobody's otherwise, without a
+  16 at once at most. Each runs as a user of its own, made for it, without a
   capability, a network or a device but `/dev/kvm`. A server has one processor
-  and 512 MB; the program that holds its VM is stopped past 256 MB more. Archives
-  a stopped box left behind are cleared at its next start.
+  and 512 MB; the program that holds its VM is stopped past 256 MB more. What
+  one leaves behind, also one that was killed, goes with its unit.
 
 - **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for
   all servers, read-only and booted anew each time, with Node 24 as the workflow
