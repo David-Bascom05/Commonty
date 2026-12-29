@@ -308,20 +308,9 @@ export const files = {
         const lines = (t) => { const only = t.readers.filter((n) => !t.change.includes(n)); return [t.change.length ? `Can open and change: ${t.change.join(", ")}` : "", only.length ? `Can only open: ${only.join(", ")}` : ""].filter(Boolean); };
         for (const t of to) { const who = lines(t).join("\n"); by.set(who, [...(by.get(who) ?? []), t]); }
         say.replaceChildren(...[...by.values()].flatMap((some) => [el("b", { className: "fs-who", text: some.map((t) => t.name).join(", ") }), ...lines(some[0]).map((text) => el("span", { className: "fs-who", text }))]),
-          el("span", { className: "fs-who", text: "You can take it back. Who opened it may keep a copy." }));
+          el("span", { className: "fs-who", text: "It can be deleted there again. Who opened it may keep a copy." }));
         yes.disabled = false; yes.focus();
       }, (e) => { p.close(); fail(e); });
-    };
-    // out of the space again: what this person put there, and that alone
-    const takeBack = (l) => {
-      const s = currentSpace();
-      store.who(l, s.id).then(async ({ mine: files, others }) => {
-        if (!files.length) { fail("Only who added it can take it back"); return; }
-        const { confirmPopup } = await import("../../kit/popup.js");
-        confirmPopup({ title: `Take ${l.length === 1 ? base(l[0].name) : l.length} back from ${s.title}?`, yes: "Take back", danger: true,
-          text: [l.some((t) => t.folder) ? `${files.length} ${files.length === 1 ? "file" : "files"}.` : "", "It is deleted there for everyone, for good. Who opened it may keep a copy.", others ? "What others added stays." : ""].filter(Boolean).join(" "),
-          onyes: () => { picked.clear(); store.takeBack(files, s.id); } });
-      }).catch(fail);
     };
     // a change to a space's file that somebody else deleted or renamed before it
     // could go there. It waits, seen wherever one is in Files, until it is told where to go
@@ -360,7 +349,6 @@ export const files = {
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
-        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : []),
         ...(deletes() ? ["-", { label: "Delete", icon: "trash", danger: true, onpick: remove }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
