@@ -21,12 +21,12 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { onlyHere, sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
-import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
+import { filterBody, findable, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
 import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
 import { stand } from "./stand.js";
 import { base64, files, isOwn, ownName } from "./files.js";
-import { addressIn, filling, goes, isStatus, joined, kindOf, namesOf, numbered, stageOf, STAGES, toneOf, typed } from "./grid.js";
+import { addressIn, filling, goes, isStatus, isWriter, joined, kindOf, namesOf, numbered, stageOf, STAGES, stamped, toneOf, typed, writersIn } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
 import { turned } from "./turned.js";
 import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
@@ -62,7 +62,8 @@ import { daysFor, say } from "../../shared/editor/dates.js";
 import { boxed, boxes, depths, over } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
-const ask = (action) => invoke("pages", { action });
+// (a time in a table is on the day of the person's own clock)
+const ask = (action) => invoke("pages", { action: action.do === "db_read" ? { ...action, ahead: -60 * new Date().getTimezoneOffset() } : action });
 const openMenu = menus(fail);
 
 // edits go one command per animation frame, for the page they were made on
@@ -314,6 +315,14 @@ document.addEventListener("keydown", (e) => {
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const dayOf = (c) => (c && c.date != null ? new Date(c.date).toISOString().slice(0, 10) : "");
 
+// the names of those who made or changed the rows; `again` draws once more when they are known
+function whoWrote(d, again) {
+  const on = d.columns.filter(isWriter), all = Map.groupBy(on.flatMap((c) => d.rows.map((r) => r.cells[c.id])).filter((v) => v?.peer != null && !v.mine), (v) => v.page);
+  writersIn(d, who.peer);
+  if (all.size) Promise.all([...all].map(([page, l]) => who.load(page, { peers: l.map((v) => v.peer) }))).then((l) => { if (l.some(Boolean)) again(); });
+  return d;
+}
+
 async function dbEdit(page, edits) {
   try { cameBack(await ask({ do: "db_edit", page, edits })); } catch (e) { fail(e); throw e; }
 }
@@ -347,6 +356,7 @@ function cellSeen(col, v, state) {
   if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
   if (kindOf(col) === "id") return numbered(col, v);
   if (dressed(col)) return inWords(col, v);
+  if (v.moment != null) return `${dayName(v.moment / 1000)}, ${clock(v.moment / 1000)}`;
   if (v.at) return whenSeen(v);
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return namesOf(v).join(", ") || null;
@@ -404,6 +414,7 @@ function cellInput(page, col, row, state) {
   // one of a later version is read, and never written
   if (col.unknown) return el("span", { className: "dbval" }, cellSeen(col, cell, state));
   const kind = kindOf(col);
+  if (stamped(col)) return el("span", { className: "dbval" }, cellSeen(col, cell, state));
   if (kind === "files") return filesCell(page, col, row, save, (f) => { put = f; });
   if (kind === "people") {
     const known = () => people.now() ?? [];
@@ -693,7 +704,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   const area = el("div");
   const read = async () => {
     await cells.saved;
-    return joined(await ask({ do: "db_read", page, inside, view: state.view, find: state.find, also: state.made }));
+    return whoWrote(joined(await ask({ do: "db_read", page, inside, view: state.view, find: state.find, also: state.made })), () => drawTables(page));
   };
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
@@ -857,7 +868,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const i = state.laid.findIndex((x) => x.id === c.id), wide = () => Math.round(cellsOf(c.id)[0].getBoundingClientRect().width), by = (n) => keep({ [`wide/${c.id}`]: Math.min(WIDE, Math.max(NARROW, wide() + n)) });
     return [
       { label: "Count or sum", onpick: () => sums(anchor, c) },
-      ...(["number", "date", "checkbox"].includes(c.type) || LINKED[kindOf(c)] ? [] : [{ label: "Wrap text", checked: now().wrap?.[c.id] === true, onpick: () => keep({ [`wrap/${c.id}`]: now().wrap?.[c.id] ? null : true }) }]),
+      ...(["number", "date", "checkbox"].includes(c.type) || stamped(c) || LINKED[kindOf(c)] ? [] : [{ label: "Wrap text", checked: now().wrap?.[c.id] === true, onpick: () => keep({ [`wrap/${c.id}`]: now().wrap?.[c.id] ? null : true }) }]),
       ...(i > 0 ? [{ label: "Freeze up to here", checked: now().freeze === c.id, onpick: () => keep({ freeze: now().freeze === c.id ? null : c.id }) }] : []),
       { label: "Width", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
       ...(i > 0 ? [{ label: "New column left", onpick: () => insert(anchor, c, false) }] : []), { label: "New column right", onpick: () => insert(anchor, c, true) },
@@ -974,7 +985,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   let panel = null;
   const filters = async () => {
     const { popover } = await import("../../kit/popover.js");
-    const p = panel = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: filtered }) });
+    const p = panel = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => findable(state.columns), options: () => state.options, done: filtered }) });
     [...(p?.el.querySelectorAll("c-field input") ?? [])].at(-1)?.focus(); // (closed by a second press: none)
   };
   const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: filters });
@@ -1126,11 +1137,11 @@ function rowFields({ db, id, form }) {
   const draw = async () => {
     owed = true;
     await cells.saved;
-    const made = cells.made, d = joined(await ask({ do: "db_read", page: db, ...(form ? { form } : { row: id }), inside: true }));
+    const made = cells.made, d = whoWrote(joined(await ask({ do: "db_read", page: db, ...(form ? { form } : { row: id }), inside: true })), () => draw().catch(fail));
     if (!d.rows.length) return;
     // what is worked out follows all the same
     if (busy()) {
-      for (const c of d.columns.filter((x) => x.type === "formula" || x.type === "rollup")) box.querySelector(`[data-column="${CSS.escape(c.id)}"] .dbval`)?.replaceWith(cellInput(db, c, d.rows[0], { put: put(c) }));
+      for (const c of d.columns.filter((x) => x.type === "formula" || x.type === "rollup" || stamped(x))) box.querySelector(`[data-column="${CSS.escape(c.id)}"] .dbval`)?.replaceWith(cellInput(db, c, d.rows[0], { put: put(c) }));
       return;
     }
     if (made !== cells.made) { setTimeout(draw); return; }

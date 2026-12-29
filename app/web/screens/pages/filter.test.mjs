@@ -47,3 +47,10 @@ test("a row has the colour of the first condition that holds", () => {
   const h = (how, value, v) => holds({ how, value }, {}, v);
   assert.deepEqual([h("is", "a", ["b", "a"]), h("not", "a", null), h("has", "ZO", [{ id: "1", name: "Zoe" }]), h("below", { date: 5 }, { date: 4 }), h("above", 1, "2"), h("off", null, null), h("later", 1, 1)], [true, true, true, true, false, true, false]);
 });
+
+test("the time a row was made is asked for as a day, and who made it not at all", async () => {
+  const { findable } = await import("./filter.js"), at = { id: "t", type: "text", as: "madeat" }, by = { id: "w", type: "text", as: "madeby" };
+  assert.deepEqual(howsOf("madeat"), howsOf("date"));
+  assert.deepEqual(findable([at, by]), [at]);
+  assert.deepEqual(given([{ prop: "t", how: "is", value: { date: 0 } }], [at]), [], "a new row is not given one");
+});

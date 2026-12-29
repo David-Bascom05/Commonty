@@ -618,6 +618,13 @@ keeps Owner.
   row's is not given again. Two devices apart can give the same number: the next
   change of rows or columns gives all but one of them a new one, on every device
   the same.
+- When a row was made or changed last, and by whom, are columns of `text` with
+  `as` "madeat", "madeby", "changedat" or "changedby" (`pages_stamps.rs`). Only
+  the kind is stored: the table's history says the rest, and for a row with a
+  page of its own that page's last change too, once this device has the page.
+  An ID the app gives is no change. An older version shows an empty column of
+  text; a word typed there is passed over. A name is known only to the window,
+  so rows are not filtered or put in order by who.
 - A button is a column of `text` with `as` "button" and `sets`, up to 10
   `{ prop, value }`; its own cells stay empty. A press writes those cells of its row
   as if they were typed, `{ "today": true }` as the day it is pressed.
@@ -1533,7 +1540,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 193 are the same, 48 differ, 56 are missing. A pull request that closes
+297 lines: 193 are the same, 49 differ, 55 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1912,7 +1919,7 @@ then the rest from the top.
 | Formula | differs | smaller: no let, ifs, style, links or people |
 | Link to another table | differs | no limit to a single row |
 | Sum of linked rows | same |  |
-| Made at, made by, changed at, changed by | missing |  |
+| Made at, made by, changed at, changed by | differs | No filter and no order by who; both by time |
 | Button | differs | sets cells of its row; adds no pages and opens none |
 | ID | same |  |
 | Place | missing |  |
