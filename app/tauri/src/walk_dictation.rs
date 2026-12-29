@@ -155,3 +155,22 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
         _ => Err("not something Dictation does".into()),
     }
 }
+
+/// The real command (rewrite.rs), and a made-up model of this device that knows one sentence
+pub fn rewrite(action: &Value) -> Result<Value, String> {
+    use commonty_monty::backend::{Generate, GenerateError, GenerateRequest, Generation};
+    struct Made;
+    impl crate::monty::Answers for Made {
+        fn who(&self) -> commonty_app_ai::by::By {
+            commonty_app_ai::by::By::Device(None)
+        }
+    }
+    impl Generate for Made {
+        fn generate(&self, r: &GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+            let text = if r.prompt.ends_with("<text>it are late.</text>") { "It is late." } else { "" };
+            Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })
+        }
+    }
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    crate::rewrite::command(&TURN, &Made, action)
+}

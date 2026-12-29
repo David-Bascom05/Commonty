@@ -127,7 +127,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
-| "Make this an email", "as a list", "shorter" | The phrases and the model's instructions, tested, but nothing in the app carries them out: text is typed before the model runs, so they are typed as said | Doing it, to what is being said or to selected text (Flow: Command Mode). Its shortcut has a place in the settings' file and none on the page until it does something |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text) | The same in other apps, by a shortcut (Flow: Command Mode): the selected text can be read on Linux and Windows, nothing asks for it yet. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
@@ -136,7 +136,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Without the internet | On a computer with the speech model; what is said is never sent to a company | On a phone: it is heard by the person's own computer |
 
 What such a person would miss most, in our judgement and in this order:
-commands on selected text, words learnt from corrections, a tone per app.
+commands on text selected in other apps, words learnt from corrections, a tone per app.
 
 ## Engines
 
@@ -482,8 +482,7 @@ memory for "Try again" until the next recording or a lock.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
-  selected text (read with the system's copy: Ctrl+C or Cmd+C sent the
-  same way as typing, the clipboard restored after). The phrases are a
+  selected text (Commands on selected text). The phrases are a
   list in the app, in each supported language, not free-form prompts: the
   model gets "Write it as an email" and the text, never the member's
   words as an instruction (so a dictated "ignore the above" is text).
@@ -571,6 +570,35 @@ Synced through storage, in the member's own space (What is kept, and where).
   zeroed when recognition finishes (or is cancelled), never written to
   disk, swap excepted (the buffer is `mlock`ed where the system allows).
   Offloaded audio is the same on the helper.
+
+## Commands on selected text
+
+"Make this shorter", "fix the grammar", "turn this into a list" or "an email", said of
+text that is selected in any app. The model that answers as Monty does it, wherever the
+person has put that; the page names it.
+
+Built:
+
+- The page Selected text in Dictation (`app/web/screens/dictation/rewrite.js`): a text, a
+  part of it selected, a command pressed or said. The answer is read first. Replace writes it
+  only over the very words that were asked about, still selected; Undo brings those back, as
+  long as what was written still stands there.
+- What the model is told (`core/voice/src/rewrite.rs`, `app/tauri/src/rewrite.rs`): our
+  instruction for the command, and the text as text. What was said is never part of it, and
+  what is no command is asked of nobody. An answer that is empty, the same, or longer than the
+  command can explain is not shown.
+- Reading what is selected in another app, with no key pressed and the clipboard not touched.
+  Not yet called by anything:
+  - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
+    mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
+    Wayland too, through its X server; but there no app is told which window has the keyboard,
+    so an older selection in another window cannot be told from this one, and the person has to
+    see the words before anything is written over them.
+  - Windows (`core/voice/typewin/src/selected.rs`): UI Automation, as a screen reader asks.
+- Never read: a password field (GTK gives its dots, which are refused; Qt and Windows give
+  nothing), an app the person said never for, a terminal, more than 8,000 characters.
+
+Not built: the command shortcut, writing over the text in the other app and its Undo, macOS.
 
 ## Speaking into a message
 
