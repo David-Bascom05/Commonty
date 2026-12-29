@@ -128,12 +128,15 @@ export function options(link, changed) {
   return p;
 }
 
-// a link to these things of `app`, copied, with its options; `made`: how it is made, `opens` and `until`
-export async function linkPopup(app, from, made = {}) {
+// a link to these things of `app`, copied, with its options; `made`: how it is made, `opens`, `until` and
+// `pin`; `then`: once it is made. False: it was not
+export async function linkPopup(app, from, made = {}, then = null) {
   try {
     const r = await ask({ do: "make", app, from, ...made });
     const l = r.links.find((x) => x.id === r.made);
+    then?.();
     options(l);
     await copyLink(l);
-  } catch (e) { fail(e); }
+    return true;
+  } catch (e) { fail(e); return false; }
 }

@@ -25,6 +25,10 @@ pub fn links(action: &Value) -> Result<Value, String> {
     let mut made = Value::Null;
     match action["do"].as_str() {
         Some("make") => {
+            // the walk's Cafe asks for the PIN each time (walk_passwords.rs)
+            if action["from"][0] == "item/33333333-3333-4333-8333-333333333333" && action["pin"] != "123456" {
+                return Err("wrong PIN".into());
+            }
             let mut l = link("2", &action["app"], &action["from"], "sending");
             if action["opens"] == 1 {
                 (l["times"], l["until"], l["adds"]) = (json!(1), action["until"].clone(), json!(false));

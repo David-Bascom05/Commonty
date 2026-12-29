@@ -3723,6 +3723,11 @@ fn desktop() -> Vec<Step> {
         s("PasswordsMore", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'more' } }).then(() => m.go('home')))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsTwoItems", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelectorAll('c-listitem').length === 2"),
         s("PasswordsArrowDown", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Cafe'"),
+        // a link to one that asks for the PIN each time: a wrong one makes none
+        s("PasswordsLinkPin", "__w.world({ needsPin: true }).then(() => document.querySelector('.pw-link button').click())", "=!!document.querySelector('.c-popup c-pin#link-pin') && !document.querySelector('.lk-popup')"),
+        s("PasswordsLinkPinWrong", "__w.type('#link-pin input', '654321'); __w.click('.c-popup-foot button', 'Copy link')", "=document.body.innerText.includes('wrong PIN') && document.querySelector('#link-pin input')?.value === '' && !document.querySelector('.lk-popup')"),
+        s("PasswordsLinkPinRight", "__w.type('#link-pin input', '123456'); __w.click('.c-popup-foot button', 'Copy link')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && document.querySelectorAll('.c-popup').length === 1"),
+        s("PasswordsLinkPinEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && !!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsArrowUp", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep

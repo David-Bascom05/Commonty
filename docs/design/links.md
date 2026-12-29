@@ -287,6 +287,9 @@ unless the person chooses another end.
   copy lie in the account's storage, outside the Passwords lock, until it was
   opened, ended or is past its end. The window where the link is made says so.
 - Each link is for one person: "Copy a link" makes a new one each time.
+- An entry that asks for the PIN each time it is filled asks for it here too,
+  in the app's own part, so no window makes such a link without. A phone asks
+  in its own way.
 - The page first says that it opens once, and only its button opens it. A
   browser makes up a number for its opening and gets the content again with it
   for ten minutes, should an answer be cut short. The door writes the opening
@@ -305,6 +308,7 @@ unless the person chooses another end.
 | Threat | Test |
 | --- | --- |
 | It opens twice: two at once, a restart, another browser | `a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more` |
+| Someone at an unlocked computer sends themselves an entry that asks for the PIN each time | `app/passwords/tests/links.rs`, `a_password_opens_once_and_is_gone` |
 | More than the login is given; a link to a secret stays open; its owner is not told | `a_password_opens_once_and_is_gone` (`app/passwords/tests/links.rs`) |
 | Looking at the page uses it up | `tests/links/page.mjs`, `once` |
 

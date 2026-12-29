@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 const DIR: &str = ".commonty/links/";
 const MIB: u64 = 1 << 20;
@@ -82,7 +83,8 @@ pub enum Action {
     On {},
     /// A link to `from`, by the names the app shows, or the one there is.
     /// `opens`: how many may open it, each once; 0 for any number. That and the
-    /// end it has from the start.
+    /// end it has from the start. `pin`: for what asks for the device PIN each
+    /// time it is given.
     Make {
         app: String,
         from: Vec<String>,
@@ -90,6 +92,8 @@ pub enum Action {
         opens: u32,
         #[serde(default)]
         until: u64,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
     },
     /// `until`: seconds since 1970, 0 for no end. `password`: in Unicode's NFC
     /// form, none for none. `adds`: whoever opens it may add files.
@@ -381,7 +385,7 @@ impl Device {
         let mut made = None;
         match action {
             Action::List {} | Action::On {} => {}
-            Action::Make { app, from, opens, until } => {
+            Action::Make { app, from, opens, until, pin } => {
                 if *opens > commonty_links::opens::MOST_OPENS || *until > 0 && *until <= now() {
                     return Err("A link cannot be made so".into());
                 }
@@ -396,6 +400,9 @@ impl Device {
                 }
                 if wants.len() > MOST_FILES {
                     return Err(format!("A link shows at most {MOST_FILES} files"));
+                }
+                if crate::hooks::link_asks(self, app, from)? {
+                    self.ask_again(pin)?;
                 }
                 let there = self.link_records(&seen)?;
                 // one that opens once is for one person: the next gets its own

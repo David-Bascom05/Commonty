@@ -44,6 +44,9 @@ impl Service for Passwords {
     fn links_open_so_often(&self) -> bool {
         true
     }
+    fn link_asks(&self, device: &Device, from: &[String]) -> Result<bool, String> {
+        passwords_links::asks(device, from)
+    }
 }
 
 /// Passwords, told what the device does (commonty_app_device::hooks)

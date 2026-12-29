@@ -76,6 +76,20 @@ fn a_password_opens_once_and_is_gone() {
     // the other one still opens, once
     assert!(opened(w.site, &at_two, None).is_ok());
     assert_eq!(opened(w.site, &at_two, None).err(), Some(404));
+
+    // one that asks for the PIN each time asks for it here too, and with less
+    // there is no link
+    until("Passwords is open again", || d.passwords(&json!({ "do": "start", "pin": PIN })).ok());
+    let safe = pw(json!({ "do": "save", "item": { "type": 1, "name": "Safe", "reprompt": 1, "login": { "username": "ana", "password": "made-up-3" } } }));
+    let give = |pin: Value| act(json!({ "do": "make", "app": "passwords", "from": [format!("item/{}", safe["id"].as_str().unwrap())], "opens": 1, "pin": pin }));
+    let there = || act(json!({ "do": "list" })).unwrap()["links"].as_array().unwrap().len();
+    let before = there();
+    for pin in [Value::Null, json!(""), json!("000000")] {
+        assert!(give(pin.clone()).is_err(), "{pin}");
+    }
+    assert_eq!(there(), before);
+    assert!(give(json!(PIN)).unwrap()["made"].is_string());
+    assert_eq!(there(), before + 1);
     d.lock(Why::Asked);
     w.rt.shutdown_background();
 }

@@ -8,7 +8,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, toast, go, size, take, when, isOpen } from "../../app.js";
+import { invoke, fail, toast, go, size, status, take, when, isOpen } from "../../app.js";
 import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings, setUpApps } from "./settings.js";
@@ -33,7 +33,26 @@ const ask = (action) => invoke("passwords", { action });
 // a link to one entry for someone without Commonty: it opens once, and not after a week
 let linking = false;
 const WEEK = 7 * 86400;
-const linkFor = (r) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("passwords", [`item/${r.id}`], { opens: 1, until: Math.floor(Date.now() / 1000) + WEEK }); };
+function linkFor(r) {
+  linksWith({ invoke, fail, size, when, go });
+  const make = (pin, then) => linkPopup("passwords", [`item/${r.id}`], { opens: 1, until: Math.floor(Date.now() / 1000) + WEEK, pin }, then);
+  // one that asks for the PIN each time it leaves Commonty. A device without a PIN asks in its own way
+  if (!r.reprompt || !status?.needsPin) return make(null);
+  const pin = el("c-pin", { id: "link-pin", label: "Device PIN" });
+  let busy = false;
+  const copy = async () => {
+    if (busy) return;
+    if (!pin.complete) { pin.focus(); return; }
+    const typed = pin.value;
+    pin.value = "";
+    busy = true;
+    if (!await make(typed, () => p.close())) pin.focus();
+    busy = false;
+  };
+  pin.addEventListener("keydown", (e) => { if (e.key === "Enter") copy(); });
+  const p = popup({ title: `Copy a link to ${r.name}`, body: pin, foot: [el("c-button", { label: "Copy link", onclick: copy })] });
+  pin.focus();
+}
 
 // what the screen holds while open: drawn from it at once, refreshed behind
 let data = null;
