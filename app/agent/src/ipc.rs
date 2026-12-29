@@ -597,6 +597,43 @@ mod win {
 mod tests {
     use super::*;
 
+    // The app locks while a program is connected and silent, as a browser is
+    // between two questions: its connection ends at once, and nobody waits for
+    // the program to say something first
+    #[test]
+    fn a_silent_connection_is_cut_at_once() {
+        let _tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let path = _tmp.path().join("agent").join("agent.sock");
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\commonty-agent-cut-{}", std::process::id()));
+        let l = Listener::bind(&path).unwrap();
+        let p2 = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        // gone by itself after a while, so that a cut that waits for it ends too
+        let program = std::thread::spawn(move || {
+            let s = connect(&p2).unwrap();
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            drop(s);
+        });
+        let (mut s, _) = l.accept().unwrap();
+        let closer = s.closer();
+        let reader = std::thread::spawn(move || {
+            let read = s.read(&mut [0u8; 8]);
+            (matches!(read, Ok(0) | Err(_)), s)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let t0 = std::time::Instant::now();
+        closer.close();
+        let (ended, s) = reader.join().unwrap();
+        let took = t0.elapsed();
+        drop(s);
+        let _ = tx.send(());
+        program.join().unwrap();
+        assert!(ended);
+        assert!(took < std::time::Duration::from_secs(2), "cut only after {took:?}");
+    }
+
     // A program killed while its request is served: the app sees it gone
     // (its work is stopped, server.rs), and not before
     #[test]
