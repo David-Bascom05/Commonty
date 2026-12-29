@@ -1673,7 +1673,7 @@ function sendSoon(message) {
   shown = toast("Sending", "", it.undo);
   undo = it.undo;
   // not kept: an app that ends now opens on the draft
-  kept.then((is) => { if (!is && !writing && outgoing.includes(it)) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); });
+  kept.then((is) => { if (!is && !writing && outgoing.includes(it)) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); }); // it is under Drafts all the same
 }
 // What waits because the mail service gave no answer goes by itself: tried soon
 // after an unlock and once the app is online again, then ever more seldom
