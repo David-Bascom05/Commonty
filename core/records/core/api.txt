@@ -251,6 +251,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn waits(&self) -> b
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, mut ops: Vec<Op>) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn writes_on(&mut self, logs: BTreeSet<LogId>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn head_id(head: &[u8]) -> Option<Hash>

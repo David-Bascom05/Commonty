@@ -110,6 +110,8 @@ pub struct Replica<D: Disk, S: Seal> {
     loose: bool,
     /// see [`Replica::still_here`]
     still: BTreeSet<LogId>,
+    /// see [`Replica::writes_on`]
+    on: BTreeSet<LogId>,
     /// see [`Replica::find_lacking`]
     lacking: BTreeMap<LogId, u64>,
     /// see [`Replica::shut_out`]
@@ -127,7 +129,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new(), again: BTreeSet::new(), let_go: BTreeSet::new() };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), on: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new(), again: BTreeSet::new(), let_go: BTreeSet::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -518,7 +520,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             })
             .collect();
         // nor may it hide what a writer since removed wrote and this device
-        // shows: that one is not here to make it again
+        // shows: that one is not here to make it again. One that writes on under
+        // another log is, and must, or this device stays apart from the others
+        // for good
         let hides = |log: &LogId| {
             let covered = count(&base.checkpoint.frontier, log);
             let floor = base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
@@ -529,7 +533,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let counted = base.checkpoint.frontier.values().fold(0, |sum: u64, h| sum.saturating_add(h.count));
         let most = rules::most_num(counted.saturating_sub(1), &[], self.closed());
         let numbered = base.checkpoint.frontier.values().all(|h| h.num <= most);
-        numbered && rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
+        numbered && rules::vouched(&words) && !self.access.removed().any(|(log, _)| !self.on.contains(log) && hides(log))
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes
@@ -550,6 +554,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// word in the old one is as good as ever
     pub fn still_here(&mut self, logs: BTreeSet<LogId>) {
         self.still = logs;
+    }
+
+    /// Those of them whose device has come back since and writes on under a log
+    /// that is open: what a checkpoint leaves out of theirs it makes again. One
+    /// that was silent for long may never
+    pub fn writes_on(&mut self, logs: BTreeSet<LogId>) {
+        self.on = logs;
     }
 
     pub fn set_access(&mut self, access: Access) {

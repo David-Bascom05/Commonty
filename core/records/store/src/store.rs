@@ -334,7 +334,10 @@ impl Store {
     /// moved to another, while that device is listed still. Not those removed
     /// by hand
     pub(crate) fn tell_still_here(&mut self) {
-        let still = self.chain.aside.iter().filter(|log| self.chain.signers.get(*log).is_some_and(|s| (self.accepts)(s) == Standing::Now)).copied().collect();
+        let still: BTreeSet<LogId> = self.chain.aside.iter().filter(|log| self.chain.signers.get(*log).is_some_and(|s| (self.accepts)(s) == Standing::Now)).copied().collect();
+        let open: BTreeSet<_> = self.chain.access.open().filter_map(|log| self.chain.signers.get(log)).collect();
+        let on = still.iter().filter(|log| self.chain.signers.get(*log).is_some_and(|s| open.contains(s))).copied().collect();
+        self.replica.writes_on(on);
         self.replica.still_here(still);
     }
 

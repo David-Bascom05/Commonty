@@ -828,10 +828,12 @@ fn a_member_who_vouches_writes_no_ones_count() {
 }
 
 /// A checkpoint vouched for is not taken where it would hide what a writer
-/// since removed wrote: that one is not here to make it again
+/// since removed wrote: that one is not here to make it again. Nor is one that
+/// is listed still but was silent for long. One that writes on under another
+/// log is: refused, those on the checkpoint and this device would stay apart
 #[test]
 fn a_vouched_checkpoint_hides_nothing_of_a_removed_one() {
-    let took = |wrote: bool| {
+    let took = |wrote: bool, silent: bool, back: bool| {
         let mut acc = access(&[A, B, H]);
         let mut a = device(A, &acc);
         let mut gone = Liar::new(B);
@@ -853,10 +855,14 @@ fn a_vouched_checkpoint_hides_nothing_of_a_removed_one() {
         head.raw(&cp.manifest());
         acc.vouch(cp.id(), vec![H]);
         a.set_access(acc);
+        a.still_here(silent.then_some(B).into_iter().collect());
+        a.writes_on(back.then_some(B).into_iter().collect());
         a.start_from_head(&head.0, |_| None)
     };
-    assert!(took(false), "the history does not say what it should");
-    assert!(!took(true), "taken, and what the removed one wrote is hidden");
+    assert!(took(false, false, false), "the history does not say what it should");
+    assert!(!took(true, false, false), "taken, and what the removed one wrote is hidden");
+    assert!(!took(true, true, false), "taken, and what one silent for long wrote is hidden");
+    assert!(took(true, true, true), "refused, though that one writes on");
 }
 
 /// The first box's list lacks a writer for a while, and is taken as it is. What
