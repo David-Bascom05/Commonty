@@ -202,7 +202,9 @@ app, is off for 200 days while the person goes on elsewhere, and comes back.
 Nothing it had not sent is lost, and nothing old takes the place of something
 newer. The
 same for a member of a shared space (`away/member.rs`), from which another
-member is taken out meanwhile.
+member is taken out meanwhile. The new device an Android phone, on an
+emulator: `phone.rs` with `tests/android/lost.sh`, once a day in
+`.github/workflows/android-lost.yml`, which opens an issue when it fails.
 
 ## How it is built
 
@@ -1456,7 +1458,11 @@ sync). Three rules, each a test:
    bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
-   a kept copy can never be another version's. Library files (pictures,
+   a kept copy can never be another version's. What an app cannot open
+   without (`keep_always`: Passwords' records, not its attachments) never
+   makes room for others while it is current, and is not counted in the
+   32 MB; read from what is Kept on this device it is copied here, so letting
+   go of that does not take it away. Library files (pictures,
    videos, documents) are kept only as Kept on this device says, and in the
    apps' own bounded caches.
    After each sync the small state files that changed are fetched in the

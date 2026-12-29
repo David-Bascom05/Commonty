@@ -64,6 +64,7 @@ crate: pub mod retention_rpc
 crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
+crate: pub mod shelf
 crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
@@ -178,6 +179,7 @@ crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Linux
 crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Mac
 crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Phone
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Tv
 crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unknown
 crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Windows
 crate::adding: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Offer
@@ -198,6 +200,18 @@ crate::adding: pub fn new_short_code() -> Result<String, Error>
 crate::adding: pub fn post_offer(code: &str, offer: &Offer, mailbox: &dyn PieceStore) -> Result<(), Error>
 crate::adding: pub fn read_offer(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Offer>, Error>
 crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
+crate::adding: pub mod tv
+crate::adding::tv: pub const LETTER_MOST: usize
+crate::adding::tv: pub fn ask(dir: &Path, code: &str, name: &str, key: &dyn DeviceKey, mailbox: &dyn PieceStore) -> Result<Ask, Error>
+crate::adding::tv: pub fn challenge(code: &str, asking: &Asking, mailbox: &dyn PieceStore) -> Result<(), Error>
+crate::adding::tv: pub fn check(code: &str, asking: &Asking, offer: &Offer, mailbox: &dyn PieceStore) -> Result<Option<String>, Error>
+crate::adding::tv: pub fn let_in(code: &str, asking: &Asking, offer: &Offer, letter: &[u8], mailbox: &dyn PieceStore) -> Result<(), Error>
+crate::adding::tv: pub fn letter(ask: &Ask, offer: &Offer, key: &dyn DeviceKey, mailbox: &dyn PieceStore) -> Result<Option<Vec<u8>>, Error>
+crate::adding::tv: pub fn look(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Asking>, Error>
+crate::adding::tv: pub fn new_code() -> Result<String, Error>
+crate::adding::tv: pub fn post_offer(code: &str, offer: &Offer, mailbox: &dyn PieceStore) -> Result<(), Error>
+crate::adding::tv: pub fn read_offer(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Offer>, Error>
+crate::adding::tv: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
@@ -732,6 +746,7 @@ crate::client: pub struct Client :: pub clock: Option<u64>
 crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
 crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration>
+crate::client: pub struct Client :: pub keep_always: Vec<String>
 crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
 crate::client: pub struct Client :: pub keeps_elsewhere: bool
 crate::client: pub struct Client :: pub limit: Option<u64>
@@ -2591,6 +2606,24 @@ crate::shared_recovery: pub const PREFIX_SUFFIX:&str
 crate::shared_recovery: pub fn expired_commit(name:&str, proofs:Vec<Vec<u8>>, policy:&crate::time_evidence::Policy, allow_bootstrap:bool, read:&dyn Fn(&str) -> Vec<Vec<u8>>) -> bool
 crate::shared_recovery: pub fn name(bytes:&[u8]) -> Result<String, Error>
 crate::shared_recovery: pub fn owner(namespace:&str) -> [u8;32]
+crate::shelf: #[derive(Clone)] pub struct ShelfKey
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub bytes: Vec<u8>
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub name: String
+crate::shelf: impl ShelfKey
+crate::shelf: impl ShelfKey :: pub fn from_bytes(whole: Key) -> ShelfKey
+crate::shelf: impl ShelfKey :: pub fn item(&self, plain: &[u8]) -> Result<Item, Error>
+crate::shelf: impl ShelfKey :: pub fn name(&self, plain: &[u8]) -> String
+crate::shelf: impl ShelfKey :: pub fn open_item(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn open_list(&self, bytes: &[u8], seen: u64) -> Result<(u64, Vec<u8>), Error>
+crate::shelf: impl ShelfKey :: pub fn open_note(&self, bytes: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn random() -> Result<ShelfKey, Error>
+crate::shelf: impl ShelfKey :: pub fn seal_list(&self, number: u64, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn seal_note(&self, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn to_bytes(&self) -> Zeroizing<Key>
+crate::shelf: pub const LIST: &str
+crate::shelf: pub const MOST: usize
+crate::shelf: pub fn objects(f: &SharedFile) -> BTreeSet<Hash>
 crate::spot: pub fn answer(store: &dyn PieceStore, st: &Stripe, index: u32, leaf: u64) -> Option<Answer>
 crate::spot: pub fn blocks_in(st: &Stripe) -> u64
 crate::spot: pub fn challenge(store: &dyn PieceStore, st: &Stripe, index: u32, random: u64) -> bool
