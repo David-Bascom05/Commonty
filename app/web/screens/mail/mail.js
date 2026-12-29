@@ -595,6 +595,8 @@ function drawList(from = 0) {
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${idsOf(e).includes(screen.open) ? " on" : ""}${picked ? " picked" : ""}`, ariaPressed: screen.picked.size ? String(picked) : null,
       onclick: (ev) => {
         if (took() || pushed()) return;
+        const act = ev.target.closest("[data-act]")?.dataset.act;
+        if (act) { (act === "archive" ? putAway : throwAway)(entryFor(e.id) ?? e); return; }
         // on a phone, while some are picked, a tap picks
         if (ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.target.closest(".pick") || (phone.matches && screen.picked.size)) pickRow(e.id, ev.shiftKey);
         else open(e.id);
@@ -602,7 +604,7 @@ function drawList(from = 0) {
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         idsOf(e).length > 1 ? el("span", { className: "many", text: String(idsOf(e).length), title: `${idsOf(e).length} messages` }) : null,
         tagged.dots(e),
-        el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, e.snoozed || e.back ? icon("clock", 14) : null, e.snoozed ? until(e.snoozed) : when(stands(e)))),
+        el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, e.snoozed || e.back ? icon("clock", 14) : null, e.snoozed ? until(e.snoozed) : when(stands(e))), quick(e)),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
         el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
       standsOut(e),
@@ -615,6 +617,15 @@ function drawList(from = 0) {
     return row;
   };
   if (!from || !moreRows(items, listed(from), make)) rows(items, listed(0), make);
+}
+
+// under the mouse, in the place of the time: what is done most, with no need
+// to open or select it. (The keys and the bar over a selection do the same)
+function quick(e) {
+  const act = (name, does, title) => el("span", { title, dataset: { act: does } }, icon(name, 16));
+  return el("span", { className: "quick", ariaHidden: "true" },
+    canArchive(e) ? act("box", "archive", archived(e) ? "Move to inbox" : "Archive") : null,
+    trashed(e) ? act("undo", "trash", "Put back") : act("trash", "trash", "Delete"));
 }
 
 // in Sent: one that did not reach someone outside, or waits to go to them

@@ -7,7 +7,11 @@ Open a message first.
 
 - **Spam** moves it to **Spam** and teaches the filter. **Not spam** brings it back.
 - **Label**: click it, type a label and press Enter. Your labels are listed on the left; click one to see its mail.
-- **Archive** takes it out of the inbox and keeps it under **Archive**. On a phone, push the message to the left or right in the list.
+- **Archive** takes it out of the inbox and keeps it under **Archive**. In the list, hold the mouse over a message to archive or delete it without opening it. On a phone, push the message to the left or right in the list.
+
+- **Delete** moves it to **Trash**. To get it back, open it there and click **Put back**.
+
+After each of these, **Undo** stands in the note at the bottom for a few seconds.
 
 ## Snooze
 

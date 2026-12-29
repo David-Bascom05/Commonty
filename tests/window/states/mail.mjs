@@ -561,6 +561,32 @@ await look({
         await p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
         await see(`!document.querySelector(".c-menu")`, "Esc leaves the menu open");
       }
+      // under the mouse a row offers Archive and Delete in the place of its
+      // time, no taller for it; neither opens the message
+      if (width >= 720) {
+        const over = async (id) => { const [x, y] = await p.run(`(() => { const r = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(); return [r.left + 40, r.top + 20]; })()`); await p.move(x, y); };
+        const offers = (id) => `[...document.querySelectorAll('.msg[data-id="${id}"] .quick > span')].filter((s) => s.checkVisibility()).map((s) => s.dataset.act).join()`;
+        const tall = `document.querySelector('.msg[data-id="1"]').getBoundingClientRect().height`;
+        for (const [does, change] of [["archive", "archived"], ["trash", "trashed"]]) {
+          await mail();
+          await see(there("1"), "the first message is not listed");
+          await p.move(2, 2);
+          if (await p.run(offers("1"))) found.push("a row offers its acts with no mouse over it");
+          const was = await p.run(tall);
+          await over("1");
+          await see(`${offers("1")} === "archive,trash"`, "a row under the mouse does not offer Archive and Delete");
+          if (await p.run(tall) !== was) found.push("a row grows under the mouse");
+          if (process.argv[4]) writeFileSync(`${process.argv[4]}/over-${width}.png`, await p.shot());
+          const [x, y] = await p.run(`(() => { const r = document.querySelector('.msg[data-id="1"] .quick [data-act=${does}]').getBoundingClientRect(); return [r.left + 15, r.top + 15]; })()`);
+          await p.click(x, y);
+          await see(`!${there("1")} && !document.querySelector(".reader h2") && window.__mail.some((a) => a.do === "markAll" && a.${change} === true && a.ids.join() === "41,40,1")`, `${does} on a row does not do it to its conversation`);
+          await undo();
+          await see(there("1"), `Undo does not bring back what ${does} on a row took`);
+        }
+        await over("3");
+        await see(`${offers("3")} === "trash"`, "a sent message's row offers more than Delete");
+        await p.move(2, 2);
+      }
       // on a phone a finger pushes a message out of the inbox, to either side;
       // a little, or up and down, it does nothing, and none of it opens one
       if (width < 720) {
