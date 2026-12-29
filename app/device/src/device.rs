@@ -229,7 +229,7 @@ impl std::ops::Deref for Device {
 
 /// run inside each step of `take_file`, given the client it holds
 #[cfg(test)]
-pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+pub(crate) type InStep = Box<dyn FnMut(&mut Client) + Send>;
 
 pub struct Parts {
     pub dir: PathBuf,
@@ -272,10 +272,12 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
-    // how far the uploads were that a lock ended (uploads.rs): numbers alone
-    pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
+    // one at a time reads or writes the list of uploads on the disk (uploads.rs)
+    pub(crate) uploads_list: Mutex<()>,
     // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
     pub(crate) arranges: std::sync::atomic::AtomicBool,
+    // whether files may go into a shared space (shared.rs, SPACE_WRITES)
+    pub(crate) space_writes: std::sync::atomic::AtomicBool,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
@@ -701,8 +703,9 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
-            uploads_cut: Default::default(),
+            uploads_list: Default::default(),
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
+            space_writes: std::sync::atomic::AtomicBool::new(crate::shared::SPACE_WRITES),
             #[cfg(test)]
             in_step: Mutex::new(None),
             ending: Default::default(),
@@ -997,6 +1000,7 @@ impl Device {
         let _ = self.session();
         // Photos' and Movies' (hooks.rs)
         crate::hooks::keep_keys(self);
+        self.uploads_go_on();
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
         drop(transport_secret);
@@ -1684,6 +1688,12 @@ impl Device {
             }
         }
         self.offer_records();
+        if let Ok(me) = self.account_key() {
+            self.privnet.mine(me);
+        }
+        if self.bound().is_some_and(|b| b.guest) {
+            self.privnet.let_in(crate::privnet::LetIn { all: true, ..Default::default() });
+        }
         self.privnet.run(self.net.router());
     }
 
@@ -2307,8 +2317,13 @@ impl Device {
     // output goes nowhere when it is started from the desktop): the newest
     // last, the file started again past 256 KB
     pub(crate) fn upload_log(&self, e: &str) {
+        self.log_line("upload.log", e);
+    }
+
+    /// A line in the log `name` beside the device's files, kept as the uploader's is
+    pub fn log_line(&self, name: &str, e: &str) {
         use std::io::Write;
-        let path = self.dir.join("upload.log");
+        let path = self.dir.join(name);
         let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
         let f = std::fs::OpenOptions::new().create(true).append(!fresh).write(true).truncate(fresh).open(&path);
         if let Ok(mut f) = f {
@@ -2444,15 +2459,20 @@ impl Device {
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
         if let Some(record) = self.settings().space {
-            return self.shared_things(&record);
+            return self.space_things(&record);
         }
         self.personal_things()
+    }
+
+    /// A space's files, without what Pages and Projects keep among them
+    pub fn space_things(&self, record: &str) -> Result<Vec<Thing>, String> {
+        Ok(self.shared_things(record)?.into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
     }
 
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
         Ok(persons_files(&*self.read_copy()?)
             .into_iter()
-            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time })
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time, label: None })
             .collect())
     }
 
