@@ -597,10 +597,17 @@ fn a_providers_answer_to_a_program_ends_with_the_lock() {
         said += &String::from_utf8_lossy(&some[..n]);
     }
     d.lock(Why::Asked);
-    // what was on its way, and then the end
-    let locked = Instant::now();
-    while s.read(&mut some).unwrap_or(0) > 0 {
-        assert!(locked.elapsed() < Duration::from_secs(10), "it goes on behind the lock");
+    // what was on its way, and then the end: the provider never ends by
+    // itself, and is counted by what it says, not by how long that takes
+    let mut behind = String::new();
+    loop {
+        match s.read(&mut some) {
+            Ok(0) => break,
+            Ok(n) => behind += &String::from_utf8_lossy(&some[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => panic!("silent, but not ended: {e}"),
+            Err(_) => break,
+        }
+        assert!(behind.matches("word").count() < 200, "it goes on behind the lock");
     }
     ok_off(&d);
 }
