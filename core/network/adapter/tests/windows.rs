@@ -170,7 +170,11 @@ fn it_is_set_up_for_one_person_and_taken_away_whole() {
     assert!(program(&["remove", GONE]) && there());
     let q = parameters();
     assert!(q.contains(&who) && !q.contains(GONE), "{q}");
-    let q = said("sc", &["sdshow", SERVICE]);
+    // Windows writes its built-in administrator, the 500th account, as LA
+    let mut q = said("sc", &["sdshow", SERVICE]);
+    if who.ends_with("-500") {
+        q = q.replace(";;;LA)", &format!(";;;{who})"));
+    }
     assert!(wine() || (q.contains(&who) && !q.contains(GONE)), "{q}");
 
     replaced_after_the_yes(&who);
