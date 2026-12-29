@@ -4,6 +4,7 @@
 # uses only what is below it, and one app never uses another.
 # And how an app starts work of its own: only for a sitting, by the device's
 # `behind` (app/device/src/sitting.rs), so that a lock ends it.
+# And how an app writes: through the device's saves (app/device/src/saves.rs).
 # Tests, with the lists of what is still wrong or rightly so: .github/tests/test_layers.py
 #   layers.py   print the dependencies that break the rule now
 import os
@@ -32,14 +33,19 @@ LAYERS = {
     "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    "core/records/rules": RULES,
     # whether this machine is on its battery: one rule, read from /sys
     "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
+    # links for people outside, for every app that shares: a box serves them
+    "core/links": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,
@@ -47,11 +53,20 @@ LAYERS = {
     "core/held": CORE,
     # what a STEP file looks like, for the viewers of every app that holds files
     "core/shapes": CORE,
+    "core/records": CORE,
     "core/loopback": CORE,
+    # other people's websites, asked only at public addresses
+    "core/web": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
+    # the words in a file, for every app's search (docs/design/search.md)
+    "core/words": CORE,
+    # Excel's files changed cell by cell (docs/design/sheets-edit.md)
+    "core/sheets": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     # what every app's Monty tools are written against
     "core/monty/api": CORE,
     # a viewer the apps share (docs/design/pdf.md, The viewer's door): below the apps, above core, never back
@@ -70,6 +85,7 @@ LAYERS = {
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
     "core/accounts/testing": TESTS,
+    "core/backup/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
@@ -79,6 +95,8 @@ LAYERS = {
     "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
+    "core/calendar": "calendar",
+    "core/contacts": "contacts",
     "core/games": "games",
     "core/git": "git",
     "core/mail": "mail",
@@ -87,8 +105,11 @@ LAYERS = {
     "core/music": "music",
     "core/pages": "pages",
     "core/passwords": "passwords",
+    "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/voice": "dictation",
+    "core/translate": "translate",
 }
 
 
@@ -133,9 +154,9 @@ def now():
 
 
 WINDOW = "app/tauri"
-# crates of core that run in the window's process with a person's pictures and
-# films, moved there from Photos and Movies: looked at as those are
-WATCHED = ("core/storage/ffmpeg", "core/storage/media")
+# crates that run in the window's process with a person's pictures and films,
+# moved from Photos and Movies to where apps share them: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media", "app/shared/cast")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"
@@ -166,6 +187,16 @@ CHANGES = re.compile(r"\b(?:Mutex|RwLock|RefCell|Cell|UnsafeCell|OnceLock|OnceCe
 def statics(text):
     """The statics in `text` that can hold something, sorted"""
     return sorted(n for n, t in STATICS.findall(shipped(text)) if CHANGES.search(t))
+
+
+# every way a file is written, by std or by storage's helpers for a file of
+# the caller's own choosing
+FILES = re.compile(r"\bfs::(?:write|copy|rename|hard_link)\b|\bFile::(?:create|create_new|options)\b|\bOpenOptions\b"
+                   r"|\batomic_write\w*\(|\breplace_file\(|\bwrite_twice\(|\bkept::write\(|\bNamedTempFile\b"
+                   r"|\buse (?:std|tokio)::fs::(?:write|copy|rename|hard_link|\{[^}]*\b(?:write|copy|rename|hard_link)\b)")
+# every way an app gets the account's storage to write to, or writes past the
+# device's saves
+CLIENT = re.compile(r"\.with_client_(?:mut|mut_bg|lent|waiting|away|away_soon)\b|\.with_shared(?:_device|_client|_waiting)?\(|\.save_file\(|\.take(?:_new)?_file\(|\bsave_locked\(")
 
 
 def in_window(ships, layer_of=layer):
@@ -205,6 +236,15 @@ def starts(root=units.ROOT, dirs=None):
 def keeps(root=units.ROOT, dirs=None):
     """{file: its statics that can hold something}"""
     return sources(statics, root, dirs)
+
+
+def writes(root=units.ROOT, dirs=None):
+    """{file: (places that write a file, places that take storage to write to)}"""
+    def see(text):
+        text = shipped(text)
+        n = len(FILES.findall(text)), len(CLIENT.findall(text))
+        return n if any(n) else None
+    return sources(see, root, dirs)
 
 
 if __name__ == "__main__":

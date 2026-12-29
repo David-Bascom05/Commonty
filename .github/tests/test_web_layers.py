@@ -19,15 +19,14 @@ APPS = {"computers", "images", "files", "games", "git", "mail", "movies", "pages
 # (importing app, imported folder): what still crosses. Take one out with the change that takes the
 # import out; never add one
 STILL = {
-    ("movies", "photos"),    # the film player is Photos' (video.js)
     ("pages", "photos"),     # Pages embeds a photo through Photos' addresses
     ("passwords", "signin"), # the lock card
 }
 
 # what a shared part takes from another shared part, always this way round
-USES = {("editor", "emoji")}
+USES = {("editor", "emoji"), ("file", "pdf"), ("file", "preview"), ("file", "video")}
 # a shared part that still reaches into the shell: only ever fewer
-STILL_SHELL = {("editor", "app.js")}
+STILL_SHELL = set()
 
 IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\b[^;'"]*?\bfrom\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|(?:^|\n)\s*import\s*["']([^"']+)["']""")
 
@@ -81,7 +80,7 @@ class WebLayers(unittest.TestCase):
                 # a comma inside :is(...) parts no selector
                 for sel in re.split(r",(?![^()]*\))", rule):
                     sel = sel.strip()
-                    own = {"pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
+                    own = {"links.css": ".lk-", "pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
                     # :is(a, b) at the start: each of them
                     first = re.match(r":is\(([^()]*)\)", sel)
                     for one in (first[1].split(",") if first else [sel]):

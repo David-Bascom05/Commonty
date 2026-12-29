@@ -47,6 +47,14 @@ STILL = {
 # once (2026-12-23); one that turns out to matter moves up. The two together
 # may not grow
 HARMLESS = {
+    # a door's folder of parts that cannot be listed: nothing in it is let go
+    "core/links/src/door.rs": 1,
+    # a sealed piece in a door's cache: read from the boxes instead
+    "core/links/src/pieces.rs": 1,
+    # what the kernel says of its disks, in files of /sys and /proc. One that
+    # is not read leaves a filesystem unfrozen or a container closed, and then
+    # any write there undoes the still point
+    "core/backup/src/running.rs": 3,
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
     # whether this device's copy of a bundle opens (#645): a copy that cannot
@@ -55,6 +63,8 @@ HARMLESS = {
     "core/storage/net/src/bin/commonty-storage-box.rs": 2,
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,
+    # what the kernel says of threads (/proc) and of the battery (/sys)
+    "core/voice/src/power.rs": 2,
     "app/agent/src/peer.rs": 5,
     "app/agent/src/server.rs": 1,
     "app/computers/src/computers.rs": 2,

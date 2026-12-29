@@ -3,7 +3,9 @@
 errors of the job `platforms-lint` (app.yml), such as a test helper "never
 used" there because only Unix' tests use it.
   python3 .github/windows-lint.py [crate]...
-Without a crate: those with a file changed since origin/main, committed or not.
+Without a crate: those with a file changed since origin/main, committed or not,
+one of core's that a desktop's crate is built on too, its library alone: its
+programs and tests are Linux'.
 Nothing is linked and no C is looked at, so windows-cc.sh stands in for the C
 compiler and writes empty files. Tests: .github/tests/test_windows_lint.py"""
 import os
@@ -17,20 +19,26 @@ import units
 TARGET = "x86_64-pc-windows-msvc"
 
 
+def touched(files):
+    """The crates these files are of; all, for the Rust they are made with"""
+    if changes.needs(files, ["rust-toolchain.toml"]):
+        return sorted(changes.DIRS)
+    of = (units.unit_of(f, changes.NAMES) for f in files if f.endswith((".rs", "/Cargo.toml")))
+    return sorted({changes.NAMES[d] for d in of if d})
+
+
+def built(roots, target):
+    """The workspace's crates that these are built from on this system, by cargo"""
+    out = subprocess.run(["cargo", "tree", "-q", "--locked", "--target", target, "-e", "normal,build", "--prefix", "none", "-f", "{p}",
+                          *(a for n in roots for a in ("-p", n))], cwd=units.ROOT, check=True, capture_output=True, text=True).stdout
+    return {line.split()[0] for line in out.splitlines() if line} & set(changes.DIRS)
+
+
 def crates(files):
-    """The crates to lint for these files: the desktop's own, and for one of
-    core's that the window is built on, the window, which reads it"""
-    window = units.reads(changes.DIRS["commonty-app"], changes.DEPS)
-    found = set()
-    for f in files:
-        if not f.endswith((".rs", "/Cargo.toml")):
-            continue
-        d = max((d for d in changes.NAMES if f.startswith(d + "/")), key=len, default=None)
-        if changes.NAMES.get(d) in changes.DESKTOP:
-            found.add(changes.NAMES[d])
-        elif d in window:
-            found.add("commonty-app")
-    return sorted(found)
+    """The crates to lint for these files: the desktop's own, and those of
+    core's that one of them is built on"""
+    names = touched(files)
+    return sorted(set(names) & (set(changes.DESKTOP) | built(changes.DESKTOP, TARGET))) if names else []
 
 
 def changed():
@@ -50,8 +58,11 @@ def main(names):
     # audiopus_sys builds its C with CMake, unless told that it is there
     env["OPUS_LIB_DIR"] = str(units.ROOT)
     env["CARGO_PROFILE_DEV_DEBUG"] = "0"  # nothing runs: a third of the disk
-    return subprocess.run(["cargo", "clippy", "--keep-going", "--all-targets", "--target", TARGET,
-                           *(a for n in names for a in ("-p", n)), "--", "-D", "warnings"], cwd=units.ROOT, env=env).returncode
+    lint = lambda how, some: some and subprocess.run(["cargo", "clippy", "--keep-going", *how, "--target", TARGET, *(a for n in some for a in ("-p", n)),
+                                                      "--", "-D", "warnings"], cwd=units.ROOT, env=env).returncode
+    own = [n for n in names if n in changes.DESKTOP]
+    # both, that all is said at once
+    return max([lint(["--all-targets"], own) or 0, lint(["--lib"], [n for n in names if n not in own]) or 0])
 
 
 if __name__ == "__main__":

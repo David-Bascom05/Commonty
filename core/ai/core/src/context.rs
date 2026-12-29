@@ -6,7 +6,7 @@
 //! passage can raise what a chat may do (Threats, prompt injection).
 use crate::route::Passage;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const FOLDER: &str = "ai/index/";
 /// tokens of passages a prompt carries, by default
@@ -15,8 +15,111 @@ pub const BUDGET: usize = 4000;
 const CHUNK_WORDS: usize = 200;
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 1).map(|w| w.to_lowercase())
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 1).map(|w| one(&w.to_lowercase()))
 }
+
+/// Of one and of several alike: "receipts" finds a receipt
+fn one(w: &str) -> String {
+    match w.strip_suffix('s') {
+        Some(short) if short.len() > 2 && !short.ends_with('s') && short.is_ascii() => short.into(),
+        _ => w.into(),
+    }
+}
+
+/// Words that say nothing of what a question is about: in a few things, how
+/// rare a word is does not tell
+const SAY_NOTHING: &str = " the an and or of to in on at for by with from as is are was were be been am do does did have has had can could will would should may might must \
+    it its this that these those there here what which who whom whose when where why how much many my me mine you your we our us he she his her they their them \
+    not no yes any some all about into over than then so if but just also please tell show find give say said know get got anything something ";
+
+/// The things looked through first, by the question's words they say; then
+/// only the best are read again (`Look::best`) and their passages picked
+pub struct Look {
+    words: Vec<String>,
+    seen: Vec<Seen>,
+    all: u64,
+}
+
+/// A thing that says any of them: which, and which in its title
+struct Seen {
+    service: String,
+    item: String,
+    said: u64,
+    named: u64,
+}
+
+/// Things read again, and passages of one of them that go
+const THINGS: usize = 16;
+const OF_ONE: usize = 4;
+/// characters of one thing looked at for its passages
+const LONGEST: usize = 2_000_000;
+
+impl Look {
+    /// None: the question has no word to look for
+    pub fn of(question: &str) -> Option<Look> {
+        let mut all: Vec<String> = vec![];
+        for w in words(question) {
+            if !SAY_NOTHING.split_whitespace().any(|n| one(n) == w) && !all.contains(&w) && all.len() < 64 {
+                all.push(w);
+            }
+        }
+        (!all.is_empty()).then_some(Look { words: all, seen: vec![], all: 0 })
+    }
+
+    fn said(&self, text: &str) -> u64 {
+        let low = text.to_lowercase();
+        self.words.iter().enumerate().filter(|(_, w)| low.contains(w.as_str())).fold(0, |m, (n, _)| m | 1 << n)
+    }
+
+    pub fn see(&mut self, service: &str, item: &str, title: &str, text: &str) {
+        self.all += 1;
+        let (named, said) = (self.said(title), self.said(text));
+        if named | said != 0 {
+            self.seen.push(Seen { service: service.into(), item: item.into(), said: named | said, named });
+        }
+    }
+
+    /// The things that say most of what was asked, by their service
+    pub fn best(&self) -> BTreeMap<String, HashSet<String>> {
+        let rare: Vec<f64> = (0..self.words.len())
+            .map(|n| {
+                let with = self.seen.iter().filter(|s| s.said >> n & 1 == 1).count() as f64;
+                ((self.all as f64 - with + 0.5) / (with + 0.5) + 1.0).ln()
+            })
+            .collect();
+        let score = |of: u64| rare.iter().enumerate().filter(|(n, _)| of >> n & 1 == 1).map(|(_, r)| r).sum::<f64>();
+        let mut all: Vec<(f64, &Seen)> = self.seen.iter().map(|s| (score(s.said) + score(s.named) / 2.0, s)).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut out: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+        for (_, s) in all.into_iter().take(THINGS) {
+            out.entry(s.service.clone()).or_default().insert(s.item.clone());
+        }
+        out
+    }
+
+    /// Of the things read again, the passages that go: those that say about
+    /// as much of it as the best one does, within `budget` tokens
+    pub fn passages(&self, index: &Index, budget: usize) -> Vec<Passage> {
+        let found = index.search(&self.words.join(" "), &[], 64);
+        let least = found.first().map_or(0.0, |f| f.0 * 0.35);
+        let mut of: HashMap<(&str, &str), usize> = HashMap::new();
+        let some = found.into_iter().filter(|(s, p)| {
+            let n = of.entry((&p.service, &p.item)).or_default();
+            *n += 1;
+            *s >= least && *n <= OF_ONE
+        });
+        pick(some.collect(), budget)
+    }
+}
+
+/// A thing read again, in passages
+pub fn read(index: &mut Index, service: &str, item: &str, title: &str, text: &str) {
+    let end = text.char_indices().nth(LONGEST).map_or(text.len(), |(at, _)| at);
+    chunks(service, item, title, &text[..end]).into_iter().for_each(|p| index.add(p));
+}
+
+/// Said to the model where nothing was found, so that it does not make it up
+pub const NOTHING: &str = "The person asked for their own things to be looked through (their files, pages or mail). Nothing there matches the question. If it needs them, say that nothing was found.";
 
 /// A rough token count: four characters a token
 pub fn tokens(text: &str) -> usize {
@@ -184,6 +287,41 @@ mod tests {
         i.drop_service("mail");
         assert!(i.passages.iter().all(|p| p.service == "files"));
         assert!(i.search("kettle", &[], 5).is_empty());
+    }
+
+    fn found(things: &[(&str, &str, &str, &str)], question: &str) -> Vec<String> {
+        let Some(mut look) = Look::of(question) else { return vec![] };
+        things.iter().for_each(|(s, i, t, x)| look.see(s, i, t, x));
+        let best = look.best();
+        let mut index = Index::default();
+        for (s, i, t, x) in things.iter().filter(|(s, i, ..)| best.get(*s).is_some_and(|b| b.contains(*i))) {
+            read(&mut index, s, i, t, x);
+        }
+        look.passages(&index, BUDGET).into_iter().map(|p| p.item).collect()
+    }
+
+    #[test]
+    fn a_question_finds_the_thing_it_is_about_and_leaves_the_rest() {
+        let mut things = vec![
+            ("mail", "receipt", "Your receipt from Acme", "Thanks for buying the blue kettle. Total 42 dollars."),
+            ("files", "tax.txt", "tax.txt", "The tax return for 2025 is due in April."),
+            ("pages", "trip", "Trip to Lisbon", "The hotel is at the river. We fly on 3 May."),
+        ];
+        assert_eq!(found(&things, "How much were the kettles?"), ["receipt"]);
+        assert_eq!(found(&things, "when do we fly to Lisbon"), ["trip"]);
+        assert!(found(&things, "What is it about?").is_empty(), "no word to look for");
+        assert!(found(&things, "Write a poem on summer").is_empty());
+        // many things that say one common word of it do not push out the one that says the rare one
+        let many: Vec<String> = (0..300).map(|n| format!("note{n}")).collect();
+        things.extend(many.iter().map(|n| ("files", n.as_str(), n.as_str(), "the total of the week, the total of the month")));
+        assert_eq!(found(&things, "total of the kettle")[0], "receipt");
+    }
+
+    #[test]
+    fn a_long_thing_gives_a_few_passages_and_no_more() {
+        let long = format!("{} the kettle cost 42 {}", "kettle and shelf ".repeat(20_000), "shelf ".repeat(20_000));
+        let got = found(&[("files", "long.txt", "long.txt", &long)], "what did the kettle cost");
+        assert!(!got.is_empty() && got.len() <= OF_ONE);
     }
 
     #[test]

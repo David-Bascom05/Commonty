@@ -70,9 +70,11 @@
         ./alerts
         ../services/storage
         ../services/movies
+        ../services/ai
         ../services/mail
         ../services/git
         ../services/buckets
+        ../services/links
         ../services/control
         ../services/ci
         ../services/compute
@@ -102,8 +104,13 @@
             commonty.git.enable = gits;
             # serving public buckets, once its facts name sites (docs/design/buckets.md)
             commonty.buckets = lib.mkIf (facts ? buckets) ({ enable = true; } // (facts.buckets or { }));
+            # answering whoever opens a link, once its facts name the boxes to read from (docs/design/links.md)
+            commonty.links = lib.mkIf (facts ? links) ({ enable = true; } // (facts.links or { }));
             # converting its owners' videos (docs/design/movies.md, Playing)
             commonty.movies.enable = stores && (facts.movies or true);
+            # its owner may turn AI on in the app (docs/design/ai.md, A box of
+            # your own), on a box the controller knows the owner of; off until then
+            commonty.ai.enable = controls && ramGiB >= 12 && (facts.ai or true);
             commonty.control = lib.mkIf controls {
               enable = true;
               # the host id is the box's own and unique in the fleet already

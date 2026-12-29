@@ -284,3 +284,34 @@ fn a_step_file_s_shapes_are_given_to_a_viewer() {
     // no STEP file at all, with the program or without it: words, not a picture
     assert!(!w.run(step(true)).unwrap_err().is_empty());
 }
+
+// What an app that links to repositories reads (projects.md, Integrations):
+// the ids and names of all, and what those it asks for hold
+#[test]
+fn another_app_reads_a_repositorys_pull_requests_by_its_id() {
+    use commonty_git::app::Action;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    ask(&w, json!({ "do": "create", "repo": "shed", "public": false }));
+    let read = |ids: &[&str]| w.run(Action::Records { ids: ids.iter().map(|i| i.to_string()).collect() }).unwrap();
+    let all = read(&[]);
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert_eq!((&all[0]["name"], &all[0]["id"], &all[0]["defaultBranch"], &all[0]["held"]), (&json!("david/garden"), &Value::Null, &json!("main"), &Value::Null));
+    let id = w.run(Action::Identify { repo: "garden".into() }).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(w.run(Action::Identify { repo: "garden".into() }).unwrap()["id"], json!(id), "it keeps its id");
+
+    w.push_example("garden").unwrap();
+    w.push_branch("garden", "eng-7-beans").unwrap();
+    let pr = ask(&w, json!({ "do": "newPull", "repo": "garden", "title": "Beans", "body": "Fixes ENG-7", "base": "main", "head": "eng-7-beans" }))["number"].as_u64().unwrap();
+    ask(&w, json!({ "do": "newIssue", "repo": "garden", "title": "Slugs" }));
+    let all = read(&[&id]);
+    let held = &all[0]["held"];
+    assert_eq!(all[0]["id"], json!(id));
+    assert_eq!(all[1]["held"], Value::Null, "read though not asked for");
+    assert_eq!(held["branches"], json!(["eng-7-beans", "main"]));
+    assert_eq!(held["pulls"], json!([{ "number": pr, "title": "Beans", "text": "Fixes ENG-7", "state": "open", "base": "main", "branch": "eng-7-beans", "checks": "", "messages": ["Where the beans go"] }]));
+    assert_eq!(held["issues"][0]["title"], "Slugs");
+    ask(&w, json!({ "do": "merge", "repo": "garden", "number": pr, "method": "merge" }));
+    assert_eq!(read(&[&id])[0]["held"]["pulls"][0]["state"], "merged");
+}

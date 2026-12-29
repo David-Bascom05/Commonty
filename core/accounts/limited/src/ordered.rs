@@ -63,6 +63,26 @@ pub fn view_bytes(fleet: &Bytes32, account: &Bytes32, id: &Bytes32, order: Optio
     out
 }
 
+/// One list as asked for: its account, its id, and what is there.
+pub type View = (Bytes32, Bytes32, Option<Order>);
+
+/// What the names key signs in answer to one question about many lists.
+pub fn views_bytes(fleet: &Bytes32, views: &[View], nonce: &Bytes32, at: u64) -> Vec<u8> {
+    let mut out = [b"commonty ordered views v1\0".as_slice(), fleet].concat();
+    out.extend((views.len() as u64).to_be_bytes());
+    for (account, id, order) in views {
+        out.extend(account);
+        out.extend(id);
+        out.push(order.is_some().into());
+        if let Some(o) = order {
+            push(&mut out, o);
+        }
+    }
+    out.extend(nonce);
+    out.extend(at.to_be_bytes());
+    out
+}
+
 /// Whether the names key answered just this.
 pub fn viewed(names: &Bytes32, bytes: &[u8], signature: &[u8; 64]) -> bool {
     VerifyingKey::from_bytes(names).is_ok_and(|k| k.verify_strict(bytes, &Signature::from_bytes(signature)).is_ok())

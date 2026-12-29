@@ -53,6 +53,8 @@ export const USE = {
   mailIn: 20,
   // hours a box serves storage requests a day (backup, sync, repair)
   boxBusyHours: 12,
+  // times a member asks someone to be a friend a week
+  asks: 1,
   // git operations through git.<domain> a member a day, HTTP requests each
   gitOps: 10,
   gitRequests: 3,
@@ -64,6 +66,10 @@ export const USE = {
   ciChanges: 5,
   // public site visits a day, all members' sites together, per member
   siteVisitsPerMember: 50,
+  // links opened a day, all members' links together, per member, and the boxes
+  // that answer them (docs/design/links.md)
+  linkOpens: 2,
+  linkDoors: 4,
   // share of unlocked device time spent away from the boxes' network, and
   // relay frames a device sync costs there
   away: 0.25,
@@ -96,6 +102,7 @@ export function rates() {
     // at once over the feed)
     netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
     guestsRead: constant('core/accounts/worker/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
+    stampUnits: constant('core/accounts/worker/src/allowance.rs', /path: "stamp",[^}]*?\bunits: (\d+),/, 'the stamps of a batch'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
     usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),
@@ -129,6 +136,7 @@ export function rates() {
     rowsNet: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_NET_ASK: u64 = (\d+);/, 'the controller\'s rows a network placements ask'),
     rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
     accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
+    linkFresh: constant('core/links/src/door.rs', /pub const FRESH: u64 = (\d+);/, 'a links door\'s questions'),
     // the alerts Worker's usage checks a day (its cron, fleet/workers.json)
     usageChecks: usageChecks(),
   };
@@ -196,6 +204,7 @@ export function sources(m, b, unit, r, use = USE) {
   const devices = m * use.devicesPerMember;
   const appSeconds = devices * use.appHours * 3600;
   const busy = b * use.boxBusyHours * 3600;
+  const linkAsks = Math.min(m * use.linkOpens * 1.1, use.linkDoors * DAY / r.linkFresh);
   const list = [
     // the boxes
     ['alerts: box reports (on change, heartbeat)', `${r.heartbeat} s`, times(unit.alertsBoxDay, b)],
@@ -221,6 +230,13 @@ export function sources(m, b, unit, r, use = USE) {
     // a challenge and the ask, signed afresh: nothing written (cost.rs)
     ['controller: box network placements', `${r.netAsk} s`, { ...zero, workers: 2 * b * DAY / r.netAsk, objects: 2 * b * DAY / r.netAsk, writes: r.rowsNet * b * DAY / r.netAsk }],
     ['users: guests ledger read by members\' devices', `${r.guestsRead} s`, { ...zero, workers: m * DAY / r.guestsRead, objects: m * DAY / r.guestsRead }],
+    // an ask: its stamp's check (and at worst the boxes list read again for
+    // it), a fifth of a batch of stamps; a box reads the month's key once
+    ['users: stamps for asking to be friends', `${use.asks} a member a week`, (() => {
+      const asks = m * use.asks / 7;
+      const n = asks * (2 + 1 / r.stampUnits) + b / 30;
+      return { ...zero, workers: n, objects: n, writes: asks * (1 + 1 / r.stampUnits) };
+    })()],
     ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh, writes: (r.rowsClient + 1) * b * DAY / r.ownerRefresh / 2 }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
@@ -245,6 +261,9 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
     ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
+    // a door asks at most every FRESH seconds, for all members at once: opens
+    // far apart cost one question each (docs/design/links.md)
+    ['links: opened by people without Commonty', `${use.linkOpens} a member`, { ...zero, workers: linkAsks, objects: linkAsks }],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -268,6 +287,7 @@ export const CAPS = {
   'controller: box job-take': 'REPORT_SECONDS, only on a hint in slow mode; scheduling.rs',
   'controller: box network placements': 'ASK_EVERY (network.rs); budget test',
   "users: guests ledger read by members' devices": 'READ_EVERY (guestbook.rs); budget test',
+  'users: stamps for asking to be friends': 'STAMP (allowance.rs): batches a month an account, checks an hour a box, one a minute only while an ask waits (people.rs EVERY); accounts tests/service.rs',
   'controller: box owner refresh': 'owner_checked (v2runtime.rs); budget test',
   'app: CI scan with a sync (controller, names log)': 'only with a sync (sync.rs SYNC_EVERY, SAFETY_EVERY; QUIET_EVERY while quiet); app sync tests',
   'feed: wakes for devices away': 'WAKE_EVERY a device, BOX_WAKES a box an hour (storage worker.js); storage worker.test',
@@ -275,6 +295,7 @@ export const CAPS = {
   "app: the fleet's boxes, from the storage Worker": 'LEARN_EVERY (net.rs); budget test',
   'app: relay, away from the boxes': 'the relay budget: a device DEVICE, a box BOX (relay_budget.rs), each box mailbox RELAY_BOX, each sender RELAY_FROM, urgent only at the quiet caps past 60%; relay_budget.rs tests, storage worker.test, net.rs mixed-version rollout, budget test',
   'CI: public jobs': 'the calls of a job, each a client request; control tests',
+  'links: opened by people without Commonty': 'a door asks once in FRESH seconds for all it serves (core/links door.rs); core/links tests/door.rs, budget test',
   'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
 };
 

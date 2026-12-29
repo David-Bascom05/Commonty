@@ -19,5 +19,6 @@ If Pages is not on Home, switch it on in **Settings**, then **Apps**.
 - [Organise pages](organise.md)
 - [Databases](databases.md)
 - [Comments and history](comments-and-history.md)
+- [Send a page with a link](send-a-link.md)
 - [Import and export](import-and-export.md)
 - [Keys and shortcuts](shortcuts.md)

@@ -35,6 +35,13 @@ pub trait Host: Send + Sync {
     fn code(&self, code: &str);
     /// Passwords closed on its own (its time ran out)
     fn closed(&self) {}
+    /// Records that were away came after the screen was drawn
+    fn arrived(&self) {}
+    /// Work nobody waits for, ended by a lock; done at once where nothing else
+    /// would do it
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) {
+        work()
+    }
     /// "Show website icons" (Settings, Passwords): on unless the person turned it off
     fn icons_on(&self) -> bool {
         true
@@ -43,6 +50,8 @@ pub trait Host: Send + Sync {
     fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
         None
     }
+    /// Something in the shared folders is different: the screen reads again
+    fn shared_changed(&self) {}
     /// Folders shared with the member (None: none, or not available yet)
     fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>> {
         None
@@ -51,7 +60,7 @@ pub trait Host: Send + Sync {
     fn emergency(&self) -> Option<Arc<dyn crate::emergency::Emergency>> {
         None
     }
-    /// The link service Sends are published to (None: Sends are not available)
+    /// The links service, which gives each Send its link (None: Sends are not available)
     fn links(&self) -> Option<Arc<dyn crate::sends::Links>> {
         None
     }
@@ -84,6 +93,8 @@ struct Open {
     rush: crate::rush::Rush,
     /// when logins were kept from a browser, in the last minute
     kept: Vec<Instant>,
+    /// which passwords are in a known leak, by their hash (leaks.rs)
+    leaks: std::collections::HashMap<crate::leaks::Hash, bool>,
     // the passwords made for a browser since the opening, the newest last:
     // only one of these can be kept from there as used
     made: Vec<String>,
@@ -98,7 +109,6 @@ struct Staged {
 /// A file Send announced and waiting for its bytes (`sends/file/v2`)
 struct PendingSend {
     record: Value,
-    password: Option<String>,
     at: Instant,
 }
 
@@ -150,6 +160,16 @@ fn grant_error(what: &str) -> Response {
     Response::json(400, &json!({ "error": what, "error_description": what }))
 }
 
+const CHANGED_THERE: &str = "Somebody else changed it meanwhile: look at it again first.";
+
+// a shared entry's date is what tells its versions apart: always later than the one before
+fn after(was: &Value) -> Value {
+    let was = was.as_str().and_then(crate::vault::parse_iso).unwrap_or(0);
+    // a date far ahead, which somebody's clock or hand wrote, is not counted on from
+    let now = now_ms();
+    if was >= now && was < now + 86_400_000 { iso(was + 1) } else { iso(now) }.into()
+}
+
 fn vault_error(e: VaultError) -> Response {
     match e {
         VaultError::NotFound => error(404, &e.to_string()),
@@ -178,6 +198,15 @@ fn form(body: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+// logins kept from a browser: so many in a minute, and no more
+fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
+    kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+    if kept.len() >= crate::rush::AT_ONCE {
+        return Err("many logins were saved just now: wait a minute".into());
+    }
+    Ok(())
+}
+
 impl Api {
     pub fn new(host: Arc<dyn Host>) -> Api {
         Api { host, inner: Mutex::new(Inner::default()), hub: Hub::default(), minutes: Mutex::new(crate::DEFAULT_STAY_OPEN), base: Mutex::new(String::new()), opening: Default::default() }
@@ -197,11 +226,27 @@ impl Api {
     pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         let store = self.host.store().ok_or("Commonty is locked")?;
-        let vault = Vault::load(store.as_ref())?;
+        let mut vault = Vault::load(store.as_ref())?;
+        // what is not on this device yet is asked for, and waited for a
+        // moment only: later it comes into the open index by itself
+        if !vault.away.is_empty() {
+            let (done, ended) = std::sync::mpsc::channel();
+            let (from, api) = (store.clone(), Arc::downgrade(self));
+            self.host.behind(Box::new(move || {
+                from.fetch();
+                let _ = done.send(());
+                if let Some(api) = api.upgrade() {
+                    api.read_again();
+                }
+            }));
+            if ended.recv_timeout(std::time::Duration::from_secs(2)).is_ok() {
+                vault = Vault::load(store.as_ref())?;
+            }
+        }
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), made: Vec::new() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), leaks: Default::default(), made: Vec::new() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -258,9 +303,53 @@ impl Api {
         }
     }
 
+    /// What the person gave a day to be deleted on, and that day has passed:
+    /// deleted, never at the first look (`Vault::note_sends`). `now` as for `empty_trash`; `open`: the Sends whose link still opens
+    pub fn delete_past_sends(&self, now: i64, open: &std::collections::BTreeSet<String>) {
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return };
+        let store = o.store.clone();
+        // not noted now (no room): its days begin at the next look, later
+        let _ = o.vault.note_sends(store.as_ref(), now);
+        // one whose link still opens was given a later day on another device, which is not here yet
+        if o.vault.delete_past_sends(store.as_ref(), now, &|id| open.contains(id)) == Ok(true) {
+            self.hub.sync_vault(&o.keys.user);
+        }
+    }
+
+    /// Notes the Sends seen for the first time. `now` as for `empty_trash`
+    pub fn note_sends(&self, now: i64) {
+        if let Some(o) = self.inner().open.as_mut() {
+            let store = o.store.clone();
+            // no room: at the next look
+            let _ = o.vault.note_sends(store.as_ref(), now);
+        }
+    }
+
+    /// Whether there are Sends to note, while open
+    pub fn has_new_sends(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.new_sends(now_ms()))
+    }
+
+    /// Whether a Send's time may be over, by this device's clock, while open
+    pub fn has_past_sends(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.past_sends(now_ms()))
+    }
+
+    /// The files the entries name, while open
+    pub fn files_named(&self) -> Vec<String> {
+        self.inner().open.as_ref().map(|o| o.vault.files_named()).unwrap_or_default()
+    }
+
     /// Whether anything is in Trash, while open
     pub fn has_trash(&self) -> bool {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
+    }
+
+    /// The keys it is open with, to be kept again where the kept ones cannot be read
+    pub(crate) fn key_bytes(&self) -> Option<Vec<u8>> {
+        self.expire();
+        self.inner().open.as_ref().map(|o| o.keys.to_bytes().to_vec())
     }
 
     pub fn is_open(&self) -> bool {
@@ -317,12 +406,14 @@ impl Api {
     /// Every unfinished entry saved as if Save were pressed on it, before
     /// Passwords is turned off on this device; how many are left that could not
     /// be: all of them while closed, one changed on another device since, one
-    /// in a folder that is gone, or none written at all. Those stay as they are
+    /// in a folder that is gone (a shared one: that takes no change now), or none written at all. Those stay as they are
     pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
         let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
         for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
             let mut item = d["item"].clone();
-            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| !o.vault.items.contains_key(id)));
+            // typed in a shared folder: saved there or nowhere, never among the person's own
+            let folder = item["_shared"]["folder"].clone();
+            let gone = folder.is_null() && item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
             if let Some(m) = item.as_object_mut() {
                 // what the screen adds to an entry is not of it
                 m.retain(|k, _| !k.starts_with('_'));
@@ -330,13 +421,15 @@ impl Api {
                 if gone {
                     m.remove("id");
                     m.remove("revisionDate");
+                    m.remove("version");
                 }
                 if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
                     m.insert("name".into(), "New item".into());
                 }
             }
             let known = item["revisionDate"].clone();
-            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+            let what = if folder.is_null() { "save" } else { "sharedSave" };
+            if self.screen(&json!({ "do": what, "folder": folder, "item": item, "revisionDate": known })).is_ok() {
                 self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
             }
         }
@@ -394,10 +487,122 @@ impl Api {
         }
     }
 
+    /// Which of these passwords' hashes are in a known leak, some more of them
+    /// asked now (leaks.rs), with nothing held while the service answers:
+    /// those known to be, whether more are left to ask, and why one failed
+    #[allow(clippy::type_complexity)]
+    pub fn leaked(&self, wanted: &[crate::leaks::Hash], ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<(Vec<crate::leaks::Hash>, bool, Option<String>), String> {
+        let known = self.inner().open.as_ref().ok_or("Passwords is closed")?.leaks.clone();
+        let (learned, more, failed) = crate::leaks::look(wanted, &known, ask);
+        let mut i = self.inner();
+        let o = i.open.as_mut().ok_or("Passwords is closed")?;
+        o.leaks.extend(learned);
+        Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
+    }
+
+    // The screen's writes into the shared folders, which wait for a box: nothing
+    // else of Passwords waits with them
+    fn shared_screen(&self, action: &Value) -> Result<Value, String> {
+        let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
+        let sh = self.host.shared().ok_or("no folders are shared with you")?;
+        let id = || action["id"].as_str().map(str::to_string).ok_or_else(|| "which item".to_string());
+        let folder = || {
+            let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+            if f.rung != crate::sharing::Rung::Write {
+                return Err("this folder is shared to view only".to_string());
+            }
+            Ok(f)
+        };
+        let out = match action["do"].as_str() {
+            // an item written in, or taken from, a folder shared with the member: at Write only
+            Some("sharedSave") => {
+                let f = folder()?;
+                let mut r = action["item"].clone();
+                crate::sharing::check(&r)?;
+                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
+                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
+                    return Err("no such item in this folder".into());
+                }
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
+                }
+                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
+                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
+                r["deletedDate"] = Value::Null;
+                r["folderId"] = Value::Null;
+                r["revisionDate"] = after(&old.as_ref().unwrap_or(&Value::Null)["revisionDate"]);
+                sh.put(&f.id, &r, old.is_some().then_some(&action["revisionDate"]))?
+            }
+            // into the folder's Trash for everybody, or back out of it
+            Some("sharedTrash") => {
+                let f = folder()?;
+                let id = id()?;
+                let mut r = f.items.iter().find(|x| x["id"] == id.as_str()).cloned().ok_or("no such item in this folder")?;
+                if r["revisionDate"] != action["revisionDate"] {
+                    return Err(CHANGED_THERE.into());
+                }
+                r["deletedDate"] = if action["on"] == true { iso(now_ms()).into() } else { Value::Null };
+                r["revisionDate"] = after(&r["revisionDate"]);
+                sh.put(&f.id, &r, Some(&action["revisionDate"]))?
+            }
+            // one of the member's own put into a shared folder: written there first, then taken from the
+            // vault, unless it was changed meanwhile
+            Some("sharedMove") => {
+                let id = id()?;
+                let (mut r, store) = {
+                    let i = self.inner();
+                    let o = i.open.as_ref().ok_or("Passwords is closed")?;
+                    (o.vault.items.get(&id).cloned().ok_or("no such item")?, o.store.clone())
+                };
+                if !crate::vault::attachments(&r).is_empty() {
+                    return Err("take its attached files off first: a shared folder keeps none".into());
+                }
+                let f = folder()?;
+                let was = r["revisionDate"].clone();
+                r["folderId"] = Value::Null;
+                r["favorite"] = false.into();
+                crate::sharing::check(&r)?;
+                let there = sh.put(&f.id, &r, None)?;
+                let mut i = self.inner();
+                let o = i.open.as_mut().ok_or("Passwords is closed")?;
+                if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
+                    o.vault.purge(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                }
+                there
+            }
+            // for good: only out of its Trash
+            Some("sharedDelete") => {
+                let f = folder()?;
+                let id = id()?;
+                if !f.items.iter().any(|x| x["id"] == id.as_str() && x["deletedDate"].is_string()) {
+                    return Err("only an entry in Trash is deleted for good".into());
+                }
+                sh.delete(&f.id, &id, &action["revisionDate"])?;
+                Value::Null
+            }
+            _ => return Err("not a request".into()),
+        };
+        self.hub.sync_vault(&user);
+        Ok(out)
+    }
+
+    /// The shared folders are different: the screen and the connected apps read again
+    pub fn shared_changed(&self) {
+        let Some(user) = self.inner().open.as_ref().map(|o| o.keys.user.clone()) else { return };
+        self.host.shared_changed();
+        self.hub.sync_vault(&user);
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
     pub fn screen(&self, action: &Value) -> Result<Value, String> {
+        if let Some("sharedSave" | "sharedTrash" | "sharedDelete" | "sharedMove") = action["do"].as_str() {
+            return self.shared_screen(action);
+        }
         let mut i = self.inner();
         let o = i.open.as_mut().ok_or("Passwords is closed")?;
         let store = o.store.clone();
@@ -408,6 +613,10 @@ impl Api {
             Some("items") => {
                 let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
                     r["editable"] = editable.into();
+                    // a form opened from it says so when it is saved
+                    if let Some(v) = r["id"].as_str().and_then(|id| o.vault.version(id)).map(str::to_string) {
+                        r["version"] = v.into();
+                    }
                     if editable && r["deletedDate"].is_string() {
                         r["goes"] = r["id"].as_str().and_then(|id| o.vault.goes_at(id)).into();
                     }
@@ -416,8 +625,8 @@ impl Api {
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
-                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
-                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items, "unread": f.unread })).collect()).unwrap_or_default();
+                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision, "away": o.vault.told_away() }));
             }
             // the browser extension (extension.md): what fits the browser's
             // site, without a secret; then one login's values after a press.
@@ -443,6 +652,18 @@ impl Api {
                     return crate::rush::say(h);
                 }
                 return Ok(json!({ "logins": logins }));
+            }
+            // looked at in the popup, or one field of it to copy: a login as
+            // one filled is, for its own site. One that asks for the PIN: in the app alone
+            Some(what @ ("more" | "field")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => crate::fit::more(r, &page)?,
+                    _ => crate::fit::own_field(r, &page, action["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                return o.rush.login(Instant::now(), &id).map_or_else(crate::rush::say, |()| Ok(v));
             }
             Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
@@ -502,7 +723,8 @@ impl Api {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                         let at = match action["what"].as_str() {
                             Some("details") => crate::details::Form::read(action)?.once(),
-                            _ => action["challenge"].as_str().map_or(page.host.clone(), |c| crate::passkey::once(&page.host, c)),
+                            Some(what @ ("passkey" | "newPasskey")) => crate::passkey::once(what, &page.host, action["challenge"].as_str().ok_or("no challenge")?),
+                            _ => page.host.clone(),
                         };
                         o.rush.given(now, &id()?, &at);
                     }
@@ -540,9 +762,9 @@ impl Api {
                     return Err("many logins were saved just now: wait a minute".into());
                 }
                 let into = into.unwrap_or_else(|| crate::fit::fresh(&page, "", wanted.user, ""));
-                let proved = o.rush.take(now, &id, &crate::passkey::once(&page.host, wanted.challenge), what);
+                let proved = o.rush.take(now, &id, &crate::passkey::once("newPasskey", &page.host, wanted.challenge), what);
                 if (action["verify"] == true || crate::fit::asks(&into)) && !proved {
-                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": wanted.rp } }));
                 }
                 let (r, answer) = crate::passkey::make(into, &wanted, proved, &crate::vault::iso(crate::vault::now_ms()))?;
                 changed(if id == "new" { o.vault.create(store.as_ref(), r) } else { o.vault.update(store.as_ref(), &id, r, None) })?;
@@ -572,7 +794,7 @@ impl Api {
                     return crate::rush::say(h);
                 }
                 // the PIN given for this one request, and said to the site only then
-                let proved = o.rush.take(now, &id, &crate::passkey::once(&page.host, challenge), what);
+                let proved = o.rush.take(now, &id, &crate::passkey::once("passkey", &page.host, challenge), what);
                 if (action["verify"] == true || crate::fit::asks(r)) && !proved {
                     return Ok(json!({ "ask": { "what": "passkey", "name": r["name"], "site": page.host } }));
                 }
@@ -585,15 +807,28 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                let p = match action["words"].as_u64() {
+                    Some(n) => crate::made::words(n as usize, action["digits"] != false),
+                    None => crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false),
+                };
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }
                 o.made.push(p.clone());
-                return Ok(json!({ "password": p }));
+                // `words`: that it makes those too, which a browser from after an app asks for only then
+                return Ok(json!({ "password": p, "words": true }));
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
+            // a password pasted on a site: whether it is another's
+            Some("elsewhere") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let now = Instant::now();
+                if let Err(h) = o.rush.site(now, &page.host).and_then(|()| o.rush.paste(now)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
@@ -602,16 +837,20 @@ impl Api {
                 if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
-                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+                let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
+                // where a new one may go: the person's own folders, by name
+                if v["state"] == "new" {
+                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+                    v["folders"] = all.into();
+                }
+                return Ok(v);
             }
             Some("keep") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().filter(|p| !p.is_empty()).ok_or("no password")?);
                 let now = Instant::now();
-                o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
-                if o.kept.len() >= crate::rush::AT_ONCE {
-                    return Err("many logins were saved just now: wait a minute".into());
-                }
+                room(&mut o.kept, now)?;
                 let made = match action["id"].as_str() {
                     Some(id) => {
                         let old = o.vault.items.get(id).ok_or("no such login")?;
@@ -622,31 +861,91 @@ impl Api {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
                             return Err("this login is saved already".into());
                         }
-                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                        let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
+                        // one deleted since it was named: saved all the same, in none
+                        if let Some(f) = action["folder"].as_str().filter(|f| o.vault.folders.contains_key(*f)) {
+                            r["folderId"] = f.into();
+                        }
+                        changed(o.vault.create(store.as_ref(), r))?
                     }
                 };
                 o.kept.push(now);
                 // its id alone: the answer goes to a browser
                 json!({ "id": made["id"] })
             }
+            // the codes a site's QR picture sets up, for a login without: whose
+            // they are, and with `keep`, after a second press, kept. Never the key
+            Some("picture") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let (id, now) = (id()?, Instant::now());
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                // whether it may have them at all, before the picture is looked at
+                crate::fit::with_codes(r, &page, "")?;
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                let dots = |k: &str| action[k].as_u64().unwrap_or(0);
+                let Some(set_up) = crate::codes::SetUp::seen(dots("wide"), dots("high"), action["dots"].as_str().unwrap_or_default()) else {
+                    return Ok(json!({ "read": false }));
+                };
+                let with = crate::fit::with_codes(r, &page, &set_up.keep)?;
+                if action["keep"] != true {
+                    return Ok(json!({ "read": true, "site": set_up.site, "account": set_up.account }));
+                }
+                room(&mut o.kept, now)?;
+                changed(o.vault.update(store.as_ref(), &id, with, None))?;
+                o.kept.push(now);
+                json!({ "id": id })
+            }
             Some("save") => {
                 let mut record = action["item"].clone();
                 if record.as_object().is_none_or(Vault::key_fields) {
                     return Err("an item never carries keys".into());
                 }
+                let mut opened = None;
                 if let Some(m) = record.as_object_mut() {
                     m.remove("editable");
                     m.remove("goes");
+                    opened = m.remove("version").and_then(|v| v.as_str().map(str::to_string));
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
                     Some(id) => {
-                        if let Some(old) = o.vault.items.get(&id) {
-                            keep_password_before(old, &mut record);
+                        // a form opened from a version that another took the place of, by a
+                        // sync since: told by the versions, for clocks can be wrong
+                        let now = o.vault.items.get(&id).cloned().unwrap_or_default();
+                        let older = opened.filter(|v| o.vault.version(&id).is_some_and(|now| now != v));
+                        if let Some(v) = older {
+                            // one that does not read any more is still never written over
+                            let before = o.vault.as_opened(store.as_ref(), &id, &v).unwrap_or(now);
+                            keep_password_before(&before, &mut record);
+                            let mut saved = changed(o.vault.save_beside(store.as_ref(), &id, &before, record, &v))?;
+                            let name = format!("items/{id}.json");
+                            saved["beside"] = o.vault.copies.iter().find(|(_, c)| c.of == name).map(|(copy, _)| copy.clone()).into();
+                            saved
+                        } else {
+                            keep_password_before(&now, &mut record);
+                            let mut saved = changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?;
+                            saved["version"] = o.vault.version(&id).into();
+                            saved
                         }
-                        changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?
                     }
-                    None => changed(o.vault.create(store.as_ref(), record))?,
+                    None => {
+                        let mut made = changed(o.vault.create(store.as_ref(), record))?;
+                        made["version"] = made["id"].as_str().and_then(|id| o.vault.version(id)).into();
+                        made
+                    }
                 }
+            }
+            // two versions of an entry side by side: what differs, and one made of both (versions.rs)
+            Some("earlier") => {
+                let all = o.vault.earlier(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                return Ok(json!({ "versions": all.into_iter().map(|(version, at, _)| json!({ "version": version, "at": at })).collect::<Vec<_>>() }));
+            }
+            Some("compare") => return o.vault.compare(store.as_ref(), &id()?, action["version"].as_str()).map_err(|e| e.to_string()),
+            Some("settle") => {
+                let list = |k: &str| action[k].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<std::collections::BTreeSet<_>>());
+                let choice = crate::versions::Choice { take: list("take").unwrap_or_default(), passkeys: list("passkeys"), attachments: list("attachments") };
+                changed(o.vault.settle(store.as_ref(), &id()?, action["version"].as_str(), &choice))?
             }
             Some("trash") => changed(o.vault.trash(store.as_ref(), &id()?, action["on"].as_bool().unwrap_or(true)))?,
             Some("purge") => {
@@ -661,38 +960,36 @@ impl Api {
                 let col = |k: &str| action["mapping"][k].as_u64().map(|n| n as usize);
                 let mapping = action["mapping"].is_object().then(|| crate::import::csvs::Mapping { name: col("name"), url: col("url"), username: col("username"), password: col("password"), notes: col("notes"), totp: col("totp"), folder: col("folder") });
                 let parsed = crate::import::parse_any(&file, action["password"].as_str(), keyfile.as_deref(), mapping.as_ref())?;
+                // what is not here cannot be told from what the file adds
+                if o.vault.away.keys().any(|f| f.starts_with("items/")) {
+                    return Err("Some of your entries are not on this device yet, so an import could add them twice. Try again when Commonty's boxes answer.".into());
+                }
                 let existing: Vec<Value> = o.vault.items.values().cloned().collect();
                 let (parsed, dups) = crate::import::without_duplicates(parsed, &existing);
-                let kinds = |t: i64| parsed.items.iter().filter(|e| e.record["type"] == t).count();
-                let summary = json!({
-                    "format": parsed.format, "count": parsed.items.len(), "duplicates": dups,
-                    "logins": kinds(1), "notes": kinds(2), "cards": kinds(3), "identities": kinds(4),
-                    "files": parsed.items.iter().map(|e| e.files.len()).sum::<usize>(),
-                    "passkeys": parsed.items.iter().map(|e| e.record["login"]["fido2Credentials"].as_array().map_or(0, Vec::len)).sum::<usize>(),
-                    "folders": parsed.folders(), "skipped": parsed.skipped.iter().take(20).collect::<Vec<_>>(), "skippedCount": parsed.skipped.len(),
-                    "names": parsed.items.iter().take(8).map(|e| e.record["name"].clone()).collect::<Vec<_>>(),
-                });
+                let mut summary = parsed.summary(dups);
                 let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
                 o.staged = Some(Staged { token: token.clone(), parsed });
-                let mut summary = summary;
                 summary["token"] = token.into();
                 return Ok(summary);
             }
             Some("importRun") => {
-                let staged = o.staged.take().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                let staged = o.staged.as_ref().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                // put in the list once it is stored: until then all of it is made beside the
+                // list, and the file waits, so the same import can be run again
+                let mut vault = o.vault.clone();
                 // every item into one folder the member names, or each to its own
                 let into = action["into"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
-                let mut folder_ids: std::collections::HashMap<String, String> = o.vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
+                let mut folder_ids: std::collections::HashMap<String, String> = vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
                 let (mut added, mut files, mut failed) = (0usize, 0usize, Vec::new());
                 // every write held and made together: a big import is one save, not one a file
                 let buffered = crate::vault::Buffered::new(store.as_ref());
-                for e in staged.parsed.items {
+                for e in &staged.parsed.items {
                     let name = e.record["name"].as_str().unwrap_or("--").to_string();
-                    let mut record = e.record;
-                    let folder = into.clone().or(e.folder);
+                    let mut record = e.record.clone();
+                    let folder = into.clone().or(e.folder.clone());
                     if let Some(f) = folder {
                         if !folder_ids.contains_key(&f) {
-                            match o.vault.save_folder(&buffered, None, &f) {
+                            match vault.save_folder(&buffered, None, &f) {
                                 Ok(made) => {
                                     folder_ids.insert(f.clone(), made["id"].as_str().unwrap_or_default().to_string());
                                 }
@@ -704,13 +1001,13 @@ impl Api {
                         }
                         record["folderId"] = folder_ids[&f].clone().into();
                     }
-                    match o.vault.create(&buffered, record) {
+                    match vault.create(&buffered, record) {
                         Ok(made) => {
                             added += 1;
                             let id = made["id"].as_str().unwrap_or_default().to_string();
-                            for (fname, bytes) in e.files {
+                            for (fname, bytes) in &e.files {
                                 let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
-                                match o.vault.add_attachment(&buffered, &id, &att, &fname, &bytes) {
+                                match vault.add_attachment(&buffered, &id, &att, fname, bytes) {
                                     Ok(_) => files += 1,
                                     Err(err) => failed.push(format!("{name}: the attachment {fname:?}: {err}")),
                                 }
@@ -720,7 +1017,9 @@ impl Api {
                     }
                 }
                 // the folders, the items and their files: one write
-                buffered.flush().map_err(|e| format!("the import could not be saved: {e}"))?;
+                buffered.flush().map_err(|e| format!("The import could not be saved, and nothing was added: {e}"))?;
+                o.staged = None;
+                o.vault = vault;
                 // the versions they were saved as: the next edits are made on them
                 o.vault.reread(store.as_ref());
                 json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
@@ -763,45 +1062,6 @@ impl Api {
                 all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
                 return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
             }
-            // an item written in, or taken from, a folder shared with the member: at Write only
-            Some("sharedSave") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                let mut r = action["item"].clone();
-                if r.as_object().is_none_or(Vault::key_fields) {
-                    return Err("an item never carries keys".into());
-                }
-                Self::check_shared_item(&r)?;
-                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
-                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
-                    return Err("no such item in this folder".into());
-                }
-                if let Some(m) = r.as_object_mut() {
-                    m.remove("editable");
-                }
-                if let Some(old) = &old {
-                    keep_password_before(old, &mut r);
-                }
-                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
-                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
-                r["deletedDate"] = Value::Null;
-                r["folderId"] = Value::Null;
-                r["revisionDate"] = iso(now_ms()).into();
-                sh.put(&f.id, &r)?;
-                r
-            }
-            Some("sharedDelete") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                sh.delete(&f.id, &id()?)?;
-                Value::Null
-            }
             // an item's attachments from the screen: added, read back, taken off (own items only)
             Some("attachmentAdd") => {
                 use base64::Engine;
@@ -823,18 +1083,24 @@ impl Api {
             // the Passwords screen's Sends: listed with the address to share, made, deleted
             Some("sends") => {
                 let links = self.host.links();
-                let list: Vec<Value> = o.vault.sends.values().map(|r| {
+                let stands = links.as_ref().map(|l| l.all()).transpose()?.unwrap_or_default();
+                let list: Vec<Value> = o.vault.sends.iter().map(|(id, r)| {
                     let mut v = json!({ "id": r["id"], "type": r["type"], "name": r["name"], "notes": r["notes"], "text": r["text"], "fileName": r["fileName"], "size": r["size"],
-                        "expirationDate": r["expirationDate"], "deletionDate": r["deletionDate"], "accessCount": r["accessCount"], "maxAccessCount": r["maxAccessCount"],
-                        "hasPassword": r["hasPassword"], "disabled": r["disabled"] });
-                    v["link"] = links.as_ref().map(|l| l.link(r["accessId"].as_str().unwrap_or_default(), r["secret"].as_str().unwrap_or_default())).into();
+                        "hidden": r["textHidden"], "maxAccessCount": r["maxAccessCount"], "disabled": r["disabled"] });
+                    // one that ended, or was opened as often as it may be, has none
+                    if let Some(s) = stands.get(id) {
+                        v["link"] = s.link.as_str().into();
+                        v["address"] = s.address.as_str().into();
+                        v["until"] = (s.until / 1000).into();
+                        v["hasPassword"] = s.password.into();
+                    }
                     v
                 }).collect();
                 return Ok(json!({ "available": links.is_some(), "sends": list }));
             }
             Some("sendSave") => {
                 // a text Send made here: sealed as an app would seal it, under a key of its own
-                let links = self.host.links().ok_or("Sends need the link page, which this device does not have yet")?;
+                let links = self.host.links().ok_or("There are no shared links here yet")?;
                 let secret = crate::crypto::random::<16>();
                 let k = SymKey::send(&secret);
                 let days = action["deleteInDays"].as_u64().filter(|d| (1..=31).contains(d)).ok_or("delete it in 1 to 31 days")?;
@@ -845,34 +1111,33 @@ impl Api {
                     "text": { "text": k.encrypt_text(&s("text")), "hidden": action["hidden"].as_bool().unwrap_or(false) },
                     "maxAccessCount": action["maxAccessCount"], "deletionDate": deletion, "disabled": false, "hideEmail": false });
                 let old = action["id"].as_str().and_then(|i| o.vault.sends.get(i)).cloned();
-                let (mut r, keep) = match &old {
+                if let Some(no) = crate::sends::refused(&json!({ "maxAccessCount": action["maxAccessCount"] })) {
+                    return Err(no.into());
+                }
+                let r = match &old {
                     Some(old) => {
                         // an edit keeps its link and its key
                         let mut req = req;
+                        // one turned off in an app is turned on there
+                        req["disabled"] = old["disabled"].clone();
                         let ok = SymKey::send(&B64URL.decode(old["secret"].as_str().unwrap_or("")).ok().and_then(|b| <[u8; 16]>::try_from(b.as_slice()).ok()).ok_or("the Send's key")?);
                         req["key"] = o.keys.user_key.encrypt(&B64URL.decode(old["secret"].as_str().unwrap_or("")).unwrap_or_default()).to_string().into();
                         req["name"] = ok.encrypt_text(&s("name")).into();
                         req["notes"] = if s("notes").is_empty() { Value::Null } else { ok.encrypt_text(&s("notes")).into() };
                         req["text"] = json!({ "text": ok.encrypt_text(&s("text")), "hidden": action["hidden"].as_bool().unwrap_or(false) });
-                        (crate::sends::open(&req, &o.keys.user_key, Some(old))?, old["hasPassword"] == true && action["password"].as_str().is_none_or(str::is_empty))
+                        crate::sends::open(&req, &o.keys.user_key, Some(old))?
                     }
-                    None => (crate::sends::open(&req, &o.keys.user_key, None)?, false),
+                    None => crate::sends::open(&req, &o.keys.user_key, None)?,
                 };
-                if keep {
-                    return Err("Enter the Send's password again to change what it holds".into());
-                }
-                r["hasPassword"] = false.into();
+                // no password typed: the link keeps the one it has
                 let password = action["password"].as_str().filter(|p| !p.is_empty());
-                match self.send_publish(o, links.as_ref(), r, None, password, None) {
-                    Ok(v) => v,
-                    Err(_) => return Err("the link page did not take the Send".into()),
-                }
+                self.send_keep(o, links.as_ref(), r, None, password).map_err(|_| "This shared link could not be saved")?
             }
             Some("sendDelete") => {
                 let id = id()?;
-                let r = o.vault.sends.get(&id).cloned().ok_or("no such Send")?;
+                o.vault.sends.get(&id).ok_or("no such shared link")?;
                 if let Some(links) = self.host.links() {
-                    links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
+                    links.end(&id)?;
                 }
                 o.vault.delete_send(store.as_ref(), &id).map_err(|e| e.to_string())?;
                 Value::Null
@@ -949,10 +1214,24 @@ impl Api {
     /// Storage changed under the index (a sync): read again, and tell the
     /// connected apps when anything moved
     pub fn synced(&self) {
+        let Some(store) = self.inner().open.as_ref().map(|o| o.store.clone()) else { return };
+        // nothing is held while a box is waited for
+        store.fetch();
+        self.read_again();
+    }
+
+    /// Whether some records are not on this device yet, while open
+    pub fn has_away(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| !o.vault.away.is_empty())
+    }
+
+    // the index from what is on this device now
+    fn read_again(&self) {
         let mut i = self.inner();
         let Some(o) = i.open.as_mut() else { return };
-        let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
-        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
+        let Ok(mut fresh) = o.vault.again(o.store.as_ref()) else { return };
+        let came = !o.vault.away.is_empty() && fresh.away != o.vault.away;
+        let same = fresh.items == o.vault.items && fresh.sends == o.vault.sends && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
         // the same to every app, perhaps by a newer version (saved again
         // elsewhere): the next edit is made on that one
         if same && fresh.same_versions(&o.vault) {
@@ -960,12 +1239,14 @@ impl Api {
         }
         fresh.revision = if same { o.vault.revision } else { now_ms().max(o.vault.revision + 1) };
         o.vault = fresh;
-        if same {
-            return;
-        }
         let user = o.keys.user.clone();
         drop(i);
-        self.hub.sync_vault(&user);
+        if came {
+            self.host.arrived();
+        }
+        if !same {
+            self.hub.sync_vault(&user);
+        }
     }
 
     fn member(&self) -> (String, String) {
@@ -1169,43 +1450,62 @@ impl Api {
         Ok(c)
     }
 
-    /// A Send kept and handed to the link service. The link's file goes first: a record
-    /// never lists a link that is not there. `keep` is the link's file as it was, kept
-    /// when a protected Send changes only its dates (its password is not known here)
-    fn send_publish(&self, o: &mut Open, links: &dyn crate::sends::Links, mut r: Value, sealed_file: Option<Vec<u8>>, password: Option<&str>, keep: Option<Vec<u8>>) -> Result<Value, Response> {
-        let blob = match keep {
-            Some(b) => b,
-            None => {
-                r["hasPassword"] = password.is_some().into();
-                crate::sends::public_blob(&r, sealed_file.as_deref(), password).map_err(|e| error(400, &e))?
-            }
-        };
+    /// A Send kept, and its link made or changed to it. The record goes first: the
+    /// links service asks for what the link shows once this is done
+    fn send_keep(&self, o: &mut Open, links: &dyn crate::sends::Links, r: Value, sealed_file: Option<&[u8]>, password: Option<&str>) -> Result<Value, Response> {
         let id = r["id"].as_str().unwrap_or_default().to_string();
-        let expires = [r["expirationDate"].as_str(), r["deletionDate"].as_str()].into_iter().flatten().filter_map(crate::vault::parse_iso).min();
-        links.publish(r["accessId"].as_str().unwrap_or_default(), &blob, expires, r["maxAccessCount"].as_u64().and_then(|n| u32::try_from(n).ok())).map_err(|e| error(503, &e))?;
-        let store = o.store.clone();
-        store.put(&format!("files/sends/{id}.pub"), &blob).map_err(|e| error(503, &e))?;
-        if let Some(f) = &sealed_file {
+        let (store, old) = (o.store.clone(), o.vault.sends.get(&id).cloned());
+        if let Some(f) = sealed_file {
             store.put(&format!("files/sends/{id}"), f).map_err(|e| error(503, &e))?;
         }
         let saved = o.vault.save_send(store.as_ref(), r).map_err(vault_error)?;
+        let linked = if saved["disabled"] == true {
+            links.end(&id)
+        } else {
+            links.put(&id, crate::sends::until(&saved), saved["maxAccessCount"].as_u64().and_then(|n| u32::try_from(n).ok()), password)
+        };
+        if let Err(e) = linked {
+            // as it was: the list never shows a Send as something its link is not
+            let _ = match old {
+                Some(old) => o.vault.save_send(store.as_ref(), old),
+                None => o.vault.delete_send(store.as_ref(), &id),
+            };
+            return Err(error(503, &e));
+        }
         self.hub.sync_vault(&o.keys.user);
         Ok(saved)
     }
 
-    fn check_shared_item(r: &Value) -> Result<(), String> {
-        let t = r["type"].as_i64().ok_or("an item has a type")?;
-        if !cipher::type_ok(t) || !r["name"].is_string() {
-            return Err("an item has a type and a name".into());
-        }
-        Ok(())
+    /// What the link of the Send `id` shows, and what it is headed with. None: there
+    /// is no such Send, or it is turned off
+    pub fn send_given(&self, id: &str) -> Result<Option<(String, crate::sends::Given)>, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        let Some(r) = o.vault.sends.get(id).filter(|r| r["disabled"] != true) else { return Ok(None) };
+        let file = if r["type"] == 1 { Some(o.store.get(&format!("files/sends/{id}"))?) } else { None };
+        Ok(Some((r["name"].as_str().unwrap_or_default().into(), crate::sends::given(r, file.as_deref())?)))
     }
 
-    fn shared_find(&self, id: &str) -> Option<(crate::sharing::Folder, Value)> {
-        self.host.shared()?.folders().into_iter().find_map(|f| {
+    /// Whether the link of the Send `id` asks for a password
+    fn send_locked(&self, id: &str) -> bool {
+        self.host.links().and_then(|l| l.all().ok()).is_some_and(|all| all.get(id).is_some_and(|s| s.password))
+    }
+
+    fn send_response(&self, o: &Open, r: &Value) -> Result<Value, Response> {
+        crate::sends::response(r, &o.keys.user_key, self.send_locked(r["id"].as_str().unwrap_or_default())).map_err(|e| error(500, &e))
+    }
+
+    // An app names an entry by its id alone, and other people choose the ids in their
+    // folders: the member's own comes first, and one that is in two folders is neither's
+    fn shared_find(&self, o: &Open, id: &str) -> Option<(crate::sharing::Folder, Value)> {
+        if o.vault.items.contains_key(id) {
+            return None;
+        }
+        let mut found = self.host.shared()?.folders().into_iter().filter_map(|f| {
             let r = f.items.iter().find(|r| r["id"] == id)?.clone();
             Some((f, r))
-        })
+        });
+        found.next().filter(|_| found.next().is_none())
     }
 
     /// The folder's writer, when the member's grant lets them write there
@@ -1255,7 +1555,8 @@ impl Api {
     }
 
     fn sends_view(&self, o: &Open) -> Vec<Value> {
-        o.vault.sends.values().filter_map(|r| crate::sends::response(r, &o.keys.user_key).ok()).collect()
+        let stands = if o.vault.sends.is_empty() { Default::default() } else { self.host.links().and_then(|l| l.all().ok()).unwrap_or_default() };
+        o.vault.sends.iter().filter_map(|(id, r)| crate::sends::response(r, &o.keys.user_key, stands.get(id).is_some_and(|s| s.password)).ok()).collect()
     }
 
     fn folder_view(o: &Open, f: &Value) -> Value {
@@ -1342,13 +1643,15 @@ impl Api {
                 }
                 // items of shared folders (passwords.md, Sharing): the folder's rung decides what an app may do,
                 // and the host checks it again where the namespace is written
-                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(id).is_some() => {
-                    let (f, r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(o, id).is_some() => {
+                    let (f, r) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
-                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(id).is_some() => {
-                    let (f, old) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(o, id).is_some() => {
+                    let (f, old) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     let sh = self.shared_writable(&f)?;
+                    // as with one's own: an app that has not seen the newest version reads again first
+                    Vault::seen_newest(&old, last_known(&body)).map_err(vault_error)?;
                     let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
                     if r.as_object().is_none_or(Vault::key_fields) {
                         return Err(error(400, "an item never carries keys"));
@@ -1357,23 +1660,25 @@ impl Api {
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = old["deletedDate"].clone();
                     r["folderId"] = Value::Null;
-                    r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    r["revisionDate"] = after(&old["revisionDate"]);
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, Some(&old["revisionDate"])).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
-                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(id).is_some() => {
-                    let (f, mut r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(o, id).is_some() => {
+                    let (f, mut r) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
                     let sh = self.shared_writable(&f)?;
                     r["deletedDate"] = if parts.last() == Some(&"delete") { iso(now_ms()).into() } else { Value::Null };
-                    r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    let was = r["revisionDate"].clone();
+                    r["revisionDate"] = after(&was);
+                    let r = sh.put(&f.id, &r, Some(&was)).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     if parts.last() == Some(&"restore") { ok(self.shared_sealed(o, &f, &r)?) } else { Ok(Response::bare(200)) }
                 }
-                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(id).is_some() => {
-                    let (f, _) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
-                    self.shared_writable(&f)?.delete(&f.id, id).map_err(|e| error(503, &e))?;
+                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(o, id).is_some() => {
+                    let (f, old) = self.shared_find(o, id).ok_or_else(|| error(404, "Resource not found."))?;
+                    self.shared_writable(&f)?.delete(&f.id, id, &old["revisionDate"]).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     Ok(Response::bare(200))
                 }
@@ -1385,12 +1690,24 @@ impl Api {
                         return Err(error(400, "an item never carries keys"));
                     }
                     let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    // what the app sends is all that stays: it has seen the newest version, or, where it
+                    // does not say which it saw, sends all that is in it
+                    let known = last_known(&body);
+                    Vault::seen_newest(&old, known).map_err(vault_error)?;
+                    crate::vault::keep_highest_counters(&old, &mut r);
+                    if known.is_none() && !holds_all(&old, &r) {
+                        return Err(vault_error(VaultError::Stale));
+                    }
+                    if !crate::vault::attachments(&old).is_empty() {
+                        return Err(error(400, "Take its attached files off first: a shared folder keeps none."));
+                    }
                     r["id"] = (*id).into();
                     r["creationDate"] = old["creationDate"].clone();
                     r["deletedDate"] = Value::Null;
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
                     o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
@@ -1402,7 +1719,7 @@ impl Api {
                     Err(error(400, "A shared folder is chosen in Commonty."))
                 }
                 ("PUT" | "POST", ["ciphers", id, "collections"]) => {
-                    if self.shared_find(id).is_some() {
+                    if self.shared_find(o, id).is_some() {
                         return Err(error(400, "Who a folder is shared with is changed in Commonty."));
                     }
                     let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
@@ -1420,7 +1737,8 @@ impl Api {
                     r["deletedDate"] = Value::Null;
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
-                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    crate::sharing::check(&r).map_err(|e| error(400, &e))?;
+                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
@@ -1457,12 +1775,15 @@ impl Api {
                     Ok(Response::bare(200))
                 }
                 ("POST", ["ciphers", "import"]) => {
-                    // folders by index, then each item to its folder
+                    // folders by index, then each item to its folder; all of it stored
+                    // together, and in the list only then
+                    let mut vault = o.vault.clone();
+                    let buffered = crate::vault::Buffered::new(store.as_ref());
                     let mut folder_ids = Vec::new();
                     for f in body.get("folders").and_then(Value::as_array).cloned().unwrap_or_default() {
                         let name = f.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
                         let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
-                        let made = o.vault.save_folder(store.as_ref(), None, &name).map_err(vault_error)?;
+                        let made = vault.save_folder(&buffered, None, &name).map_err(vault_error)?;
                         folder_ids.push(made["id"].as_str().unwrap_or_default().to_string());
                     }
                     let mut to_folder = std::collections::HashMap::new();
@@ -1478,8 +1799,11 @@ impl Api {
                     let opened: Vec<Value> = ciphers.iter().map(|c| self.opened(c, o)).collect::<Result<_, _>>()?;
                     for (n, mut r) in opened.into_iter().enumerate() {
                         r["folderId"] = to_folder.get(&n).and_then(|f| folder_ids.get(*f)).cloned().map(Value::from).unwrap_or(Value::Null);
-                        o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                        vault.create(&buffered, r).map_err(vault_error)?;
                     }
+                    buffered.flush().map_err(|e| error(500, &e))?;
+                    o.vault = vault;
+                    o.vault.reread(store.as_ref());
                     Ok(Response::bare(200))
                 }
                 ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) => {
@@ -1563,20 +1887,21 @@ impl Api {
                 ("GET", ["sends"]) => ok(list(self.sends_view(o))),
                 ("GET", ["sends", id]) => {
                     let r = o.vault.sends.get(*id).ok_or_else(|| error(404, "Resource not found."))?;
-                    ok(crate::sends::response(r, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                    ok(self.send_response(o, r)?)
                 }
                 ("POST", ["sends"]) => {
                     let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
-                    let r = crate::sends::open(&body, &o.keys.user_key, None).map_err(|e| error(400, &e))?;
+                    let r = send_asked(&body, &o.keys.user_key, None)?;
                     if r["type"] != 0 {
                         return Err(error(400, "A file Send is made by its own request."));
                     }
-                    let saved = self.send_publish(o, links.as_ref(), r, None, body["password"].as_str().filter(|p| !p.is_empty()), None)?;
-                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                    let saved = self.send_keep(o, links.as_ref(), r, None, None)?;
+                    links.made(saved["id"].as_str().unwrap_or_default());
+                    ok(self.send_response(o, &saved)?)
                 }
                 ("POST", ["sends", "file", "v2"]) => {
                     self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
-                    let mut r = crate::sends::open(&body, &o.keys.user_key, None).map_err(|e| error(400, &e))?;
+                    let mut r = send_asked(&body, &o.keys.user_key, None)?;
                     let size = body["fileLength"].as_u64().ok_or_else(|| error(400, "a size"))?;
                     if size > crate::sends::MOST_FILE as u64 {
                         return Err(error(400, &format!("A file Send is at most {} MB.", crate::sends::MOST_FILE / 1_048_576)));
@@ -1584,66 +1909,49 @@ impl Api {
                     let (id, file_id) = (r["id"].as_str().unwrap_or_default().to_string(), crate::keys::uuid().replace('-', ""));
                     r["fileId"] = file_id.clone().into();
                     r["size"] = size.into();
+                    r["revisionDate"] = crate::vault::iso(crate::vault::now_ms()).into();
                     o.pending_sends.retain(|_, p| p.at.elapsed() < PENDING_FOR);
                     if o.pending_sends.len() >= MOST_OUT {
                         return Err(error(429, "Too many uploads at once."));
                     }
-                    let password = body["password"].as_str().filter(|p| !p.is_empty()).map(str::to_string);
-                    o.pending_sends.insert(id.clone(), PendingSend { record: r.clone(), password, at: Instant::now() });
-                    ok(json!({ "fileUploadType": 0, "url": format!("{}/api/sends/{id}/file/{file_id}", self.base()), "sendResponse": crate::sends::response(&r, &o.keys.user_key).map_err(|e| error(500, &e))? }))
+                    o.pending_sends.insert(id.clone(), PendingSend { record: r.clone(), at: Instant::now() });
+                    // (after the address of the api, as Bitwarden's own server says it)
+                    ok(json!({ "fileUploadType": 0, "url": format!("/sends/{id}/file/{file_id}"), "sendResponse": self.send_response(o, &r)? }))
                 }
                 ("POST", ["sends", id, "file", file_id]) => {
                     let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
                     let p = o.pending_sends.remove(*id).filter(|p| p.record["fileId"] == *file_id && p.at.elapsed() < PENDING_FOR).ok_or_else(|| error(404, "No upload was asked for."))?;
                     let data = multipart_data(req.header("content-type").unwrap_or(""), &req.body).ok_or_else(|| error(400, "A file was expected."))?;
-                    // what the app sealed is what the link serves: its own key opens it
-                    let sealed = crate::crypto::EncString::from_buffer(data).map_err(|e| error(400, &e.to_string()))?;
+                    // opened now: one that its own key does not open is never kept
+                    crate::sends::given(&p.record, Some(data)).map_err(|e| error(400, &e))?;
                     let mut r = p.record;
                     r["size"] = (data.len() as u64).into();
-                    let _ = sealed;
-                    let saved = self.send_publish(o, links.as_ref(), r, Some(data.to_vec()), p.password.as_deref(), None)?;
-                    let _ = saved;
+                    self.send_keep(o, links.as_ref(), r, Some(data), None)?;
+                    links.made(id);
                     Ok(Response::bare(200))
                 }
                 ("PUT", ["sends", id]) => {
                     let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
                     let old = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
-                    let r = crate::sends::open(&body, &o.keys.user_key, Some(&old)).map_err(|e| error(400, &e))?;
+                    let r = send_asked(&body, &o.keys.user_key, Some(&old))?;
                     if r["type"] != old["type"] {
                         return Err(error(400, "A Send's kind does not change."));
                     }
-                    let sealed_file = if r["type"] == 1 { o.store.get(&format!("files/sends/{id}")).ok() } else { None };
-                    let password = body["password"].as_str().filter(|p| !p.is_empty());
-                    // a protected Send's content is sealed under a password this server never keeps:
-                    // its dates change without it, its content does not
-                    let keep = if old["hasPassword"] == true && password.is_none() {
-                        let same = ["name", "notes", "text", "textHidden", "fileName"].iter().all(|k| r[*k] == old[*k]);
-                        if !same {
-                            return Err(error(400, "Enter the Send's password again to change what it holds."));
-                        }
-                        Some(o.store.get(&format!("files/sends/{id}.pub")).map_err(|_| error(409, "The Send's link file is missing: enter its password again."))?)
-                    } else {
-                        None
-                    };
-                    let mut r = r;
-                    if keep.is_some() {
-                        r["hasPassword"] = true.into();
-                    }
-                    let saved = self.send_publish(o, links.as_ref(), r, sealed_file, password, keep)?;
-                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                    let saved = self.send_keep(o, links.as_ref(), r, None, None)?;
+                    ok(self.send_response(o, &saved)?)
                 }
                 ("PUT", ["sends", id, "remove-password"]) => {
                     let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
-                    let mut r = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
-                    r["hasPassword"] = false.into();
-                    let sealed_file = if r["type"] == 1 { o.store.get(&format!("files/sends/{id}")).ok() } else { None };
-                    let saved = self.send_publish(o, links.as_ref(), r, sealed_file, None, None)?;
-                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
-                }
-                ("DELETE", ["sends", id]) => {
                     let r = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    let saved = self.send_keep(o, links.as_ref(), r, None, Some(""))?;
+                    ok(self.send_response(o, &saved)?)
+                }
+                // one whose file did not come: the app takes it back
+                ("DELETE", ["sends", id]) if o.pending_sends.remove(*id).is_some() => Ok(Response::bare(200)),
+                ("DELETE", ["sends", id]) => {
+                    o.vault.sends.get(*id).ok_or_else(|| error(404, "Resource not found."))?;
                     if let Some(links) = self.host.links() {
-                        links.withdraw(r["accessId"].as_str().unwrap_or_default()).map_err(|e| error(503, &e))?;
+                        links.end(id).map_err(|e| error(503, &e))?;
                     }
                     o.vault.delete_send(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
@@ -1681,7 +1989,7 @@ impl Api {
 // a login's password changed on the screen: the one before goes on top of its
 // older ones, which are those of the record and not what the page sends (the
 // Bitwarden apps keep them themselves)
-fn keep_password_before(old: &Value, new: &mut Value) {
+pub(crate) fn keep_password_before(old: &Value, new: &mut Value) {
     let before = old["login"]["password"].as_str().unwrap_or_default();
     if before.is_empty() || new["login"]["password"].as_str().unwrap_or_default() == before {
         return;
@@ -1693,6 +2001,36 @@ fn keep_password_before(old: &Value, new: &mut Value) {
     if new["login"].is_object() {
         new["login"]["passwordRevisionDate"] = now.into();
     }
+}
+
+// the version of an item an app says it changes: beside its fields, which some calls send inside `cipher`
+fn last_known(body: &Value) -> Option<&str> {
+    body.get("cipher").and_then(|c| c.get("lastKnownRevisionDate")).or_else(|| body.get("lastKnownRevisionDate")).and_then(Value::as_str)
+}
+
+// whether everything `old` says is in `new` too. Not looked at: what a move sets anew, and the
+// attachments, which are asked for by themselves
+fn holds_all(old: &Value, new: &Value) -> bool {
+    fn empty(v: &Value) -> bool {
+        match v {
+            Value::Null => true,
+            Value::Bool(b) => !b,
+            Value::String(s) => s.is_empty(),
+            Value::Array(l) => l.is_empty(),
+            Value::Object(m) => m.values().all(empty),
+            Value::Number(n) => n.as_i64() == Some(0),
+        }
+    }
+    fn within(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            _ if empty(old) => true,
+            (Value::Object(a), Value::Object(b)) => a.iter().all(|(k, v)| within(v, b.get(k).unwrap_or(&Value::Null))),
+            (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| within(x, y)),
+            _ => old == new,
+        }
+    }
+    let anew = ["id", "creationDate", "revisionDate", "deletedDate", "folderId", "favorite", cipher::ATTACHMENTS];
+    old.as_object().is_some_and(|m| m.iter().all(|(k, v)| anew.contains(&k.as_str()) || within(v, new.get(k).unwrap_or(&Value::Null))))
 }
 
 // an item of its own (not a conflict copy, which is not edited), by the id in a path
@@ -1844,6 +2182,18 @@ fn config(base: &str) -> Value {
         "push": { "pushTechnology": 0, "vapidPublicKey": null },
         "settings": { "disableUserRegistration": true },
     })
+}
+
+/// A Send as an app asks for it, unless its link could not do what the app says
+fn send_asked(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, Response> {
+    if let Some(no) = crate::sends::refused(body) {
+        return Err(error(400, no));
+    }
+    let r = crate::sends::open(body, user, old).map_err(|e| error(400, &e))?;
+    if crate::sends::until(&r) <= crate::vault::now_ms() {
+        return Err(error(400, "That day is over."));
+    }
+    Ok(r)
 }
 
 impl Handler for Api {

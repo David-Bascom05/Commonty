@@ -171,6 +171,59 @@ fn keep_is_small_state_only() {
     assert!(held > 0);
 }
 
+// What an app cannot open without is never the one to go, however much else
+// was read since; and it is kept also where a bundle's cache had it first.
+#[test]
+fn what_is_always_kept_never_makes_room() {
+    let mut w = world(3);
+    w.c.put(".commonty/passwords/items/a.json", b"a made-up entry").unwrap();
+    let n = (KEEP_TOTAL_MAX / KEEP_FILE_MAX) as usize + 2;
+    for i in 0..n {
+        w.c.put(&format!(".commonty/s{i}"), &data(KEEP_FILE_MAX as usize - 64, i as u64)).unwrap();
+    }
+    let (_d, mut r) = reader(&mut w);
+    r.keep_always = vec![".commonty/passwords/items/".into()];
+    r.get(".commonty/passwords/items/a.json").unwrap();
+    for i in 0..n {
+        r.get(&format!(".commonty/s{i}")).unwrap();
+    }
+    offline(&w, true);
+    assert_eq!(r.get(".commonty/passwords/items/a.json").unwrap(), b"a made-up entry");
+    offline(&w, false);
+    // written here, its bundle still in the cache; then the cache goes
+    w.c.keep_always = vec![".commonty/passwords/items/".into()];
+    w.c.get(".commonty/passwords/items/a.json").unwrap();
+    let cache = w._dir.path().join("dev/cache");
+    for f in std::fs::read_dir(&cache).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    offline(&w, true);
+    assert_eq!(w.c.get(".commonty/passwords/items/a.json").unwrap(), b"a made-up entry");
+}
+
+// Kept on this device and read from there: it is still here once the person
+// lets go of that, as an app cannot open without it.
+#[test]
+fn what_is_always_kept_outlives_kept_on_this_device() {
+    let mut w = world(3);
+    let name = ".commonty/passwords/items/a.json";
+    w.c.put(name, b"a made-up entry").unwrap();
+    let (_d, mut r) = reader(&mut w);
+    r.keep_always = vec![".commonty/passwords/items/".into()];
+    let pieces = r.not_here(name).unwrap();
+    assert!(!pieces.is_empty());
+    r.keep_only(pieces.iter().map(|p| p.id).collect());
+    for p in &pieces {
+        r.bring_here(p).unwrap();
+    }
+    offline(&w, true);
+    assert_eq!(r.get(name).unwrap(), b"a made-up entry");
+    r.keep_only(Default::default());
+    r.let_go_lately(u64::MAX);
+    assert_eq!(r.here_bytes(), (0, 0));
+    assert_eq!(r.get(name).unwrap(), b"a made-up entry");
+}
+
 // One box a piece: a file read on a device with nothing cached asks, for
 // each piece it needs, one box (the nearest holder) and no other. The file
 // spans the bundle's k data pieces; the parity holder is never asked.

@@ -399,17 +399,15 @@ in
   # over runs run again and a count still going (tests/ui/front.js), and a pull
   # request's files with comments on their lines (tests/ui/pull.js), and each tab
   # of a repository pressed for the first time (tests/ui/tabs.js)
+  # A part that is red lets the others run; every red one is named at the end
   ui-crawl = inBrowser "ui-crawl" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" crawl ${../app/site} > log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" settings ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" front ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" pull ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" tabs ${../app/site} >> log || { cat log; exit 1; }
+    red=""
+    for part in crawl settings front pull tabs; do
+      rm -rf served home
+      bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" $part ${../app/site} >> log || red="$red $part"
+    done
     cat log
+    [ -z "$red" ] || { echo "ui-crawl: red:$red"; exit 1; }
     mv log $out
   '';
 
@@ -423,7 +421,7 @@ in
 
   # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
   long-lists = inBrowser "long-lists" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log
+    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log || { cat log; exit 1; }
     cat log
     mv log $out
   '';
@@ -472,6 +470,38 @@ in
       }
       ''
         bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
+  # a page's scroll bar in the app's own engine: moved, it is drawn once and the
+  # page is not styled again (tests/kit/bar-end.sh)
+  bar-end =
+    pkgs.runCommand "bar-end"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = fonts;
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/bar-end.sh} ${./kit} ${../app/web} | tee $out
       '';
 
   # the scripts no build step already lints
@@ -561,6 +591,42 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
+  # AI on a box is off until its owner turns it on in the app: nothing a
+  # release sets starts it (os/services/ai)
+  ai-config =
+    let
+      box = storageOf {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersUrl = "https://users.invalid";
+      } {
+        storage = {
+          region = "us-east";
+          home = "house";
+        };
+        cpus = 24;
+        memory = 32 * 1024 * 1024 * 1024;
+      } null;
+      mark = box.commonty.storage.ai.on;
+      units = [ "commonty-ai" "commonty-ai-files" ];
+      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
+    in
+    assert box.commonty.ai.enable;
+    assert builtins.all (
+      n:
+      let
+        s = box.systemd.services.${n};
+      in
+      s.wantedBy == [ ]
+      && s.requiredBy == [ ]
+      && s.unitConfig.ConditionPathExists == mark
+      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
+    ) units;
+    assert made == [ ];
+    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -637,6 +703,33 @@ in
     assert !(box.systemd.services ? commonty-buckets-tunnel);
     assert reached.systemd.services ? commonty-buckets-tunnel;
     pkgs.writeText "buckets-config" "ok";
+
+  # a box answers links only once its facts say so; the page it hands out is
+  # the one built here, and the tunnel runs only with its token
+  links-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+      };
+      place.links.boxes = [ "net:6666666666666666666666666666666666666666666666666666666666666666" ];
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      tunnel = builtins.toFile "box.yaml" "links-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place none;
+      reached = storageOf service place tunnel;
+      unit = box.systemd.services.commonty-links.serviceConfig;
+      settings = builtins.fromJSON (builtins.unsafeDiscardStringContext box.environment.etc."commonty-links/door.json".source.text);
+    in
+    assert !(storageOf service { } none).commonty.links.enable;
+    assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
+    assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
+    assert settings.boxes == place.links.boxes && settings.cache_bytes == 20000000000;
+    assert settings.page == "${pkgs.callPackage ../app/links-site.nix { }}";
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-links" && unit.MemoryMax == "1G" && unit.TasksMax == 256 && unit.CacheDirectory == "commonty-links";
+    assert !(box.systemd.services ? commonty-links-tunnel);
+    assert reached.systemd.services ? commonty-links-tunnel;
+    pkgs.writeText "links-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -829,9 +922,13 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -844,13 +941,14 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
           repo/app/device/src repo/app/git/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
-          repo/fleet repo/docs/internal
+          repo/fleet repo/docs/internal repo/core/links/src
+        cp ${../core/links/src/door.rs} repo/core/links/src/door.rs
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
@@ -861,6 +959,7 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
+        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -921,6 +1020,17 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
+
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -930,6 +1040,10 @@ in
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+
+  # links for people without Commonty: the seals, a door's limits, and a link
+  # over real boxes (docs/design/links.md)
+  links = pkgs.callPackage ../core/links/package.nix { runTests = true; };
 
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
@@ -945,6 +1059,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -1012,8 +1137,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1030,10 +1160,31 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
+  # and whole, over two made-up members, the real users Worker and a made-up clock
+  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
   monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window = inBrowser "popups-window" [ ] ''
+    node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # sizes watched without an error of the page, on a slowed processor too
+  sizes-window = inBrowser "sizes-window" [ ] ''
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''
@@ -1043,16 +1194,11 @@ in
   '';
   # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
   # in Git (tests/window/tree.mjs)
-  tree-window =
-    pkgs.runCommand "tree-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  tree-window = inBrowser "tree-window" [ ] ''
+    node ${./window}/tree.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window = inBrowser "photos-window" [ ] ''
@@ -1078,10 +1224,39 @@ in
     cat log
     mv log $out
   '';
+  # the page a link opens, in a real Chromium: seen, played, saved, a password,
+  # and nothing shared is ever run (tests/links/page.mjs)
+  links-page = inBrowser "links-page" [ pkgs.python3 pkgs.ffmpeg-headless ] ''
+    mkdir -p links window core/boxes/src core/tests
+    cp ${./links/page.mjs} links/page.mjs
+    cp ${./window/corner.mjs} window/corner.mjs
+    cp ${../core/links/boxes/src/serving.rs} core/boxes/src/serving.rs
+    cp ${../core/links/tests/vectors.json} core/tests/vectors.json
+    export KIT=${../app/web/kit/kit.css}
+    node links/page.mjs ${pkgs.callPackage ../app/links-site.nix { }} "$PWD/core" "$chromium" ffmpeg > log
+    cat log
+    mv log $out
+  '';
   # a tooltip in a real Chromium: only of what is cut off, never the system's
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window = inBrowser "tips-window" [ ] ''
     node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window = inBrowser "widths-window" [ ] ''
+    node ${./window}/widths.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
     cat log
     mv log $out
   '';
@@ -1091,6 +1266,31 @@ in
     node ${./window}/editor.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
+  '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
   '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -1105,11 +1305,21 @@ in
   app-states = inBrowser "app-states" [ ] ''
     # the script in a message's frame, for Mail's states
     export MESSAGE_RS=${../app/core/src/message.rs}
-    for app in ${./window}/states/*.mjs; do
-      node "$app" ${../app/web} "$chromium" >> log
-    done
-    cat log
-    mv log $out
+    # two apps side by side, the longest first; each one's words together
+    one() {
+      mkdir "$2"
+      HOME=$PWD/$2 node "$1" ${../app/web} "$chromium" > "$2.log" 2>&1 || touch "$2.failed"
+      echo "== $2, $SECONDS s"
+      cat "$2.log"
+    }
+    export -f one
+    ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
+    failed=$(find . -maxdepth 1 -name '*.failed')
+    if [ -n "$failed" ]; then
+      echo "not as they should be: $failed"
+      exit 1
+    fi
+    cat *.log > $out
   '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
@@ -1177,6 +1387,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then

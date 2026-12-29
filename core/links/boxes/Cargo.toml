@@ -1,0 +1,32 @@
+[package]
+name = "commonty-links-boxes"
+description = "Links over the boxes: their sealed packs in one space of a member's, and a door that asks the users Worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-links = { path = ".." }
+commonty-buckets = { path = "../../buckets" }
+commonty-buckets-files = { path = "../../buckets/files" }
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+commonty-accounts-keys = { path = "../../accounts/keys" }
+commonty-accounts-limited = { path = "../../accounts/limited" }
+commonty-storage = { path = "../../storage/store" }
+axum = "0.8"
+ed25519-dalek = "2"
+futures-util = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+commonty-accounts-worker = { path = "../../accounts/worker" }
+commonty-storage-net = { path = "../../storage/net" }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
+tempfile = "3"
+ureq = { version = "3", default-features = false }

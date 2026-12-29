@@ -10,11 +10,13 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use commonty_loopback::kept;
 use commonty_passwords::api::Host;
+use commonty_passwords::sends::{Given, Links, Stands};
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{MemoryStore, Store};
 use commonty_passwords::Passwords;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,26 @@ use std::time::{Duration, Instant};
 struct FakeHost {
     store: Arc<MemoryStore>,
     asked: Mutex<Vec<String>>,
+    links: Arc<FakeLinks>,
+}
+
+/// The links service's side: by Send, until when its link opens
+#[derive(Default)]
+struct FakeLinks(Mutex<BTreeMap<String, i64>>);
+
+impl Links for FakeLinks {
+    fn put(&self, send: &str, until: i64, _: Option<u32>, _: Option<&str>) -> Result<(), String> {
+        self.0.lock().unwrap().insert(send.into(), until);
+        Ok(())
+    }
+    fn end(&self, send: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(send);
+        Ok(())
+    }
+    fn all(&self) -> Result<BTreeMap<String, Stands>, String> {
+        Ok(self.0.lock().unwrap().iter().map(|(id, until)| (id.clone(), Stands { link: id.clone(), address: String::new(), until: *until, password: false })).collect())
+    }
+    fn made(&self, _: &str) {}
 }
 
 impl Host for FakeHost {
@@ -39,6 +61,9 @@ impl Host for FakeHost {
         self.asked.lock().unwrap().push(id.into());
     }
     fn code(&self, _code: &str) {}
+    fn links(&self) -> Option<Arc<dyn Links>> {
+        Some(self.links.clone())
+    }
 }
 
 fn bw() -> Option<PathBuf> {
@@ -225,7 +250,10 @@ fn command_line_client() {
     cli.run(&["get", "attachment", &att, "--itemid", &id, "--output", out.to_str().unwrap()], session);
     assert_eq!(std::fs::read(&out).unwrap(), b"attachment through the real client");
     cli.run(&["delete", "attachment", &att, "--itemid", &id], session);
-    assert!(host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    // off the entry; its file waits for what other devices say of it
+    let without: Value = serde_json::from_str(&cli.run(&["get", "item", &id], session)).unwrap();
+    assert!(without["attachments"].as_array().is_none_or(|a| a.is_empty()));
+    assert!(host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
     // a file over what was once the limit (50 MB), the same way: streamed up into the store and back
     let big: Vec<u8> = (0..70 * 1024 * 1024u64 + 3).map(|i| (i % 251) as u8).collect();
     let file = dir.path().join("big.bin");
@@ -251,6 +279,44 @@ fn command_line_client() {
     let all: Value = serde_json::from_str(&cli.run(&["list", "items"], session)).unwrap();
     let names: Vec<&str> = all.as_array().unwrap().iter().filter_map(|i| i["name"].as_str()).collect();
     assert!(names.contains(&"Bank") && names.contains(&"From the phone"), "{names:?}");
+    // a Send, a text and a file: its link shows what the client sent, and none of its notes
+    let send = |more: &Value| {
+        let mut s: Value = serde_json::from_str(&cli.run(&["send", "template", "send.text"], session)).unwrap();
+        s.as_object_mut().unwrap().extend(json!({ "name": "Wifi", "notes": "only for me", "maxAccessCount": 3, "text": { "text": "made-up", "hidden": true } }).as_object().cloned().unwrap());
+        s.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap());
+        B64.encode(s.to_string())
+    };
+    let api = p.api().unwrap();
+    let made: Value = serde_json::from_str(&cli.run(&["send", "create", &send(&json!({}))], session)).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    assert!(matches!(api.send_given(&id).unwrap(), Some((title, Given::Text(t, true))) if title == "Wifi" && t == "made-up"));
+    assert!(host.links.0.lock().unwrap().contains_key(&id));
+    let mut changed = made.clone();
+    changed["text"]["text"] = "changed".into();
+    cli.run(&["send", "edit", &B64.encode(changed.to_string())], session);
+    assert!(matches!(api.send_given(&id).unwrap(), Some((_, Given::Text(t, _))) if t == "changed"));
+    let file = dir.path().join("map.txt");
+    std::fs::write(&file, b"a file through the real client").unwrap();
+    // (2026.11.2 fails at a file before it sends a byte, whatever the server: its FormData is not a browser's. Then nothing of it is left)
+    let sent = cli.cmd(&["send", "-f", file.to_str().unwrap(), "--fullObject"], session).output().unwrap();
+    let of_file = if sent.status.success() {
+        let made: Value = serde_json::from_slice(&sent.stdout).unwrap();
+        assert!(matches!(api.send_given(made["id"].as_str().unwrap()).unwrap(), Some((_, Given::File(name, b))) if name == "map.txt" && *b == b"a file through the real client"));
+        1
+    } else {
+        let words = String::from_utf8_lossy(&sent.stderr);
+        assert!(words.contains("builder error") && !words.contains("roll back"), "{words}");
+        0
+    };
+    // a password asked for there, or who may open it: the client shows why not, and none is made
+    for no in [json!({ "password": "open sesame" }), json!({ "emails": ["bo@example.org"] })] {
+        let said = cli.cmd(&["send", "create", &send(&no)], session).output().unwrap();
+        let words = [said.stdout, said.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
+        assert!(!said.status.success() && words.contains("Commonty"), "{no}: {words}");
+    }
+    assert_eq!(host.links.0.lock().unwrap().len(), 1 + of_file);
+    cli.run(&["send", "delete", &id], session);
+    assert!(!host.links.0.lock().unwrap().contains_key(&id) && api.send_given(&id).unwrap().is_none());
     // Passwords closing logs the client out at its next call
     p.close();
     let after = cli.cmd(&["sync"], session).output().unwrap();
