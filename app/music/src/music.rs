@@ -1542,6 +1542,17 @@ impl MusicExt for Device {
                 let (songs, more) = shelf.songs();
                 home["songs"] = json!(songs);
                 home["asking"] = json!(shelf.is_filling());
+                // new episodes of what the person follows, their feeds asked behind the page
+                let followed: Vec<crate::podcast_news::Followed> = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().active().map(|(f, s)| (f.clone(), s.played.clone())).collect();
+                let (episodes, stale) = crate::podcast_news::home(&shelf, &followed, now());
+                home["episodes"] = json!(episodes);
+                if stale && action["kept"] != true {
+                    let shelf = shelf.clone();
+                    self.behind("music", move |s| {
+                        let feeds: Vec<String> = followed.into_iter().map(|f| f.0).collect();
+                        crate::podcast_news::refresh(&shelf, &crate::music_podcast::Web, &feeds, now(), &|| s.now(), &|| s.device().tell_page("music"));
+                    });
+                }
                 // `kept`: only drawn again, as after a row came
                 if (home["old"] == true || more) && action["kept"] != true {
                     home["asking"] = json!(self.behind("music", move |s| {
@@ -1736,6 +1747,12 @@ impl MusicExt for Device {
                 let mut v = crate::music_podcast::show_json(&url, &show, &played);
                 v["followed"] = json!(m.subscriptions().active().any(|(u, _)| *u == url));
                 Ok(v)
+            }
+            Some("podcastEpisode") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::lately(&crate::music_podcast::Web, &sitting, url)?;
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                crate::music_podcast::episode(url, &show, episode, m.subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)))
             }
             Some("podcastUnfollow") => {
                 let store = Store(self);

@@ -368,8 +368,12 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         // a podcast and another server, each with its own picture
         "podcasts" => Ok(json!({ "feeds": if EMPTY.load(Ordering::SeqCst) || UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "feed": FEED, "title": "Field Notes" })] } })),
-        "podcastShow" => Ok(json!({ "feed": FEED, "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": !UNFOLLOWED.load(Ordering::SeqCst),
-            "episodes": EPISODES.iter().map(|(id, title, at, seconds)| json!({ "id": id, "title": title, "published": at, "seconds": seconds })).collect::<Vec<_>>() })),
+        "podcastShow" => Ok(json!({ "feed": FEED, "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": !UNFOLLOWED.load(Ordering::SeqCst), "description": "Walks with a microphone.\n\nEvery other week Anna goes out before it is light.\nWhat she hears is here as it was, without a word over it, and at the end she says what sang.",
+            "episodes": EPISODES.iter().map(|(id, title, at, seconds)| json!({ "id": id, "title": title, "published": at, "seconds": seconds, "about": "An hour at the edge of the reeds, from the first light on. Bitterns, a water rail, and the ferry's horn far off." })).collect::<Vec<_>>() })),
+        "podcastEpisode" => {
+            let (id, title, at, seconds) = EPISODES.iter().find(|e| action["episode"] == e.0).ok_or("no such episode")?;
+            Ok(json!({ "feed": FEED, "title": "Field Notes", "image": "https://field.example/a.png", "episode": { "id": id, "title": title, "published": at, "seconds": seconds, "description": "An hour at the edge of the reeds.\n\n• Bitterns\n• A water rail" } }))
+        }
         "podcastFollow" | "podcastUnfollow" => { UNFOLLOWED.store(action["do"] == "podcastUnfollow", Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "podcastPlay" => {
             let (id, title, ..) = EPISODES.iter().find(|e| action["episode"] == e.0).ok_or("no such episode")?;
@@ -398,7 +402,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if come < 2 { rows.truncate(come as usize); }
             if come > 4 { songs.reverse(); }
             let played = if come > 3 { vec![record(4)] } else { vec![] };
-            Ok(json!({ "played": played, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3, "again": OFFLINE.load(Ordering::SeqCst).then_some(1) }))
+            Ok(json!({ "played": played, "episodes": if EMPTY.load(Ordering::SeqCst) || UNFOLLOWED.load(Ordering::SeqCst) { vec![] } else { EPISODES.iter().map(|(id, title, at, seconds)| json!({ "feed": FEED, "show": "Field Notes", "image": "https://field.example/a.png", "id": id, "title": title, "published": at, "seconds": seconds })).collect::<Vec<_>>() }, "rows": rows, "songs": songs, "old": come < 3, "asking": come < 3, "again": OFFLINE.load(Ordering::SeqCst).then_some(1) }))
         }
         "catalogueSuggest" => {
             let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();

@@ -493,6 +493,17 @@ impl Shelf {
     fn mine<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Vec<T>, String> {
         match self.keep.bytes(What::Mine, name)? { Some((_, b)) => serde_json::from_slice(&b).map_err(|e| e.to_string()), None => Ok(Vec::new()) }
     }
+    /// The podcasts followed, as they were last read (podcast_news.rs).
+    pub fn podcasts(&self) -> Vec<crate::podcast_news::Seen> { self.mine("podcasts").unwrap_or_default() }
+    /// One read now, beside the others still followed; whether it has other episodes than before.
+    pub fn podcast_seen(&self, seen: crate::podcast_news::Seen, followed: &[String]) -> bool {
+        let _one = held(&self.mine);
+        let mut all = self.podcasts();
+        let new = all.iter().find(|s| s.feed() == seen.feed()).is_none_or(|was| was.news() != seen.news());
+        all.retain(|s| s.feed() != seen.feed() && followed.iter().any(|f| f == s.feed()));
+        all.push(seen);
+        self.keep.put(What::Mine, "podcasts", self.now(), &all).is_ok() && new
+    }
     pub fn recent(&self) -> Result<Vec<String>, String> { self.mine("searches") }
     fn played(&self) -> Result<Vec<Found>, String> { self.mine("played") }
 
@@ -554,9 +565,14 @@ impl Shelf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::Table;
     use super::*;
+
+    /// A shelf with no source, for what else it keeps
+    pub(crate) fn alone() -> Shelf {
+        Shelf::new(Keep::new(tempfile::tempdir().unwrap().keep(), [3; 32]), Vec::new(), Box::new(Arc::new(Table::new([]))), Box::new(|| 1))
+    }
     use std::sync::atomic::AtomicUsize;
 
     // a source of made-up records, that is down when the table says so

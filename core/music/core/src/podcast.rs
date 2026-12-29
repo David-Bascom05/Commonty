@@ -9,6 +9,8 @@ pub const MOST_FEED: usize = 8 << 20;
 pub const MOST_EPISODES: usize = 2000;
 pub const MOST_FEEDS: usize = 500;
 const MOST_FIELD: usize = 4000;
+/// A description before its tags are left out.
+const MOST_MARKUP: usize = 30_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Show {
@@ -54,7 +56,8 @@ fn entities(s: &str) -> String {
 }
 
 /// Text with CDATA taken whole and the rest unescaped, controls dropped, cut.
-fn text(raw: &str) -> String {
+fn text(raw: &str) -> String { text_to(raw, MOST_FIELD) }
+fn text_to(raw: &str, most: usize) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(i) = rest.find("<![CDATA[") {
@@ -66,7 +69,41 @@ fn text(raw: &str) -> String {
     }
     out.push_str(&entities(rest));
     let clean: String = out.chars().filter(|c| !c.is_control() || *c == '\n').collect();
-    clean.trim().chars().take(MOST_FIELD).collect()
+    clean.trim().chars().take(most).collect()
+}
+
+/// What a description says, as plain lines: many are written as HTML. Tags are
+/// left out, a paragraph or a list's point begins a line, nothing is fetched
+/// and no address behind a word is shown.
+fn words(raw: &str) -> String {
+    let all = text_to(raw, MOST_MARKUP);
+    let marked = all.contains("</") || all.contains("<br") || all.contains("<p>");
+    let (mut out, mut rest) = (String::with_capacity(all.len()), all.as_str());
+    while marked {
+        let Some(i) = rest.find('<') else { break };
+        out.extend(rest[..i].chars().map(|c| if c == '\n' { ' ' } else { c }));
+        let tail = &rest[i + 1..];
+        // a sign, not a tag: "< 5"
+        if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') { out.push('<'); rest = tail; continue; }
+        let Some(end) = tail.find('>') else { rest = ""; break };
+        let name: String = tail[..end].trim_start_matches('/').chars().take_while(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        rest = &tail[end + 1..];
+        match name.as_str() {
+            "li" if !tail.starts_with('/') => out.push_str("\n• "),
+            "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => out.push_str("\n\n"),
+            "br" | "div" | "ul" | "ol" | "tr" | "hr" => out.push('\n'),
+            "script" | "style" if !tail.starts_with('/') => rest = rest.find(&format!("</{name}")).map_or("", |e| &rest[e..]),
+            _ => {}
+        }
+    }
+    if marked { out.extend(rest.chars().map(|c| if c == '\n' { ' ' } else { c })); } else { out.push_str(rest); }
+    let mut lines: Vec<String> = Vec::new();
+    for l in (if marked { entities(&out) } else { out }).lines() {
+        let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+        // one empty line between paragraphs, none at the start
+        if !l.is_empty() || lines.last().is_some_and(|p| !p.is_empty()) { lines.push(l); }
+    }
+    lines.join("\n").trim().chars().take(MOST_FIELD).collect()
 }
 
 /// The inside of the first `<name ...>…</name>` (case as given) of `s`.
@@ -167,7 +204,7 @@ pub fn read_feed(xml: &str) -> Result<Show, String> {
     let mut show = Show {
         title: inner(head, "title").map(text).unwrap_or_default(),
         author: inner(head, "itunes:author").map(text).unwrap_or_default(),
-        description: inner(head, "description").map(text).unwrap_or_default(),
+        description: inner(head, "description").map(words).unwrap_or_default(),
         image: attr(head, "itunes:image", "href").and_then(|u| web(&u)).or_else(|| inner(head, "image").and_then(|i| inner(i, "url")).map(text).and_then(|u| web(&u))),
         episodes: Vec::new(),
     };
@@ -180,7 +217,8 @@ pub fn read_feed(xml: &str) -> Result<Show, String> {
         let id = inner(body, "guid").map(text).filter(|g| !g.is_empty()).unwrap_or_else(|| audio.clone());
         show.episodes.push(Episode {
             id: id.chars().take(512).collect(), title,
-            description: inner(body, "description").or_else(|| inner(body, "itunes:summary")).map(text).unwrap_or_default(),
+            // the longest of what it says about itself: some give one line there and the whole here
+            description: ["content:encoded", "description", "itunes:summary"].into_iter().filter_map(|t| inner(body, t)).map(words).max_by_key(String::len).unwrap_or_default(),
             published: inner(body, "pubDate").map(text).and_then(|d| rfc822(&d)),
             audio,
             bytes: attr(body, "enclosure", "length").and_then(|l| l.parse().ok()).filter(|n| *n > 0),
@@ -245,4 +283,27 @@ pub fn read_search(answer: &str) -> Result<Vec<Found>, String> {
         let title = clean(&r["collectionName"]);
         (!title.is_empty()).then(|| Found { feed: feed.into(), title, author: clean(&r["artistName"]) })
     }).take(MOST_FOUND).collect())
+}
+
+#[cfg(test)]
+mod said {
+    use super::*;
+
+    #[test]
+    fn a_description_is_plain_lines_whatever_it_is_written_in() {
+        for (raw, says) in [
+            ("<![CDATA[<p>Marsh &amp; mud.</p>\n<p>With <a href=\"https://x.test/\">Anna</a><br/>and Bo</p><ul><li>One</li><li>Two</li></ul>]]>", "Marsh & mud.\n\nWith Anna\nand Bo\n\n• One\n• Two"),
+            ("&lt;p&gt;Twice&lt;/p&gt;", "Twice"),
+            ("Plain,  in two\n\n\nlines, 3 < 5 &amp; more", "Plain, in two\n\nlines, 3 < 5 & more"),
+            ("<![CDATA[a<script>alert(1)</script>b<b", "ab"),
+            ("<![CDATA[<style>p{}", ""),
+        ] { assert_eq!(words(raw), says, "{raw}"); }
+        assert_eq!(words(&format!("<![CDATA[{}]]>", "<p>é</p>".repeat(20_000))).chars().count() <= MOST_FIELD, true);
+    }
+
+    #[test]
+    fn the_longest_description_of_an_episode_is_taken() {
+        let s = read_feed("<rss><channel><title>A</title><item><title>E</title><enclosure url=\"https://a.test/e.mp3\"/><description>Short</description><content:encoded><![CDATA[<p>The whole of it</p>]]></content:encoded></item></channel></rss>").unwrap();
+        assert_eq!(s.episodes[0].description, "The whole of it");
+    }
 }
