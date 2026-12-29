@@ -31,7 +31,7 @@ jobs:
 box.succeed("mkdir -p /root/w/.commonty/workflows && printf %s " + shlex.quote(workflow) + " > /root/w/.commonty/workflows/check.yml")
 box.succeed(f"cd /root/w && git init -q -b main && git add -A && {env} git commit -q -m First"
             f" && git remote add origin commonty://ann/demo && {env} git push -q origin main")
-box.succeed(f"{env} commonty-cli git public demo --yes")
+box.succeed(f"{env} commonty-cli git public demo")
 space = box.succeed("commonty-test-agent owner /root/device").strip()
 
 # the controller, and the box's agent: never claimed, it publishes its CI

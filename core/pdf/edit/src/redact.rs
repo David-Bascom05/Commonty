@@ -8,7 +8,7 @@ use crate::arrange::whole_tree;
 use crate::cut::{around, covers, cut, inverse, meets, quad, Point, Quad, Seg, Sub};
 use crate::forms::{fields, fill, Kind};
 use crate::marks::{annotations, from_view, key, name, numbers, reals, Bounds, MOST};
-use crate::rewrite::file;
+use crate::rewrite::{file, Lock};
 use crate::Refused;
 use commonty_pdf::cmap::CMap;
 use commonty_pdf::content::{operations, Op};
@@ -243,7 +243,7 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
     let root = r.new.add(Object::Dict(Dict::from([(key("Type"), name("Catalog")), (key("Pages"), tree)])));
     let plan = r.new.plan(&root, &kids);
 
-    let new = Document::open(file(doc, &plan, cancel)?, doc.limits().clone(), cancel)?;
+    let new = doc.changed(file(doc, &plan, Lock::Same, cancel)?, cancel)?;
     check(doc, &pages, &new, &looks, cancel)?;
     let left = left(&new, &gone, cancel)?;
     Ok(Redacted { doc: new, left })
@@ -1310,7 +1310,7 @@ fn check(doc: &Document, was: &[Page], new: &Document, looks: &[Look], cancel: &
         return Err(wrong("its pages"));
     }
     let root = new.catalog().map_err(|_| wrong("its pages"))?;
-    if root.as_dict().is_none_or(|d| d.len() != 2) || new.trailer().keys().any(|k| ["Info", "Prev", "Encrypt", "XRefStm"].iter().any(|n| *k == **n)) {
+    if root.as_dict().is_none_or(|d| d.len() != 2) || new.trailer().keys().any(|k| ["Info", "Prev", "XRefStm"].iter().any(|n| *k == **n)) || new.has_lock() != doc.has_lock() {
         return Err(wrong("it holds more than its pages"));
     }
     let none = (0, vec![], vec![], false);

@@ -1,6 +1,7 @@
 //! Commonty Movies' rules, with no I/O (docs/design/movies.md). A device
 //! makes everything here; boxes only ever hold it sealed.
 pub mod access;
+pub mod keyframes;
 pub mod library;
 pub mod meta;
 pub mod name;

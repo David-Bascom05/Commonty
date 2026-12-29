@@ -9,16 +9,34 @@
     <!-- unlocked off the screen: the app keeps running until the idle lock (UnlockedService.kt) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- music plays on with the screen off, with the phone's own controls (Media.kt) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- the translator's microphone, only while it runs (TranslateService.kt) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- "new mail" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- on a TV too (docs/design/tv.md), which has no touch screen -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- the phone's text-to-speech, for the translator's voice -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
+        android:banner="@drawable/tv_banner"
         android:theme="@style/Theme.Commonty"
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -36,6 +54,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- a code read by a camera app (accounts.md, Adding a device); the
                  code is after the #, which no server is sent -->
@@ -57,6 +76,15 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- what plays, on the lock screen, headphones and in the notification (Media.kt) -->
+        <service
+            android:name=".MediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".TranslateService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- "you have mail" from the push distributor (Push.kt) -->
         <service android:name=".PushServiceImpl" android:exported="false">
             <intent-filter>
@@ -80,6 +108,8 @@
         </service>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
+        <!-- Archive in a mail's notice, pressed while the app is unlocked -->
+        <receiver android:name=".Phone$NoteArchive" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
