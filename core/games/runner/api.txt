@@ -181,7 +181,6 @@ crate::serve: pub struct Runner
 crate::shipped: pub fn begin(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn end(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn own(server: &Folder) -> std::io::Result<Vec<(String, u64)>>
-crate::shipped: pub fn play(server: &Folder) -> std::io::Result<()>
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64

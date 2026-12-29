@@ -652,9 +652,9 @@ pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) 
     let files = files_of(saves, n)?;
     let of_mods = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default();
     let plays = played_in(game, env, saves, &dir, &files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>())?;
+    shipped::end(server)?;
     let had = holds_world(game, server, &world_files(game, server)?)?;
     let mut aside = Vec::new();
-    shipped::play(server)?;
     for w in &game.world {
         let own = |f: &(String, u64)| named_worlds(game).is_none_or(|n| f.0 != n.mark);
         if !had && server.files_under(w)?.iter().any(own) {
@@ -1104,6 +1104,29 @@ mod tests {
         server.write(".cache/x", b"x").unwrap();
         server.write("Saves/a.sav", b"x").unwrap();
         assert_eq!(left_out(&game, &server).unwrap(), [".cache", "Engine"]);
+    }
+
+    // an install the power cut short, and a world put back before it is tried
+    // again: what it fetched stays the install's, the world put back is not
+    #[test]
+    fn a_world_put_back_over_an_install_cut_short_is_the_servers_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let mut game = bundled().game("barotrauma").unwrap().clone();
+        game.world.clear();
+        game.mods = None;
+        server.write("Saves/a.sav", b"day 1").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        shipped::begin(&server).unwrap();
+        server.write("Game/half.pak", b"x").unwrap();
+        server.remove("Saves/a.sav").unwrap();
+        restore(&game, &server, &saves, 1).unwrap();
+        shipped::begin(&server).unwrap();
+        server.write("Game/whole.pak", b"x").unwrap();
+        shipped::end(&server).unwrap();
+        let got: Vec<String> = world_files(&game, &server).unwrap().into_iter().map(|f| f.0).collect();
+        assert_eq!(got, ["Saves/a.sav"]);
     }
 
     // one installed before there was a note: all of it, as before, an update too

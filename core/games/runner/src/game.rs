@@ -165,8 +165,9 @@ impl Server {
             None => false,
         };
         if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
-            // the game runs next: what it makes is not a failed try's
-            shipped::play(&self.folder).map_err(|e| e.to_string())?;
+            // one the power cut short ends here: the game runs next, and what
+            // that makes is not the install's
+            shipped::end(&self.folder).map_err(|e| e.to_string())?;
             return Ok(());
         }
         self.say(Status::Installing);
@@ -180,10 +181,12 @@ impl Server {
         for r in readers {
             let _ = r.join();
         }
+        // what a failed one fetched is the install's as well
+        let noted = shipped::end(&self.folder);
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
-        shipped::end(&self.folder).map_err(|e| e.to_string())?;
+        noted.map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
         if let Some(i) = self.by_id() {
             ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
@@ -483,8 +486,9 @@ mod tests {
         assert!(!new.folder.exists(".cache/Saves/Multiplayer/Pelican"));
     }
 
-    // an install that failed, one with nothing left to do, play, then a good
-    // one: what was made while playing is the world's
+    // an update that failed half way, one with nothing left to do, play, then
+    // a good one: what was made while playing is the world's, what any of
+    // them fetched is not, before the good one too
     #[test]
     fn what_was_made_while_playing_is_backed_up_after_a_failed_install() {
         use crate::{confined::Folder, world};
@@ -503,6 +507,20 @@ mod tests {
         s.install().unwrap();
         s.folder.write("Saved/day.sav", b"played").unwrap();
         s.folder.write("Saved/base/walls.sav", b"built").unwrap();
+        s.folder.write("settings.cfg", b"mine").unwrap();
+        let held = |n: u64| {
+            let saves = Folder::open(&dir.path().join("saves")).unwrap();
+            world::save(&s.spec.game, &s.folder, &saves, n).unwrap();
+            let mut all: Vec<String> = saves.files_under(&format!("{n:012}")).unwrap().into_iter().map(|f| f.0[13..].to_string()).collect();
+            all.retain(|p| p != ".complete");
+            all.sort();
+            all
+        };
+        let played = ["Saved/base/walls.sav", "Saved/day.sav", "settings.cfg"];
+        assert_eq!(held(7), played);
+        // one that fails on a file of the server's own leaves it that
+        assert!(at(true, "echo theirs > settings.cfg; echo 4 > game.bin; exit 1").install().is_err());
+        assert_eq!(held(8), played);
         // and a good update after it, tried twice
         assert!(at(true, "echo 3 > later.bin; exit 1").install().is_err());
         let s = at(true, "echo 3 > last.bin");
@@ -517,7 +535,7 @@ mod tests {
             assert_eq!(other.read(path).unwrap(), bytes.as_bytes());
         }
         // the install's own stays out, a retry's too
-        for path in ["game.bin", "later.bin", "last.bin"] {
+        for path in ["game.bin", "new.bin", "later.bin", "last.bin"] {
             assert!(!other.exists(path), "{path}");
         }
     }
