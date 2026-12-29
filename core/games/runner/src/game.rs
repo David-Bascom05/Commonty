@@ -333,6 +333,13 @@ impl Server {
         stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
     }
 
+    /// A command over the game's websocket, for one that reads no console;
+    /// None for the others
+    pub fn web_command(&self, line: &str) -> Option<Result<String, String>> {
+        let (port, password) = crate::webrcon::named(&self.spec.game.recipe.startup, &self.spec.env)?;
+        Some(crate::webrcon::command(([127, 0, 0, 1], port).into(), password, line, Duration::from_secs(5)))
+    }
+
     fn signal(&self, sig: i32) {
         if let Some(r) = self.running.lock().unwrap().as_ref() {
             // the whole group: the shell, the game and anything it started
@@ -348,7 +355,7 @@ impl Server {
         let Some(going) = self.pid() else { return self.say(Status::Stopped) };
         self.say(Status::Stopping);
         let stop = self.spec.game.recipe.stop.trim().to_string();
-        if stop == "^C" || stop == "^^C" || stop.is_empty() || self.send(&stop).is_err() {
+        if stop == "^C" || stop == "^^C" || stop.is_empty() || !self.told(&stop) {
             self.signal(libc::SIGINT);
         }
         for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
@@ -371,6 +378,10 @@ impl Server {
         }
         let _ = self.exited();
         self.say(Status::Stopped);
+    }
+
+    fn told(&self, stop: &str) -> bool {
+        matches!(self.web_command(stop), Some(Ok(_))) || self.send(stop).is_ok()
     }
 
     pub fn stopping(&self) -> bool {

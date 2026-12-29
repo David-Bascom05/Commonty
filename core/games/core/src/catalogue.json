@@ -20,6 +20,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "say \"{text}\""
+   },
    "cores": 2,
    "cover": true,
    "description": "7 days to die server",
@@ -409,6 +412,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "ServerChat {text}"
+   },
    "cores": 4,
    "cover": true,
    "description": "ARK is reimagined from the ground-up into the next-generation of video game technology with Unreal Engine 5! Form a tribe, tame & breed hundreds of unique dinosaurs and primeval creatures, explore, craft, build, and fight your way to the top of the food-chain. Your new world awaits!",
@@ -589,6 +595,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "ServerChat {text}"
+   },
    "cores": 4,
    "cover": true,
    "description": "As a man or woman stranded, naked, freezing, and starving on the unforgiving shores of a mysterious island called ARK, use your skill and cunning to kill or tame and ride the plethora of leviathan dinosaurs and other primeval creatures roaming the land. Hunt, harvest resources, craft items, grow crops, research technologies, and build shelters to withstand the elements and store valuables, all while teaming up with (or preying upon) hundreds of other players to survive, dominate... and escape! \u2014 Gamepedia: ARK",
@@ -3410,6 +3419,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "c_announce(\"{text}\")"
+   },
    "cores": 2,
    "cover": true,
    "description": "Don\u2019t Starve Together is an uncompromising wilderness survival game full of science and magic.",
@@ -11519,6 +11531,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "servermsg \"{text}\""
+   },
    "cores": 2,
    "cover": true,
    "description": "Project Zomboid is an open world survival horror video game in alpha stage development by British and Canadian independent developer, The Indie Stone. The game is set in a post apocalyptic, zombie infested world where the player is challenged to survive for as long as possible before inevitably dying.",
@@ -12650,6 +12665,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "say {text}"
+   },
    "cores": 4,
    "cover": true,
    "description": "The only aim in Rust is to survive. To do this you will need to overcome struggles such as hunger, thirst and cold. Build a fire. Build a shelter. Kill animals for meat. Protect yourself from other players, and kill them for meat. Create alliances with other players and form a town. Do whatever it takes to survive.",
@@ -12871,6 +12889,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "say {text}"
+   },
    "cores": 4,
    "cover": true,
    "description": "The only aim in Rust is to survive. To do this you will need to overcome struggles such as hunger, thirst and cold. Build a fire. Build a shelter. Kill animals for meat. Protect yourself from other players, and kill them for meat. Create alliances with other players and form a town. Do whatever it takes to survive.",
@@ -13100,6 +13121,9 @@
     "enabled": true
    },
    "backup_secs": 900,
+   "commands": {
+    "say": "say {text}"
+   },
    "cores": 4,
    "cover": true,
    "description": "The only aim in Rust is to survive. To do this you will need to overcome struggles such as hunger, thirst and cold. Build a fire. Build a shelter. Kill animals for meat. Protect yourself from other players, and kill them for meat. Create alliances with other players and form a town. Do whatever it takes to survive.",

@@ -597,12 +597,12 @@ its config like any other setting.
   |---|---|---|---|
   | Minecraft (Java) | folder, files, zip, `.tar.gz` | the folder with `level.dat` | yes |
   | Minecraft Bedrock | the same, `.mcworld` | the folder with `level.dat` and `db` | yes |
-  | Rust | the same; the same map size and seed | the server's folder | not yet: it takes commands only over its web console |
-  | Palworld | the same; a backup first | the folder with `Level.sav` | only the first word: the game cuts a message at a space |
-  | Project Zomboid | the same; a backup first | the folder with `map_meta.bin` | not yet |
+  | Rust | the same; the same map size and seed | the server's folder | yes, on a server made with the image after 0.49: it takes commands only over its web console |
+  | Palworld | the same; a backup first | the folder with `Level.sav` | yes, with `_` for each space: the game cuts a message at a space |
+  | Project Zomboid | the same; a backup first | the folder with `map_meta.bin` | yes |
   | Valheim | the same; the same world name | the world's folder, or `.db` and `.fwl` | cannot be: its server takes no commands |
-  | ARK: Survival Ascended | the same; the same map | `SavedArks` | not yet |
-  | 7 Days to Die | the same; the same map, a backup first | the folder with `main.ttw` | not yet |
+  | ARK: Survival Ascended | the same; the same map | `SavedArks` | of a planned stop; of a box's own stop only where it says who is on |
+  | 7 Days to Die | the same; the same map, a backup first | the folder with `main.ttw` | yes |
   | Terraria | the same | the `.wld` file | yes |
   | Factorio | the save's `.zip` | the save | yes |
   | Satisfactory | in the game's Server Manager | the save | cannot be: its server takes no commands |

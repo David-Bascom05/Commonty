@@ -183,6 +183,9 @@ impl Control {
         if line.chars().any(char::is_control) || line.len() > 1000 {
             return Err("a command is one line".into());
         }
+        if let Some(r) = self.server.web_command(line) {
+            return r;
+        }
         if let Some(mut r) = self.rcon() {
             return r.command(line).map_err(|e| e.to_string());
         }

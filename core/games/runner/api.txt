@@ -13,6 +13,7 @@ crate: pub mod query
 crate: pub mod rcon
 crate: pub mod serve
 crate: pub mod shipped
+crate: pub mod webrcon
 crate: pub mod world
 crate::confined: impl Folder
 crate::confined: impl Folder :: pub fn copy_to(&self, rel: &str, to: &Folder, at: &str) -> std::io::Result<()>
@@ -141,6 +142,7 @@ crate::game: impl Server :: pub fn stopping(&self) -> bool
 crate::game: impl Server :: pub fn try_anew(&self)
 crate::game: impl Server :: pub fn up(&self) -> bool
 crate::game: impl Server :: pub fn wait_ready(&self, ready: &Mutex<bool>, timeout: Duration) -> Result<(), String>
+crate::game: impl Server :: pub fn web_command(&self, line: &str) -> Option<Result<String, String>>
 crate::game: pub const TRIES_MAX: u32
 crate::game: pub struct Running
 crate::game: pub struct Server
@@ -231,6 +233,8 @@ crate::serve: pub struct Runner
 crate::shipped: pub fn begin(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn end(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn own(server: &Folder) -> std::io::Result<Vec<(String, u64)>>
+crate::webrcon: pub fn command(addr: SocketAddr, password: &str, line: &str, wait: Duration) -> Result<String, String>
+crate::webrcon: pub fn named<'a>(startup: &str, env: &'a commonty_games_core::settings::Env) -> Option<(u16, &'a str)>
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64

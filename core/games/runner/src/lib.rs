@@ -14,4 +14,5 @@ pub mod query;
 pub mod rcon;
 pub mod serve;
 pub mod shipped;
+pub mod webrcon;
 pub mod world;

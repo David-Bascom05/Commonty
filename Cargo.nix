@@ -10529,6 +10529,12 @@ rec {
             packageId = "sha2 0.10.9";
           }
           {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" ];
+          }
+          {
             name = "zip";
             packageId = "zip";
             usesDefaultFeatures = false;

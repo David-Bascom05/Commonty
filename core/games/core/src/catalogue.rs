@@ -337,6 +337,18 @@ pub struct Rcon {
     pub set: BTreeMap<String, String>,
 }
 
+/// What is said in a game, as its `say` command can carry it: a quote would
+/// end a quoted text, and Palworld shows nothing after the first space
+pub fn sayable(template: &str, text: &str) -> String {
+    if template.contains("\"{text}\"") {
+        return text.replace('"', "'").replace('\\', "/");
+    }
+    if template == "Broadcast {text}" {
+        return text.replace(' ', "_");
+    }
+    text.to_string()
+}
+
 /// The game's own commands, each with `{name}` for a player where it takes one.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Commands {
@@ -576,6 +588,28 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // what players are told fits the command that tells them, once or twice over
+    #[test]
+    fn what_is_said_fits_its_command() {
+        let c = parse(BUNDLED).unwrap();
+        let said = |id: &str, text: &str| {
+            let t = c.game(id).unwrap().commands.say.clone().unwrap();
+            let once = sayable(&t, text);
+            assert_eq!(sayable(&t, &once), once);
+            t.replace("{text}", &once)
+        };
+        assert_eq!(said("project-zomboid", "Off at 9: \"new\" map"), "servermsg \"Off at 9: 'new' map\"");
+        assert_eq!(said("don-t-starve-together", "a\\\") quit("), "c_announce(\"a/') quit(\")");
+        assert_eq!(said("palworld", "Restarts in 10 minutes"), "Broadcast Restarts_in_10_minutes");
+        assert_eq!(said("rust", "Restarts in 10 minutes"), "say Restarts in 10 minutes");
+        // a quote is only ever round the whole text
+        for g in &c.games {
+            if let Some(say) = &g.commands.say {
+                assert!(say.contains("{text}") && (!say.contains('"') || say.contains("\"{text}\"")), "{}: {say}", g.id);
+            }
+        }
+    }
 
     #[test]
     fn every_port_is_the_players_or_closed_to_guests() {

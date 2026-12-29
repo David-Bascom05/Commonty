@@ -509,6 +509,15 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// its answer at most `cap` bytes
 pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String> {
     let mut req = req.clone();
+    if req["do"] == "say" {
+        // here too: a server's runner may be older than its box
+        let k = kept(c, &r.settings.id)?;
+        let all = commonty_games_core::catalogue::bundled();
+        let say = k.as_ref().and_then(|k| spec::game_of(&all, &k.settings.game).ok()).and_then(|g| g.commands.say.as_deref());
+        if let (Some(say), Some(text)) = (say, req["text"].as_str()) {
+            req["text"] = json!(commonty_games_core::catalogue::sayable(say, text));
+        }
+    }
     let id = (host::now() << 20) | (NEXT.fetch_add(1, Ordering::Relaxed) & 0xfffff);
     req.as_object_mut().ok_or("a runner request is an object")?.insert("id".into(), json!(id));
     let mut line = qmp::pipe(&host::dirs(c, &r.settings.id).game(), r.uid, limit)?;

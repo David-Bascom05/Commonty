@@ -187,6 +187,7 @@ crate::catalogue: pub fn is_id(s: &str) -> bool
 crate::catalogue: pub fn is_inside(p: &str) -> bool
 crate::catalogue: pub fn is_var(s: &str) -> bool
 crate::catalogue: pub fn parse(json: &str) -> Result<Catalogue, Invalid>
+crate::catalogue: pub fn sayable(template: &str, text: &str) -> String
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch :: pub since: u64
 crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop
