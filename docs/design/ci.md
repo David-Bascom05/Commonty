@@ -1431,7 +1431,10 @@ A job chooses its packages once (`.github/app-build.sh`), so cargo works out
 one set of features and nothing is built twice. The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
-stable rustc). What ships is built by stable cargo alone, with each package's
+stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
+and on everybody's own computer (`.github/actions/rust`), so a lint says the
+same in both places. Raising it is a commit of its own; the phone app's build
+has its own (`app/android.nix`). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
