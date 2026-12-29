@@ -540,7 +540,8 @@ const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anywa
 function redrawHead(id, again) {
   const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
   const s = pages.get(id);
-  if (at && s) at.replaceWith(head(s, again));
+  // with the network switch that stood there
+  if (at && s) at.replaceWith(head(s, again, at.querySelector(".net")));
 }
 
 // `more`: the size a resize is to
