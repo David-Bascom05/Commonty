@@ -116,6 +116,8 @@ One page for a workflow's run on a commit, in the app
 (`app/web/screens/git/runs.js`, `core/git/remote/src/runpage.rs`), at
 `/<owner>/<repository>/actions/<commit>/<workflow file>`.
 
+- The list of runs before it can be narrowed to one workflow and to those
+  running, failed, passed or stopped; it is so again on the way back.
 - The graph: a job is a box, a matrix one box with its legs in it, and a line
   leads from each job to the ones that need it. A line another way already
   shows is left out.
