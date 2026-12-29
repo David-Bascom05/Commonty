@@ -1,0 +1,76 @@
+# The agent's connection tests alone, on a Mac: how a connection ends there
+# while another process holds a copy of it. For this branch only
+name: mac-agent-fuzz
+
+on:
+  push:
+    branches: [ci/mac-agent-fuzz]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-agent-fuzz
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: What the system does
+        shell: bash
+        run: |
+          sw_vers
+          python3 - <<'P'
+          import os, socket, tempfile
+          at = os.path.join(tempfile.mkdtemp(), "s")
+          l = socket.socket(socket.AF_UNIX); l.bind(at); l.listen(8)
+          def one(half, ways):
+              c = socket.socket(socket.AF_UNIX); c.connect(at); s, _ = l.accept()
+              held = s.dup()
+              c.sendall(b"x")
+              if half: c.shutdown(socket.SHUT_WR)
+              s.recv(1)
+              said = []
+              for name, way in ways:
+                  try: s.shutdown(way); said.append(name + " ok")
+                  except OSError as e: said.append(f"{name} {e}")
+              s.close(); c.settimeout(2)
+              try: end = "ended" if c.recv(1) == b"" else "bytes"
+              except OSError as e: end = f"NOT ENDED ({e})"
+              held.close(); c.close()
+              print(f"the command's side shut: {half}; {', '.join(said)}; the command sees: {end}")
+          both = [("both", socket.SHUT_RDWR)]
+          each = [("read", socket.SHUT_RD), ("write", socket.SHUT_WR)]
+          for half in (False, True):
+              one(half, both); one(half, each)
+          P
+      - name: Before the mend, and after it
+        shell: bash
+        run: |
+          round() {
+            cargo test --locked -p commonty-agent --lib --no-run
+            echo "== $1: the held connection"
+            cargo test --locked -q -p commonty-agent --lib a_connection_ends_for_the_command 2>&1 | grep -E "not ended|nobody else|test result" || true
+            bad=0
+            for seed in $(seq 1 25); do
+              AGENT_FUZZ_SEED=$seed cargo test --locked -q -p commonty-agent --lib -- --skip a_connection_ends_for_the_command > out.txt 2>&1 || { bad=$((bad + 1)); grep -E "^seed|panicked at" out.txt || tail -20 out.txt; }
+            done
+            echo "== $1: $bad of 25 runs of all the agent's tests failed, seeds 1 to 25"
+          }
+          mended=$(git rev-parse HEAD)
+          git checkout -q HEAD~2
+          round before
+          before=$bad
+          git checkout -q "$mended"
+          round after
+          cargo test --locked -p commonty-agent --lib
+          [ "$bad" = 0 ]
