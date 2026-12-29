@@ -181,8 +181,11 @@ pub fn taken(s: &dyn Settings, key: &str) -> Option<String> {
 }
 
 /// What GNOME starts: this program, as the shell would read it.
+/// It calls the running app itself: a press must be heard at once, and an AppImage first makes its folder at each start. Only where
+/// none answers is the program started, which tells the person.
 fn command(program: &str) -> String {
-    format!("'{}' {PRESS_FLAG}", program.replace('\'', "'\\''"))
+    let (name, path) = (commonty_voice_portal::DICTATION, commonty_voice_portal::DICTATION_PATH);
+    format!("sh -c 'gdbus call --session -d {name} -o {path} -m {name}.Press >/dev/null 2>&1 || exec \"$0\" {PRESS_FLAG}' '{}'", program.replace('\'', "'\\''"))
 }
 
 fn program() -> Result<String, String> {
@@ -272,11 +275,12 @@ pub fn group(s: &dyn Settings) -> Result<Option<i32>, String> {
     Ok(sources.iter().position(|x| *x == now).map(|i| (i % 3) as i32))
 }
 
-/// A key press for a character: the keysym, the map's group it is in, the key and how far shifted.
+/// A key press for a character: the keysym, the map's group it is in, how many groups its key has, the key and how far shifted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sym {
     pub keysym: i32,
     pub group: i32,
+    pub of: i32,
     pub keycode: u32,
     pub level: i32,
 }
@@ -286,10 +290,10 @@ pub struct Sym {
 pub type Layout = fn(&[char]) -> Option<Vec<Vec<Sym>>>;
 
 /// The keysym for `c` in `group` (every group, where that is not known). GNOME drops, without a word, one the group has not; and it
-/// takes the first key that has it, which it cannot shift further than twice.
+/// takes a key with fewer groups than the map (the space's has one) again from its first; and the first key that has it, which it cannot shift further than twice.
 fn typed_as(ways: &[Sym], group: Option<i32>, groups: i32) -> Option<i32> {
     let in_group = |g: i32| {
-        let first = ways.iter().filter(|w| w.group == g).min_by_key(|w| (w.keycode, w.level))?;
+        let first = ways.iter().filter(|w| w.group == g % w.of.max(1)).min_by_key(|w| (w.keycode, w.level))?;
         (first.level < 3).then_some(first.keysym)
     };
     match group {
@@ -320,7 +324,7 @@ pub fn keysyms(text: &str, group: Option<i32>, layout: impl Fn(&[char]) -> Optio
     chars.sort_unstable();
     chars.dedup();
     let ways = layout(&chars).ok_or(Missing::Map)?;
-    // a space is in each
+    // a full stop is in each
     let groups = ways.iter().flatten().map(|w| w.group).max().unwrap_or(0);
     let sym = |c: char| chars.binary_search(&c).ok().and_then(|i| typed_as(ways.get(i)?, group, groups));
     let mut all = vec![];
