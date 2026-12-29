@@ -48,7 +48,7 @@ impl Service for Passwords {
 static FILES: App = App(&[("house/shelf.txt", "shelf.txt", "SECRET-FILE the shelf is 80 cm wide")]);
 static MAIL: Mail = Mail(App(&[("m1", "Your receipt", KETTLE), ("m2", "Lunch", "SECRET-LUNCH on Thursday")]));
 
-/// Lists one model and answers each chat; gives each chat's body
+/// Lists one model and answers each chat, with a price where it was sent one; gives each chat's body
 fn provider() -> (u16, Receiver<Value>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -67,8 +67,14 @@ fn provider() -> (u16, Receiver<Value>) {
         r.read_exact(&mut body).unwrap();
         let mut s = r.into_inner();
         let says = if post {
-            let _ = tx.send(serde_json::from_slice(&body).unwrap());
-            "data: {\"choices\":[{\"delta\":{\"content\":\"42 euros\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let knows = ["SECRET-MAIL", "PRICE"].iter().any(|w| body.to_string().contains(w));
+            let _ = tx.send(body);
+            if knows {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"PRICE 42 euros\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"No idea\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            }
         } else {
             r#"{"data":[{"id":"m"}]}"#
         };
@@ -148,6 +154,45 @@ fn only_what_the_person_allowed_leaves_and_the_answer_says_what_did() {
     // off again: at once
     ok(json!({ "do": "set", "things": { "mail": "off", "files": "off" } }));
     assert!(!ask(question, true).0.contains("SECRET"));
+
+    // what an earlier answer took from a mail goes where the mail may go, also with the answers made from it
+    ok(json!({ "do": "set", "things": { "mail": "all" } }));
+    let mut last = ok(json!({ "do": "send", "text": "What did the kettle cost?", "pin": pin, "things": true }));
+    let mut next = |text: Option<&str>, search: bool| {
+        if let Some(text) = text {
+            last = ok(json!({ "do": "send", "chat": last["chat"], "parent": last["answer"], "text": text, "pin": pin, "things": false, "search": search }));
+        }
+        let body = sent.recv_timeout(Duration::from_secs(20)).unwrap()["messages"].to_string();
+        done(&last["chat"]);
+        let answer = open(&last["chat"])["records"].as_array().unwrap().iter().find(|x| x["id"] == last["answer"]).unwrap().clone();
+        (body, answer)
+    };
+    let (_, first) = next(None, false);
+    assert_eq!((&first["from"], &first["parts"][0]["text"]), (&json!(["mail"]), &json!("PRICE 42 euros")));
+    let (body, second) = next(Some("Is that a lot?"), false);
+    assert!(body.contains("PRICE") && second["from"] == json!(["mail"]) && second["things"].is_null() && second["without"].is_null());
+    for to in ["own", "off"] {
+        ok(json!({ "do": "set", "things": { "mail": to } }));
+        let (body, answer) = next(Some("And now?"), false);
+        assert!(!body.contains("PRICE") && !body.contains("SECRET") && body.matches("left out").count() == 2, "{to}: {body}");
+        assert_eq!((&answer["without"], &answer["from"]), (&json!({ "apps": ["mail"], "search": false }), &Value::Null), "{to}");
+    }
+    // allowed again: again; beside a search never
+    ok(json!({ "do": "set", "things": { "mail": "all" } }));
+    let (body, answer) = next(Some("What is a good price?"), true);
+    assert!(!body.contains("PRICE") && answer["without"] == json!({ "apps": ["mail"], "search": true }), "{body}");
+    assert!(next(Some("And now?"), false).0.contains("PRICE"));
+
+    // turned off while its things are looked through: not used for that question
+    SLOW.store(true, SeqCst);
+    ASKED.store(false, SeqCst);
+    let r = ok(json!({ "do": "send", "text": question, "pin": pin, "things": true }));
+    within("the apps are not asked", || ASKED.load(SeqCst));
+    ok(json!({ "do": "set", "things": { "mail": "off" } }));
+    SLOW.store(false, SeqCst);
+    let body = sent.recv_timeout(Duration::from_secs(20)).unwrap().to_string();
+    done(&r["chat"]);
+    assert!(!body.contains("SECRET"), "{body}");
 
     // stopped, and locked, while they are looked through: nobody is sent anything
     ok(json!({ "do": "set", "things": { "mail": "all" } }));
