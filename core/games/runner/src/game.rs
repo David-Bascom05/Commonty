@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, ids, players, shipped, world};
+use crate::{exchange, files, ids, players, shipped, world};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -55,6 +55,16 @@ impl Server {
         std::fs::create_dir_all(&layout.server)?;
         let console = Console::with_log(layout.state.join("game.log"))?;
         let folder = Folder::open(&layout.server)?;
+        match crate::mods::undo(&folder) {
+            Ok(true) => console.push("== mods a change of a mod was cut off: the one before is back, so add the new one again"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== mods a change of a mod was cut off and is not undone: {e}")),
+        }
+        match exchange::half_undone(&folder) {
+            Ok(true) => console.push("== a roll back was cut off: the world from before it is back"),
+            Ok(false) => {}
+            Err(e) => console.push(&format!("== a roll back was cut off and is not undone: {e}")),
+        }
         Ok(Server {
             spec,
             layout,
@@ -165,8 +175,9 @@ impl Server {
             None => false,
         };
         if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
-            // the game runs next: what it makes is not a failed try's
-            shipped::play(&self.folder).map_err(|e| e.to_string())?;
+            // one the power cut short ends here: the game runs next, and what
+            // that makes is not the install's
+            shipped::end(&self.folder).map_err(|e| e.to_string())?;
             return Ok(());
         }
         self.say(Status::Installing);
@@ -180,10 +191,12 @@ impl Server {
         for r in readers {
             let _ = r.join();
         }
+        // what a failed one fetched is the install's as well
+        let noted = shipped::end(&self.folder);
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
-        shipped::end(&self.folder).map_err(|e| e.to_string())?;
+        noted.map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
         if let Some(i) = self.by_id() {
             ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
@@ -206,6 +219,12 @@ impl Server {
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }
+        // after the settings, which name the world
+        if self.spec.game.mods.as_ref().is_some_and(|m| m.kind == commonty_games_core::catalogue::Lies::Packs) {
+            for p in crate::packs::tell(&self.folder) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         if let Some(enable) = self.spec.game.rcon.as_ref().and_then(|r| r.enable.as_ref()) {
             for p in files::rewrite_all(&self.folder, enable, &env) {
                 self.console.push(&format!("== config {p}"));
@@ -215,10 +234,18 @@ impl Server {
 
     /// Start the game and wait until it is ready, or exits, or `timeout`.
     pub fn start(&self, timeout: Duration) -> Result<(), String> {
+        let ready = self.launch()?;
+        self.wait_ready(&ready, timeout)
+    }
+
+    /// The game's process, up; what comes back turns true at its ready line
+    pub fn launch(&self) -> Result<Arc<Mutex<bool>>, String> {
         // never a second copy beside one that runs
         if self.up() && self.exited().is_none() {
-            return Ok(());
+            return Ok(Arc::new(Mutex::new(true)));
         }
+        // nor on half a world
+        exchange::half_undone(&self.folder).map_err(|e| format!("the world from before a roll back is not back: {e}"))?;
         *self.stopping.lock().unwrap() = false;
         self.say(Status::Starting);
         world::mark_played(&self.spec.game, &self.spec.env, &self.folder).map_err(|e| format!("which world is played: {e}"))?;
@@ -242,6 +269,11 @@ impl Server {
         self.pipe_output(&mut child, Some(ready.clone()), self.spec.game.recipe.ready.clone());
         let stdin = child.stdin.take();
         *self.running.lock().unwrap() = Some(Running { child, stdin, xvfb });
+        Ok(ready)
+    }
+
+    pub fn wait_ready(&self, ready: &Mutex<bool>, timeout: Duration) -> Result<(), String> {
+        let env = self.environment();
         let port: u16 = env.get("SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(0);
         let deadline = Instant::now() + timeout;
         loop {
@@ -265,6 +297,10 @@ impl Server {
     /// or a stop in progress is still the same game).
     pub fn up(&self) -> bool {
         self.running.lock().unwrap().is_some()
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.running.lock().unwrap().as_ref().map(|r| r.child.id())
     }
 
     /// The game's exit, if it has exited.
@@ -297,6 +333,13 @@ impl Server {
         stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
     }
 
+    /// A command over the game's websocket, for one that reads no console;
+    /// None for the others
+    pub fn web_command(&self, line: &str) -> Option<Result<String, String>> {
+        let (port, password) = crate::webrcon::named(&self.spec.game.recipe.startup, &self.spec.env)?;
+        Some(crate::webrcon::command(([127, 0, 0, 1], port).into(), password, line, Duration::from_secs(5)))
+    }
+
     fn signal(&self, sig: i32) {
         if let Some(r) = self.running.lock().unwrap().as_ref() {
             // the whole group: the shell, the game and anything it started
@@ -308,28 +351,37 @@ impl Server {
     /// then terminate, then kill.
     pub fn stop(&self) {
         *self.stopping.lock().unwrap() = true;
-        if self.exited().is_some() || self.running.lock().unwrap().is_none() {
-            self.say(Status::Stopped);
-            return;
-        }
+        self.exited();
+        let Some(going) = self.pid() else { return self.say(Status::Stopped) };
         self.say(Status::Stopping);
         let stop = self.spec.game.recipe.stop.trim().to_string();
-        if stop == "^C" || stop == "^^C" || stop.is_empty() || self.send(&stop).is_err() {
+        if stop == "^C" || stop == "^^C" || stop.is_empty() || !self.told(&stop) {
             self.signal(libc::SIGINT);
         }
         for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
             let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
-                if self.exited().is_some() {
-                    self.say(Status::Stopped);
-                    return;
+                // whoever saw it go: the runner's loop looks too, and one
+                // started since is not this one's to end
+                self.exited();
+                let now = self.running.lock().unwrap();
+                match now.as_ref().map(|r| r.child.id()) {
+                    Some(pid) if pid == going => {}
+                    Some(_) => return,
+                    // said with the lock held, so before a next one runs
+                    None => return self.say(Status::Stopped),
                 }
+                drop(now);
                 std::thread::sleep(Duration::from_millis(200));
             }
             self.signal(then);
         }
         let _ = self.exited();
         self.say(Status::Stopped);
+    }
+
+    fn told(&self, stop: &str) -> bool {
+        matches!(self.web_command(stop), Some(Ok(_))) || self.send(stop).is_ok()
     }
 
     pub fn stopping(&self) -> bool {
@@ -385,7 +437,7 @@ mod tests {
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect();
-        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 900 };
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 900, purpose: Default::default() };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         Server::new(spec, layout).unwrap()
     }
@@ -463,7 +515,7 @@ mod tests {
             let mut game = commonty_games_core::catalogue::bundled().game("project-zomboid").unwrap().clone();
             // the game itself: says its name, and makes that world if it is not there
             game.recipe.startup = "echo \"plays {{SERVER_NAME}}\"; mkdir -p \".cache/Saves/Multiplayer/{{SERVER_NAME}}\"; echo m >> \".cache/Saves/Multiplayer/{{SERVER_NAME}}/map.bin\"; echo SERVER STARTED; read quit".into();
-            let spec = Spec { game, env: [("SERVER_NAME".to_string(), given.to_string())].into(), update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
+            let spec = Spec { game, env: [("SERVER_NAME".to_string(), given.to_string())].into(), update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600, purpose: Default::default() };
             Server::new(spec, Layout { state: tmp.path().join(format!("{dir}-state")), server: tmp.path().join(dir), wrap: vec![], xvfb: None }).unwrap()
         };
         let said = |s: &Server, line: &str| s.console.since(0).0.iter().any(|(_, l)| l == line);
@@ -483,8 +535,50 @@ mod tests {
         assert!(!new.folder.exists(".cache/Saves/Multiplayer/Pelican"));
     }
 
-    // an install that failed, one with nothing left to do, play, then a good
-    // one: what was made while playing is the world's
+    // the runner's loop looks for the game's exit too, and may see it first
+    #[test]
+    fn a_stop_ends_when_someone_else_saw_the_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let (other, over) = (s.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let done = over.clone();
+        let t = std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                other.exited();
+            }
+        });
+        let from = Instant::now();
+        s.stop();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        t.join().unwrap();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        assert_eq!(s.status(), Status::Stopped);
+    }
+
+    // one started as soon as the other had gone is left alone
+    #[test]
+    fn a_stop_leaves_the_next_game_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let next = s.clone();
+        let t = std::thread::spawn(move || {
+            while next.exited().is_none() {}
+            next.start(Duration::from_secs(20)).unwrap();
+        });
+        let from = Instant::now();
+        s.stop();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        t.join().unwrap();
+        assert!(s.up() && s.exited().is_none());
+        assert_eq!(s.status(), Status::Running);
+        s.stop();
+    }
+
+    // an update that failed half way, one with nothing left to do, play, then
+    // a good one: what was made while playing is the world's, what any of
+    // them fetched is not, before the good one too
     #[test]
     fn what_was_made_while_playing_is_backed_up_after_a_failed_install() {
         use crate::{confined::Folder, world};
@@ -503,6 +597,20 @@ mod tests {
         s.install().unwrap();
         s.folder.write("Saved/day.sav", b"played").unwrap();
         s.folder.write("Saved/base/walls.sav", b"built").unwrap();
+        s.folder.write("settings.cfg", b"mine").unwrap();
+        let held = |n: u64| {
+            let saves = Folder::open(&dir.path().join("saves")).unwrap();
+            world::save(&s.spec.game, &s.folder, &saves, n).unwrap();
+            let mut all: Vec<String> = saves.files_under(&format!("{n:012}")).unwrap().into_iter().map(|f| f.0[13..].to_string()).collect();
+            all.retain(|p| p != ".complete");
+            all.sort();
+            all
+        };
+        let played = ["Saved/base/walls.sav", "Saved/day.sav", "settings.cfg"];
+        assert_eq!(held(7), played);
+        // one that fails on a file of the server's own leaves it that
+        assert!(at(true, "echo theirs > settings.cfg; echo 4 > game.bin; exit 1").install().is_err());
+        assert_eq!(held(8), played);
         // and a good update after it, tried twice
         assert!(at(true, "echo 3 > later.bin; exit 1").install().is_err());
         let s = at(true, "echo 3 > last.bin");
@@ -517,7 +625,7 @@ mod tests {
             assert_eq!(other.read(path).unwrap(), bytes.as_bytes());
         }
         // the install's own stays out, a retry's too
-        for path in ["game.bin", "later.bin", "last.bin"] {
+        for path in ["game.bin", "new.bin", "later.bin", "last.bin"] {
             assert!(!other.exists(path), "{path}");
         }
     }

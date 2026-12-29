@@ -1,9 +1,9 @@
-// The page's own text changed, a line at a time. Each change is made in a
+// The page's own text changed, a line or a paragraph at a time. Each change is made in a
 // draft of the PDF, whose pages are shown, so that the person sees the page as
 // it will be; the file has it once they save.
 //
 //   pdfRetype(root, pages, { ask, onDraft, onSaved, onDone })
-//     ->  { load(box, page, size), unload(page), open(), holds(), close() }
+//     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
 //
 // - ask, load, unload: as in marks.js
 // - onDraft(session): the pages are drawn from this one now; null: from the PDF as it is saved
@@ -15,7 +15,7 @@ import { el } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
-const HOW = `${click} a line to change its words.`;
+const HOW = `${click} a line or a paragraph to change its words.`;
 
 export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
   const near = new Map();    // page near the screen -> { layer, size, lines }
@@ -30,7 +30,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
-  const leaves = button("Done", leave);
+  const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
@@ -49,7 +49,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     p.layer.replaceChildren(...p.lines.map((l, i) => {
       const is = changed(page, i);
       // one of a page's lines is reached with Tab, the others from it with the arrows
-      return el("button", { type: "button", className: is ? "pdfv-retyped" : "", tabIndex: i === Math.max(had, 0) ? 0 : -1, ariaLabel: is ? is.text || "Line taken away" : l.text, // a place on the picture
+      return el("button", { type: "button", className: is ? "pdfv-retyped" : "", tabIndex: i === Math.max(had, 0) ? 0 : -1, ariaLabel: is ? is.text || "Text taken away" : l.text, // a place on the picture
         style: place(is?.box ?? l.box, p.size), onclick: () => write(page, i) });
     }));
     if (had >= 0) p.layer.children[had]?.focus({ preventScroll: true });
@@ -64,7 +64,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     leaves.disabled = Boolean(busy);
     const label = holds() ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    said.textContent = busy || (holds() ? `${now.length} line${now.length === 1 ? "" : "s"} changed` : bare() ? "No text here can be changed. A scan is a picture of its words." : HOW);
+    said.textContent = busy || (holds() ? `${now.length} change${now.length === 1 ? "" : "s"}` : bare() ? "No text here can be changed. A scan is a picture of its words." : HOW);
     pages.inert = Boolean(busy);
   }
 
@@ -102,9 +102,10 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
 
   function write(page, line) {
     const own = near.get(page).lines[line].text, is = changed(page, line)?.text ?? own;
-    const input = el("c-field", { label: "Text", lines: 3, bare: true, maxlength: 2000, value: is });
+    const many = near.get(page).lines[line].lines > 1;
+    const input = el("c-field", { label: "Text", lines: many ? 9 : 3, bare: true, maxlength: many ? 10000 : 2000, value: is });
     const done = async () => {
-      // one line it is and stays
+      // a line stays one, and a paragraph's lines are broken anew
       const text = input.value.replace(/\s*\n\s*/g, " ");
       if (text === is) { field?.close(); return; }
       const rest = now.filter((c) => c.page !== page || c.line !== line), last = now;
@@ -122,7 +123,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
       near.get(page)?.layer.children[line]?.focus({ preventScroll: true });
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); if (!busy) done(); } });
-    field = popup({ title: "Change this line", className: "small", onclose: () => { field = null; }, body: el("div", {}, input),
+    field = popup({ title: many ? "Change this paragraph" : "Change this line", className: many ? "" : "small", onclose: () => { field = null; }, body: el("div", {}, input),
       foot: [button("Cancel", () => field.close()), button("Change", () => { if (!busy) done(); }, "primary")] });
     input.focus();
   }
@@ -150,7 +151,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     ask({ do: "typed", page }).then((r) => {
       if (closed || near.get(page) !== p) return;
       p.lines = r.lines;
-      p.layer.ariaLabel = r.lines.length ? `Page ${page + 1}. Arrow keys go from line to line. Enter changes one.` : `Page ${page + 1} has no text that can be changed`;
+      p.layer.ariaLabel = r.lines.length ? `Page ${page + 1}. Arrow keys go from one line or paragraph to the next. Enter changes one.` : `Page ${page + 1} has no text that can be changed`;
       draw(page);
       if (said.textContent === HOW) show();
     }).catch((e) => failed(e, `The text of page ${page + 1} cannot be changed.`));
@@ -198,10 +199,11 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     onDone();
   }
 
-  function leave() {
+  // `then`: what the person goes on to
+  function leave(then) {
     if (busy) return;
-    if (!holds()) { stop(); return; }
-    confirmPopup({ title: "Discard your changes?", text: "The text stays as it was when you last saved.", yes: "Discard", onyes: async () => stop() });
+    if (!holds()) { stop(); then?.(); return; }
+    confirmPopup({ title: "Discard your changes?", text: "The text stays as it was when you last saved.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
   }
 
   async function save() {
@@ -230,7 +232,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, holds, close() {
+  return { load, unload, open, holds, leave, close() {
     closed = true;
     field?.close();
     if (draft) letGo(draft);

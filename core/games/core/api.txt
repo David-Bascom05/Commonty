@@ -38,12 +38,15 @@ crate::allowance: pub fn may_start_elsewhere(running_elsewhere: u32, per_member:
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Files
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Package
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Packs
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Lies :: Whole
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: None
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Same
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Sent
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Some
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum FoundAt
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum FoundAt :: VintageStory
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Bool
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Number
@@ -128,6 +131,7 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub community: Option<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub ext: Vec<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub folder: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub found: Option<FoundAt>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub ids: Option<ModIds>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub kind: Lies
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub list: Option<ModList>
@@ -167,18 +171,26 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Debug, PartialEq, Eq)] pub struct Invalid(pub String)
 crate::catalogue: impl Catalogue
 crate::catalogue: impl Catalogue :: pub fn game(&self, id: &str) -> Option<&Game>
+crate::catalogue: impl Game
+crate::catalogue: impl Game :: pub fn admin_where_players_join(&self) -> bool
+crate::catalogue: impl Game :: pub fn guests_closed(&self, env: &BTreeMap<String, String>) -> Option<&'static str>
+crate::catalogue: impl Game :: pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>)
 crate::catalogue: impl Site
 crate::catalogue: impl Site :: pub fn is_id(self, s: &str) -> bool
 crate::catalogue: impl Tell
 crate::catalogue: impl Tell :: pub fn file(&self) -> Option<&str>
 crate::catalogue: impl std::fmt::Display for Invalid
 crate::catalogue: pub const BUNDLED: &str
+crate::catalogue: pub const CLOSED: &[&str]
+crate::catalogue: pub const NOT_OURS: &str
+crate::catalogue: pub const PLAYERS: &[&str]
 crate::catalogue: pub fn bundled() -> Catalogue
 crate::catalogue: pub fn check_game(g: &Game) -> Result<(), Invalid>
 crate::catalogue: pub fn is_id(s: &str) -> bool
 crate::catalogue: pub fn is_inside(p: &str) -> bool
 crate::catalogue: pub fn is_var(s: &str) -> bool
 crate::catalogue: pub fn parse(json: &str) -> Result<Catalogue, Invalid>
+crate::catalogue: pub fn sayable(template: &str, text: &str) -> String
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch
 crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch :: pub since: u64
 crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop
@@ -216,6 +228,10 @@ crate::settings: pub struct Form<'a>
 crate::settings: pub struct Form<'a> :: pub more: Vec<&'a Setting>
 crate::settings: pub struct Form<'a> :: pub ours: Vec<&'a Setting>
 crate::settings: pub type Env = BTreeMap<String, String>
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Arrive
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Leave
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Play
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Catalogue(String)
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Custom(Box<Game>)
@@ -235,6 +251,7 @@ crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub stru
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub env: Env
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub game: Game
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub memory_mib: u32
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub purpose: Purpose
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub update_on_start: bool
 crate::spec: impl From<Spec> for Told
 crate::spec: impl From<Told> for Spec
@@ -245,6 +262,7 @@ crate::spec: pub const BACKUP_MAX: u64
 crate::spec: pub const BACKUP_MIN: u64
 crate::spec: pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, random: &mut dyn FnMut(&mut[u8])) -> Result<Kept, String>
 crate::spec: pub fn defaults(game: &Game) -> (AutoStop, u64)
+crate::spec: pub fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String>
 crate::spec: pub fn named_worlds(game: &Game) -> Option<Named>
 crate::spec: pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String>
 crate::spec: pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String>

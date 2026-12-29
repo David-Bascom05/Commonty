@@ -135,6 +135,7 @@ crate::history: pub const SITTING: i64
 crate::history: pub fn counts(len: u32, secs: u32) -> bool
 crate::history: pub fn decode(b: &[u8]) -> Option<Vec<Play>>
 crate::history: pub fn encode(lines: &[Play]) -> Vec<u8>
+crate::history: pub fn listening(plays: &[Play], from: i64, until: i64, tags: &dyn Fn(&TrackRef) -> Option<Tags>) -> Recap
 crate::history: pub fn merge(a: &[Play], b: &[Play]) -> Vec<Play>
 crate::history: pub fn month(at: i64) -> String
 crate::history: pub fn more_like(of: &TrackRef, plays: &[Play], tracks: &HashMap<TrackRef, &Track>, n: usize) -> Vec<TrackRef>
@@ -221,6 +222,7 @@ crate::names: impl Library :: pub fn small(content: &str) -> Option<Library>
 crate::names: impl Library :: pub fn track(id: &str) -> Option<Library>
 crate::names: impl Personal
 crate::names: impl Personal :: pub fn as_str(&self) -> &str
+crate::names: impl Personal :: pub fn covers() -> Personal
 crate::names: impl Personal :: pub fn folders() -> Personal
 crate::names: impl Personal :: pub fn free() -> Personal
 crate::names: impl Personal :: pub fn history(device: &str, month: &str) -> Option<Personal>
@@ -240,6 +242,8 @@ crate::names: pub fn parse_copy(name: &str) -> Option<(Kind, &str, bool)>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub audio: String
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub bytes: Option<u64>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub chapters: Vec<Chapter>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub chapters_at: Option<String>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub description: String
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub id: String
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub mime: Option<String>
@@ -252,16 +256,22 @@ crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show 
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub episodes: Vec<Episode>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub image: Option<String>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub title: String
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Chapter
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Chapter :: pub ms: u64
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Chapter :: pub title: String
 crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found
 crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub author: String
 crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub feed: String
 crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub title: String
+crate::podcast: pub const MOST_CHAPTERS: usize
+crate::podcast: pub const MOST_CHAPTERS_FILE: usize
 crate::podcast: pub const MOST_EPISODES: usize
 crate::podcast: pub const MOST_FEED: usize
 crate::podcast: pub const MOST_FEEDS: usize
 crate::podcast: pub const MOST_FOUND: usize
 crate::podcast: pub fn directory_url(term: &str) -> String
 crate::podcast: pub fn newest_first(show: &mut Show)
+crate::podcast: pub fn read_chapters(json: &str) -> Result<Vec<Chapter>, String>
 crate::podcast: pub fn read_feed(xml: &str) -> Result<Show, String>
 crate::podcast: pub fn read_opml(xml: &str) -> Result<Vec<(String, String)>, String>
 crate::podcast: pub fn read_search(answer: &str) -> Result<Vec<Found>, String>

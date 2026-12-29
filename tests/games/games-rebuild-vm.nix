@@ -3,7 +3,9 @@
 # world, settings, a mod and two backups; its box then offers this tree's
 # image. Rebuilt, all of it is there, its files are still the user's of the
 # same number, and the game runs. On the way a disk with no room refuses it,
-# and the power goes in the middle, on either side of the record. The box is
+# and the power goes in the middle, on either side of the record. Then it moves
+# (games.md, Moving a server): its world is taken out as its game stopped, and
+# put on a server made anew, which plays only with the whole of it. The box is
 # compute-storage's: the real compute and storage services, the server on its
 # owner's network. The game is a stand-in, given as its owner's own; nothing is
 # fetched from outside, and the runtimes (SteamCMD, Wine) are left out.

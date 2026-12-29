@@ -267,6 +267,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(gate) => s.with_shared(Arc::new(gate)),
                     None => s,
                 };
+                let s = match dcfg.tv_gate()? {
+                    Some(gate) => s.with_tvs(Arc::new(gate)),
+                    None => s,
+                };
                 // chains only at the root the users log holds, when the box reads it
                 // one users log for both: the removals and the roots
                 let s = match &repairer.users {
@@ -323,7 +327,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             if let Some(first) = disk_servers.first().cloned() {
                 listed.set_names_ok(Arc::new(move |n| first.fleet_named_ok(n)));
             }
-            let server: Arc<dyn Handle> = Arc::new(boxed);
+            let boxed = Arc::new(boxed);
+            let server: Arc<dyn Handle> = boxed.clone();
             // copies across homes (copies.rs): this box's room, the fleet
             // services it runs where the book names it, members' copies
             let copies = cfg.copies.clone().map(|c| {
@@ -392,6 +397,42 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
                 copies
             });
+            // members' inboxes for what other people send them (people.rs), on
+            // the first disk; an ask's stamp is checked with the users Worker
+            // while one waits, once a minute at most
+            let people = match (disk_servers.first(), cfg.users.clone(), cfg.key_file.parent().map(PathBuf::from)) {
+                (Some(first), Some(users), Some(dir)) => {
+                    let p = commonty_storage_net::people::Inboxes::at(&dir, first.store.clone());
+                    if let Err(e) = &p {
+                        eprintln!("people: no inboxes on this box: {e}");
+                    }
+                    p.ok().map(|p| {
+                        let p = Arc::new(p);
+                        let _ = first.people.set(p.clone());
+                        let (signing, again) = (key.clone(), p.clone());
+                        std::thread::spawn(move || {
+                            let me = signing.verifying_key().to_bytes();
+                            // this box's entry in the storage Worker's signed list
+                            let entry = || {
+                                let text = String::from_utf8(commonty_storage::kept::read(&dir.join(commonty_storage_net::listed::FILE)).ok()??).ok()?;
+                                commonty_storage_net::allowance::own_entry(text.split_once('\n')?.1, &me)
+                            };
+                            loop {
+                                let wait = match again.check_due(&users, &signing, &entry) {
+                                    Ok(()) => 5,
+                                    Err(e) => {
+                                        eprintln!("people: stamps not checked: {e}");
+                                        60
+                                    }
+                                };
+                                std::thread::sleep(Duration::from_secs(wait));
+                            }
+                        });
+                        p
+                    })
+                }
+                _ => None,
+            };
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
             let mut named: Vec<(String, [u8; 32])> = cfg
@@ -456,9 +497,22 @@ fn run(cli: Cli) -> Result<(), Error> {
                     eprintln!("network: the node key not written: {e}");
                 }
             }
+            // a guest's device asks any box which servers it reaches
+            let my_servers = keeper.clone().map(|k| {
+                let listed = listed.clone();
+                let m = Arc::new(commonty_storage_net::my_servers::MyServers {
+                    guests: commonty_storage_net::relay_gate::BoxGuests { keeper: k, feed: feed.clone() },
+                    book: Box::new(move || listed.book()),
+                });
+                boxed.set_my_servers(m.clone());
+                m
+            });
             let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {
                 s.set_feed(feed.clone());
+            }
+            if let Some(p) = &people {
+                p.set_feed(feed.clone());
             }
             if let Some(b) = batcher {
                 rt.spawn(b.run());
@@ -577,10 +631,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     // beside the key, outside the piece store
                     cfg.key_file.parent().map(|d| d.join("relay-chains")),
                 );
-                // guests by the signed guests ledger the keeper holds; with no
+                // guests by the network records the keeper holds; with no
                 // keeper, no guests
                 let gate = match &keeper {
-                    Some(k) => gate.with_guests(k.clone()),
+                    Some(k) => gate.with_guests(Arc::new(commonty_storage_net::relay_gate::BoxGuests { keeper: k.clone(), feed: feed.clone() })),
                     None => gate,
                 };
                 let _ = relay_gate.set(gate.clone());
@@ -642,6 +696,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
+                }
+                if cfg.ai.is_some() {
+                    c.alpns.push(commonty_storage_net::ai::ALPN.to_vec());
                 }
                 if copies.is_some() {
                     c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
@@ -768,7 +825,14 @@ fn run(cli: Cli) -> Result<(), Error> {
                         let stores: Vec<Arc<dyn PieceStore>> = disk_servers.iter().map(|s| s.store.clone() as Arc<dyn PieceStore>).collect();
                         let (hub, k, data) = (feed.clone(), k.clone(), cfg.data.clone());
                         let every = Duration::from_secs(cfg.users_every.clamp(30, 3600));
-                        std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every));
+                        // as the users Worker knows this box: its entry in the storage Worker's signed list
+                        let (signing, dir) = (key.clone(), cfg.key_file.parent().map(PathBuf::from));
+                        let owner = cfg.users_owner.as_deref().and_then(commonty_storage_net::wire::unhex32);
+                        let mine: commonty_storage_net::network::Mine = Box::new(move || {
+                            let text = String::from_utf8(commonty_storage::kept::read(&dir.as_ref()?.join(commonty_storage_net::listed::FILE)).ok()??).ok()?;
+                            Some((signing.clone(), commonty_storage_net::allowance::own_entry(text.split_once('\n')?.1, &signing.verifying_key().to_bytes())?))
+                        });
+                        std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every, owner, mine));
                     }
                     // a packet for an asleep game server here wakes it
                     #[cfg(unix)]
@@ -789,13 +853,19 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 let game: Option<commonty_storage_net::link::Other> = match (&cfg.compute_game, &router, &keeper) {
                     (Some(sock), Some(r), Some(k)) => {
-                        let g = Arc::new(commonty_storage_net::game::Game { socket: sock.clone(), router: r.clone(), keeper: k.clone() });
+                        let g = Arc::new(commonty_storage_net::game::Game { socket: sock.clone(), router: r.clone(), keeper: k.clone(), mine: my_servers.clone() });
                         eprintln!("game servers: the app's asks through {}", sock.display());
                         Some(Arc::new(move |conn| Box::pin(g.clone().answer(conn))))
                     }
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(paths) = cfg.ai.clone() {
+                    eprintln!("AI: the owner's asks through {}", paths.answer.display());
+                    let of = disk_servers.clone();
+                    let ai = commonty_storage_net::ai::Ai::new(paths, Arc::new(move |space, device| of.iter().any(|s| s.may_read(space, device))));
+                    extra.push((commonty_storage_net::ai::ALPN, Arc::new(move |conn| Box::pin(ai.clone().answer(conn)))));
+                }
                 if let Some(c) = &copies {
                     // a newer placement passed on by another copy counts as
                     // the owner's device signed it, by the owner's account here

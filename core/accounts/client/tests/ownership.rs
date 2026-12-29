@@ -103,6 +103,14 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     assert!(!commonty_accounts_core::signin::speaker_ok(&now.signin, &now.names, &r, &Speaker::public(&ravi_old)), "removed");
     let at = ownership::state_at(fleet, &admins, &records, count).unwrap();
     assert_eq!(opened.check(&at, &now, &fleet, &box_key, count).unwrap(), r);
+    // as an admin's app asks: at that position, never at another
+    let mut judge = ownership::Judge::new(&u, &now, &fleet);
+    assert_eq!(judge.owner(&opened, &box_key, count).unwrap(), r);
+    assert_eq!(judge.owner(&opened, &box_key, count).unwrap(), r, "and again from the replay kept");
+    for other in [0, count - 1, current, current + 1] {
+        assert!(judge.owner(&opened, &box_key, other).is_err(), "{other}");
+    }
+    assert!(judge.owner(&opened, &other_box, count).is_err());
 
     // the removed key signs a new record now: the controller refuses it at
     // the current position, and it fails there for admins too

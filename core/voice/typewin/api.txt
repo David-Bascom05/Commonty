@@ -1,0 +1,30 @@
+# commonty-voice-typewin: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(windows)] pub use front::*
+crate: #[cfg(windows)] pub use imp::*
+crate: #[cfg(windows)] pub use selected::
+crate::front: pub fn go_to(it: u64, wait: Duration) -> bool
+crate::front: pub fn select_back(n: usize, still: &dyn Fn() -> bool) -> Result<(), Error>
+crate::front: pub fn to_the_end() -> Result<(), Error>
+crate::front: pub fn window() -> Option<u64>
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Blocked
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Clipboard(String)
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Hook(String)
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotAChord
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Stopped
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
+crate::imp: impl Clipboard for SystemClipboard
+crate::imp: impl std::error::Error for Error
+crate::imp: impl std::fmt::Display for Error
+crate::imp: pub fn active_app() -> Option<String>
+crate::imp: pub fn keys_held() -> bool
+crate::imp: pub fn paste_keys() -> Result<(), Error>
+crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
+crate::imp: pub fn run(chords: &[&str], still: &dyn Fn() -> bool, mut on: impl FnMut(usize, Edge)) -> Result<(), Error>
+crate::imp: pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
+crate::imp: pub struct SystemClipboard
+crate::selected: pub fn secret() -> impl FnOnce() -> Option<bool> + Send + 'static
+crate::selected: pub fn selected() -> Result<String, Unread>
+crate::selected: pub fn takes_text() -> bool

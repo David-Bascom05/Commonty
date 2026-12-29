@@ -1,0 +1,11 @@
+[
+  {"what": "the smallest", "summary": 0, "pieces": [[1, 16]], "taken": true},
+  {"what": "no piece", "summary": 0, "pieces": [], "taken": false},
+  {"what": "the longest summary", "summary": 65536, "pieces": [[1, 16]], "taken": true},
+  {"what": "a summary one byte longer", "summary": 65537, "pieces": [[1, 16]], "taken": false},
+  {"what": "a full piece", "summary": 0, "pieces": [[1, 1048592]], "taken": true},
+  {"what": "a piece one byte longer", "summary": 0, "pieces": [[1, 1048593]], "taken": false},
+  {"what": "the most pieces, the longest body and summary", "summary": 65536, "pieces": [[25, 1048592], [1, 16]], "taken": true},
+  {"what": "a body one byte longer", "summary": 0, "pieces": [[25, 1048592], [1, 17]], "taken": false},
+  {"what": "a piece too many", "summary": 0, "pieces": [[27, 16]], "taken": false}
+]

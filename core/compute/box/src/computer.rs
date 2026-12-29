@@ -87,6 +87,15 @@ pub struct Nic {
 }
 
 impl Computer {
+    /// Whether `to` is this server once it has arrived: all but the names it
+    /// has on the networks
+    pub fn arrives(&self, to: &Computer) -> Result<(), String> {
+        if (Computer { networks: vec![], ..self.clone() }) != (Computer { networks: vec![], ..to.clone() }) {
+            return Err("it arrives as it was made".into());
+        }
+        Ok(())
+    }
+
     pub fn check(&self) -> Result<(), String> {
         if self.id.len() != 16 || !self.id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             return Err("a computer's id is 16 lowercase hex digits".into());

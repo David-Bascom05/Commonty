@@ -7,16 +7,31 @@
 //
 // The page is at rest when no call to the app is unanswered, no timer of
 // SETTLE or less is due, nothing is moving, and two frames have been drawn
-// since. A page that never rests (a film, a clock) is looked at from SETTLE on.
+// since. A page that never rests is looked at from SETTLE on. Two timers are no
+// unrest, and once held every look at a playing film and at a photo grid for
+// SETTLE: a clock that ticked before the act already, armed again by its own
+// tick (setInterval was never counted either), and what gets the next screen
+// ready and draws nothing (AHEAD), once it has done so for the first time.
 {
   const SETTLE = 1400;
   const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
+  const AHEAD = ["readyMap"], ahead = new Set();
   const due = new Map();
-  let asked = 0;
+  // the act looked at, counted; and the timer that is firing now, until its
+  // callback and what waited for it have run
+  let asked = 0, act = 0, begun = false, firing = null;
   window.setTimeout = (f, ms, ...args) => {
     if (typeof f !== "function" || ms > SETTLE) return set(f, ms, ...args);
-    const id = set((...a) => { due.delete(id); f(...a); }, ms, ...args);
-    due.set(id, Number(ms) || 0);
+    const timer = { ms: Number(ms) || 0, name: f.name, since: act, ticks: 0 };
+    if (firing && timer.ms > 0 && firing.ms === timer.ms) { timer.since = firing.since; timer.ticks = firing.ticks + 1; firing = null; }
+    const id = set((...a) => {
+      due.delete(id);
+      firing = timer;
+      if (AHEAD.includes(f.name)) ahead.add(f.name);
+      set(() => { if (firing === timer) firing = null; }, 0);
+      f(...a);
+    }, ms, ...args);
+    due.set(id, timer);
     return id;
   };
   window.clearTimeout = (id) => { due.delete(id); clear(id); };
@@ -29,13 +44,14 @@
   const raf = window.requestAnimationFrame.bind(window);
   const frame = () => new Promise((done) => raf(done));
   const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime - a.currentTime <= SETTLE);
-  const busy = () => asked > 0 || due.size > 0 || moving();
+  const waits = (t) => !ahead.has(t.name) && !(t.ticks > 0 && t.since < act);
+  const busy = () => asked > 0 || [...due.values()].some(waits) || moving();
 
   // the layout check's (walk_layout.js): the timers that end within the
   // 150 ms it waits at the most. One of 150 ms (Monty's, who finds a new
   // place that long after every resize) never does, and held every look up
   // to the end for nothing
-  window.__shortDue = () => [...due.values()].some((ms) => ms < 150);
+  window.__shortDue = () => [...due.values()].some((t) => t.ms < 150);
   window.__unwrapped = { set, frame };
 
   const holds = (check) => {
@@ -45,7 +61,9 @@
 
   // before the act, whether the check holds already; and again as the act's
   // last words, for one that begins by forgetting the last step's result
+  const begin = () => { if (!begun) act++; begun = true; };
   window.__before = (check = window.__check) => {
+    begin();
     window.__check = check;
     const note = window.__note;
     window.__heldBefore = holds(check)[0];
@@ -53,6 +71,8 @@
   };
 
   window.__look = async (step, check, still, most) => {
+    begin();
+    begun = false;
     const t0 = Date.now(), e0 = window.__errors.length;
     const was = window.__heldBefore;
     let ok = false, why = "";
@@ -72,7 +92,7 @@
       : "";
     if (wrong) {
       const last = window.__errors.length > e0 ? window.__errors.at(-1) : why;
-      window.__note = wrong + (window.__note ? ": " + window.__note : "") + (last ? "; last error: " + last : "");
+      window.__note = wrong + (window.__note ? ": " + window.__note : "") + (last ? "; last error: " + last : "") + ` (${step})`;
     }
     window.__steps.push([step, !wrong]);
     if (window.__note) { await tell("walk-note", String(window.__note)); window.__note = null; }

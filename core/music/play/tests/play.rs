@@ -639,3 +639,223 @@ fn a_song_is_let_go_of_at_once_while_the_network_is_away_and_one_its_server_lost
     assert_eq!(s.at, 1);
     assert!(s.last_error.is_some());
 }
+
+/// A song of `ms` at one steady height, so that what is heard says which song it is.
+fn steady(lib: &mut Lib, id: &str, ms: usize, height: i16, album: Option<(&str, u16)>) -> commonty_music_core::entry::TrackRef {
+    let bytes = wav(R, 1, &vec![height; ms * 441 / 10]);
+    let mut t = entry(id, &bytes);
+    t.length_ms = Some(ms as u64);
+    if let Some((name, n)) = album {
+        t.edited.album = Some(name.into());
+        t.edited.track = Some(n);
+    }
+    lib.add_entry(t, bytes, None)
+}
+
+#[test]
+fn one_song_fades_into_the_next_and_an_album_in_its_order_does_not() {
+    let mut lib = Lib::default();
+    let a = steady(&mut lib, "a", 12_000, 8192, None);
+    let b = steady(&mut lib, "b", 12_000, 16_384, None);
+    let (p, clock) = player(R, 1);
+    p.set_fade(2000);
+    p.set_queue(LockedQueue::build(&lib, &[a, b]).unwrap(), 0).unwrap();
+    let sec = R as usize;
+    let got = clock.take(10 * sec);
+    eventually("the next song is ready", || { p.status().next_ready_ms.is_some_and(|m| m > 500) });
+    assert!(got.iter().all(|s| (s - 0.25).abs() < 1e-4), "ten seconds of the first alone");
+    let fade = clock.take(2 * sec);
+    let half = std::f32::consts::FRAC_1_SQRT_2 * 0.75;
+    assert!((fade[0] - 0.25).abs() < 0.01 && (fade[sec] - half).abs() < 0.01 && (fade[2 * sec - 1] - 0.5).abs() < 0.01, "{} {} {}", fade[0], fade[sec], fade[2 * sec - 1]);
+    assert_eq!((p.status().at, p.status().position_ms), (1, 2000), "the second is what plays, from where it came in");
+    assert!(clock.take(10 * sec).iter().all(|s| (s - 0.5).abs() < 1e-4));
+    assert!(!{ clock.take(10); p.status().playing }, "both to their ends, and the end");
+
+    let (c, d) = (steady(&mut lib, "c", 9000, 8192, Some(("One", 1))), steady(&mut lib, "d", 9000, 16_384, Some(("One", 2))));
+    p.set_queue(LockedQueue::build(&lib, &[c.clone(), d.clone()]).unwrap(), 0).unwrap();
+    let got = clock.take(18 * sec);
+    assert!(got[..9 * sec].iter().all(|s| (s - 0.25).abs() < 1e-4) && got[9 * sec..].iter().all(|s| (s - 0.5).abs() < 1e-4), "gapless, and no fade");
+    // the same two the other way round are no album in its order
+    p.set_queue(LockedQueue::build(&lib, &[d, c]).unwrap(), 0).unwrap();
+    clock.take(8 * sec);
+    assert_eq!(p.status().at, 1);
+}
+
+#[test]
+fn a_press_in_a_fade_goes_on_from_the_song_that_comes() {
+    let mut lib = Lib::default();
+    let refs = ["a", "b", "c"].map(|n| steady(&mut lib, n, 12_000, 8192, None));
+    let (p, clock) = player(R, 1);
+    p.set_fade(3000);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    clock.take(10 * R as usize);
+    assert_eq!(p.status().at, 1);
+    p.next().unwrap();
+    assert_eq!(p.status().at, 2);
+    assert!(clock.take(R as usize).iter().all(|s| (s - 0.25).abs() < 1e-4), "nothing of the songs before is left");
+    p.clear();
+    assert_eq!(lib.live_keys(), 0);
+}
+
+#[test]
+fn the_sleep_timer_stops_after_minutes_the_song_or_the_album() {
+    use commonty_music_play::Sleep;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    let mut lib = Lib::default();
+    let refs = [steady(&mut lib, "a", 3000, 8192, Some(("One", 1))), steady(&mut lib, "b", 3000, 8192, Some(("One", 2))), steady(&mut lib, "c", 30_000, 8192, Some(("Two", 1)))];
+    let (p, clock) = player(R, 1);
+    let time = Arc::new(AtomicU64::new(1000));
+    let t = time.clone();
+    p.set_clock(Arc::new(move || t.load(Ordering::SeqCst)));
+    let build = || LockedQueue::build(&lib, &refs).unwrap();
+    let sec = R as usize;
+    p.set_fade(1000);
+
+    p.set_queue(build(), 0).unwrap();
+    p.set_sleep(Sleep::Song).unwrap();
+    let got = clock.take(4 * sec);
+    assert!(got[..3 * sec].iter().all(|s| (s - 0.25).abs() < 1e-4) && got[3 * sec..].iter().all(|s| *s == 0.0), "the song whole, then nothing");
+    let s = p.status();
+    assert_eq!((s.playing, s.at, s.position_ms, s.sleep), (false, 1, 0, Sleep::Off), "the next one waits at its start");
+    p.play().unwrap();
+    assert!(clock.take(sec).iter().all(|s| (s - 0.25).abs() < 1e-4), "and the timer is over");
+
+    p.set_queue(build(), 0).unwrap();
+    p.set_sleep(Sleep::Album).unwrap();
+    assert!(clock.take(6 * sec).iter().all(|s| (s - 0.25).abs() < 1e-4));
+    clock.take(100);
+    assert_eq!((p.status().playing, p.status().at), (false, 2));
+
+    p.play().unwrap();
+    p.sleep_in(60_000).unwrap();
+    assert_eq!(p.status().sleep_left_ms, Some(60_000));
+    assert!(clock.take(sec).iter().all(|s| (s - 0.25).abs() < 1e-4));
+    time.store(61_000, Ordering::SeqCst);
+    let got = clock.take(6 * sec);
+    assert!((got[0] - 0.25).abs() < 0.01 && got[2 * sec] < 0.2 && got[2 * sec] > 0.1 && *got.last().unwrap() == 0.0, "quieter, then nothing");
+    assert_eq!((p.status().playing, p.status().sleep), (false, Sleep::Off));
+    p.play().unwrap();
+    assert!(clock.take(sec).iter().all(|s| (s - 0.25).abs() < 1e-4), "as loud as before");
+}
+
+#[test]
+fn whoever_looks_on_is_told_of_another_song_a_pause_and_a_jump_and_not_of_time_going_by() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let mut lib = Lib::default();
+    let refs = ["a", "b"].map(|n| steady(&mut lib, n, 3000, 8192, None));
+    let (p, clock) = player(R, 1);
+    let told = Arc::new(AtomicUsize::new(0));
+    let t = told.clone();
+    p.on_change(move || { t.fetch_add(1, Ordering::SeqCst); });
+    let c = clock.clone();
+    let output = std::thread::spawn(move || c.attend());
+    let mut n = 0;
+    let mut more = |what: &str| { eventually(what, || told.load(Ordering::SeqCst) > n); std::thread::sleep(std::time::Duration::from_millis(30)); n = told.load(Ordering::SeqCst); n };
+    more("at first");
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    let before = more("a queue");
+    for _ in 0..20 { clock.take(441); }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(told.load(Ordering::SeqCst), before, "time going by is no news");
+    p.pause();
+    more("a pause");
+    p.play().unwrap();
+    more("play");
+    p.seek(2000).unwrap();
+    more("a jump");
+    p.lock();
+    clock.take(R as usize + 441);
+    more("the next song, locked too");
+    assert_eq!(p.status().at, 1);
+    let weak = Arc::downgrade(&told);
+    drop((p, told));
+    output.join().unwrap();
+    assert_eq!(weak.strong_count(), 0, "gone with the player");
+}
+
+// whoever looks on holds the player for a moment: the last to let go of it
+#[test]
+fn a_player_let_go_of_by_whoever_looks_on_ends_its_output() {
+    use std::sync::{mpsc, Arc, Mutex};
+    let (p, clock) = player(R, 1);
+    let p = Arc::new(p);
+    let (held, (there, came), (go, on)) = (Arc::new(Mutex::new(Some(p.clone()))), mpsc::channel(), mpsc::channel::<()>());
+    let h = held.clone();
+    p.on_change(move || {
+        let last = h.lock().unwrap().take();
+        there.send(()).unwrap();
+        on.recv().unwrap();
+        drop(last);
+    });
+    let output = std::thread::spawn(move || clock.attend());
+    came.recv().unwrap();
+    drop(p);
+    go.send(()).unwrap();
+    eventually("the output's thread ends", || output.is_finished());
+    output.join().unwrap();
+}
+
+// for the person's history: what sounded, once each, however they went through it
+#[test]
+fn what_was_listened_to_is_told_once_with_how_long_it_sounded() {
+    let mut lib = Lib::default();
+    let refs = ["a", "b"].map(|n| steady(&mut lib, n, 6000, 8192, None));
+    let (p, clock) = player(R, 1);
+    p.set_clock(std::sync::Arc::new(|| 5_000));
+    let told = || p.listened().into_iter().map(|l| (l.track.id, l.secs)).collect::<Vec<_>>();
+    let r = R as usize;
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    clock.take(r);
+    assert!(told().is_empty(), "what still plays is not over");
+    // a pause and a jump leave it one listening, and what was jumped over did not sound
+    p.pause();
+    clock.take(3 * r);
+    p.play().unwrap();
+    p.seek(4000).unwrap();
+    clock.take(2 * r + 441);
+    assert_eq!(p.status().at, 1);
+    let first = p.listened();
+    assert_eq!(first.iter().map(|l| (l.track.clone(), l.at_ms, l.secs, l.length_ms)).collect::<Vec<_>>(), [(refs[0].clone(), 5_000, 3, Some(6000))]);
+    assert!(told().is_empty(), "each once");
+    // left for the one before, and back at the start of the same
+    clock.take(r);
+    p.previous().unwrap();
+    assert_eq!(told(), [(refs[1].id.clone(), 1)]);
+    // over again is another one
+    p.set_repeat(Repeat::One).unwrap();
+    clock.take(12 * r + 441);
+    assert_eq!(told(), [(refs[0].id.clone(), 6), (refs[0].id.clone(), 6)]);
+    // another queue, or none, ends what sounded
+    clock.take(2 * r);
+    p.set_queue(LockedQueue::build(&lib, &refs[1..]).unwrap(), 0).unwrap();
+    assert_eq!(told(), [(refs[0].id.clone(), 2)]);
+    clock.take(2 * r);
+    p.clear();
+    assert_eq!(told(), [(refs[1].id.clone(), 2)]);
+}
+
+#[test]
+fn an_episode_is_said_faster_from_where_it_is_and_a_song_never() {
+    let mut lib = Lib::default();
+    let song = steady(&mut lib, "song", 3000, 8192, None);
+    steady(&mut lib, "talk", 20_000, 8192, None);
+    let talk = commonty_music_core::entry::TrackRef::new("said", "talk");
+    let (p, clock) = player(R, 2);
+    let sec = R as usize;
+    p.set_speed("said", 200);
+    p.set_queue(LockedQueue::build(&lib, &[song, talk]).unwrap(), 0).unwrap();
+    clock.take(sec);
+    assert_eq!((p.status().speed, p.status().position_ms), (100, 1000), "a song as it was made");
+    p.play_item(1).unwrap();
+    assert!(clock.take(2 * sec).iter().all(|s| (s - 0.25).abs() < 0.01), "nothing of it is louder or missing");
+    assert_eq!((p.status().speed, p.status().position_ms), (200, 4000));
+    p.set_speed("said", 100);
+    assert_eq!(p.status().position_ms, 4000, "it goes on from there");
+    clock.take(sec);
+    assert_eq!(p.status().position_ms, 5000);
+    p.set_speed("said", 300);
+    clock.take(5 * sec + sec / 2);
+    assert!(!p.status().playing, "over in a third of the time");
+}

@@ -248,6 +248,12 @@ Decided with David 2026-12-06; not implemented yet.
   signs in to every service.
 - It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
+- Before any of these locks the window saves what was typed last, for at most
+  2 s (1.5 on Windows); then it locks, whatever the window holds or answers.
+  Before the idle lock it does so a round ahead. A lock the person asks for
+  waits for a change in Files that is not done yet, 2.5 s at most, and then
+  asks. Nothing is written while locked. A draft is saved
+  within a second of a pause anyway (`app/tauri/src/leaving.rs`).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by the Commonty app (app.md).
@@ -280,6 +286,8 @@ storage.md):
   code under it. The QR code is `https://commonty.org/add#<code>`: the code is
   after the `#`, which no server is sent, so a phone's camera app opens
   Commonty where it is installed and the download page where it is not. The
+  link fills the code in; nothing is asked until the person presses Continue,
+  and a join already running goes on. The
   new phone's first screen offers **Scan a code from your computer**; no
   username is typed.
 - **The new device shows the code** (a computer with no camera). No username
@@ -363,10 +371,22 @@ The 0.12 app, for one release:
   the recovery key. A new device key under a new PIN and new storage are
   made beside the old ones and take their place only once that sign-in
   succeeds; what was saved while locked comes along (it is sealed to the
-  account, not the device), and the old key is cut off at the boxes and its
-  removal asked as any device's. Nothing resets or wipes a device without a
+  account, not the device), and the old entry stays in Devices, where the
+  person removes it as any device's. The app may stop at any point: the next
+  start goes on, and what was replaced stays in `again/old` until every save
+  in it is in the new storage (`app/device/src/again.rs`); setting up once
+  more carries it along. Files saved while unlocked and not yet uploaded open
+  with the old key alone and are lost: the screen says how many before the
+  person signs in, from a number storage keeps beside its catalog
+  (`core/storage/store/src/unsent.rs`). Nothing resets or wipes a device without a
   sign-in. Tested end to end with real boxes, the Worker's code and a
   software TPM (`app/tauri/src/e2e_recovery.rs`).
+- A new PIN (Settings, This device): every key kept under the PIN goes under
+  the new one, the device's own last, and the spare ones a setting up again
+  left go. Stopped before that, the PIN it had still opens the device; the
+  next unlock takes away what is under any other (`app/device/src/devkey.rs`).
+  Passwords' keys stay while an unfinished entry or a password made lately is
+  sealed with them
 - Passkeys all lost: a device already signed in can register new ones.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
@@ -480,7 +500,7 @@ The 0.12 app, for one release:
   no single device silences the others: a stolen device asking to remove
   every other one leaves each of them using the account, contesting and
   disputing, and none goes before the day.
-- Every device shows each removal waiting (Settings, Removals waiting, and
+- Every device shows each removal waiting (Settings, Account, Removals waiting, and
   on Home when another way asked), with who asked and when it takes
   effect; the recovery key decides it there.
 - "Is this you?" Each ask is also mailed to the member's outside address,
@@ -637,8 +657,10 @@ used. Versions from before this rule refuse a record that holds such a kind, so
 nobody makes the first one while any of them is in use: an app says how many
 kinds it knows when it reads a record, the users service keeps that for each
 device (written when it changes and once a week, gone with the device) and
-answers with the least among the apps of the record's people, and a box says it
-in what it tells of itself. A screen offers a new kind once all of them know it
+answers with the least among the apps of the record's people. A device it has
+not heard from counts as an old app for the first 37 days it asks (30, and the
+week a kept answer may be old), as it may only have been off; after that only
+those heard from count. A box says it in what it tells of itself. A screen offers a new kind once all of them know it
 (`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
 one that takes somebody out: a device leaves that record alone and goes on with
 the others, and a box gives nobody anything by it, rather than by the record as
@@ -784,12 +806,38 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
+- Adding somebody to an organisation invites them, at a users service with
+  invitations (`core/accounts/worker/src/invited.rs`): they are no member,
+  hold no key of it and see nothing of it until they say yes. Home and
+  Settings, Organisations show them the invitation, with who sent it and what
+  it gives: Accept or Decline. The organisation's page shows them as Invited,
+  then Accepted, with Withdraw. A yes is to that one invitation; after it the
+  first device of anybody who may add people takes them in, with its next
+  sync or when it opens the page, and their keys follow. A team with somebody
+  who is not in the organisation is not given all of it. What a device signed
+  counts while it is one of theirs: with it gone, the person is asked again,
+  and an invitation of the inviter's is none any more. Anything taken from
+  the person in the organisation ends the invitation from before it too. Tests:
+  `an_organisation_founded_shared_with_git_only_and_left`,
+  `an_invitation_signed_by_a_device_since_removed_is_asked_again`,
+  `nobody_comes_back_by_an_invitation_from_before_their_access_was_taken`.
+- At an older service adding is at once, and an organisation is joined by the
+  person's own yes on their side only: until then their devices
+  take no part in its private network, and its game servers are asked about as
+  anybody's (games.md). Everything else of it is theirs as before. Home says
+  that it waits, and Settings, Organisations asks once: Accept, or Leave. Its
+  founder is not asked, nor is someone with grants to parts of it only, who is
+  on no network of it. The yes is in the person's sealed Friends file
+  (`agreed`, people.md), for all their devices, and ends when they leave or a
+  device of theirs sees them out of it: added again, they are asked again.
+  Test: `an_organisation_is_joined_by_the_persons_own_yes`.
 - Settings has one Organisations tab: every organisation the person
   belongs to (its name, its icon, their role), in two groups, Family and
   Organisations (work), each with its own heading and its own New; a group
   with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
-  owner's or shared), and what happens to a leaver's things.
+  owner's or shared). A leaver's things stay with it; taking them along
+  comes later, as a feature of its own (2026-12-26).
 
 ## Closing an account
 
@@ -1068,7 +1116,7 @@ Built:
   them). The guests' things ledger (`core/accounts/guests`) at the users
   Worker (`guestbook.rs`, `POST /v1/guests`, `POST /v1/guests/read`): each
   open invite and each grant in a row of its own, gone rows deleted, the
-  ledger signed whole by the names key; only an accept waits for room.
+  ledger signed by the names key, whole and a record a server; only an accept waits for room.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place
