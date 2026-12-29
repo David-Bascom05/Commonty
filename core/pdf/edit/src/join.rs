@@ -20,7 +20,8 @@ fn list(o: Option<&Object>) -> Vec<Object> {
 }
 
 /// `doc` with pages of others after its own, in this order, read back: each is
-/// a PDF and which of its pages (from 0). What the caller then arranges is this
+/// a PDF and which of its pages (from 0);
+/// with `doc` itself, they are copies. What the caller then arranges is this
 pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused> {
     may_save(doc, cancel)?;
     let (root, pages) = whole_tree(doc, cancel)?;
@@ -41,6 +42,10 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
     let mut came: Vec<Page> = vec![];
     for (i, (other, which)) in others.iter().enumerate() {
         cancel.check()?;
+        // its pages would leave its lock behind
+        if other.has_lock() && !std::ptr::eq(*other, doc) {
+            return Err(Refused::Encrypted);
+        }
         may_save(other, cancel)?;
         let (r, all) = whole_tree(other, cancel)?;
         if which.is_empty() || which.iter().any(|p| *p >= all.len()) || which.iter().collect::<HashSet<_>>().len() != which.len() {
@@ -56,7 +61,10 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
         }
         g.fields(&mut own, &mut to)?;
         g.layers(&mut own, &mut to)?;
-        g.bookmarks(&mut own, &mut to)?;
+        // pages of the file itself, once more: its list goes to them as it is
+        if !std::ptr::eq(*other, doc) {
+            g.bookmarks(&mut own, &mut to)?;
+        }
         g.copy(&mut to)?;
         came.append(&mut g.pages);
     }
@@ -69,7 +77,7 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
         return Err(Refused::Damaged("its object numbers are too high"));
     }
     cancel.check()?;
-    let new = Document::open(append(doc, &changed), doc.limits().clone(), cancel)?;
+    let new = doc.changed(append(doc, &changed)?, cancel)?;
     check(doc, &new, &changed)?;
     let got = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?.1;
     let same = |g: &Page, p: &Page| g.rotate == p.rotate && g.media_box == p.media_box && g.crop_box == p.crop_box;
@@ -110,7 +118,7 @@ impl<'a> Guest<'a> {
     fn new(doc: &'a Document, root: ObjId, cancel: &'a Cancel, nth: usize) -> Result<Guest<'a>, Refused> {
         let (own, pages) = whole_tree(doc, cancel)?;
         let r = Rewrite::new(doc, cancel);
-        let mut names: HashMap<Vec<u8>, Object> = r.part("Names").map(|n| r.name_tree(&n)).unwrap_or_default().into_iter().collect();
+        let mut names: HashMap<Vec<u8>, Object> = r.part("Names").map(|n| r.name_tree(&n, "Dests")).unwrap_or_default().into_iter().collect();
         names.extend(r.part("Dests").into_iter().flatten().map(|(k, v)| (k.0, v)));
         let (cat, catalog) = r.catalog();
         Ok(Guest { doc, cancel, nth, pages, catalog, behind: HashSet::from([own.num, cat]), root, names, of: HashMap::new(), todo: vec![], called: HashMap::new() })
@@ -138,7 +146,7 @@ impl<'a> Guest<'a> {
             let o = self.doc.get(ObjId::new(num, 0))?;
             let mut new = self.moved(&o, to)?;
             if let Object::Stream(s) = &mut new {
-                let raw = self.doc.stream_raw(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
+                let raw = self.doc.stream_opened(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
                 s.dict.insert(key("Length"), Object::Int(raw.len() as i64));
                 s.data = StreamData::Owned(raw.to_vec());
             }

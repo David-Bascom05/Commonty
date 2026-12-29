@@ -9,7 +9,7 @@ use commonty_storage::client::Client;
 use commonty_transport::{NodeAddr, NodeKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// A shared namespace's space: its storage prefix (docs/design/feed.md)
@@ -79,7 +79,7 @@ impl Pending {
                 Some("files") => out.extend(["files", "home"]),
                 Some("photos") => out.extend(["photos", "home"]),
                 Some("movies") => out.extend(["movies", "home"]),
-                Some("music") => out.extend(["music", "home"]),
+                Some("kind-5") => out.extend(["music", "home"]),
                 Some("git") => out.push("git"),
                 _ => {}
             }
@@ -132,7 +132,7 @@ async fn fallback(
     pending: Arc<(Mutex<Pending>, Condvar)>,
 ) {
     use futures_util::StreamExt;
-    let mut lost_since: Option<std::time::Instant> = None;
+    let mut lost_since: Option<Instant> = None;
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let Some(f) = follower.upgrade() else { return };
@@ -140,7 +140,7 @@ async fn fallback(
             lost_since = None;
             continue;
         }
-        let since = *lost_since.get_or_insert_with(std::time::Instant::now);
+        let since = *lost_since.get_or_insert_with(Instant::now);
         let base = storage.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(base) = base.filter(|_| since.elapsed() >= NO_BOX_FOR) else { continue };
         // only the configured storage Worker, only over TLS
@@ -210,6 +210,9 @@ pub struct Feed {
     records: Arc<Mutex<Option<Arc<commonty_network::kept::Keeper>>>>,
     // what this device offers its box, as last set
     offered: Mutex<Vec<Vec<u8>>>,
+    offering: Mutex<()>,
+    // since when a box is followed without a break
+    since: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Feed {
@@ -221,7 +224,11 @@ impl Feed {
     /// The signed records this device offers its box (its users log pages,
     /// its organisations' access records, a guests ledger it was given, its
     /// servers' invite lists): the box checks each
-    pub fn offer(&self, recs: Vec<Vec<u8>>) {
+    pub fn offer(&self, gather: impl FnOnce() -> Vec<Vec<u8>>) {
+        // one at a time: gathered before a list was signed, and handed over
+        // after it, they would take the new one back
+        let _one = self.offering.lock().unwrap_or_else(|e| e.into_inner());
+        let recs = gather();
         *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = recs.clone();
         if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r.follower.offer(recs);
@@ -270,6 +277,8 @@ impl Feed {
         let pending = self.pending.clone();
         let refused = self.refused.clone();
         let records = self.records.clone();
+        let since = self.since.clone();
+        *since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let on = Arc::new(move |e: Event| {
             let (lock, cv) = &*pending;
             let mut p = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -298,7 +307,14 @@ impl Feed {
                     }
                     return;
                 }
-                Event::Connected(_) | Event::Lost => return,
+                Event::Connected(_) => {
+                    *since.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                    return;
+                }
+                Event::Lost => {
+                    *since.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    return;
+                }
             }
             cv.notify_all();
         });
@@ -316,6 +332,7 @@ impl Feed {
     /// the shared reader keys with them
     pub fn stop(&self) {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
+        *self.since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.refused.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
@@ -388,6 +405,18 @@ impl Feed {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.follower.connected())
     }
 
+    /// Since when that is so without a break: what the box held for this device
+    /// then has come
+    pub fn following_since(&self) -> Option<Instant> {
+        self.following()?;
+        *self.since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What this device offers its box now
+    pub fn offered(&self) -> Vec<Vec<u8>> {
+        self.offered.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Waits up to `most` for signals; those that come close together are
     /// taken as one (a burst of writes is one sync)
     pub fn wait(&self, most: Duration) -> Pending {
@@ -458,6 +487,25 @@ pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_gathered_first_is_never_handed_over_last() {
+        let (feed, newest) = (Feed::default(), Mutex::new(1u8));
+        let gather = || vec![vec![*newest.lock().unwrap()]];
+        let (ready, gathered) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| feed.offer(|| {
+                let old = gather();
+                ready.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                old
+            }));
+            gathered.recv().unwrap();
+            *newest.lock().unwrap() = 2;
+            feed.offer(gather);
+        });
+        assert_eq!(feed.offered(), [[2]]);
+    }
 
     #[test]
     fn signals_close_together_are_one_and_say_their_services() {
