@@ -24,7 +24,7 @@ export function pageTop({ look = {}, send, table = false, fixed = false, src, up
     send({ do: "set_look", key, value: to === true ? "1" : to });
     draw();
   };
-  const act = (label, sym, run) => el("button", { type: "button", className: "plain-btn", onclick: run }, icon(sym, 14), label); // quiet until the pointer is on it, as the page's other plain buttons
+  const act = (label, sym, run) => el("c-button", { variant: "quiet", size: "tiny", icon: sym, label, onclick: run });
   const add = {
     icon: sign && act("Add icon", "smile", () => { sign(any(ICONS)); draw(); }),
     cover: act("Add cover", "photos", () => put("cover", { pick: any(COVERS)[0], y: 50 })),

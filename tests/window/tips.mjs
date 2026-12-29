@@ -70,9 +70,9 @@ if (under) {
 await p.move(700, 600); await p.rest();
 hold(await p.run("[...document.querySelectorAll('.pages-side .label')].every((l) => l.getAttribute('title') === l.textContent)"), "each name has its title again");
 // a button of an icon alone: its title says what it is, and its name stays
-const plus = await p.run("(() => { const r = document.querySelector('.pghead .ptadd[title=\"New page\"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
+const plus = await p.run("(() => { const r = document.querySelector('.pghead .ptadd button').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
 await p.move(...plus); await longer();
-hold(await tip() === "New page", `a button's title is shown (${await tip()})`);
+hold(/^New page in \S/.test(await tip()), `a button's title is shown (${await tip()})`);
 // a title with no other name for its element: kept for a screen reader
 await p.move(700, 600);
 await p.run("(() => { const x = document.createElement('button'); x.id = 'x'; x.title = 'Sort'; x.style.cssText = 'position:fixed;left:500px;top:500px;width:40px;height:40px'; document.body.append(x); })()");

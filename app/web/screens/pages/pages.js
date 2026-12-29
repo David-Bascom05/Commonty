@@ -132,9 +132,9 @@ function heldLine() {
     ...(text ? [el("p", { text })] : []), ...(alone ? [el("p", { className: "phere", text: alone })] : []),
     ...aside.map((a) => el("p", {}, `This could not be saved (${a.why})`, ...(a.text ? [": ", el("q", { text: a.text })] : []))),
     ...(aside.length ? [el("p", { text: "If you lock or close the app, it is gone." })] : []),
-    ...(aside.length ? [el("button", { type: "button", className: "plain-btn", onclick: async () => {
+    ...(aside.length ? [el("c-button", { variant: "quiet", size: "tiny", icon: "copy", label: "Copy and close", onclick: async () => {
       try { await navigator.clipboard.writeText(aside.map((a) => a.text).filter(Boolean).join("\n")); edits.drop(); } catch { fail("Could not copy"); }
-    } }, icon("copy", 14), "Copy and close")] : []));
+    } })] : []));
 }
 function drawHeld() {
   document.querySelector(".pages-screen .pheld")?.replaceWith(heldLine());
@@ -795,7 +795,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     area.querySelector(`tr[data-row="${row}"] .dbname :is(input, textarea)`)?.focus();
   };
   // (a table has its own, under its last row)
-  const top = el("button", { type: "button", className: "plain-btn", onclick: () => addRow() }, icon("plus", 14), "New row");
+  const top = el("c-button", { variant: "quiet", size: "tiny", icon: "plus", label: "New row", onclick: () => addRow() });
   const formsAt = el("c-iconbutton", { className: "dbforms", icon: "down", size: "small", label: "Templates", onclick: () => formMenu(formsAt, page, (f) => addRow([], f), draw) });
   // what the view on the screen is now, kept in the table's document
   const now = () => state.views.find((v) => v.id === state.view);
@@ -941,19 +941,19 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const more = state.more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sort = v.sort?.[0], sorted = (c) => { const x = v.sort?.find((y) => y.prop === c.id); return x ? (x.descending ? "down" : "up") : null; };
-    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] :is(.dbsort, .plain-btn)`) ?? area;
+    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] :is(.dbsort, c-button)`) ?? area;
     const headRow = () => el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
       c.id === "name" ? rowsOn.all() : null,
       el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu", title: c.about ?? "",
         onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, filter: () => filterOn(c), more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c)))),
-    el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
+    el("th", { dataset: { column: "" } }, el("c-button", { variant: "quiet", size: "tiny", icon: "plus", label: "Column", popup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) })));
     const rowOf = (r, i) => el("tr", { className: formsOf.tone(d, v, r).trim(), dataset: { row: r.id } }, ...cols.map((c) => el("td", sizeOf(v, c), c.id === "name" ? rowsOn.boxOf(r) : null, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
       el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
-      el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14))));
+      el("td", {}, el("c-iconbutton", { className: "dbx", size: "small", icon: "trash", label: "Delete row", onclick: () => dropRow(page, r, draw) })));
     const at = { page, d, v, state, keep, redraw: draw };
     // the table of some of the rows, with their heads and what they come to
-    const tableOf = (rows) => el("div", { className: "dbscroll" }, el("table", { className: `dbtable${cols.some((c) => wideOf(v, c.id)) ? " fit" : ""}` }, el("thead", {}, headRow()), el("tbody", {}, ...rows.map((r) => rowOf(r, d.rows.indexOf(r)))), footOf(v, rows.length < d.rows.length ? rows : state.rows)));
+    const tableOf = (rows) => el("div", { className: "dbscroll", dataset: { sideways: "" } }, el("table", { className: `dbtable${cols.some((c) => wideOf(v, c.id)) ? " fit" : ""}` }, el("thead", {}, headRow()), el("tbody", {}, ...rows.map((r) => rowOf(r, d.rows.indexOf(r)))), footOf(v, rows.length < d.rows.length ? rows : state.rows)));
     const inGroups = state.mode === "table" && formsOf.grouped(at, (rows, has) => el("div", {}, rows.length ? tableOf(rows) : null, state.find ? null : el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: () => addRow(has) })));
     const board = inGroups || formsOf.draw(at);
     tabs();
@@ -965,7 +965,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       ...(next ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: () => addRow() }), formsAt] : []),
       ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, hasTable(beside, page) ? beside.mirror.id : shown) })] : []),
-      ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedInTable(page, draw, e.currentTarget) }, icon("trash", 14), "Deleted")] : []));
+      ...(d.deleted ? [el("c-button", { variant: "quiet", size: "tiny", icon: "trash", label: "Deleted", onclick: (e) => deletedInTable(page, draw, e.currentTarget) })] : []));
     rowsOn.say();
     sizes.disconnect();
     for (const t of area.querySelectorAll(".dbtable")) sizes.observe(t.parentElement);
@@ -999,8 +999,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
     el("div", { className: "dbbar" }, tabs(),
-      el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
-        oninput: (e) => { state.find = e.target.value; chosen(); } }),
+      el("c-search", { className: "dbfind", size: "small", label: "Search rows", value: state.find ?? "", oninput: (e) => { state.find = e.currentTarget.value; chosen(); } }),
       filter,
       order,
       top, formsAt,
@@ -1147,7 +1146,7 @@ function rowFields({ db, id, form }) {
     if (made !== cells.made) { setTimeout(draw); return; }
     owed = false;
     box.replaceChildren(...d.columns.filter((c) => c.id !== "name").map((c) => el("label", { className: "rowfield", dataset: { column: c.id } }, el("span", { text: c.name }), cellInput(db, c, d.rows[0], { options: d.options, put: put(c) }))),
-      el("button", { type: "button", className: "plain-btn", onclick: (e) => { const b = e.currentTarget; columnsOf.add(() => b, db, d.columns, draw); } }, icon("plus", 14), "Column"));
+      el("c-button", { variant: "quiet", size: "tiny", icon: "plus", label: "Column", onclick: (e) => { const b = e.currentTarget; columnsOf.add(() => b, db, d.columns, draw); } }));
   };
   box.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(() => draw().catch(fail)); });
   // (one that is worked out follows what is typed)
@@ -1229,8 +1228,8 @@ function sideTree(section, title, page) {
   const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: childrenOf(n.id, n.section).map(entry) });
   return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last]), .ptrash", // (Recent is no place to put a page)
     pick: (e) => go("pages", { page: e.path }),
-    acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
-      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean),
+    acts: (e) => [el("c-iconbutton", { className: "ptadd ptmore", size: "small", icon: "more", label: `Menu of ${e.name}`, popup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }),
+      tree.find((n) => n.id === e.path)?.reads ? null : el("c-iconbutton", { className: "ptadd", size: "small", icon: "plus", label: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) })].filter(Boolean),
     move: (id, into, head) => {
       if (head.classList.contains("ptrash")) deletePage(id);
       else if (head.dataset.section === STARS || (first && into && isStar(id))) star(id, true, into);
@@ -1370,11 +1369,10 @@ function sidebar(page, spaces) {
         const reads = key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION);
         parts.push(head(section, title,
             reads ? null : el("span", { className: "pgacts" },
-              el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
-                onclick: () => newPage(null, section) }, icon("plus", 14))),
+              el("c-iconbutton", { className: "ptadd", size: "small", icon: "plus", label: `New page in ${title}`, onclick: () => newPage(null, section) })),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
           // (there from the first page on: a page is also drawn onto it)
-          deleted[section] || (top.length && !reads) ? el("button", { type: "button", className: "plain-btn ptrash", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
+          deleted[section] || (top.length && !reads) ? el("c-button", { className: "ptrash", variant: "quiet", size: "tiny", icon: "trash", label: "Deleted", onclick: (e) => deletedPages(section, e.currentTarget) }) : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -1600,8 +1598,8 @@ const topOf = (page) => { let n = tree.find((x) => x.id === page); while (n?.par
 function menuOf(page, spaces, aside = false) {
   const wrap = menuItems(page, spaces, aside), node = tree.find((n) => n.id === page);
   if (!aside && node && !node.row) wrap.prepend(starOf(page));
-  if (!aside && node && !node.reads && tops.get(page)?.locked()) wrap.prepend(el("button", { type: "button", className: "pshare-open plocked", title: "Unlock the page", onclick: () => tops.get(page).unlock() }, icon("lock", 14), "Locked"));
-  if (!aside && node && !node.row) wrap.prepend(el("button", { type: "button", className: "pshare-open psharebtn", ariaHasPopup: "dialog", onclick: (e) => sharePage(page, e.currentTarget) }, "Share"));
+  if (!aside && node && !node.reads && tops.get(page)?.locked()) wrap.prepend(el("c-button", { className: "plocked", variant: "secondary", size: "tiny", icon: "lock", label: "Locked", says: "Locked: unlock the page", onclick: () => tops.get(page).unlock() }));
+  if (!aside && node && !node.row) wrap.prepend(el("c-button", { className: "psharebtn", variant: "secondary", size: "tiny", label: "Share", popup: "dialog", onclick: (e) => sharePage(page, e.currentTarget) }));
   return wrap;
 }
 // a favourite of the person's own, in the list above everything
@@ -1610,8 +1608,8 @@ async function star(page, on, before) {
   try { ({ stars } = await ask({ do: "star", page, on, before })); await pages.changed(["pages"]); } catch (e) { fail(e); }
 }
 function starOf(page) {
-  const b = el("button", { type: "button", className: "pshare-open pstar", onclick: async () => { await star(page, !isStar(page)); say(); } }, icon("star", 18));
-  const say = () => { b.ariaPressed = String(isStar(page)); b.title = b.ariaLabel = isStar(page) ? "Remove from Favourites" : "Add to Favourites"; };
+  const b = el("c-iconbutton", { className: "pstar", icon: "star", onclick: async () => { await star(page, !isStar(page)); say(); } });
+  const say = () => { b.pressed = isStar(page); b.label = isStar(page) ? "Remove from Favourites" : "Add to Favourites"; };
   b.say = say;
   say();
   return b;
@@ -1669,7 +1667,7 @@ async function goneList(at, title, list) {
   const { popover } = await import("../../kit/popover.js");
   const p = popover(at, { label: title, className: "pages-pop", body: el("div", { className: "pgone" }, list.length ? null : el("span", { className: "empty", text: "Nothing is deleted" }), ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
     el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
-    el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
+    el("c-button", { variant: "secondary", size: "tiny", label: "Put back", says: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       try { await g.back(); } catch (err) { b.disabled = false; fail(err); return; }
@@ -1954,7 +1952,7 @@ async function atLine(b, mirror, label, body, more = {}) {
 async function pickFile(b, mirror) {
   let things;
   try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
-  const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search files", autofocus: true });
+  const find = el("c-search", { label: "Search files" });
   const list = el("div", { className: "fpick" });
   const draw = () => {
     const q = find.value.trim().toLowerCase();
@@ -2229,8 +2227,8 @@ function rowEl(b, mirror, index) {
       .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
     const row = el("div", { className: `blk photocard${b.photo ? " seen" : ""}`, dataset: { id: b.id } },
       b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
-      el("button", { type: "button", className: "plain-btn fsave", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
-      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
+      el("c-button", { className: "fsave", variant: "quiet", size: "tiny", label: b.photo ? "Change" : "Choose photo", onclick: () => pickPhoto(b, mirror) }),
+      el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
     return b.photo ? standPicture(row, b, mirror) : row;
   }
   if (b.type === "synced") return syncs.row(b, mirror);
@@ -2239,8 +2237,8 @@ function rowEl(b, mirror, index) {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
         icon("file", 18), el("span", { className: "fname", text: b.name ? b.name.slice(b.name.lastIndexOf("/") + 1) : "No file chosen", title: b.name ?? "" })),
-      el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
-      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
+      el("c-button", { variant: "quiet", size: "tiny", label: b.name ? "Change" : "Choose file", onclick: () => pickFile(b, mirror) }),
+      el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   }
   if (b.type === "button" || b.type === "preview") {
     const beside = (e) => {
@@ -2583,7 +2581,7 @@ export const pages = {
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
             el("c-button", { label: "New page", onclick: () => newPage(null, "private") }),
-            el("button", { type: "button", className: "plain-btn", onclick: (e) => importMenu(PRIVATE_SECTION, e.currentTarget) }, icon("upload", 14), "Import")));
+            el("c-button", { variant: "quiet", size: "tiny", icon: "upload", label: "Import", onclick: (e) => importMenu(PRIVATE_SECTION, e.currentTarget) })));
         return;
       }
       shown = page;
