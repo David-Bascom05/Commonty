@@ -18,7 +18,7 @@ const APP = `(() => {
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
+    status: () => ({ setUp: true, unlocked: !window.__locked, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
@@ -117,6 +117,8 @@ const APP = `(() => {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
     }
+    // the app locks as the phone gives it, and the answer comes after the lock
+    if (name === "opened_note" && window.__note && window.__lockNow) { const n = answers.opened_note(); window.__locked = true; return new Promise((r) => { window.__give = () => r(n); }); }
     return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
   } } };
 })();`;
@@ -1076,6 +1078,19 @@ await look({
         await p.run(`(async () => { for (const id of ["1", "2"]) await window.__TAURI__.core.invoke("mail", { action: { do: "markAll", ids: [id], archived: false } }); })()`);
         await mail();
         await see(`${there("1")} && ${there("2")}`, "the two are not back");
+        await mail();
+        // the app is locked as the phone gives the notice: it opens after the unlock
+        const again = () => p.run(`window.dispatchEvent(new Event("commonty-account"))`);
+        const look = `import("./app.js").then((m) => m.refresh()).then(() => null)`;
+        await p.run(`window.__lockNow = true; window.__note = { id: "1", act: "open" }; ${look}`);
+        await see(`window.__locked === true`, "the phone is not asked for its notice");
+        await p.run(look);
+        await see(`Boolean(document.querySelector(".locked"))`, "a locked app does not say so");
+        await p.run(`window.__give(); new Promise((r) => setTimeout(r, 50))`);
+        if (await p.run(shows("About the boiler", "1"))) found.push("a notice opens its message in a locked app");
+        await p.run(`window.__lockNow = false; window.__locked = false`);
+        await again();
+        await see(shows("About the boiler", "1"), "a notice pressed as the app locked is lost");
         await mail();
       }
       await row("2");
