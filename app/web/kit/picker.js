@@ -6,6 +6,9 @@
 // heading over it and those like it that follow; `key`: the digit that picks it
 // while nothing is typed, said at its end).
 // `items` can be a promise, or be asked for with what is typed: (text) => items.
+// `opens`: the key that opens it, said in its field; `brief`: a short list has
+// no field to see, and what is typed goes to the entry that starts so;
+// `wide`: at least so many px.
 // `many`: `value` is a list, a pick turns one on or off and the list stays:
 // onpick(value, on). `some`: values part of what is changed has, shown with a
 // dash; a pick gives them to all. `onnew(text)`: offered when nothing is called that.
@@ -16,32 +19,38 @@
 
 import { el, icon } from "./dom.js";
 import "./iconbutton.js";
+import { areKeys, caps } from "./keys.js";
 import { open } from "./layer.js";
 import "./notice.js";
 import { adopt } from "./style.js";
 
 adopt("picker", `
-.c-picker { --find: 44px; --head: 0px; display: flex; flex-direction: column; overflow: hidden; width: 300px; height: calc(var(--rows) + var(--find) + var(--head) + 14px); }
+.c-picker { --find: 38px; --head: 0px; display: flex; flex-direction: column; overflow: hidden; width: var(--wide); height: calc(var(--rows) + var(--find) + var(--head) + 12px); }
 .c-picker .pick-head { display: none; align-items: center; justify-content: space-between; flex: none; height: var(--head); padding: 0 6px 0 16px; font: 700 var(--t) var(--sans); }
 .c-picker .pick-find { display: flex; align-items: center; gap: 10px; flex: none; height: var(--find); padding: 0 14px; border-bottom: 1px solid var(--line-soft); color: var(--ink-3); }
 .c-picker input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: var(--t-sm) var(--sans); }
 .c-picker input::placeholder { color: var(--ink-4); opacity: 1; }
-.c-picker .pick-list { position: relative; flex: 1; min-height: 0; margin: 6px 0; overflow-y: auto; outline: 0; }
-.c-picker .pick-line { position: absolute; left: 6px; right: 6px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-sm); color: var(--ink); font: 500 var(--t-sm)/1.3 var(--sans); cursor: pointer; }
-.c-picker .pick-line:hover { background: var(--panel); }
+.c-picker.brief { --find: 0px; }
+.c-picker.brief .pick-find { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; }
+.c-picker .pick-list { position: relative; flex: 1; min-height: 0; margin: 5px 0; overflow-y: auto; outline: 0; }
+.c-picker .pick-line { position: absolute; left: 5px; right: 5px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-sm); color: var(--ink); font: 500 var(--t-sm)/1.3 var(--sans); cursor: pointer; }
 .c-picker .pick-line.at { background: var(--picked); }
 .c-picker .pick-line.pick-group { padding-top: 6px; background: none; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); cursor: default; }
 .c-picker .pick-line[aria-disabled="true"] { background: none; color: var(--ink-off); cursor: default; }
 .c-picker .pick-line .icon { width: 16px; height: 16px; color: var(--ink-3); }
 .c-picker .pick-line .pick-tick { flex: none; display: flex; width: 16px; }
 .c-picker .pick-line .pick-tick .icon { color: var(--accent); }
+/* one of several: a box to tick, there before it is */
+.c-picker .pick-box { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 4px; background: var(--paper); }
+.c-picker [aria-selected="true"] .pick-box, .c-picker [aria-checked="mixed"] .pick-box { border-color: var(--accent); background: var(--accent); }
+.c-picker .pick-line .pick-box .icon { width: 12px; height: 12px; color: var(--paper); }
 .c-picker .pick-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-picker .pick-hint { flex: none; font-weight: 400; color: var(--ink-4); }
 .c-picker .pick-key { flex: none; min-width: 12px; font: 500 var(--t-xs) var(--mono); color: var(--ink-4); text-align: right; }
 .c-picker .pick-said { padding: 10px 16px; font: var(--t-sm) var(--sans); color: var(--ink-3); }
-@media (pointer: coarse) { .c-picker { --find: 50px; } .c-picker input { font-size: var(--t); } }
+@media (pointer: coarse) { .c-picker:not(.brief) { --find: 50px; } .c-picker input { font-size: var(--t); } }
 @media (max-width: 600px) {
-  .c-picker { --head: 50px; left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-width: none; max-height: 70vh !important; border-width: 1px 0 0; border-radius: var(--r-md) var(--r-md) 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .c-picker { --head: 50px; left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; min-width: 0; max-width: none; max-height: 70vh !important; border-width: 1px 0 0; border-radius: var(--r-md) var(--r-md) 0 0; padding-bottom: env(safe-area-inset-bottom); }
   .c-picker .pick-head { display: flex; }
 }
 @media (forced-colors: active) { .c-picker .pick-line.at { outline: 2px solid Highlight; outline-offset: -2px; } }
@@ -53,23 +62,23 @@ const REST = 150; // ms without a key before `items` is asked again
 const plain = (s) => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 let shown = null; // the one that is open
 
-export function picker(anchor, { label, items, value = null, many = false, some = [], none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
+export function picker(anchor, { label, items, value = null, many = false, some = [], none = "Nothing found", find = null, side, align, gap, opens = "", brief = false, wide = 0, onpick, onnew = null, onclose = null }) {
   // pressed again: closed, as a menu is
   const again = shown?.anchor() === anchor;
   shown?.close();
   if (again) return null;
 
-  const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 36;
+  const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 32;
   const chosen = new Set(many ? value : [value]), partly = new Set(some);
   const asks = typeof items === "function";
   let all = [], lines = [], options = [], at = 0, made = new Map(), turn = 0, timer = 0, wrong = null, waits = true;
 
-  const input = el("input", { type: "text", role: "combobox", ariaLabel: label, ariaExpanded: "true", ariaAutoComplete: "list", placeholder: "Search", autocomplete: "off", spellcheck: false });
+  const input = el("input", { type: "text", role: "combobox", ariaLabel: label, ariaExpanded: "true", ariaAutoComplete: "list", placeholder: `${label}…`, autocomplete: "off", spellcheck: false });
   const list = el("div", { className: "pick-list", role: "listbox", tabIndex: -1, ariaLabel: label, ariaMultiSelectable: String(many) });
   input.ariaControlsElements = [list];
-  const panel = el("div", { className: "c-picker", role: "dialog", ariaLabel: label },
+  const panel = el("div", { className: `c-picker${brief ? " brief" : ""}`, role: "dialog", ariaLabel: label },
     el("div", { className: "pick-head" }, el("span", { text: label }), el("c-iconbutton", { icon: "x", label: "Close", onclick: () => close() })),
-    el("div", { className: "pick-find" }, icon("search", 16), input), list);
+    el("div", { className: "pick-find" }, input, opens && !touch && areKeys(opens) ? caps(opens) : null), list);
 
   // the row the keyboard is at, for a screen reader
   const told = (e) => { for (const x of [input, list]) x.ariaActiveDescendantElement = e; };
@@ -85,10 +94,12 @@ export function picker(anchor, { label, items, value = null, many = false, some 
     e.ariaSetSize = String(options.length);
     e.ariaPosInSet = String(l.at + 1);
     if (o?.disabled) e.ariaDisabled = "true";
-    e.append(el("span", { className: "pick-tick" }, l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : part ? icon("minus") : null));
+    const mark = l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : part ? icon("minus") : null;
+    if (l.make || many) e.append(el("span", { className: l.make ? "pick-tick" : "pick-box" }, mark));
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
     e.append(el("span", { className: "pick-words", text: words, title: words }));
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
+    if (!l.make && !many) e.append(el("span", { className: "pick-tick" }, mark));
     // on a touch screen there is no digit to press beside the list
     if (o?.key && !touch && !input.value) e.append(el("span", { className: "pick-key", text: o.key, ariaHidden: "true" }));
     if (l.at === at) { e.classList.add("at"); told(e); }
@@ -121,7 +132,7 @@ export function picker(anchor, { label, items, value = null, many = false, some 
     return waits ? el("p", { className: "pick-said", role: "status", text: "Loading…" }) : lines.length ? null : el("p", { className: "pick-said", role: "status", text: none });
   };
   const fill = (start = 0) => {
-    const text = input.value.trim(), words = plain(text).split(/\s+/).filter(Boolean);
+    const text = brief ? "" : input.value.trim(), words = plain(text).split(/\s+/).filter(Boolean);
     const left = asks || !words.length ? all : all.filter((o) => { o.words ??= plain(`${o.label} ${o.hint ?? ""}`); return words.every((w) => o.words.includes(w)); });
     lines = [];
     options = [];
@@ -180,7 +191,16 @@ export function picker(anchor, { label, items, value = null, many = false, some 
   list.addEventListener("click", (e) => { const l = lineAt(e); if (l?.at !== undefined) pick(l.at); });
   // moved over, not scrolled under a pointer that rests
   list.addEventListener("pointermove", (e) => { const l = lineAt(e); if (l?.at !== undefined && l.at !== at) go(l.at, false); });
-  input.addEventListener("input", () => {
+  let typedAt = 0;
+  input.addEventListener("input", (e) => {
+    if (brief) {
+      // a pause begins a new word
+      if (e.timeStamp - typedAt > 700) input.value = input.value.slice(-1);
+      typedAt = e.timeStamp;
+      const by = options.findIndex((i) => plain(lines[i].item.label).startsWith(plain(input.value)));
+      if (by >= 0) go(by);
+      return;
+    }
     if (!asks) { fill(first()); return; }
     clearTimeout(timer);
     timer = setTimeout(() => ask(input.value.trim()), REST);
@@ -191,7 +211,7 @@ export function picker(anchor, { label, items, value = null, many = false, some 
     if (e.isComposing) return;
     const n = options.length, page = Math.max(1, Math.floor(list.clientHeight / high) - 1);
     const to = { ArrowDown: at + 1 >= n ? 0 : at + 1, ArrowUp: at ? at - 1 : n - 1, PageDown: Math.min(n - 1, at + page), PageUp: Math.max(0, at - page) }[e.key];
-    const by = input.value || e.ctrlKey || e.metaKey || e.altKey ? -1 : options.findIndex((i) => lines[i].item?.key === e.key);
+    const by = (input.value && !brief) || e.ctrlKey || e.metaKey || e.altKey ? -1 : options.findIndex((i) => lines[i].item?.key === e.key);
     if (to !== undefined) { e.preventDefault(); if (n) go(to); }
     else if (by >= 0) { e.preventDefault(); pick(by); }
     else if (e.key === "Enter" && e.target.closest?.(".c-iconbutton, c-iconbutton, c-notice") === null) { e.preventDefault(); pick(at); }
@@ -199,9 +219,12 @@ export function picker(anchor, { label, items, value = null, many = false, some 
 
   const now = Array.isArray(items);
   if (now) { all = items.map((o) => ({ ...o })); waits = false; }
+  // as wide as the longest line there is, within reason
+  const long = now ? Math.max(0, ...all.map((o) => String(o.label).length + (o.hint ? String(o.hint).length + 2 : 0))) : 32;
+  panel.style.setProperty("--wide", `${Math.round(Math.max(wide, Math.min(340, Math.max(brief ? 140 : 220, long * 7.6 + 84))))}px`);
   size(now ? all.length + new Set(all.map((o) => o.group).filter(Boolean)).size : SHOWN);
   const on = { el: panel, anchor: () => (anchor?.isConnected ? anchor : (anchor = find?.() ?? anchor)) };
-  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; onclose?.(); } });
+  const close = open(panel, { anchor, find, side, align, ...(gap === undefined ? {} : { gap }), tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; onclose?.(); } });
   on.close = close;
   shown = on;
   fill(first());

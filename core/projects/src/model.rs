@@ -362,6 +362,8 @@ pub struct Update {
     pub text: String,
     pub by: String,
     pub at: i64,
+    pub edited: bool,
+    pub reactions: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +379,7 @@ pub struct Cycle {
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
     pub id: String,
+    /// what it is about: an issue, or for an answer to one a project update
     pub issue: String,
     pub text: String,
     pub by: String,
@@ -435,6 +438,50 @@ pub struct IssueTemplate {
     pub milestone: Option<String>,
     pub estimate: Option<u32>,
     pub labels: Vec<String>,
+}
+
+/// What a new project can start from: one as it stood when it was saved, by
+/// name for the team. Its days are counted from its first. Kept beside the
+/// views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectTemplate {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub summary: String,
+    pub description: String,
+    pub members: Vec<String>,
+    /// how many days after its start it is to be done
+    pub target: Option<i32>,
+    pub milestones: Vec<PlannedMilestone>,
+    pub issues: Vec<PlannedIssue>,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlannedMilestone {
+    pub name: String,
+    pub day: Option<i32>,
+}
+
+/// An issue of a template. Its milestone and the issue it is under are said by
+/// their place in the template's lists
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlannedIssue {
+    pub title: String,
+    pub description: String,
+    pub priority: u8,
+    pub estimate: Option<u32>,
+    pub labels: Vec<String>,
+    pub assignee: Option<String>,
+    pub due: Option<i32>,
+    pub milestone: Option<usize>,
+    pub under: Option<usize>,
 }
 
 /// How often a recurring issue comes (docs/design/projects.md, Rules on a

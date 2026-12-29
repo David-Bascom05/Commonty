@@ -15,12 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
 // what the number counter signs, for a counter of the app's own tests
-pub use commonty_git_core::collab::number_message;
+pub use commonty_git_core::collab::{number_message, Body, Field, Set};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -138,9 +138,10 @@ pub fn open(bytes: &[u8], rid: &[u8; 16], space: &Key, author_signers: &dyn Fn(&
             candidates.push(r);
         }
     }
+    candidates.extend(signers.left.devices().filter(|d| d[..4] == header.device));
     candidates
         .into_iter()
-        .find(|d| signers.accepts(d) && verify(d, &msg, &sig))
+        .find(|d| signers.counts(d, || id_of(bytes)) && verify(d, &msg, &sig))
         .ok_or("not signed by a device of its author")?;
     let plain = if header.compressed { decompress(stored).ok_or("its records do not decompress")? } else { stored.to_vec() };
     // compressed only when that is smaller, so one batch has one form
@@ -182,41 +183,18 @@ pub fn recs(o: &Opened, rid: &[u8; 16], bytes: &[u8], names_key: Option<&Key>, r
     out
 }
 
-type Batches = Vec<([u8; 32], Vec<u8>)>;
-
 // the batches an area holds, each read and checked against its name
-pub fn batches(area: &mut dyn Area) -> Batches {
-    told(area).0
-}
-
-// The same, and the names listed that did not read
-pub fn told(area: &mut dyn Area) -> (Batches, Vec<String>) {
-    let (mut out, mut unread) = (Vec::new(), Vec::new());
+pub fn batches(area: &mut dyn Area) -> Vec<([u8; 32], Vec<u8>)> {
+    let mut out = Vec::new();
     for n in area.names(DIR) {
         let Some(id) = unhex32(&n) else { continue };
-        match area.get(&format!("{DIR}/{n}")) {
-            Ok(b) if id_of(&b) == id => out.push((id, b)),
-            _ => unread.push(n),
+        if let Ok(b) = area.get(&format!("{DIR}/{n}")) {
+            if id_of(&b) == id {
+                out.push((id, b));
+            }
         }
     }
-    (out, unread)
-}
-
-// names for a sentence: a box can list any number
-pub fn few(names: &[String]) -> String {
-    let more = names.len().saturating_sub(5);
-    names[..names.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
-}
-
-// Every batch an area lists, as files, or an error: a repository moves with
-// all of them or not at all, but for those its owner let go (`gone`)
-pub fn whole(area: &mut dyn Area, gone: &std::collections::BTreeSet<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let (held, mut unread) = told(area);
-    unread.retain(|id| !gone.contains(id));
-    if !unread.is_empty() {
-        return Err(format!("nothing was changed: of the repository's issues, comments and rules these cannot be read now: {}. Try again when all your boxes answer, or leave them out in its settings in the app.", few(&unread)));
-    }
-    Ok(held.into_iter().map(|(id, b)| (format!("{DIR}/{}", hex(&id)), b)).collect())
+    out
 }
 
 // a batch stored in an area, under its id
@@ -258,6 +236,8 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     }
     if public {
         fresh.may_publish(c, Some(&m))?;
+    } else if crate::repo::awaited(c, repo) {
+        return Err(crate::repo::AWAITED.into());
     }
     let owner = c.owner();
     let signers = c.signers();
@@ -275,6 +255,50 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
     a.done()?;
     Ok(rid)
+}
+
+/// What a move that stopped for want of comments says at its end: the app
+/// offers to go on without them where it reads this
+pub const WITHOUT: &str = "or go on without what is missing";
+
+// Every batch of an area as it is, for moving the repository (going private,
+// a new name): they are signed for its id, which it keeps, and one without an
+// id has none. What they were read from is cleared after it, so a box that
+// does not say what it holds, or a batch no box gives back, stops the move,
+// unless `lose_missing`: the owner said to go on without them. `had` are
+// those read before
+pub fn for_move(area: &mut dyn Area, rid: Option<[u8; 16]>, lose_missing: bool, had: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = had;
+    if rid.is_none() {
+        return Ok(out);
+    }
+    let (names, silent) = area.names_and_silent(DIR);
+    let mut missing = 0;
+    for n in names {
+        let Some(id) = unhex32(&n) else { continue };
+        let name = format!("{DIR}/{n}");
+        if out.iter().any(|(o, _)| *o == name) {
+            continue;
+        }
+        match area.get(&name) {
+            Ok(b) if id_of(&b) == id => out.push((name, b)),
+            _ => missing += 1,
+        }
+    }
+    if lose_missing || (missing == 0 && silent == 0) {
+        if missing + silent > 0 {
+            eprintln!("commonty: moved without {missing} batches of comments no box gives back, {silent} boxes not answering");
+        }
+        return Ok(out);
+    }
+    let mut why = Vec::new();
+    if silent > 0 {
+        why.push(format!("{silent} of your boxes {} not answer and may hold comments no other box has", if silent == 1 { "does" } else { "do" }));
+    }
+    if missing > 0 {
+        why.push(format!("{missing} of the comments your boxes list cannot be read from any of them"));
+    }
+    Err(format!("stopped before anything was cleared: {}. Try again when every box answers, {WITHOUT}", why.join(", and ")))
 }
 
 // Where a batch goes: the owner's own repository (private: their storage;
@@ -331,22 +355,9 @@ pub fn load(
     served: &[(Vec<u8>, Signers)],
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
-    load_told(area, owner, rid, owner_signers, served, names_key).0
-}
-
-// The same, and the area's batches that are listed but did not read
-pub fn load_told(
-    area: &mut dyn Area,
-    owner: &Key,
-    rid: &[u8; 16],
-    owner_signers: &Signers,
-    served: &[(Vec<u8>, Signers)],
-    names_key: Option<&Key>,
-) -> (Vec<Rec>, Vec<String>) {
     let mut recs = Vec::new();
-    let (held, unread) = told(area);
-    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
-    for (_, b) in held {
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
+    for (_, b) in batches(area) {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
                 recs.extend(recs_of(&o, rid, &b, names_key));
@@ -359,7 +370,13 @@ pub fn load_told(
             recs.extend(recs_of(&o, rid, b, names_key));
         }
     }
-    (recs, unread)
+    recs
+}
+
+// whether a batch is the owner's own, for this repository
+pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
+    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
+    open(b, rid, owner, &own).is_ok_and(|o| o.author == *owner)
 }
 
 fn recs_of(o: &Opened, rid: &[u8; 16], b: &[u8], names_key: Option<&Key>) -> Vec<Rec> {
@@ -389,7 +406,7 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
     let get = |path: &str| -> Result<Vec<u8>, String> {
         let url = format!("{site}/api/v1/repos/{username}/{repo}/{path}");
         crate::may_reach(&url)?;
-        let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = ureq::get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
     };
     let list: serde_json::Value = serde_json::from_slice(&get("talk")?).map_err(|e| e.to_string())?;

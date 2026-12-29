@@ -14,6 +14,7 @@ crate: pub mod fallback
 crate: pub mod fleet
 crate: pub mod games
 crate: pub mod jobs
+crate: pub mod moves
 crate: pub mod network
 crate: pub mod oidc
 crate: pub mod owner
@@ -132,6 +133,8 @@ crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub str
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub changed: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub closed_seen: BTreeMap<String, (u64, u64)>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub kept: BTreeMap<String, Kept>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub left: BTreeMap<String, crate::moves::Left>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub placing: Vec<crate::moves::Placing>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub refused_resizes: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
@@ -165,6 +168,8 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub invites_seen: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub kind: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub mine_only: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub move_failed: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub moving: Option<crate::moves::Move>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub name: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub os: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub ours: bool
@@ -175,6 +180,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resizing: Option<Before>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub root_bytes: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub running: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub staying: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed_by_close: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub unmade: bool
@@ -211,6 +217,7 @@ crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only:
 crate::compute: impl Default for Policy
 crate::compute: impl Kept
 crate::compute: impl Kept :: pub fn held(&self) -> Res
+crate::compute: impl Kept :: pub fn holds(&self) -> Option<(u64, bool)>
 crate::compute: impl Res
 crate::compute: impl Waiting
 crate::compute: impl Waiting :: pub fn live(&self, now: u64) -> bool
@@ -735,6 +742,59 @@ crate::jobs: pub const MOST_WAITING: usize
 crate::jobs: pub const WAIT_SECONDS: u64
 crate::jobs: pub fn keep_report(reports: &mut BTreeMap<String, PublicReport>, mut kept: PublicReport, now: u64) -> Result<(), String>
 crate::jobs: pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String>
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Fate
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Fate :: Discard
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Fate :: Purge
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Fate :: Trash
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Checked
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Checking
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Filling
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Making
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Stopped
+crate::moves: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Step :: Stopping
+crate::moves: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct OfMove
+crate::moves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Placing
+crate::moves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Placing :: pub name: String
+crate::moves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Placing :: pub on: Option<String>
+crate::moves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Placing :: pub owner: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub asked: u64
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub box_id: u64
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub box_key: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub fate: Fate
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub owner: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub server: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub since: u64
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub started: bool
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Left :: pub trashed: bool
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub end: Option<String>
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub member: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub since: u64
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub ssh_keys: Vec<String>
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub step: Step
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub to: u64
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub to_key: String
+crate::moves: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Move :: pub to_ours: bool
+crate::moves: #[derive(Clone, Serialize, Deserialize)] pub struct Stored
+crate::moves: impl Computers
+crate::moves: impl Computers :: pub fn check_move(&mut self, owner: &[u8; 32], id: &str, now: u64) -> Result<Kept, String>
+crate::moves: impl Computers :: pub fn clear_left(&mut self, owner: &[u8; 32], id: &str, now: u64) -> Result<Kept, String>
+crate::moves: impl Computers :: pub fn left_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Left>
+crate::moves: impl Computers :: pub fn move_game(&mut self, owner: &[u8; 32], member: &str, id: &str, ssh_keys: &[String], boxes: &[Candidate], policy: &Policy, now: u64) -> Result<Kept, String>
+crate::moves: impl Computers :: pub fn move_to(&self, id: &str, boxes: &[Candidate], policy: &Policy) -> Result<Candidate, String>
+crate::moves: impl Computers :: pub fn settle_moves(&mut self, now: u64) -> bool
+crate::moves: impl Computers :: pub fn stay(&mut self, owner: &[u8; 32], id: &str, now: u64) -> Result<Kept, String>
+crate::moves: impl From<Computers> for Stored
+crate::moves: impl From<Stored> for Computers
+crate::moves: impl Left
+crate::moves: pub const ARRIVING: &str
+crate::moves: pub const CAPABILITY: &str
+crate::moves: pub const LEFT_FOR: u64
+crate::moves: pub const MOVES_MAX: usize
+crate::moves: pub const RETRY: u64
+crate::moves: pub fn can(capabilities: &[String]) -> bool
 crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Answer
 crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Answer :: pub placements: Vec<Signed>
 crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Places

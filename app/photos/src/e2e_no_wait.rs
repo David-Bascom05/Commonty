@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn an_album_is_made_while_a_sync_waits_for_a_box() {
+    crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let (d, slow) = with_slow_box(tmp.path());
     d.photos(&json!({ "do": "albums" })).unwrap();
@@ -34,6 +35,7 @@ fn an_album_is_made_while_a_sync_waits_for_a_box() {
 // makes, marks or adds is taken
 #[test]
 fn a_change_is_taken_however_old_the_view_is() {
+    crate::register();
     use commonty_app_device::testing::{that_knows, KNOWN};
     let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
     let mut jpeg = Vec::new();

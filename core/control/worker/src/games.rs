@@ -82,6 +82,13 @@ fn no_room(need: Res, own: &Full, others: &Full, mine_only: bool) -> Option<Stri
     Some(format!("this server needs {}. The most free on one box is {free}. {help}", said(need)))
 }
 
+pub(crate) fn keys_ok(keys: &[String]) -> Result<(), String> {
+    if keys.is_empty() || keys.len() > 16 || keys.iter().any(|k| k.len() > 1024 || k.chars().any(char::is_control)) {
+        return Err("one to 16 SSH keys, one line each".into());
+    }
+    Ok(())
+}
+
 /// What a member asks for (the app's Start on a game)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -147,10 +154,7 @@ impl GameAsk {
         if !matches!(self.place.as_str(), "any" | "myHardwareOnly") {
             return Err("where: any or myHardwareOnly".into());
         }
-        if self.ssh_keys.is_empty() || self.ssh_keys.len() > 16 || self.ssh_keys.iter().any(|k| k.len() > 1024 || k.chars().any(char::is_control)) {
-            return Err("one to 16 SSH keys, one line each".into());
-        }
-        Ok(())
+        keys_ok(&self.ssh_keys)
     }
 
     pub fn res(&self) -> Res {
@@ -229,13 +233,10 @@ pub fn chipped(k: &Kept) -> Res {
 /// people's boxes: a computer what it reserves while out of Trash; a game
 /// server, while running, what its chip-ins leave
 pub fn charge(k: &Kept) -> Res {
-    if k.ours || k.trashed != 0 {
-        Res::default()
-    } else if k.kind == KIND_GAME {
-        if k.running { k.held().less(chipped(k)) } else { Res::default() }
-    } else {
-        k.held()
+    if k.kind == KIND_GAME {
+        return if matches!(k.holds(), Some((_, false))) { k.held().less(chipped(k)) } else { Res::default() };
     }
+    if k.ours || k.trashed != 0 { Res::default() } else { k.held() }
 }
 
 impl Computers {
@@ -261,7 +262,7 @@ impl Computers {
     fn runs(&self, owner: &str, except: Option<&str>) -> Res {
         let counted = self.allowances.get(owner);
         self.of(owner)
-            .filter(|(id, k)| Some(id.as_str()) != except && k.ours && k.running && k.trashed == 0 && counted.is_some_and(|c| c.boxes.contains(&k.box_id)))
+            .filter(|(id, k)| Some(id.as_str()) != except && k.holds().is_some_and(|(b, ours)| ours && counted.is_some_and(|c| c.boxes.contains(&b))))
             .fold(self.charged(owner, except), |r, (_, k)| r.add(k.held()))
     }
 
@@ -280,7 +281,11 @@ impl Computers {
     /// The member's game servers running on other people's boxes (asleep
     /// ones too), all but `except`
     pub fn games_elsewhere(&self, owner: &str, except: Option<&str>) -> u64 {
-        self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).count() as u64
+        self.elsewhere(owner, except).count() as u64
+    }
+
+    fn elsewhere<'a>(&'a self, owner: &'a str, except: Option<&'a str>) -> impl Iterator<Item = &'a Kept> {
+        self.games_of(owner).filter(move |(id, k)| Some(id.as_str()) != except && matches!(k.holds(), Some((_, false)))).map(|(_, k)| k)
     }
 
     /// Whether a game server of `res`, `chips` given to it, may run on
@@ -288,7 +293,7 @@ impl Computers {
     fn elsewhere_ok(&self, owner: &str, res: Res, chips: Res, except: Option<&str>, policy: &Policy) -> Result<(), String> {
         use commonty_compute_core::placement::pool;
         if self.games_elsewhere(owner, except) >= policy.games_elsewhere {
-            let there: Vec<&str> = self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).map(|(_, k)| k.name.as_str()).collect();
+            let there: Vec<&str> = self.elsewhere(owner, except).map(|k| k.name.as_str()).collect();
             let (most, s) = (policy.games_elsewhere, if policy.games_elsewhere == 1 { "" } else { "s" });
             return Err(format!("you may run {most} game server{s} at a time on other people's boxes, and {} runs there now: stop it first", there.join(", ")));
         }
@@ -310,8 +315,14 @@ impl Computers {
     /// one-elsewhere rule, which counts nothing on their own. Their own box
     /// first, then the most memory free.
     pub fn choose_game<'a>(&self, owner: &str, ask: &GameAsk, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
-        let mine_only = ask.place == "myHardwareOnly";
-        let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
+        self.choose_for(owner, ask.res(), ask.place == "myHardwareOnly", Res::default(), None, boxes, policy)
+    }
+
+    /// `choose_game` for a server of `res` with `chips` given to it: a new
+    /// one, or `except`, kept already
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn choose_for<'a>(&self, owner: &str, res: Res, mine_only: bool, chips: Res, except: Option<&str>, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
+        let need = Res { cpu_millis: res.cpu_millis, memory: res.memory + OVERHEAD };
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts game servers yet".to_string();
         // what was found full, and another rule's refusal, which is said
@@ -333,17 +344,17 @@ impl Computers {
                 why = "no box that may run it has the games image ready".into();
                 continue;
             }
-            if mine_only && b.ours && !ask.res().within(self.reservable(owner, None, policy)) {
-                rule = Some(self.past_half(owner, ask.res(), None, policy));
+            if mine_only && b.ours && !res.within(self.reservable(owner, except, policy)) {
+                rule = Some(self.past_half(owner, res, except, policy));
                 continue;
             }
             let used = self.running_on(b.id).add(b.jobs);
             if !used.add(need).within(cap) {
-                if b.ours { &mut own } else { &mut others }.saw(b, cap, used, ask.res());
+                if b.ours { &mut own } else { &mut others }.saw(b, cap, used, res);
                 continue;
             }
             if !b.ours {
-                if let Err(e) = self.elsewhere_ok(owner, ask.res(), Res::default(), None, policy) {
+                if let Err(e) = self.elsewhere_ok(owner, res, chips, except, policy) {
                     rule = Some(e);
                     continue;
                 }
@@ -353,11 +364,11 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or_else(|| rule.or_else(|| no_room(ask.res(), &own, &others, mine_only)).unwrap_or(why))
+        best.map(|(b, _, _)| b).ok_or_else(|| rule.or_else(|| no_room(res, &own, &others, mine_only)).unwrap_or(why))
     }
 
     /// The settings a game server's box is ordered with
-    fn game_settings(id: &str, k: &Kept, member: &str) -> serde_json::Value {
+    pub(crate) fn game_settings(id: &str, k: &Kept, member: &str) -> serde_json::Value {
         let node = format!("{}.{member}", k.name);
         let owner: [u8; 32] = hex::decode(&k.owner).ok().and_then(|v| v.try_into().ok()).unwrap_or_default();
         serde_json::json!({
@@ -423,6 +434,9 @@ impl Computers {
             invites_seen: 0,
             resizing: None,
             resize_failed: false,
+            moving: None,
+            staying: false,
+            move_failed: String::new(),
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;
@@ -535,6 +549,9 @@ impl Computers {
         let owner_hex = hex::encode(owner);
         self.settle_resizes(now);
         let k = self.kept.get(id).filter(|k| k.owner == owner_hex && k.kind == KIND_GAME).cloned().ok_or("no game server of yours by that id")?;
+        if k.moving.is_some() {
+            return Err("that server is moving to another box".into());
+        }
         match what {
             "start" | "restart" if !k.running && k.trashed == 0 && !k.unmade && !k.purging => {
                 self.admit_game(id, &Kept { running: true, ..k.clone() }, boxes, policy)?;

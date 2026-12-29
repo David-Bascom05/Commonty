@@ -5,13 +5,12 @@
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
 /* a photo's button, on the page's light ground */
-.ph-head .ph-act { color: inherit; }
+.ph-head :is(.ph-act, c-iconbutton button) { color: inherit; }
 .ph-head .ph-act:hover { background: var(--picked); }
 .ph-count { color: var(--ink-4); font-size: 14px; }
 .grow { flex: 1; }
-.ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
-.ph-btn.primary { border: 0; background: var(--green); color: #fff; }
-.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: auto; overscroll-behavior: contain; contain: strict; }
+/* its bar is always there: the rows are laid out for the width beside it */
+.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; }
 .ph-sizer { position: relative; width: 100%; }
 /* the timeline fills the window: its scroll bar is the window's right edge,
    the photos keep their margin inside it */
@@ -35,7 +34,7 @@
 .ph-video { max-width: 100%; max-height: 100%; display: block; background: #000; }
 .ph-shelf { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .ph-cannot { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
-.ph-cannot .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
+.ph-cannot c-button.secondary > button { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .ph-info-in { max-width: 960px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
 .ph-facts { display: flex; flex-direction: column; gap: 14px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }
@@ -137,16 +136,25 @@
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
 .ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.ph-cards.backup { grid-template-rows: minmax(0, 1fr) auto; }
 .ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
+/* Backup and Trash is higher than a low window: one page that scrolls */
+.ph-page.ph-full.ph-grows { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
+.ph-grows .ph-main { height: auto; }
+.ph-cards.backup { grid-template-rows: 1fr auto; }
 .ph-card .ph-tools { margin-top: auto; padding-top: 6px; }
 .ph-folders { display: flex; flex-direction: column; }
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
-.ph-line span { flex: 1; }
-.ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
+.ph-line > span { flex: 1; }
+.ph-line > c-button, .ph-tools > c-button { flex: none; }
+/* two cards side by side are narrower than their buttons here */
+@media (max-width: 960px) {
+  .ph-page.ph-full:has(.import) { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
+  .ph-full .ph-main:has(.import) { height: auto; }
+  .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; }
+}
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
 @media (max-width: 720px) {
@@ -190,7 +198,6 @@
 .ph-share-new { display: flex; gap: 12px; flex-wrap: wrap; }
 .ph-share-new[hidden] { display: none; }
 .ph-share-new .ph-input { flex: 1 1 260px; }
-.ph-select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; background: var(--paper); }
 .ph-tools-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ph-shared-body { flex: 1; min-height: 0; padding-bottom: 20px; }
 .ph-sq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px; }
@@ -198,11 +205,11 @@
 .ph-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph-sq.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .ph-sq.picked::after { content: ""; position: absolute; inset: 0; background: rgba(47, 133, 90, .18); }
-.ph-shared-view { position: relative; height: calc(100vh - var(--header) - 120px); }
+.ph-shared-view { position: relative; height: calc(100vh - var(--header) - 120px - var(--corner-h, 0px)); }
 .ph-shared-mid { height: 100%; min-width: 0; display: flex; flex-direction: column; }
 .ph-shared-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; min-width: 0; }
 .ph-shared-mid .ph-controls { color: inherit; padding: 8px 16px 0; }
-.ph-shared-mid .ph-controls .ph-act, .ph-shared-mid .ph-cannot .ph-btn { color: inherit; border-color: var(--line); }
+.ph-shared-mid .ph-controls .ph-act, .ph-shared-mid .ph-cannot c-button.secondary > button { color: inherit; border-color: var(--line); }
 .ph-shared-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ph-people { display: flex; flex-direction: column; gap: 6px; }
 .ph-person { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -226,7 +233,6 @@
 .ph-ask { position: relative; z-index: 1; width: 340px; max-width: calc(100% - 32px); display: flex; flex-direction: column; align-items: stretch; gap: 18px; padding: 28px 28px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); text-align: center; }
 .ph-ask-lock { align-self: center; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--panel); color: var(--navy); }
 .ph-ask h2 { font-size: 20px; font-weight: 700; color: var(--navy); }
-.ph-ask .ph-btn { width: 100%; height: 44px; }
 @media (max-width: 720px) {
   .ph-page.ph-hidden-ask { height: auto; overflow: visible; }
   .ph-locked { min-height: calc(100vh - var(--header) - 64px); }

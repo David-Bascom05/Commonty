@@ -11,16 +11,20 @@ import "../kit/tick.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
 import { ownImage } from "../emoji/own.js";
 import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
-import { addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
+import { reminds, say } from "./dates.js";
+import { address, addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
 import { moved, parted } from "./take.js";
+import { markdownOf } from "./lines.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
+import { manyLines } from "./many.js";
+import { menus } from "./menus.js";
 import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc"];
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "path", "button", "preview", "shown", "synced"];
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
 const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
 
@@ -71,7 +75,7 @@ export function repaint(text, was, now, paint, to) {
 const drawnEmoji = new Map(), readingEmoji = new Set();
 // (a read that ends behind the lock keeps nothing)
 let locks = 0;
-window.addEventListener("commonty-locked", () => { locks++; drawnEmoji.clear(); readingEmoji.clear(); bar.shut(); });
+window.addEventListener("commonty-locked", () => { locks++; clip = null; drawnEmoji.clear(); readingEmoji.clear(); bar.shut(); });
 
 // The bar over chosen words is one for the window: it asks the editor the cursor is in
 const editors = new WeakMap();
@@ -84,6 +88,8 @@ const bar = {
     put: (on, key, to) => on.of.put(on.b, on, key, to),
     kinds: (b, on) => on.of.becomes(b),
     has: (key, on) => on.of.marksHas(key),
+    talk: (on) => on.of.talk(on),
+    pages: (on) => on.of.pages(on),
   }), (e) => { shownBar = null; throw e; })),
   link: () => bar.ready().then((b) => b.link()),
   shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
@@ -107,28 +113,39 @@ const bar = {
 //   pick(k, b, mirror)      does what the "/" menu's `k` asks and says so, or not
 //   picked(k, b, mirror)    a line became `k`
 //   drop(b, mirror)         takes a line of its own out and says so, or not
+//   does                    true: whole lines can be chosen, Ctrl+Enter ticks a line or folds it, and
+//                           a "+" stands beside it; else those keys are the host's
+//   leaves                  true: Esc on chosen lines is also the host's, which shuts
+//   lines(b, lines, mirror, own) puts lines (`adds.js`) under a line; `own`: those the edit
+//                           `keep_lines` named last, as they were
 //   acts                    what its own commands do, by their `does` (kinds.js): fn(b, mirror, k)
 //   pasted(e, b, at, mirror) takes what was pasted over `at` of a line, and says so, or not
 //   become(b, mirror)       a table becomes a database
-//   offers(text, at)        what to offer before the cursor ("@"): { query, hits }, each hit
-//                           with `link`, or null
+//   offers(text, at, of)    what to offer before the cursor ("@"): { query, hits }, each hit
+//                           with `link`, or null; `of`: "pages" once a command asked for those
 //   choose(hit, b, mirror)  one of those was chosen
 //   link(run, words)        the element of a link of its own
 //   useOwn(id, mirror)      { name, file }: one of the person's emoji for this text;
 //   picture(file)           and its address
 //   shut, folded(shut)      the toggles and headings that are shut, and that one was turned
+//   synced                  true: lines may stand in several places at once (a row of the host's)
 //   above()                 the cursor goes up from the first line
+//   drawn()                 the lines were made anew
 //   later()                 the marks may be known better by the host now
 //   keep()                  a field of a row of its own with the cursor in it, saved
+// the words of the lines copied last, until the lock
+let clip = null;
+
 export function editor(host) {
   const body = el("div", { className: "blocks", ariaLabel: host.label ?? "Text" });
-  const { send, fail } = host;
+  const { send, fail } = host, openMenu = menus(fail);
   const marksHas = (key) => !host.marks || host.marks.includes(key);
   const has = (k) => {
     if (k.does === "tone") return marksHas(k.key);
     if (k.does === "colour") return marksHas("color") || marksHas("highlight");
     if (k.does === "web") return marksHas("link");
-    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : !host.kinds || host.kinds(k);
+    if (k.does === "remind") return marksHas("date");
+    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : (k.type !== "path" || Boolean(host.path)) && (k.type !== "synced" || Boolean(host.synced)) && (!host.kinds || host.kinds(k));
   };
   const shut = host.shut ?? new Set();
   // the lines on the screen: { blocks }, as the host gave them
@@ -140,19 +157,52 @@ export function editor(host) {
   body.addEventListener("compositionend", (e) => setTimeout(() => {
     composing = false;
     next = null;
-    const text = e.target.closest?.(".txt"), b = text && lineOf(text);
+    const text = ours(e.target) && e.target.closest(".txt"), b = text && lineOf(text);
     if (b && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   }));
+  // (a line of the host's may have an editor in it: what is in there is not of this one)
+  const ours = (x) => x?.closest?.(".blocks") === body;
   const lineOf = (text) => lines(now.blocks).find((x) => x.id === text.closest("[data-id]")?.dataset.id);
 
   // (a table has lines in it that are not its own)
-  const rowOf = (id) => [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].find((t) => t.closest("[data-id]").dataset.id === id);
+  const rowOf = (id) => [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].find((t) => ours(t) && t.closest("[data-id]").dataset.id === id);
+  const lineEl = (id) => rows().find((r) => r.dataset.id === id);
 
   function blockEl(b, mirror, index) {
     const row = rowEl(b, mirror, index);
-    if (!CARDS.includes(b.type) || !b.text) return row;
+    // (a button's words are what it says, a preview's are its title)
+    if (!CARDS.includes(b.type) || !b.text || ["button", "preview", "shown"].includes(b.type)) return row;
     delete row.dataset.id;
     return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror));
+  }
+  // code in its colours, and again as it changes, whoever changes it
+  function coloured(text, language) {
+    import("./code.js").then(({ colour, languageOf }) => {
+      let due = 0;
+      const look = () => { due ||= requestAnimationFrame(() => { due = 0; if (text.isConnected) colour(text, languageOf(language)); }); };
+      new MutationObserver(look).observe(text, { childList: true, characterData: true, subtree: true });
+      look();
+    }).catch(() => { /* it is read without */ });
+  }
+  // over a line of code: its language, and a copy of it
+  function codeBar(b, mirror) {
+    const name = el("span", { text: "Plain text" });
+    import("./code.js").then(({ LANGUAGES, languageOf }) => { name.textContent = LANGUAGES[languageOf(b.language)]?.label ?? (b.language || "Plain text"); }).catch(() => { /* as it is */ });
+    const pick = el("button", { type: "button", className: "codelang", ariaHasPopup: "dialog" }, name, icon("down", 12)); // small words in the corner of the code, as Notion has them: no frame, and it opens a list with a search
+    pick.onclick = () => Promise.all([import("./code.js"), import("../../kit/picker.js")]).then(([{ LANGUAGES }, { picker }]) => picker(pick, { label: "Language",
+      items: [{ value: "", label: "Plain text" }, ...Object.entries(LANGUAGES).map(([value, l]) => ({ value, label: l.label }))], onpick: (v) => {
+        const l = mirror.blocks.find((x) => x.id === b.id);
+        if (!l) return;
+        l.language = v || undefined;
+        send({ do: "set_prop", block: l.id, key: "language", value: v || null });
+        redraw(mirror, l.id, "end");
+      } })).catch(fail);
+    const copy = el("c-iconbutton", { icon: "copy", size: "small", label: "Copy the code", onclick: async () => {
+      try { await navigator.clipboard.writeText(mirror.blocks.find((x) => x.id === b.id)?.text ?? ""); } catch (e) { fail(e); return; }
+      copy.icon = "check";
+      setTimeout(() => { copy.icon = "copy"; }, 1500);
+    } });
+    return el("div", { className: "codebar" }, pick, copy);
   }
   function textEl(b, mirror) {
     const kind = CARDS.includes(b.type) ? "text" : b.type;
@@ -160,6 +210,7 @@ export function editor(host) {
       role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
       dataset: { placeholder: b.type === "text" ? host.hint ?? "Type / for commands" : "" } });
     paintText(text, b);
+    if (kind === "code" && b.language) coloured(text, b.language);
     text.addEventListener("input", () => onInput(b, text, mirror));
     text.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey) markKey(e, b, text);
@@ -167,7 +218,9 @@ export function editor(host) {
     });
     text.addEventListener("keydown", (e) => onKey(e, b, text, mirror));
     text.addEventListener("pointerdown", () => { next = null; });
-    text.addEventListener("click", (e) => { const to = e.target.closest("a")?.dataset.to; if (to && getSelection().isCollapsed) host.open(to); });
+    text.addEventListener("click", (e) => { const to = e.target.closest("a")?.dataset.to; if (to && getSelection().isCollapsed) host.open(to);
+      const date = e.target.closest(".pdate");
+      if (date && text.isContentEditable && getSelection().isCollapsed) changeDate(b, date); });
     // from an Edit menu, or a keyboard that has the keys itself
     text.addEventListener("beforeinput", (e) => {
       const key = { formatBold: "bold", formatItalic: "italic", formatUnderline: "underline", formatStrikeThrough: "strike" }[e.inputType];
@@ -202,11 +255,16 @@ export function editor(host) {
         redraw(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
       };
       return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
+        menu: openMenu,
         line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped({ ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
         turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redraw(mirror, null, 0); } }));
     }
     if (b.type === "toc") {
       return el("div", { className: "blk ptoccard", dataset: { id: b.id } }, contents(mirror),
+        el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => takeOut(b, mirror) }));
+    }
+    if (b.type === "path") {
+      return el("div", { className: "blk ptoccard ppathline", dataset: { id: b.id } }, host.path?.(mirror) ?? el("span", { text: "Where this page is" }),
         el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => takeOut(b, mirror) }));
     }
     if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
@@ -229,7 +287,7 @@ export function editor(host) {
     }
     // (a heading's arrow stands right behind its words: a press behind both is one in the words)
     const head = /^h[123]$/.test(b.type);
-    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id }, onmousedown: head ? (e) => { if (e.target === e.currentTarget) { e.preventDefault(); focusAt(b.id, "end"); } } : null }, mark, textEl(b, mirror), head ? foldEl(b, mirror) : null);
+    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id }, onmousedown: head ? (e) => { if (e.target === e.currentTarget) { e.preventDefault(); focusAt(b.id, "end"); } } : null }, mark, textEl(b, mirror), head ? foldEl(b, mirror) : null, b.type === "code" && host.languages ? codeBar(b, mirror) : null);
   }
 
   // the headings, each a way to it
@@ -240,7 +298,7 @@ export function editor(host) {
       onclick: () => { const t = rowOf(x.id); t?.scrollIntoView({ block: "center" }); focusAt(x.id, "end"); } })) : [el("p", { className: "empty", text: "The headings will stand here" })]));
   }
   function drawContents(mirror) {
-    for (const n of body.querySelectorAll(".ptoc")) n.replaceWith(contents(mirror));
+    for (const n of body.querySelectorAll(".ptoc")) if (ours(n)) n.replaceWith(contents(mirror));
   }
 
   // The box is part of its line: a click on it leaves the cursor in the line, and
@@ -271,6 +329,8 @@ export function editor(host) {
     return runs.map((sp) => {
       let node = sp.emoji ? el("span", {}, ...emojiEls(sp)) : document.createTextNode(sp.text);
       if (sp.page) node = host.link(sp, node);
+      if (sp.mention) node = el("span", { className: "pwho" }, node);
+      if (sp.date) node = el("span", { className: `pdate${reminds(sp.date) ? " rings" : ""}`, title: reminds(sp.date) || "Change the date", dataset: { date: sp.date } }, node);
       for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
       const tones = [sp.color && `t-${sp.color}`, sp.highlight && `bg-${sp.highlight}`].filter(Boolean).join(" ");
       if (tones) node = el("span", { className: tones }, node);
@@ -360,7 +420,12 @@ export function editor(host) {
     const k = e.key.toLowerCase();
     const key = !e.shiftKey ? MARK_KEYS[k] : k === "s" || k === "x" ? "strike" : null;
     if (key) toggleMark(key, b, text);
-    else if (k === "k" && !e.shiftKey) bar.link().catch(fail);
+    else if (k === "k" && !e.shiftKey) {
+      // (with nothing chosen it is the host's own, where that has a use for it)
+      const at = selection(text);
+      if (host.does && at?.start === at?.end) return;
+      bar.link().catch(fail);
+    }
     else if (k === "h" && e.shiftKey && marksHas(lastTone[0])) {
       const at = selection(text), [which, tone] = lastTone;
       if (at) putMark(b, at, which, carried(runsOf(b), at.start, at.end, which) === tone ? "" : tone);
@@ -379,7 +444,7 @@ export function editor(host) {
   function turnFold(b, mirror, close) {
     if (close) shut.add(b.id); else shut.delete(b.id);
     host.folded?.(shut);
-    const row = body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+    const row = lineEl(b.id);
     const had = row?.querySelector(".fold")?.contains(document.activeElement);
     row?.querySelector(".fold")?.replaceWith(foldEl(b, mirror));
     nest(mirror);
@@ -418,24 +483,34 @@ export function editor(host) {
   }
   // a line, with what stands in it, one step in or out
   function shift(b, mirror, by) {
+    const row = rowOf(b.id), at = row ? caret(row) : 0;
+    if (!stepIn(b, mirror, by)) return false;
+    redraw(mirror, b.id, at);
+    return true;
+  }
+  function stepIn(b, mirror, by) {
     const to = shifted(mirror.blocks, mirror.blocks.indexOf(b), by);
     if (!to || (by > 0 && host.nests && !host.nests(b, mirror.blocks[mirror.blocks.indexOf(b) - 1]))) return false;
-    const at = caret(rowOf(b.id));
     // (one that comes out of another stays in its column)
     const n = columnOf(b, mirror);
     for (const [i, depth] of to) { setDepth(mirror.blocks[i], depth); setColumn(mirror.blocks[i], depth ? null : n); }
     // (what it went into may be shut)
     for (const t of over(mirror.blocks, mirror.blocks.indexOf(b))) shut.delete(t.id);
-    redraw(mirror, b.id, at);
     return true;
   }
   // a line, with what stands inside it, to another place, in that column or in none;
   // `first` is done before, as one step with it
   function moveTo(b, mirror, gap, depth, column = null, first = null) {
+    const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
+    if (!putAt(b, mirror, gap, depth, column, first, host.cut)) return false;
+    settle(mirror);
+    redraw(mirror, b.id, at);
+    return true;
+  }
+  function putAt(b, mirror, gap, depth, column, first, cut) {
     const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth, shut, Boolean(first) || column !== columnOf(b, mirror));
     if (!m) return false;
-    const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
-    host.cut();
+    cut?.();
     first?.();
     mirror.blocks.splice(0, mirror.blocks.length, ...m.list);
     m.depths.forEach((deep, k) => {
@@ -444,10 +519,19 @@ export function editor(host) {
       setDepth(x, deep);
       setColumn(x, deep ? null : column);
     });
-    settle(mirror);
     for (const t of over(mirror.blocks, m.at)) shut.delete(t.id);
-    redraw(mirror, b.id, at);
     return true;
+  }
+  // several, one behind the other, before the line at `gap`
+  function moveAll(list, mirror, { gap, depth, column = null }) {
+    const go = list.flatMap((b) => whole(b, mirror));
+    let i = gap;
+    while (go.includes(mirror.blocks[i])) i++;
+    const before = mirror.blocks[i];
+    host.cut();
+    for (const b of list) putAt(b, mirror, before ? mirror.blocks.indexOf(before) : mirror.blocks.length, depth, column);
+    settle(mirror);
+    redraw(mirror, null);
   }
   const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth, g.column); };
   const columnOf = (b, mirror) => columnAt(mirror.blocks, mirror.blocks.indexOf(b))?.n ?? null;
@@ -526,10 +610,111 @@ export function editor(host) {
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
+      ...(host.synced && !["page", "synced"].includes(b.type) ? [{ label: "Turn into synced block", icon: "again", onpick: () => host.acts.synced(b, mirror) }] : []),
+      ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),
       ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
-      ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
+      ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds, ...(host.acts?.topage && b.type !== "code" ? [{ label: "Page", ...(kinds.some((k) => k.checked !== undefined) ? { checked: false } : {}), onpick: () => host.acts.topage(b, mirror) }] : [])] : [])];
   }
+  // ---- several lines at once (many.js) ----
+
+  const many = !host.does ? null : manyLines({ body, rows, shut, leaves: host.leaves, lines: () => now.blocks, whole: (b) => whole(b, now),
+    back(id, left) { focusAt(id, "end"); leaving = Boolean(left); },
+    act: (name, list, e) => together[name](list, e),
+    copied(list) {
+      const d = depths(now.blocks), least = Math.min(...list.map((b) => d[now.blocks.indexOf(b)]));
+      clip = markdownOf(list.map((b) => ({ ...b, text: b.text ?? b.title ?? b.name ?? "", depth: d[now.blocks.indexOf(b)] - least })));
+      // (a file or a table is more than its words: the host keeps them as they are)
+      send({ do: "keep_lines", block: list[0].id, blocks: list.map((b) => b.id) });
+      return clip;
+    },
+    paste: (e, b) => putLines(e.clipboardData.getData("text/plain"), b),
+  });
+  const plainOf = (b) => !CARDS.includes(b.type) && b.type !== "page";
+  const together = {
+    look: ([b]) => Boolean(host.look?.(b, lineEl(b.id))),
+    delete(list) {
+      const mirror = now, i = mirror.blocks.indexOf(list[0]);
+      many.clear();
+      // (a page inside goes to Deleted, by its own line)
+      const pages = list.filter((b) => b.type === "page"), gone = list.filter((b) => b.type !== "page").flatMap((b) => within(b, mirror)).filter((b) => b.type !== "page");
+      host.cut();
+      for (const b of gone) { host.drop?.(b, mirror); mirror.blocks.splice(mirror.blocks.indexOf(b), 1); send({ do: "delete_block", block: b.id }); }
+      for (const b of pages) host.drop?.(b, mirror);
+      settle(mirror);
+      if (!mirror.blocks.length) addLine(mirror, 0);
+      redraw(mirror, null);
+      // behind the line before, where a paste puts them back; one without words is chosen
+      const by = mirror.blocks[i ? near(mirror, i, -1) : 0];
+      if (rowOf(by.id)) focusAt(by.id, i ? "end" : 0); else many.choose([by], by.id, by.id);
+    },
+    copy(list) {
+      const lines = list.flatMap((b) => whole(b, now)).filter((b) => b.type !== "page"), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+      if (lines.length) host.shaped({ do: "copy_blocks", block: list[0].id, blocks: lines.map((x) => x.id), after: whole(list.at(-1), now).at(-1).id, new: fresh }, () => { many.choose(now.blocks.filter((b) => fresh.includes(b.id)), fresh[0], fresh.at(-1)); });
+    },
+    move(list, way) {
+      const g = beside(now.blocks, now.blocks.indexOf(way < 0 ? list[0] : list.at(-1)), way, shut);
+      if (g) moveAll(list, now, g);
+    },
+    up: (list) => together.move(list, -1),
+    down: (list) => together.move(list, 1),
+    in(list) { host.cut(); for (const b of list) stepIn(b, now, 1); redraw(now, null); },
+    out(list) { host.cut(); for (const b of list) stepIn(b, now, -1); redraw(now, null); },
+    turn(type) {
+      host.cut();
+      for (const b of many.chosen()) if (becomes(b, now).length) { b.type = type; send({ do: "set_type", block: b.id, type }); }
+      redraw(now, null);
+    },
+    kind(list, e) { const type = BY_NUMBER[Number(e.code.slice(-1))]; if (has({ type })) together.turn(type); },
+    do(list) {
+      const ticks = many.chosen().filter((b) => b.type === "todo"), on = ticks.some((b) => !b.checked);
+      host.cut();
+      for (const b of ticks) { b.checked = on; send({ do: "set_prop", block: b.id, key: "checked", value: on }); }
+      if (ticks.length) redraw(now, null); else for (const b of list) if (folds(b)) turnFold(b, now, !shut.has(b.id));
+    },
+    mark(list, e) {
+      const key = MARK_KEYS[e.key.toLowerCase()], words = many.chosen().filter((b) => plainOf(b) && b.type !== "code" && b.text);
+      if (!key || !marksHas(key) || !words.length) return;
+      const on = !words.every((b) => carried(runsOf(b), 0, b.text.length, key));
+      host.cut();
+      for (const b of words) { b.spans = marked(runsOf(b), 0, b.text.length, key, on); sendMark(b, 0, b.text.length, key, on); paintText(rowOf(b.id), b); }
+    },
+    menu(list) { const row = lineEl(list[0].id); openMenu(row, itemsFor(list[0]), { label: "Lines" }); },
+  };
+  // a right click: the line's menu, there; in a field or a database it is theirs
+  if (many) body.addEventListener("contextmenu", (e) => {
+    const i = rows().findIndex((r) => r.contains(e.target));
+    if (i < 0 || e.pointerType === "touch" || matchMedia("(pointer: coarse)").matches || e.target.closest("input, textarea, .pinset, .ptable") || !ours(e.target)) return;
+    e.preventDefault();
+    closeSlash();
+    const b = now.blocks[i];
+    if (!many.has(b.id)) many.choose([b], b.id, b.id);
+    openMenu(body, itemsFor(b), { label: "Line", at: { x: e.clientX, y: e.clientY } });
+  });
+  // the menu of a line, or of all that are chosen when it is one of them
+  function itemsFor(b) {
+    if (!many?.has(b.id) || many.size() < 2) return lineItems(b, now);
+    const list = many.tops(), kinds = many.chosen().filter((x) => becomes(x, now).length);
+    return [
+      ...(host.count ? [{ heading: host.count(many.chosen().map((x) => rowOf(x.id)?.textContent ?? "").join("\n")) }] : []),
+      { label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => together.copy(list) },
+      { label: "Move up", hint: "Ctrl Shift ↑", disabled: !beside(now.blocks, now.blocks.indexOf(list[0]), -1, shut), onpick: () => together.up(list) },
+      { label: "Move down", hint: "Ctrl Shift ↓", disabled: !beside(now.blocks, now.blocks.indexOf(list.at(-1)), 1, shut), onpick: () => together.down(list) },
+      { label: "Delete", icon: "trash", hint: "Del", danger: true, onpick: () => together.delete(list) },
+      ...(kinds.length ? ["-", { heading: "Turn into" }, ...becomes(kinds[0], now).map((k, i) => ({ label: k.label, checked: kinds.every((x) => x.type === LINES.filter(has)[i].type), onpick: () => together.turn(LINES.filter(has)[i].type) }))] : [])];
+  }
+  // what was copied here last goes in as the lines it was; other words with line breaks as
+  // the lines they are in Markdown. Says whether it was that
+  function putLines(text, after) {
+    if (!host.lines || !after) return false;
+    text = text.replace(/\r\n?/g, "\n");
+    const own = clip !== null && clip === text;
+    if (!own && !/\S\n+\S/.test(text)) return false;
+    import("./adds.js").then(({ adds }) => host.lines(after, adds(text), now, own)).catch(fail);
+    return true;
+  }
+
   function setDepth(b, depth) {
     if ((b.depth ?? 0) === depth) return;
     b.depth = depth || undefined;
@@ -555,7 +740,7 @@ export function editor(host) {
     let value = plain(text);
     const was = b.text ?? "", runs = runsOf(b);
     // (behind "- " the box of a checklist too, as Markdown has it)
-    const short = !host.shortcuts() ? null : b.type === "text" ? shortcut(value) : b.type === "bullet" && /^\[ ?\] /.test(value) ? shortcut(value) : null, s = short && has(short) ? short : null;
+    const short = !host.shortcuts() ? null : b.type === "text" ? shortcut(value, has) : b.type === "bullet" && /^\[ ?\] /.test(value) ? shortcut(value, has) : null, s = short && has(short) ? short : null;
     if (s) {
       // as typed, first: one undo gives that back
       sendText(b, value, typed(runs, was, value).spans);
@@ -639,12 +824,26 @@ export function editor(host) {
   }
 
   // words that lead to `url`, with the cursor behind them and out of the link
-  function putLink(b, from, to, words, url) {
+  function putLink(b, from, to, words, url, key = "link") {
     const end = from + words.length;
     putWords(b, from, to, words);
-    putMark(b, { start: from, end }, "link", url);
+    putMark(b, { start: from, end }, key, url);
     select(rowOf(b.id), { start: end, end });
-    next = { block: b.id, at: end, set: { link: "" } };
+    next = { block: b.id, at: end, set: { [key]: "" } };
+  }
+  // a press on a date: another day, a reminder, or words again
+  function changeDate(b, words) {
+    const text = rowOf(b.id), r = document.createRange();
+    r.setStart(text, 0);
+    r.setEndBefore(words);
+    const start = r.toString().length, now = words.dataset.date, was = words.textContent;
+    import("./askdate.js").then((m) => m.askDate(words, { now, done(to) {
+      const line = lineOf(rowOf(b.id) ?? text);
+      if (!line || line.text.slice(start, start + was.length) !== was) return;
+      const end = start + was.length;
+      // (words of the person's own stay)
+      if (to && was === say(now)) putLink(line, start, end, say(to), to, "date"); else putMark(line, { start, end }, "date", to);
+    } })).catch(fail);
   }
 
   let leaving = false;
@@ -655,13 +854,20 @@ export function editor(host) {
       const to = e.shiftKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
       else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
+      else if (e.shiftKey && /^Digit\d$/.test(e.code)) turnKey(e, b, mirror);
+      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); const at = selection(text); host.acts.comment(b, mirror, at && at.start !== at.end ? at : null); }
+      else if (many && !e.shiftKey && e.key.toLowerCase() === "a") { const at = selection(text); if (!b.text || (at?.start === 0 && at.end === b.text.length)) { e.preventDefault(); many.all(); } }
+      else if (!e.shiftKey && e.key === "/") { e.preventDefault(); closeSlash(); grip.show(); }
+      else if (!e.shiftKey && e.key === "Enter" && host.does) doLine(e, b, mirror);
       return;
     }
+    if (e.altKey && (e.ctrlKey || e.metaKey) && e.code === "KeyT") { e.preventDefault(); foldAll(mirror); return; }
     if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
     if (b.type === "cell") { cellKey(e, b, text, mirror); return; }
     // Tab goes a step in, with Shift out; after Escape it leaves the page, as elsewhere
     if (e.key === "Escape") leaving = true;
     else if (e.key !== "Shift" && e.key !== "Tab") leaving = false;
+    if (e.key === "Escape" && many) { e.preventDefault(); e.stopPropagation(); many.choose([b], b.id, b.id); return; }
     if (e.key === "Tab" && host.nests && !host.nests(b, b)) return;
     if (e.key === "Tab" && !e.altKey && !leaving) { e.preventDefault(); closeSlash(); shift(b, mirror, e.shiftKey ? -1 : 1); return; }
     const card = CARDS.includes(b.type);
@@ -737,6 +943,10 @@ export function editor(host) {
         const prev = mirror.blocks[i - 1];
         redraw(mirror, prev.type === "page" ? prev.id : mirror.blocks[i]?.id ?? null, 0);
       }
+    } else if (many && e.shiftKey && (e.key === "ArrowUp" ? i > 0 && caretOnFirstLine(text) : e.key === "ArrowDown" && mirror.blocks[near(mirror, i, 1)] && caretOnLastLine(text))) {
+      e.preventDefault();
+      many.choose([b], b.id, b.id);
+      many.extend(mirror.blocks[near(mirror, i, e.key === "ArrowUp" ? -1 : 1)].id);
     } else if (e.key === "ArrowUp" && i > 0 && !card && caretOnFirstLine(text)) {
       e.preventDefault();
       focusAt(mirror.blocks[near(mirror, i, -1)].id, "end");
@@ -744,6 +954,34 @@ export function editor(host) {
       e.preventDefault();
       focusAt(mirror.blocks[near(mirror, i, 1)].id, 0);
     }
+  }
+
+  // Ctrl+Shift with a number: the line as another kind (9: a page, in an empty line)
+  const BY_NUMBER = ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "code"];
+  function turnKey(e, b, mirror) {
+    const type = BY_NUMBER[Number(e.code.slice(-1))];
+    e.preventDefault();
+    closeSlash();
+    if (type && becomes(b, mirror).length && has({ type })) become(b, mirror, type);
+    else if (!type && !b.text && b.type === "text") host.pick?.({ type: "page" }, b, mirror);
+  }
+  // Ctrl+Enter: what a press on the line's own sign does
+  function doLine(e, b, mirror) {
+    const row = lineEl(b.id);
+    if (b.type === "todo") row.querySelector(".tick input").click();
+    else if (folds(b) && !row.querySelector(".fold").hidden) turnFold(b, mirror, !shut.has(b.id));
+    else return;
+    e.preventDefault();
+  }
+  // every toggle shut, or, when all are, open
+  function foldAll(mirror) {
+    const all = mirror.blocks.filter((b) => b.type === "toggle"), close = all.some((b) => !shut.has(b.id));
+    for (const b of mirror.blocks) if (close ? b.type === "toggle" : folds(b)) { if (close) shut.add(b.id); else shut.delete(b.id); }
+    host.folded?.(shut);
+    // (the line with the cursor may be out of sight now)
+    const at = document.activeElement?.closest("[data-id]")?.dataset.id, i = mirror.blocks.findIndex((b) => b.id === at);
+    const out = i < 0 ? null : over(mirror.blocks, i).findLast((o) => shut.has(o.id));
+    redraw(mirror, out?.id ?? (i < 0 ? null : at), out ? "end" : caret(rowOf(at) ?? body));
   }
 
   function cellKey(e, cell, text, mirror) {
@@ -772,8 +1010,13 @@ export function editor(host) {
     host.shaped({ do: "add_table", block: on.id, words }, last);
   }
   body.addEventListener("paste", (e) => {
+    if (!ours(e.target)) return;
     const text = e.target.closest?.(".txt"), at = text && selection(text), into = at ? lineOf(text) : null;
+    // an address over chosen words is where they lead
+    const to = into && at.start !== at.end && into.type !== "code" && marksHas("link") && /^https?:\/\//i.test(e.clipboardData.getData("text/plain").trim()) && address(e.clipboardData.getData("text/plain"));
+    if (to) { e.preventDefault(); putMark(into, at, "link", to); return; }
     if (host.pasted?.(e, into, at, now)) { e.preventDefault(); return; }
+    if (into && into.type !== "code" && into.type !== "cell" && at.start === at.end && at.end === (into.text ?? "").length && !/<table\b/i.test(e.clipboardData.getData("text/html")) && !/\t/.test(e.clipboardData.getData("text/plain")) && putLines(e.clipboardData.getData("text/plain"), into)) { e.preventDefault(); return; }
     const cells = into && into.type !== "code" && has({ type: "table" }) && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), into.type === "cell");
     if (cells) { e.preventDefault(); putCells(into, now, cells); }
   });
@@ -804,7 +1047,7 @@ export function editor(host) {
     menu?.remove();
     menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Commands" },
       ...hits.flatMap((k, i) => [k.group && !query ? el("span", { className: "group", role: "presentation", text: k.group }) : null, el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
-        onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.label),
+        onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.mark?.() ?? null, k.mark ? " " : null, k.label),
         el("kbd", { text: k.keys ?? k.hint ?? "" }), k.icon ? icon(k.icon, 16) : k.sign ? el("i", { className: k.does === "tone" && k.tone ? `${k.key === "color" ? "t" : "bg"}-${k.tone}` : "", dataset: { sign: k.sign }, ariaHidden: "true" }) : null)]).filter(Boolean));
     text.closest(".blk").append(menu);
     // over the line where there is no room under it
@@ -844,6 +1087,10 @@ export function editor(host) {
       putMark(b, { start: 0, end }, key, tone);
       select(text, { start: at, end: at });
     },
+    remind(b) {
+      const at = caret(rowOf(b.id));
+      import("./askdate.js").then((m) => m.askDate(rowOf(b.id), { done: (to) => putLink(b, at, at, say(to), to, "date") })).catch(fail);
+    },
     web(b) {
       const at = caret(rowOf(b.id));
       import("./bar.js").then((m) => m.askLink(rowOf(b.id), { done: (to) => {
@@ -865,9 +1112,10 @@ export function editor(host) {
     // before the words of a line it is about that line
     if (!from && LINES.some((l) => l.type === k.type) && becomes(b, mirror).length) { putWords(b, from, to, ""); become(b, mirror, k.type); return; }
     if (k.writes) {
+      if (k.means && marksHas("date")) { putLink(b, from, to, k.writes(), k.means(), "date"); return; }
       putWords(b, from, to, k.writes());
       if (k.type === "emoji") askEmoji(b, from);
-      if (k.type === "link") asksPage(b, mirror, from + 1);
+      if (k.type === "link") asksPage(b, mirror, from + 1, "pages");
       return;
     }
     putWords(b, from, to, "");
@@ -877,7 +1125,18 @@ export function editor(host) {
     menuState = { hits: [], b: nb, mirror };
     pick(k);
   }
-  function asksPage(b, mirror, at) { const asks = host.offers?.(b.text, at); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
+  function asksPage(b, mirror, at, of) { const asks = host.offers?.(b.text, at, of); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
+  // what "@" offers at the cursor, as it is known now
+  function ask() {
+    const text = document.activeElement, b = body.contains(text) && lineOf(text);
+    if (b) asksPage(b, now, caret(text));
+  }
+  // words at the cursor of a line; where they begin
+  function putHere(b, words) {
+    const at = caret(rowOf(b.id));
+    putWords(b, at, at, words);
+    return at;
+  }
   function askEmoji(b, at) {
     pickEmoji({ anchor: rowOf(b.id), used: host.recent, choose: (v) => putEmoji(b, at, at, v), own: host.useOwn ? (e) => putOwn(b, at, at, e) : null }).catch(fail);
   }
@@ -885,7 +1144,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
-    if (k.link) { host.choose(k, b, mirror); return; }
+    if (k.link || k.person || k.hosts) { host.choose(k, b, mirror); return; } // (`hosts`: another thing only the host can do)
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }
     if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
@@ -899,14 +1158,15 @@ export function editor(host) {
     if (k.type === "columns") { makeColumns(b, mirror, k.form); return; }
     if (k.writes) {
       const words = k.writes();
+      if (k.means && marksHas("date")) { redraw(mirror, b.id, 0); putLink(b, 0, 0, words, k.means(), "date"); return; }
       sendText(b, words);
       redraw(mirror, b.id, words.length);
       // (an "@" asks which page)
       if (k.type === "emoji") askEmoji(b, 0);
-      if (k.type === "link") asksPage(b, mirror, 1);
+      if (k.type === "link") asksPage(b, mirror, 1, "pages");
       return;
     }
-    if (k.type === "divider" || k.type === "toc") {
+    if (k.type === "divider" || k.type === "toc" || k.type === "path") {
       b.type = k.type;
       send({ do: "set_type", block: b.id, type: k.type });
       const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" }, column = columnOf(b, mirror);
@@ -923,28 +1183,69 @@ export function editor(host) {
     host.picked?.(k, b, mirror);
   }
 
+  // drawn with Alt: what is drawn stays, and a copy goes there, as one step
+  function copyTo(list, gap, deep, column) {
+    const d = depths(now.blocks), lines = list.flatMap((b) => whole(b, now)).filter((b) => b.type !== "page"), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+    let up = 0;
+    host.shaped([{ do: "copy_blocks", block: list[0].id, blocks: lines.map((x) => x.id), after: whole(list.at(-1), now).at(-1).id, new: fresh },
+      ...lines.flatMap((x, i) => {
+        if (list.includes(x)) up = d[now.blocks.indexOf(x)];
+        const depth = d[now.blocks.indexOf(x)] - up + deep;
+        return [{ do: "move_block", block: fresh[i], after: i ? fresh[i - 1] : now.blocks[gap - 1]?.id ?? null }, { do: "set_prop", block: fresh[i], key: "depth", value: depth }, { do: "set_prop", block: fresh[i], key: "column", value: depth ? null : column ?? null }];
+      })], () => ({ id: fresh[0] }));
+  }
+
+  // the "+" beside a line: an empty line there, under it or (`above`) over it, with the
+  // "/" typed in it
+  function addAt(i, above) {
+    const mirror = now;
+    let b = mirror.blocks[i];
+    if (b.type !== "text" || b.text) {
+      const d = depths(mirror.blocks), nb = addLine(mirror, above ? i : along(mirror.blocks, i, shut, d), b);
+      setDepth(nb, d[i]);
+      b = nb;
+    }
+    sendText(b, "/");
+    redraw(mirror, b.id, 1);
+    slash(rowOf(b.id), b, mirror, "");
+  }
+
   // ---- drawing ----
 
-  const grip = handle({ body, rows, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
-    drop(i, { gap, column, by }) {
-      const b = now.blocks[i], d = depths(now.blocks);
+  const grip = handle({ body, rows, menu: openMenu, items: (i) => itemsFor(now.blocks[i]), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)), add: host.does ? addAt : null,
+    takes: (i, on) => Boolean(host.takes?.(now.blocks[on], many?.has(now.blocks[i].id) ? many.tops() : [now.blocks[i]])),
+    drop(i, { gap, column, by, into }, copies) {
+      const b = now.blocks[i], d = depths(now.blocks), list = many?.has(b.id) ? many.tops() : [b];
+      if (into !== undefined) { many?.clear(); host.into(list, now.blocks[into], now); return; }
+      const deep = by === undefined && !border(now.blocks, gap, d) ? d[gap] ?? 0 : 0;
+      if (copies && host.does && by === undefined && b.type !== "page") { copyTo(list, gap, deep, column); return; }
+      if (list.length > 1 && by === undefined) { moveAll(list, now, { gap, depth: deep, column }); return; }
       if (by !== undefined) moveAside(b, now, by);
       // (behind the last line of a column it stands in none)
-      else moveTo(b, now, gap, border(now.blocks, gap, d) ? 0 : d[gap] ?? 0, column);
+      else moveTo(b, now, gap, deep, column);
     } });
   // the cursor into a line: at a place, at its "end", or on a selection
   function focusAt(id, where) {
     // (into a table from above: its first cell, from below its last line)
-    const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
-    const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
+    const all = [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].filter(ours);
+    const t = typeof where === "object" ? rowOf(id) : where === "end" ? all.at(-1) : all[0];
     // one inside what is shut is shown first
     const i = now.blocks.findIndex((b) => b.id === id);
     if (i > 0 && rows()[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
-    if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside, [data-id="${CSS.escape(id)}"] .pititle`)?.focus(); return; }
+    if (!t) { lineEl(id)?.querySelector(".pinside, .pititle")?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
     const n = where === "end" ? t.textContent.length : Math.min(where, t.textContent.length);
     select(t, { start: n, end: n });
+  }
+  // the cursor on the line under one that takes no words, such as a file: the
+  // next one, or a new one
+  function below(b) {
+    const i = now.blocks.indexOf(b), next = now.blocks[near(now, i, 1)];
+    if (next && rowOf(next.id) && columnOf(next, now) === columnOf(b, now)) { focusAt(next.id, 0); return; }
+    const d = depths(now.blocks), nb = addLine(now, behind(d, i), b);
+    setDepth(nb, d[i]);
+    redraw(now, nb.id, 0);
   }
   // the lines, drawn anew; then the cursor in the line `focus`
   function redraw(mirror, focus, at) {
@@ -954,6 +1255,8 @@ export function editor(host) {
     body.replaceChildren(...aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
     if (field?.isConnected && !focus) field.focus();
     nest(mirror);
+    many?.drawn();
+    host.drawn?.();
     if (focus) focusAt(focus, at);
     // (last: it goes by the line that has the cursor now)
     grip.drawn();
@@ -970,6 +1273,8 @@ export function editor(host) {
     marksHas,
     becomes: (b) => becomes(b, now),
     put: putMark,
+    pages: (on) => (host.named ? { named: host.named, onpage: (page) => host.linked(on, page, now) } : null),
+    talk: (on) => host.acts?.comment && (() => host.acts.comment(on.b, now, on)),
     chosen() {
       const text = document.activeElement?.closest(".txt"), b = text && body.contains(text) && lineOf(text);
       const at = b && !composing && selection(text);
@@ -979,13 +1284,13 @@ export function editor(host) {
   editors.set(body, me);
   bar.ready().catch(fail);
 
-  return { holder: grip.holder, body, tail, redraw, line: blockEl, aside, columnOf, setColumn,
+  return { holder: grip.holder, body, tail, redraw, dropLine, line: blockEl, aside, columnOf, setColumn,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
-    focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
-    closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,
+    focusAt, below, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink, ask, putHere,
+    closeMenu: closeSlash, sweep: (e) => many?.sweep(e), shutBar: bar.shut, composing: () => composing,
     // the cursor or the selection, and the line it is in
     cursor() {
-      const block = document.activeElement?.closest("[data-id]")?.dataset.id, text = block && body.contains(document.activeElement) && rowOf(block);
+      const block = document.activeElement?.closest("[data-id]")?.dataset.id, text = block && ours(document.activeElement) && rowOf(block);
       return text ? { block, ...selection(text) } : undefined;
     } };
 }

@@ -25,6 +25,7 @@ pub mod entitlement;
 pub mod fleet;
 pub mod games;
 pub mod jobs;
+pub mod moves;
 pub mod network;
 pub mod oidc;
 pub mod owner;
