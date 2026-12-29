@@ -339,7 +339,7 @@ function phraseList() {
     say.hidden = !seen.voice.can;
     if (yours === seen.choices.yours) return;
     yours = seen.choices.yours;
-    list.replaceChildren(...phrasesFor(yours).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) },
+    list.replaceChildren(...phrasesFor(yours).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
       el("span", { text: p[0] }), el("span", { lang: other(), text: p[1] }))));
   } };
 }
