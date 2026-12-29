@@ -52,6 +52,7 @@ MAY = {
         SPENT: "not_taken taken",
     },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
+    "app/device/src/box_keys.rs": {"a conflict copy read whole, once the file has every key in it": "join_box_keys"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
     "app/device/src/devkey.rs": {
         "Passwords' keys for this device's apps, made again when gone: only once this PIN opened the device key and not them, and no unfinished entry or password made lately is sealed with them": "passwords_out",
