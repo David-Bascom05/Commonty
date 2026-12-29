@@ -103,19 +103,19 @@ pub fn only(own: &[&Path]) -> io::Result<()> {
 
 /// The system's own folders in `/`. Any other there may be a disk of the
 /// person's (`/data`), or show their home again (`/sysroot`), and stays shut
-const ROOT: &[&str] = &["bin", "dev", "etc", "gnu", "lib", "lib32", "lib64", "libx32", "nix", "opt", "proc", "run", "sbin", "snap", "sys", "tmp", "usr", "var"];
+const ROOT: &[&str] = &["bin", "dev", "etc", "gnu", "lib", "lib32", "lib64", "libx32", "nix/store", "opt", "proc", "run", "sbin", "snap", "sys", "tmp", "usr", "var"];
 /// where other disks are, and other people's computers and phones
 const DISKS: &[&str] = &["/mnt", "/media", "/srv", "/run/media"];
 
 // all under `at` (or only what is named) but `shut`, and what holds one of
 // `homes`: that is out as a whole. By their real names, since a rule is of the folder a link leads to
 fn beside(at: &Path, only: Option<&[&str]>, shut: &[PathBuf], homes: &[PathBuf], out: &mut Vec<PathBuf>) -> io::Result<()> {
-    for d in std::fs::read_dir(at)? {
-        let d = d?;
-        if only.is_some_and(|o| !o.iter().any(|n| d.file_name() == *n)) {
-            continue;
-        }
-        let Ok(real) = std::fs::canonicalize(d.path()) else { continue };
+    let all = match only {
+        Some(o) => o.iter().map(|n| at.join(n)).collect(),
+        None => std::fs::read_dir(at)?.map(|d| Ok(d?.path())).collect::<io::Result<Vec<_>>>()?,
+    };
+    for d in all {
+        let Ok(real) = std::fs::canonicalize(d) else { continue };
         if shut.iter().any(|s| real.starts_with(s)) || homes.iter().any(|h| h.starts_with(&real)) {
             continue;
         }
@@ -205,17 +205,20 @@ mod tests {
     #[test]
     fn a_strangers_page_has_no_disk_and_no_home() {
         let t = std::env::temp_dir().join(format!("beside-{}", std::process::id()));
-        for d in ["usr", "mnt/disk", "run/media/ann/stick", "run/user/1000/gvfs/share", "run/user/1000/wayland", "run/dbus", "home/ann", "data/ann", "disk/films"] {
+        for d in ["usr", "mnt/disk", "run/media/ann/stick", "run/user/1000/gvfs/share", "run/user/1000/wayland", "run/dbus", "home/ann", "data/ann", "disk/films", "nix/store/a", "nix/var/nix"] {
             std::fs::create_dir_all(t.join(d)).unwrap();
         }
         std::os::unix::fs::symlink(t.join("mnt"), t.join("disks")).unwrap();
         let t = std::fs::canonicalize(t).unwrap();
         let of = |all: &[&str]| all.iter().map(|d| t.join(d)).collect::<Vec<_>>();
-        let mut open = vec![];
-        beside(&t, Some(ROOT), &of(&["mnt", "media", "run/media", "run/user/1000/gvfs"]), &of(&["home", "data/ann"]), &mut open).unwrap();
+        let open = |t: &Path, shut: &[PathBuf], homes: &[PathBuf]| {
+            let mut open = vec![];
+            beside(t, Some(ROOT), shut, homes, &mut open).map(|_| open)
+        };
+        let mut open = open(&t, &of(&["mnt", "media", "run/media", "run/user/1000/gvfs"]), &of(&["home", "data/ann"])).unwrap();
         open.sort();
         std::fs::remove_dir_all(&t).unwrap();
-        assert_eq!(open, of(&["run/dbus", "run/user/1000/wayland", "usr"]));
+        assert_eq!(open, of(&["nix/store", "run/dbus", "run/user/1000/wayland", "usr"]));
     }
 
     #[test]
