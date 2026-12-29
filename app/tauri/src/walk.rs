@@ -431,7 +431,7 @@ fn opened(id: &str) -> Result<Value, String> {
     }
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "pictures": pictures, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "unsubscribeMail": null, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "pictures": pictures, "conversation": earlier,
         "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
         "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),

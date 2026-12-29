@@ -1115,8 +1115,12 @@ function drawMessage() {
   const { to = [], cc = [], bcc = [] } = m.people ?? {};
   // a mailing says itself where it is left. Not offered where nobody vouches for
   // the sender, nor in Spam: there it tells who sent it that the mail is read
-  if (Number.isInteger(m.unsubscribe) && !e.member && !e.sent && !e.spam && !e.spoofed && e.label === "verified")
-    badges.push(el("c-button", { label: "Unsubscribe", variant: "quiet", size: "tiny", onclick: () => askOpen(m.unsubscribe, m) }));
+  const vouched = !e.member && !e.sent && !e.spam && !e.spoofed && e.label === "verified";
+  const leave = (onclick) => el("c-button", { label: "Unsubscribe", variant: "quiet", size: "tiny", onclick });
+  if (Number.isInteger(m.unsubscribe) && vouched)
+    badges.push(leave(() => askOpen(m.unsubscribe, m)));
+  // or by a mail, once mail goes to people outside: the person sees it, and sends it
+  else if (m.unsubscribeMail && outward.on && vouched) badges.push(leave(() => go("compose", { ...m.unsubscribeMail, body: m.unsubscribeMail.body || "Unsubscribe", subject: m.unsubscribeMail.subject || "Unsubscribe", title: "Unsubscribe" })));
   // to one, the whole address; to several, their names
   const whom = to.length + cc.length + bcc.length > 1
     ? [to.join(", "), cc.length && `Cc ${cc.join(", ")}`, bcc.length && `Bcc ${bcc.join(", ")}`].filter(Boolean).join(" · ") : full(e.to);
@@ -1845,7 +1849,7 @@ function writer(p, over, under = null) {
     const groups = () => mailDo({ do: "groups" });
     for (const f of [to, cc, bcc]) suggest(f, asked, groups);
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", autocapitalize: "sentences", enterKeyHint: "next", value: p.subject ?? "" });
-    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autocapitalize: "sentences", autofocus: Boolean(p.to) });
+    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autocapitalize: "sentences", value: p.body ?? "", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
     // the person's own emoji in the text, drawn: the text has their names
     const pictured = el("div", { className: "pictured", role: "group", ariaLabel: "Your emoji in this mail", hidden: true });
@@ -1883,7 +1887,7 @@ function writer(p, over, under = null) {
     const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers, goes });
     // the signature it was given: with nothing but that, nothing is written yet
     let signed = "";
-    const bare = (words) => !words.trim() || words === signed;
+    const bare = (words) => !words.trim() || words === signed || words === p.body;
     const sign = () => {
       if (p.draft || stamp || mine.closed || !signature || body.value) return;
       signed = body.value = `\n\n${signature}`;
@@ -2092,6 +2096,8 @@ function writer(p, over, under = null) {
       try {
         // without them it does not go: what is wrong is said here
         if (await adding === false || filesOf) return;
+        // sent as it was given: saved first all the same, as any other
+        if (p.body && !typed) changed();
         await atOnce();
         const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here

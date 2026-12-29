@@ -1110,6 +1110,9 @@ pub struct MailMessage {
     pub links: Vec<String>,
     /// which of `links` a mailing is left by (message::Shown)
     pub unsubscribe: Option<usize>,
+    /// or the mail it is left by, when it came to the member's own address:
+    /// written from there, one that came to an alias would give that away
+    pub unsubscribe_mail: Option<crate::message::LeaveMail>,
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,

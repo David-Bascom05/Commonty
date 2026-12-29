@@ -43,7 +43,7 @@ const APP = `(() => {
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
       pictures: a.do === "pictures" && { html: window.__html.replace("Words", "Drawn"), blocked: 1, came: window.__came ?? 2 },
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: 0,
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: window.__leave ? null : 0, unsubscribeMail: window.__leave,
         token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : a.id === "30" ? window.__pictures ?? 0 : 0, pictures: a.id === "30" ? window.__pictures ?? 0 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
@@ -268,6 +268,31 @@ await look({
       await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "Unsubscribe does not ask first");
       await p.run(`document.querySelector(".ask-open .go").click()`);
       await see(`window.__mail.some((a) => a.do === "openLink" && a.id === "30" && a.index === 0)`, "Unsubscribe does not open the link");
+      // one that takes a mail only: the mail is shown, and goes as any other. Not offered while none goes outside
+      await p.run(`window.__leave = { to: "off@shop.example", subject: "leave 7", body: "" }`);
+      await row("1");
+      await row("30");
+      await see(`document.querySelector(".html-body, .text-body") && window.__mail.at(-1).id === "30" && !${leave}`, "Unsubscribe is offered where no mail can go");
+      await p.run(`window.__outside = { on: true, stopped: null, most: 4, known: true, mails: [] }`);
+      await mail();
+      await row("1");
+      await row("30");
+      await see(`Boolean(${leave})`, "a mailing left by a mail has no Unsubscribe");
+      const drafted = `window.__mail.filter((a) => a.do === "draftSave").length`, had = await p.run(drafted);
+      await p.run(`${leave}?.click()`);
+      await see(`document.querySelector(".compose h1")?.textContent === "Unsubscribe" && document.querySelector("#compose-to").value === "off@shop.example" && document.querySelector("#compose-subject").value === "leave 7" && document.querySelector("#compose-body").value === "Unsubscribe"`, "Unsubscribe does not show the mail it would send");
+      await mail();
+      if (await p.run(drafted) !== had) found.push("the mail to leave a mailing stays as a draft when it is not sent");
+      await row("30");
+      await see(`Boolean(${leave})`, "a mailing left by a mail has no Unsubscribe");
+      await p.run(`${leave}?.click()`);
+      await see(`Boolean(document.querySelector(".compose"))`, "Unsubscribe opens no mail");
+      await p.run(`document.querySelector(".compose .send button").click()`);
+      await see(`window.__mail.some((a) => a.do === "sendSoon" && a.confirm) && Boolean(${tells("Sending")})`, "the mail to leave a mailing does not go with its Undo");
+      await p.run(`[...(${tells("Sending")}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Undo")?.click()`);
+      await see(`Boolean(document.querySelector(".compose"))`, "Undo does not bring the mail back");
+      await p.run(`window.__leave = null; window.__outside = null`);
+      await mail();
       await row("2");
       await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
       if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");

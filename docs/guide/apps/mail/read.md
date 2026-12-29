@@ -13,7 +13,7 @@ description: Open messages, view and save attachments, follow links and search.
 - On a computer, open the menu with three dots beside the message's time and pick **Print**, or press `Ctrl + P`.
 - Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
 - On a computer, press `?` to see the keys.
-- **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it.
+- **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it. If the mailing only takes an email for that, it opens the email, ready to send.
 
 ## Attachments
 

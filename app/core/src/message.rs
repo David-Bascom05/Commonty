@@ -102,6 +102,17 @@ pub struct Shown {
     /// which of `links` a mailing says it is left by: its own header's, that no
     /// text of the message has to show
     pub unsubscribe: Option<usize>,
+    /// the mail it is left by, for one that names no web address
+    pub unsubscribe_mail: Option<LeaveMail>,
+}
+
+/// What a mailing asks to be sent by who leaves it. Shown to the person before
+/// it goes: its sender wrote every word
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct LeaveMail {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
 }
 
 /// A piece of a text message: plain, the link `links[link]` (its text is
@@ -633,6 +644,47 @@ fn unsubscribe(m: &mail_parser::Message) -> Option<String> {
     all.split('<').skip(1).find_map(one)
 }
 
+// The first address to write to in the same header (RFC 6068): its subject and
+// its text, and no other of its fields. One that is cut would leave nothing,
+// so what is too long is none
+fn unsubscribe_mail(m: &mail_parser::Message) -> Option<LeaveMail> {
+    let all: String = m.header_raw("List-Unsubscribe")?.chars().filter(|c| !c.is_whitespace()).take(8192).collect();
+    let one = |s: &str| {
+        let (scheme, rest) = s.split_once('>')?.0.split_once(':')?;
+        let (to, fields) = rest.split_once('?').unwrap_or((rest, ""));
+        let to = unescaped(to)?;
+        let (who, domain) = to.split_once('@')?;
+        let plain = |s: &str, more: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+        if !scheme.eq_ignore_ascii_case("mailto") || to.len() > 254 || !plain(who, ".!#$%&'*+/=?^_`{|}~-") || !plain(domain, ".-") || !domain.contains('.') {
+            return None;
+        }
+        let mut mail = LeaveMail { to, ..LeaveMail::default() };
+        for (name, value) in fields.split('&').filter_map(|f| f.split_once('=')) {
+            let value = || unescaped(value).map(|v| v.replace("\r\n", "\n")).filter(|v| v.len() <= 2000);
+            if name.eq_ignore_ascii_case("subject") {
+                mail.subject = value().filter(|v| !v.chars().any(char::is_control))?;
+            } else if name.eq_ignore_ascii_case("body") {
+                mail.body = value().filter(|v| !v.chars().any(|c| c.is_control() && c != '\n'))?;
+            }
+        }
+        Some(mail)
+    };
+    all.split('<').skip(1).find_map(one)
+}
+
+// %20 and its like; None when that is no text
+fn unescaped(s: &str) -> Option<String> {
+    let (b, mut out, mut i) = (s.as_bytes(), Vec::with_capacity(s.len()), 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().filter(|h| h.iter().all(u8::is_ascii_hexdigit));
+        match hex.and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()) {
+            Some(byte) => { out.push(byte); i += 3; }
+            None => { out.push(b[i]); i += 1; }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// What the inbox shows of a message
 pub fn show(raw: &[u8]) -> Shown {
     show_with(raw, &HashMap::new())
@@ -724,6 +776,8 @@ pub fn show_with(raw: &[u8], fetched: &HashMap<String, String>) -> Shown {
     if let Some(link) = unsubscribe(&m) {
         shown.unsubscribe = Some(shown.links.len());
         shown.links.push(link);
+    } else {
+        shown.unsubscribe_mail = unsubscribe_mail(&m);
     }
     for (_, cid, data) in own {
         shown.emoji.push(data);
