@@ -743,8 +743,14 @@ fn a_passkey_made_is_kept_first() {
     let asked = api.screen(&json!({ "do": "passkeys", "origin": "https://library.example", "rp": "library.example", "allow": [v["id"]] })).unwrap();
     assert_eq!(asked["logins"][0]["id"], id.as_str());
     assert!(ask(json!({ "have": [v["id"]] })).is_err(), "it has it already");
-    // not the login that was shown; not for a name above it: nothing is kept
-    assert!(ask(json!({ "id": "new" })).is_err() && ask(json!({ "origin": "https://www.library.example" })).is_err());
+    // not the login that was shown; not for another site's name, one under its
+    // own, or one that others have names under: nothing is kept
+    assert!(ask(json!({ "id": "new" })).is_err());
+    for (origin, rp) in [("https://evil.example", "library.example"), ("https://library.example", "www.library.example"), ("https://library.example", "example"), ("https://library.github.io", "github.io")] {
+        for what in ["newPasskey", "makePasskey"] {
+            assert!(ask(json!({ "do": what, "origin": origin, "rp": rp })).unwrap_err().contains("may not"), "{what}: {origin} for {rp}");
+        }
+    }
     assert_eq!((logins().len(), logins()[0]["login"]["fido2Credentials"].as_array().unwrap().len()), (1, 1));
     // the person proven: by the PIN for this very request
     let ben = |challenge: &str| ask(json!({ "user": "ben", "id": "new", "verify": true, "challenge": challenge }));
@@ -772,6 +778,9 @@ fn a_passkey_made_is_kept_first() {
     assert!(make()["ask"].is_object(), "the PIN to sign in, used to make one");
     yes("passkey");
     assert!(sign()["signature"].is_string());
+    // from a page under the site, for the site: the PIN's question names what it is for
+    let www = ask(json!({ "origin": "https://www.library.example", "user": "cat", "id": "new", "verify": true })).unwrap();
+    assert_eq!(www["ask"]["site"], "library.example");
 }
 
 // a passkey (extension.md): only the site itself or one under its name is

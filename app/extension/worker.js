@@ -594,6 +594,6 @@ function passkey(p, token) {
     }
   });
   const host = new URL(k.site).hostname.replace(/^www\./, "");
-  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: new URL(k.site).hostname }); // the very name it is for
+  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host: k.ask.rp, by: new URL(k.site).hostname }); // the name it is for, which the app has held against the site
   say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host });
 }

@@ -188,7 +188,7 @@ impl StandIn {
                 let into = into.unwrap_or_else(|| fit::fresh(&page, "", want.user, ""));
                 let proved = asked.take(now, id, &passkey::once("newPasskey", &page.host, want.challenge), what);
                 if (a["verify"] == true || fit::asks(&into)) && !proved {
-                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": want.rp } }));
                 }
                 let (mut r, answer) = passkey::make(into, &want, proved, "2026-12-26T00:00:00.000Z")?;
                 match items.iter().position(|x| x["id"] == id) {
@@ -198,7 +198,7 @@ impl StandIn {
                         items.push(r);
                     }
                 }
-                println!("made a passkey {} {id}", page.host);
+                println!("made a passkey {} {id}", want.rp);
                 Ok(answer)
             }
             Some(what @ ("passkeys" | "passkey")) => {
