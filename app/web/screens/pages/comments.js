@@ -17,7 +17,7 @@ export function comments({ ask, fail, flush }) {
   // the words of open threads, marked where they are now
   const lit = globalThis.CSS?.highlights && typeof Highlight === "function" ? new Highlight() : null;
   if (lit) CSS.highlights.set("commented", lit);
-  const textOf = (v, id) => v.ed.body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
+  const textOf = (v, id) => v.ed.rowOf(id);
   const now = (v, t) => { const text = t.at && textOf(v, t.block); return text && near(text.textContent, t.stood, t.at[0]); };
   function light(v) {
     lit?.clear();

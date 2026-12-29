@@ -130,6 +130,12 @@
 .pages-screen .plocked { display: flex; align-items: center; gap: 6px; }
 .pages-screen .pstar[aria-pressed="true"] .icon { color: var(--amber); }
 .pages-screen .pinset { display: block; padding: 10px 0; }
+/* lines that stand in several places: what is synced has a line beside it */
+.pages-screen .psynced { display: block; margin-top: 6px; }
+.pages-screen .psynced .syhead { display: flex; margin-left: -8px; }
+.pages-screen .psynced .syname { color: var(--ink-4); }
+.pages-screen .sybox { padding-left: 26px; }
+.pages-screen .psynced.shows { border-left: 2px solid var(--edge); padding-left: 10px; }
 .pages-screen .pihead { display: flex; align-items: center; gap: 8px; }
 .pages-screen .pititle { flex: 1; min-width: 0; outline: 0; font: 700 var(--t-lg)/1.35 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
 .pages-screen .pititle:empty::before { content: attr(data-placeholder); color: var(--ink-4); }

@@ -296,6 +296,8 @@ impl Pages {
     fn read_for(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
         if a["window"] != true { return self.read(page); }
+        // (one whose lines are shown in another is not the one looked at)
+        let last = self.last.clone();
         let id = unhex(page).ok_or("not a page")?;
         let keep: Vec<DocId> = a["keep"].as_array().into_iter().flatten().filter_map(|k| unhex(k.as_str()?)).collect();
         self.views.retain(|k, _| *k == id || keep.contains(k));
@@ -322,6 +324,7 @@ impl Pages {
         let views = self.views.entry(id).or_default();
         views.push(View { n, doc: None });
         out["drawn"] = json!(n);
+        if a["part"] == true { self.last = last; }
         Ok(out)
     }
 
