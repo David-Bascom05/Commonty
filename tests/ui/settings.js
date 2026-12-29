@@ -56,6 +56,24 @@ const TESTS = {
     await press("Make public", document.querySelector(".c-popup"));
     must(p.asked("setPublic").length === 1, "not made public after yes");
   },
+  async "deleting one of two with one name asks about both"() {
+    const remove = (_, both) => { if (!both) throw new Error("an earlier repository of this name is still stored, made by a device you removed. It would be deleted too: nothing was deleted"); return {}; };
+    const p = await page("danger", { remove });
+    const all = () => [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length);
+    await press("Delete this repository").catch(() => press("Delete"));
+    type_("Type ann/garden", "ann/garden");
+    await settle();
+    all().filter((b) => b.textContent.trim() === "Delete" && !b.disabled).at(-1).click();
+    await settle();
+    const popup = () => document.querySelector(".c-popup");
+    must(popup()?.textContent.includes("earlier repository with the same name") && popup().textContent.includes("Nothing is deleted yet"), `asks: ${popup()?.textContent}`);
+    await press("Cancel", popup());
+    must(p.asked("remove").length === 1 && !p.went.length, "deleted after Cancel");
+    all().filter((b) => b.textContent.trim() === "Delete" && !b.disabled).at(-1).click();
+    await settle();
+    await press("Delete both", popup());
+    must(p.asked("remove").at(-1)[2] === true && p.went.length === 1, "not deleted after yes");
+  },
   async "making it private needs no question and says what stays"() {
     const p = await page("access", { repo: { public: true } });
     await press("Make private");
@@ -91,6 +109,36 @@ const TESTS = {
     await press("Make private");
     await press("Make private without them", document.querySelector(".c-popup"));
     must(p.asked("setPublic").at(-1).at(-1) === true, `sent ${JSON.stringify(p.asked("setPublic"))}`);
+  },
+  async "a name and going public that wait are said, and taken back"() {
+    let p = await page("general", { rename: () => ({ name: "garden", coming: { name: "orchard", public: false, said: null } }) });
+    type("Name", "orchard");
+    await press("Rename");
+    must(p.toasts.length === 0 && p.went.length === 1, `said ${p.toasts}, went ${p.went.length} times`);
+    p = await page("general", { repo: { coming: { name: "orchard", public: false, said: null } }, rename: () => ({ name: "garden" }) });
+    must(setting("Name").textContent.includes("Becomes orchard once your other device has sent the rest."), setting("Name").textContent);
+    await press("Rename");
+    must(p.asked("rename").length === 1, "the name it has cannot be kept");
+    p = await page("general", { repo: { coming: { name: "orchard", public: false, said: "It keeps its name." } } });
+    must(setting("Name").textContent.includes("Not yet orchard: It keeps its name."), setting("Name").textContent);
+    p = await page("access", { repo: { coming: { name: null, public: true, said: null } } });
+    must(box.textContent.includes("Becomes public once") && !button("Make public"), box.textContent);
+    await press("Keep it private");
+    must(p.asked("setPublic")[0]?.[2] === false, "not taken back");
+    must(p.toasts[0] === "Stays private", `said ${p.toasts}`);
+  },
+  async "going public that waited too long is asked again"() {
+    const coming = { name: null, public: true, said: null, again: true, commits: 2 };
+    let p = await page("access", { repo: { coming } });
+    must(box.textContent.includes("still private. 2 commits were added since.") && button("Keep it private"), box.textContent);
+    await press("Make public");
+    must(p.asked("setPublic").length === 0, "made public without asking");
+    const popup = document.querySelector(".c-popup");
+    must(popup.textContent.includes("2 commits were added since. The whole history"), popup.textContent);
+    await press("Make public", popup);
+    must(p.asked("setPublic")[0]?.[2] === true, "not made public after yes");
+    p = await page("access", { repo: { coming: { ...coming, commits: null } } });
+    must(!box.textContent.includes("added since"), box.textContent);
   },
   async "rename is sent once while it runs"() {
     let done;

@@ -183,7 +183,7 @@ pub fn intake(
     let signers_of = |k: &Key| -> Signers {
         match spaces.get(k) {
             Some(s) => signers_in(s.as_ref(), k),
-            None => Signers { owner: [0; 32], root: None, devices: vec![] },
+            None => Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() },
         }
     };
     // what was kept before, opened again (a revoked device's go)
