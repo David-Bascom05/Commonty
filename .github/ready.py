@@ -2,7 +2,8 @@
 """Whether this branch is ready to be sent: the faults that turn a group red and
 that a computer finds in minutes. Only what the changes since main touch is
 looked at; the walk, the VM tests and each crate's own tests stay the author's
-and CI's.
+and CI's. The scripts' tests, the pages' rules among them, run a second time on
+this branch joined with the tip that is to land next.
   python3 .github/ready.py
 Red: exits 1 and shows what each red check said. Tests: .github/tests/test_ready.py"""
 import importlib.util
@@ -101,10 +102,40 @@ def own_target(root, asked, worktrees):
     return asked, f"{asked} holds a build of {others[0]}: delete it and run this again" if others else None
 
 
-def run(name, command, env, red):
+def tip(git):
+    """The branch where what lands next is joined, and its commit: the newest handoff/tip-<n>; none, or one that is in here: None"""
+    for line in git("ls-remote", "--sort=-v:refname", "origin", "refs/heads/handoff/tip-*").splitlines()[:1]:
+        sha, name = line.split("\t")
+        git("fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", sha)
+        return (name.removeprefix("refs/heads/"), sha) if git("rev-list", "--count", f"HEAD..{sha}") != "0" else None
+
+
+def joined(git, sha, to):
+    """This branch and that commit merged, in a folder of its own; or the files they do not merge in.
+    What each may do alone can be too much together: a page's rule counts what
+    is there, and two changes that each kept to its number went over it (2026-12-29)"""
+    said = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", sha], cwd=units.ROOT, capture_output=True, text=True)
+    if not said.stdout:
+        raise SystemExit(f"git merge-tree: {said.stderr.strip()}")
+    tree, *files = said.stdout.splitlines()
+    if said.returncode:
+        return files or ["(git names no file)"]
+    commit = git("-c", "user.name=ready.py", "-c", "user.email=ready@localhost", "commit-tree", tree, "-p", "HEAD", "-p", sha, "-m", "Joined to be tried")
+    git("worktree", "add", "-q", "--detach", to, commit)
+    return []
+
+
+def scripts(root):
+    """Every one of the scripts' tests but this script's own, in two lines side by side, the pages' rules by themselves"""
+    found = sorted(p.stem for p in Path(root, ".github/tests").glob("test_*.py"))
+    pages = [t for t in found if t == "test_web"]
+    return [pages, [t for t in found if t not in (*pages, "test_ready")]]
+
+
+def run(name, command, env, red, cwd=units.ROOT):
     began = time.monotonic()
     try:
-        r = subprocess.run(command, cwd=units.ROOT, env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        r = subprocess.run(command, cwd=cwd, env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         said, ok = r.stdout, r.returncode == 0
     except OSError as e:
         said, ok = f"not checked: {e}", False
@@ -141,11 +172,19 @@ def main():
         subprocess.run(["rustup", "target", "add", ANDROID], stderr=subprocess.DEVNULL, check=False)
         beside, cargo = checks(windows.changed(), tmp)
         threads = [threading.Thread(target=run, args=(*c, red)) for c in beside]
+        both, name, sha = f"{tmp}/joined", *(tip(git) or (None, None))
+        if name and (apart := joined(git, sha, both)):
+            print(f"not tried together with {name} ({sha[:9]}): they do not merge, in {', '.join(apart)}", flush=True)
+        elif name:
+            for what, some in zip(("the pages' rules", "the scripts' other tests"), scripts(both)):
+                threads.append(threading.Thread(target=run, args=(f"{what}, joined with {name} ({sha[:9]})", [sys.executable, "-B", "-m", "unittest", *some], {}, red, f"{both}/.github/tests")))
         threads.append(threading.Thread(target=lambda: [run(*c, red) for c in cargo]))
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+        if os.path.isdir(both):
+            git("worktree", "remove", "--force", both)
     for name, said in red:
         print(f"\n=== {name}\n" + "\n".join(said.splitlines()[-40:]))
     print(f"\n{'not ready' if red else 'ready'}: {git('rev-parse', 'HEAD')}")

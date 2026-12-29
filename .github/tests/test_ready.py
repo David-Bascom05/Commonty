@@ -98,6 +98,38 @@ class Ready(unittest.TestCase):
         self.assertIn("not checked", red[1][1])
         self.assertRegex(out.getvalue(), r"ok  good .*\nRED bad .*\nRED none ")
 
+    def test_the_tip_is_tried_with_this_branch(self):
+        # each alone keeps to the number that both together go over
+        with tempfile.TemporaryDirectory() as d:
+            here, sh = Path(d, "here"), lambda *a, at="here": ready.subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *a], cwd=Path(d, at), check=True, capture_output=True, text=True).stdout.strip()
+            sh("init", "-q", "--bare", "-b", "main", "far", at=".")
+            sh("clone", "-q", "far", "here", at=".")
+            def put(branch, start, **files):
+                sh("checkout", "-q", "-B", branch, *start)
+                for name, text in files.items():
+                    (here / name).write_text(text)
+                sh("add", "-A"); sh("commit", "-qm", branch); sh("push", "-q", "origin", branch)
+                return sh("rev-parse", "HEAD")
+            main = put("main", [], a="1\n", b="1\n")
+            self.assertIsNone(ready.tip(sh))
+            put("handoff/tip-9", [main], b="9\n")
+            newest = put("handoff/tip-10", [main], b="10\n")
+            put("mine", [main], a="2\n")
+            self.assertEqual(ready.tip(sh), ("handoff/tip-10", newest))
+            with mock.patch.object(ready.units, "ROOT", here):
+                self.assertEqual(ready.joined(sh, newest, f"{d}/both"), [])
+                self.assertEqual([Path(d, "both", f).read_text() for f in "ab"], ["2\n", "10\n"])
+                self.assertEqual((here / "b").read_text(), "1\n")
+                put("mine", [], b="3\n")
+                self.assertEqual(ready.joined(sh, newest, f"{d}/apart"), ["b"])
+            sh("checkout", "-q", newest)
+            self.assertIsNone(ready.tip(sh))  # it is in here already
+
+    def test_every_script_test_runs_on_the_join(self):
+        first, rest = ready.scripts(GITHUB.parent)
+        self.assertEqual(first, ["test_web"])
+        self.assertEqual({*first, *rest, "test_ready"}, {p.stem for p in (GITHUB / "tests").glob("test_*.py")})
+
     def test_it_ends_as_its_checks_do(self):
         for code, word in ((0, "\nready: "), (1, "\nnot ready: ")):
             one = [("one", [sys.executable, "-c", f"import os; exit({code} if os.environ['CARGO_TARGET_DIR'] == '{GITHUB.parent}/target' else 2)"], {})]

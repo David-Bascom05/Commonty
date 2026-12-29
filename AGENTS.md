@@ -38,7 +38,8 @@ They come from David; follow them unless he says otherwise in the conversation.
   failed job to get past it, and never loosen a budget or add retries.
 - Never remove or weaken a test.
 - Before sending a head: `python3 .github/ready.py`, on a commit with main merged in. It
-  checks what your branch touches (door test, lints, Cargo.nix); send nothing it calls red.
+  checks what your branch touches (door test, lints, Cargo.nix) and the pages' rules, these
+  joined with the next tip too; send nothing it calls red.
 - The Rust is `rust-toolchain.toml`'s, here and on GitHub. Raise it in a commit of its own.
 - Each unit states its promises (its public interface and contract tests);
   changing a promise means its dependents are tested too (docs/design/ci.md).
