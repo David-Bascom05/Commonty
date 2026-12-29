@@ -48,6 +48,8 @@ export function holidaySection(section) {
   const part = section("Holiday notice"), rows = part.lastChild;
   part.hidden = true;
   const draw = (h) => {
+    // nothing is known of such notices: none is offered
+    if (!h) { part.hidden = true; return; }
     part.hidden = !(h.able || (h.able === null && h.on));
     const row = el("c-row", { icon: "calendar", title: h.on ? state(h) : "Off", meta: h.on ? h.text.split("\n").map((l) => l.trim()).filter(Boolean).join(", ") : "Whoever writes to you is told that you are away",
       action: h.on ? "Edit" : "Write", onaction: () => holidayPopup(h, look) });
@@ -55,7 +57,7 @@ export function holidaySection(section) {
     rows.replaceChildren(row);
   };
   const look = async () => {
-    try { draw(await ask({ do: "holiday" })); } catch (e) { fail(e); return; }
+    try { draw(await ask({ do: "holiday" })); } catch (e) { rows.replaceChildren(el("c-notice", { tone: "warn", failure: e })); part.hidden = false; return; }
     // no connection: what is here stands, and the service hears of it later
     try { draw(await ask({ do: "holiday", ask: true })); } catch (e) { console.error("mail: the holiday notice, no answer", e); }
   };
@@ -67,7 +69,7 @@ export function holidaySection(section) {
 export async function holidayLine(line) {
   let h;
   try { h = await ask({ do: "holiday" }); } catch (e) { console.error("mail: the holiday notice is not read", e); return; }
-  const on = h.on && h.from * 1000 <= Date.now();
+  const on = h?.on && h.from * 1000 <= Date.now();
   line.hidden = !on;
   line.replaceChildren(...(on ? [el("span", { text: `Holiday notice on until ${last(h)}` }), el("c-button", { label: "Turn off", size: "tiny", variant: "secondary", onclick: () => off(() => holidayLine(line)) })] : []));
 }

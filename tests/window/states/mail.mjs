@@ -140,6 +140,7 @@ const APP = `(() => {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
       if (window.__fails === args.action.do) return Promise.reject(window.__why);
+      if (args.action.do in (window.__blank ?? {})) return window.__blank[args.action.do] ? Promise.reject(window.__blank[args.action.do]) : Promise.resolve(null);
       if (window.__held === args.action.do) return new Promise((answer, refuse) => { window.__answer = (why) => (why ? refuse(why) : answer(structuredClone(answers.mail(args.action)))); });
       if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
@@ -660,6 +661,17 @@ await look({
       await see(listed(2, "Groups"), "a group is not deleted");
       await undoes();
       await see(listed(3, "Groups"), "Undo does not bring a group back");
+      // a part of the settings with no answer, or one that cannot be read, takes none of the others along
+      const settled = async (what, is, words) => {
+        await p.run(`window.__blank = ${JSON.stringify(what)}; import("./app.js").then((m) => m.go("mail")).then(() => import("./app.js")).then((m) => m.go("mailSettings"))`);
+        await see(is, words);
+      };
+      const titles = `[...document.querySelectorAll("c-settings .sect")].filter((s) => s.checkVisibility()).map((s) => s.querySelector("h2, h3")?.textContent.trim())`;
+      const others = `["Your addresses", "Filters", "Signature", "Bring in old email", "On this device"].every((t) => ${titles}.includes(t))`;
+      await settled({ holiday: null }, `${others} && !${titles}.includes("Holiday notice") && !document.querySelector("c-settings c-notice:not([hidden])")`, "with no answer about the holiday notice the settings do not stand");
+      await settled({ holiday: "it is damaged", rules: "it is damaged", signature: "it is damaged" }, `${others} && ${titles}.includes("Holiday notice") && [...document.querySelectorAll("c-settings c-notice:not([hidden])")].filter((n) => n.textContent.includes("it is damaged")).length === 3`, "a part of the settings that cannot be read takes others along, or does not say so");
+      await settled(null, `${others} && ${titles}.includes("Holiday notice") && !document.querySelector("c-settings c-notice:not([hidden])")`, "the settings do not come back");
+      await p.run("document.querySelectorAll('.c-toast').forEach((t) => t.remove())");
       // the holiday notice: written, over the inbox while it is on, and off again
       const away = `${rowsOf("Holiday notice")}[0]`, inAway = (name) => p.run(`[...${away}.querySelectorAll("button")].find((b) => b.textContent === "${name}").click()`);
       await inAway("Write");

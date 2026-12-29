@@ -117,7 +117,7 @@ async function signature() {
         el("c-row", { icon: "pen", title: s.text ? "Under new emails" : "No signature", meta: inLine(s.text), action: s.text ? "Edit" : "Write", onaction: () => signaturePopup(s.text, draw) }),
         ...s.copies.map((c) => el("c-row", { icon: "copy", title: `From another device, ${when(c.at)}`, meta: inLine(c.text),
           end: el("span", { className: "two-acts" }, does({ do: "signatureSave", text: c.text }, "Use", "secondary"), does({ do: "signatureDrop", text: c.text }, "Delete", "quiet")) })));
-    } catch (e) { fail(e); }
+    } catch (e) { part.lastChild.replaceChildren(el("c-notice", { tone: "warn", failure: e })); }
   };
   await draw();
   return part;
@@ -177,6 +177,17 @@ async function drawn(title, rows) {
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await drawn("Filters", filterRows), await drawn("Groups", groupRows), await signature(), holidaySection(section), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+// one part that cannot be read says so in its place, and the others stand
+async function stands(title, part) {
+  try { return await part(); } catch (e) { return section(title, el("c-notice", { tone: "warn", failure: e })); }
+}
+
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), ...await Promise.all([
+  stands("Filters", () => drawn("Filters", filterRows)),
+  stands("Groups", () => drawn("Groups", groupRows)),
+  stands("Signature", signature),
+  stands("Holiday notice", () => holidaySection(section)),
+  stands("Bring in old email", async () => section("Bring in old email", ...await oldMail())),
+  stands("On this device", async () => section("On this device", await opened()))])] });
 
 export const screens = { mailSettings };
