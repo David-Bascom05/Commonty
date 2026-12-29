@@ -41,10 +41,13 @@ crate::access: impl Users :: pub fn everybody_knows(&self, record: &Key, kind: c
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn invites(&self) -> Result<bool, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::away: pub const LATER: &str
 crate::away: pub const MARK: &str
 crate::away: pub fn asking(what: &str, e: &ureq::Error) -> String
+crate::away: pub fn for_now(e: &str) -> bool
 crate::away: pub fn is(e: &str) -> bool
 crate::away: pub fn no_answer(words: impl std::fmt::Display) -> String
+crate::away: pub fn not_yet(words: impl std::fmt::Display) -> String
 crate::away: pub fn words(e: &str) -> &str
 crate::budget: impl Drop for Before
 crate::budget: pub fn bounded() -> bool
