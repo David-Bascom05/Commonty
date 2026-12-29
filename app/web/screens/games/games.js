@@ -203,7 +203,8 @@ function trashRow(s, again) {
 }
 
 // one setting, by the egg's rules: a choice list, yes and no, a number, a password
-function field(f, value) {
+// (`made`: the server is there, and an empty password field leaves its own as it is)
+function field(f, value, made) {
   const v = value ?? f.default;
   const same = { label: f.label, line: f.help, dataset: { set: f.var } };
   if (f.choices) return el("c-select", { ...same, value: v, options: f.choices.map((c) => ({ value: c })) });
@@ -211,7 +212,7 @@ function field(f, value) {
   const secret = f.kind === "password";
   return el("c-field", { ...same, type: secret ? "password" : f.kind === "number" ? "number" : "text", value: secret ? "" : v,
     autocomplete: secret ? "new-password" : "off", maxlength: f.max_len,
-    placeholder: secret ? (f.required ? "required" : "left empty: one is made for you") : "" });
+    placeholder: secret ? (made ? "left empty: stays as it is" : f.required ? "required" : "left empty: one is made for you") : "" });
 }
 
 function formValues(root) {
@@ -229,7 +230,7 @@ function settingsFields(g, values) {
   const seen = new Set();
   const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
   const more = g.settings.filter((s) => !first.includes(s));
-  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var])));
+  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var], !!values)));
   return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
@@ -476,6 +477,12 @@ function copyable(value, label, more) {
 }
 
 const when = (at) => at ? new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+// a world's time as one looks for it: today's and yesterday's by that name
+const day = (at) => {
+  const d = new Date(at * 1000), back = new Date();
+  const of = ["Today", "Yesterday"].find((_, i) => { if (i) back.setDate(back.getDate() - 1); return d.toDateString() === back.toDateString(); });
+  return of ? `${of}, ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : when(at);
+};
 const size = (b) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / (1 << 20)))} MB`;
 
 // an action whose button waits for it; `done` after it went through
@@ -491,10 +498,10 @@ function doing(label, action, done, quiet = true) {
 let asked = null;
 
 // a destructive action confirmed in place
-function confirmed(key, label, sure, action, done) {
+function confirmed(key, label, sure, action, done, no = "Keep it") {
   const wrap = el("span", { className: "row confirm" });
   const shut = () => { asked = null; wrap.replaceChildren(first); };
-  const keep = btn("Keep it", () => { shut(); first.focus(); });
+  const keep = btn(no, () => { shut(); first.focus(); });
   const go = btn(sure, async () => {
     if (typeof action === "function") { asked = null; action(); return; }
     go.disabled = true;
@@ -580,7 +587,10 @@ function playersSection(s, again) {
   const can = s.can;
   const list = el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n }),
     can.kick ? doing("Kick", { do: "kick", id: s.id, name: n }, again) : null,
-    can.ban ? doing("Ban", { do: "ban", id: s.id, name: n }, again) : null)));
+    can.ban ? confirmed(`${s.id} ban ${n}`, "Ban", `Ban ${n}`, { do: "ban", id: s.id, name: n }, again, "Don't ban") : null)));
+  // what an owner has where the game itself throws nobody out
+  const out = s.online?.length && can.invite && !can.kick && !can.ban
+    ? el("p", { className: "spec no-kick", text: "This game has no kick here. Remove someone under Who can join, and they can't reach the server any more." }) : null;
   const say = el("c-field", { bare: true, label: "Say", placeholder: "Say something in the game" });
   say.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !say.value.trim()) return;
@@ -595,7 +605,7 @@ function playersSection(s, again) {
     // taken off, and not yet by the server's own box: no more to press
     p.leaving ? el("span", { className: "kind leaving", role: "status", text: "Being removed: the server has not heard yet" }) : can.invite ? btn("Remove", remove) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
-  const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
+  const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: !can.invite || members.length > 0 });
   const drawGuests = (list) => {
     invited.querySelectorAll("li.guest").forEach((n) => n.remove());
     for (const g of list) {
@@ -628,9 +638,10 @@ function playersSection(s, again) {
   // lists the members
   const who = can.invite && s.known ? picker({ people, id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id), value: typed.get(s.id) ?? "", onType: (t) => typed.set(s.id, t) }) : null;
   return el("div", {},
-    !s.unheard && onNow(s) ? el("h3", { text: onNow(s) }) : null, list,
+    !s.unheard && onNow(s) ? el("h3", { text: onNow(s) }) : null, list, out,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
-    el("h3", { text: "Who can join" }), invited, empty,
+    // who else may join another's server is not told to everyone on it
+    ...(can.invite || members.length ? [el("h3", { text: "Who can join" }), invited, empty] : []),
     can.delete ? showRow(s) : null,
     who ? el("form", { className: "addmember", onsubmit: async (e) => {
       e.preventDefault();
@@ -718,7 +729,7 @@ function chipSection(s, again) {
 }
 
 function worldRow(s, w, again, from) {
-  return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) + (w.without_mods ? ", without mods" : "") }),
+  return el("li", {}, el("span", { text: day(w.at) }), el("span", { className: "kind", text: size(w.bytes) + (w.without_mods ? ", without mods" : "") }),
     !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
@@ -981,8 +992,11 @@ const notUp = (s) => el("p", { className: "spec not-up", role: "status", text: `
 const showConsole = () => { [...document.querySelectorAll(".server-page c-tabs button")].find((b) => b.textContent === "Console")?.click(); };
 
 // the panel at the top: the server, how to join it, Start and Stop
-function head(s, again) {
+function head(s, again, net) {
   const g = byId.get(s.game);
+  // the password players type, where the owner sees it: it goes to a friend with the address
+  const asks = g?.settings.find((f) => f.ours === "password")?.label;
+  const password = asks && s.secrets?.find((x) => x.label === asks)?.value;
   const addr = s.port ? `${s.address}:${s.port}` : s.address;
   const st = s.state.state;
   const up = ["running", "starting", "unheard", "silent"].includes(st);
@@ -1008,7 +1022,9 @@ function head(s, again) {
       planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
       movingRow(s, again),
       copyable(addr, "Address"),
+      password ? copyable(password, "Password players type", { type: "password" }) : null,
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
+      s.can.join ? net : null,
       s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
@@ -1056,7 +1072,7 @@ function unheard(s, again) {
 // the tabs this person's place has
 const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds) && (k !== "schedule" || s.can.schedule));
 
-function serverPage(s, again, tab, pick) {
+function serverPage(s, again, tab, pick, net) {
   const bodies = { players: playersSection, settings: settingsSection, schedule: scheduleSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
   const shown = sections(s);
   if (!shown.some(([k]) => k === tab)) tab = "players";
@@ -1065,11 +1081,11 @@ function serverPage(s, again, tab, pick) {
   tabs.addEventListener("change", (e) => { body.firstChild?.stop?.(); pick(e.detail); body.dataset.tab = e.detail; body.replaceChildren(bodies[e.detail](pages.get(s.id) ?? s, again)); });
   const page = el("div", { className: "server-page" },
     btn("Games", () => go("games"), { className: "back", icon: "back" }),
-    head(s, again), unheard(s, again), tabs, body);
+    head(s, again, net), unheard(s, again), tabs, body);
   page.sections = String(shown);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
-    page.querySelector(".spanel").replaceWith(head(n, again));
+    page.querySelector(".spanel").replaceWith(head(n, again, net));
     page.querySelector(".unheard").replaceWith(unheard(n, again));
     const t = body.dataset.tab;
     const a = document.activeElement;
@@ -1089,6 +1105,11 @@ export const gameServer = {
   render(p) {
     const root = el("div", { className: "games-page" });
     let tab = p.tab ?? "players";
+    // the switch no game reaches a server without, while it is off here
+    const net = el("div", { className: "net", hidden: true });
+    invoke("network", { action: { do: "status" } }).then((n) => {
+      if (!n.system) { net.append(networkSwitch("Use your networks in every program")); net.hidden = false; }
+    }).catch(() => {}); // Settings, Network says what is wrong with it
     const pick = (t) => { tab = t; };
     let seen = "";
     let drawn = null;
@@ -1099,7 +1120,7 @@ export const gameServer = {
       // made a manager, or no longer one: other tabs, so the page anew
       if (drawn?.isConnected && drawn.sections === String(sections(s))) { drawn.update(s); return; }
       root.querySelector(".gsection")?.firstChild?.stop?.();
-      drawn = serverPage(s, refresh, tab, pick);
+      drawn = serverPage(s, refresh, tab, pick, net);
       root.replaceChildren(drawn);
     };
     let timer = null;

@@ -59,6 +59,8 @@ opened on any router.
   types the address into the game. The server page shows the address and
   port with a copy button, and a game's own "how to join" line where it
   needs one (Satisfactory's Server Manager, Valheim's "Join IP").
+  While the network is off for other programs on this device, its switch stands
+  there too; the owner also has the password players type, to send along.
 - Who can reach a server: its owner, the members and guests the owner
   invited to it, and the people the owner shares it with through an
   organisation's grants. The network refuses everyone else; but for friends
@@ -789,6 +791,8 @@ Decided 2026-12-08 (David).
   network. Where a game has no RCON, its console takes the same commands.
 - Players: who is on now (query or RCON), with kick and ban where the game
   supports them.
+  A ban asks first, by the player's name. Where a game has no kick the page
+  says that taking someone off under Who can join keeps them out.
 - Two layers of access: the Commonty invite list decides who reaches the
   server at all; the game's own whitelist, optional, is kept in step with
   it where the game has one (Minecraft's `whitelist.json`, Valheim's

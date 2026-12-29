@@ -240,6 +240,10 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesGuestsClosed"].as_bool() { CLOSED.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+    // somebody plays on Sam's server (`gamesOn`)
+    if let Some(name) = value["gamesOn"].as_str() {
+        if let Some(s) = world().boxes.get_mut("craft.sam") { s.players = vec![name.into()]; }
+    }
     // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
     let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
     if let Some(off) = value["gamesOff"].as_bool() { craft(!off, false); }
@@ -247,7 +251,7 @@ pub fn set(value: &Value) {
 }
 
 fn shown(s: &Server) -> Value {
-    json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Server password", "value": "walk-only-not-a-secret" }],
+    json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Password", "value": "walk-only-not-a-secret" }],
         "guests_closed": CLOSED.load(Ordering::SeqCst).then_some("Guests can't join yet."),
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }

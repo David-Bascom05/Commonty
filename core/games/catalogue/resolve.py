@@ -369,6 +369,10 @@ with open(catalogue_path, "w") as f:
 # the screen's copy: what the library and the start form draw, nothing more
 FREE_MIB = 4096
 
+# the only recipe that reads AUTO_UPDATE; for the others it is their old host's
+# image that did, and the form has its own "Update the game on each start"
+READS_AUTO_UPDATE = {"longvinter"}
+
 
 def library(g):
     return {
@@ -384,7 +388,7 @@ def library(g):
         "free": g["memory_mib"] <= FREE_MIB and g["cores"] <= 2,
         "mods": (g.get("mods") or {}).get("source"),
         "modded": (g.get("mods") or {}).get("players", "some") if g.get("mods") else None,
-        "settings": [s for s in g["settings"] if s["editable"]],
+        "settings": [s for s in g["settings"] if s["editable"] and (s["var"] != "AUTO_UPDATE" or g["id"] in READS_AUTO_UPDATE)],
         "auto_stop": g["auto_stop"],
         "backup_secs": g["backup_secs"],
     }
