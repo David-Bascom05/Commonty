@@ -930,6 +930,13 @@ the document model in JavaScript).
   knows no columns shows them one below the other, keeps the property when it
   saves, and loses it only in a page or a line it copies. A line it puts between
   them stands in the column before it (`pages_columns.rs`, with files 0.14 saved).
+- The edge between two columns is drawn with the pointer or moved with the arrow
+  keys; pressed twice, all are alike again. How wide a column is stands on its
+  lines as `colwidth`, a whole number from 5 to 95: its part of a hundred beside
+  the others'. The first line that says one counts, and a column without one has an
+  even part. Two devices that draw one group at once leave widths that need not be
+  a hundred together; they are shared out as they stand. A line that goes to
+  another column leaves its own behind.
 - A line inside a toggle cannot be parted: `/columns` there stands below the
   toggle. On a phone, and in an exported file, columns are one below the other.
 - A heading in a column folds what is in that column; one above columns folds them whole.
@@ -1087,6 +1094,57 @@ the document model in JavaScript).
   and keep the rest, as files saved by 0.14 and a later one show in the tests;
   their Duplicate drops the card.
 
+## Live content
+
+A video, a map or another website shown in the page itself, as Notion's Embed
+(decided 2026-12-29: only after a click, each one by itself).
+
+- A web link's card has "Show here"; "/embed" makes such a card of an address
+  and asks nobody. The card names the website. Opening a page loads nothing,
+  and nothing is stored: who opens the page, on this device or another, sees
+  the card again. "Show as a card" and leaving the page end it.
+- **The window's policy names no website.** Mail's frame has the same policy
+  and must not be able to leave for one. The window may load one more thing than
+  before: a page of the app's own (`live:`, `app/tauri/src/live.rs`), at an
+  address of 128 random bits that the press makes, good once and for 20
+  seconds. That page has no script and holds the website's frame; its own
+  policy is the only one with `https:`.
+- **The website** has the sandbox `allow-scripts allow-same-origin`: its
+  scripts and its own origin, which is never one of the app's, and no forms,
+  popups, downloads or moving of the window. Its origin is what players and maps
+  need to work at all; with it the site can keep cookies on this device, as in a
+  browser. The camera, the microphone, the place, the clipboard, the full screen
+  and the rest are refused by name. It is sent no referrer. https alone, a
+  public name, no port, no sign-in in the address.
+- **No command.** The website is on the other side of an origin from the
+  window, the isolation frame and the commands' door, which also asks for a key
+  that only the window's page has. The framework would hand on a message that
+  looks like one of its own frame's, whoever sent it; `shared/live.js` stops
+  every message that isn't the window's own or its two built-in frames' before
+  any other listener. `commonty-app --frame-test` holds a page to this that
+  tries them all, in the real engine.
+- `shared/live.js` alone makes a frame; the audit pins it by its bytes.
+- Some sites have an address of their own for this (YouTube, Vimeo, Loom,
+  Spotify, CodePen, Figma, Google Maps, OpenStreetMap): the card leads there,
+  with no key and no account of ours. Others are loaded as they are, and many
+  refuse to stand in another page; the line under the frame says so.
+- YouTube asks for a referrer and shows an error without one, so its videos may
+  not play here; "Open in the browser" does.
+
+- **Not on Android** until the frame test passes there: its engine runs the
+  framework's start scripts in every frame. The card has "Open in the browser"
+  instead of "Show here", the app refuses the command and serves nothing, and
+  the window's policy names no frame for it (`HERE` in `live.rs`).
+- Not run yet on Windows or a Mac: the test needs xdotool. **It must run once on
+  Windows before a release has this.** There the engine gives the framework's start scripts to
+  frames too, so a website may learn the key the door asks for. What holds there
+  is the rest: the door goes by the origin, no capability names a remote one,
+  and what a command is given is sealed with a key that never leaves the
+  isolation frame, which answers to the window's origin alone.
+
+For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
+`LIVE` in `audit.rs`, and the tries in `frametest.rs`.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
@@ -1097,6 +1155,13 @@ the document model in JavaScript).
   title the page had then, and each drawing says beside them what it is
   called now: a page that is renamed writes in no other. One that is deleted
   is shown as that, and as before once it is back.
+- "Copy link to line" in a line's menu gives `commonty://page/<page>#<line>`, by
+  the line's lasting name. Pasted, it is the same link with a second mark,
+  `pageline`, over the same words: pressing it goes to the page, brings the line
+  into sight, opens what hides it and marks it for a moment. A line that is
+  deleted is said, and the page opens all the same. An older app keeps the second
+  mark and opens the page. In a copy that leads to a copied page the line is left
+  out, since the lines there have names of their own.
 - A page lists the pages that link to it, with the words that do. They are
   found by reading the blocks of every page, as the search does.
 - In a copy, links between the pages copied lead to the copies.
@@ -1117,6 +1182,17 @@ the document model in JavaScript).
   wherever they are by then. When those letters are gone the words are looked
   for, in their line and then in the page, and count only where they stand once;
   else the thread is the line's. An older app shows it at the line and keeps `on`.
+- Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
+  the owner of a page can delete any comment on it. In a space nobody but the
+  writer can. A thread whose last comment is deleted is shown no more.
+  Each answer stands by itself in the comments' document, under `entries`, by its
+  thread, device and time, with `edited` where it was changed and only `gone`
+  where it was deleted: two people who answer, change or delete at once lose
+  nothing of each other's. The thread is still written as before beside it, so an
+  older app shows the comments and answers them. Who may change what is checked
+  by the app, not by storage. The words of a deleted comment leave the document,
+  but the updates that wrote them stay in storage, sealed, until pages can be
+  deleted for good.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1445,7 +1521,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 176 are the same, 46 differ, 75 are missing. A pull request that closes
+297 lines: 179 are the same, 48 differ, 70 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1471,7 +1547,7 @@ then the rest from the top.
 | `~` around words strikes them | same |  |
 | Markdown typed in front of words that are there | same |  |
 | A web address pasted over chosen words makes them a link | same |  |
-| A pasted address asks: mention, bookmark or embed | missing | a preview is asked for by a command |
+| A pasted address asks: mention, bookmark or embed | differs | in an empty line; among words it is a link at once |
 | Tab and Shift+Tab nest and un-nest | same |  |
 | Ctrl+B, I, U, E | same |  |
 | Ctrl+Shift+S strikes through | same |  |
@@ -1538,7 +1614,7 @@ then the rest from the top.
 | Table of contents as a line | same |  |
 | Table of contents at the page's right edge | missing |  |
 | Columns by dragging | same |  |
-| Width of a column drawn by its edge | missing |  |
+| Width of a column drawn by its edge | same |  |
 | Code | same |  |
 | Language and colours of code, with a search | same |  |
 | Copy, wrap and caption on code | differs | Copy, and lines always wrap; no caption |
@@ -1554,7 +1630,7 @@ then the rest from the top.
 | File from the device | same |  |
 | Files dropped into the page from the desktop | same |  |
 | Bookmark of a web page | differs | ours is called Show preview |
-| Live embed of a video, map or another site | missing |  |
+| Live embed of a video, map or another site | differs | loaded by a click each time; its size is not one's own; YouTube may refuse |
 | Size of a picture drawn by its edges | same |  |
 | Alignment of a picture | same |  |
 | Caption | differs | on pictures, not on films, sounds or files |
@@ -1599,7 +1675,7 @@ then the rest from the top.
 | Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
 | Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
-| Copy link to the line | missing |  |
+| Copy link to the line | same |  |
 | Search field in the menu | missing |  |
 | Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
@@ -1699,7 +1775,7 @@ then the rest from the top.
 | Resolve and reopen | same |  |
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
-| Edit and delete | missing |  |
+| Edit and delete | same |  |
 | Filter: open, resolved, a person | differs | not by a person |
 | Reactions | missing |  |
 | Mention in a comment | missing |  |

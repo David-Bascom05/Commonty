@@ -128,8 +128,20 @@ Decided 2026-12-08 (David): most people will not want every app.
   when two devices change it.
 - A choice's time is held to at most five minutes past the reading
   device's clock, so a device whose clock runs fast cannot pin it.
-- An organisation hides apps in its space for everyone in it (Files and
-  Git today; Mail and Photos are each person's own). It is one of its
+- An organisation hides apps in its space for everyone in it (the
+  names the users Worker takes, `HIDEABLE`; Mail is each person's own). All
+  eight names of the setting's one byte are given.
+  The first seven stand in the change's `apps`, where a version refuses the
+  whole record for a name it does not know; Pages stands in `more`, which the
+  versions from before do not read. They go on showing Pages, and an app of
+  that kind that hides or shows another one shows Pages to everyone again;
+  Settings, Apps says under it: "Older versions of Commonty still show it."
+  A word in `more` that a version doesn't know is ignored there and handed on
+  with its next `hide`, so the next name needs no new form in the change (it
+  needs a place in the setting, whose byte is full).
+  **The users Worker can't go back** to a version from before Pages could be
+  hidden once an organisation has hidden it: that version refuses the stored
+  snapshot. What is hidden is one of the organisation's
   settings, in its signed record (accounts.md, Organisations): a `hide`
   change, which only its owners and admins may make, as with its other
   settings; a member or someone with a grant, even Write on everything, is

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beside, moved } from "./nest.js";
+import { beside, moved, drawn, whole100, widths } from "./nest.js";
 import { test } from "node:test";
 import { along, behind, depths, folded, numbers, over, shifted, under, border, columnAt, columns } from "./nest.js";
 
@@ -119,4 +119,19 @@ test("a heading in a column folds that column, one above them all of them", () =
   const gone = (id) => [...folded(p, new Set([id]))].map((i) => p[i].id).join("");
   assert.deepEqual([gone("A"), gone("B"), gone("C")], ["BbCcd", "b", "c"]);
   assert.deepEqual(numbers([{ type: "number", column: 1 }, { type: "number", column: 1 }, { type: "number", column: 2 }, { type: "number" }]), [1, 2, 1, 1]);
+});
+
+test("how wide columns are", () => {
+  const l = cols(), of = () => widths(l, columns(l)[0]);
+  assert.equal(of(), null);
+  l[1].colwidth = 50;
+  l[6].colwidth = 20;
+  assert.deepEqual(of(), [49, 32, 19]);
+  // the first line that says it, not one inside another, and nothing that is none
+  Object.assign(l[2], { colwidth: 90 });
+  Object.assign(l[4], { colwidth: 400 });
+  l[5].colwidth = 30;
+  assert.deepEqual(of(), [45, 29, 26]);
+  assert.deepEqual(whole100([1, 1, 98]), [10, 10, 80]);
+  assert.deepEqual([drawn([50, 50], 0, 20), drawn([50, 30, 20], 1, 40), drawn([50, 50], 0, -90)], [[70, 30], [50, 40, 10], [10, 90]]);
 });

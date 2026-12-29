@@ -991,6 +991,8 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
+    // a website shown in the page, pressed for on its card
+    if action["do"] == "live" { return crate::live::open(&device, action["url"].as_str().unwrap_or_default()); }
     if action["do"] == "share" {
         // (a photo in a page that is not read yet could not be copied in)
         let ready = device.pages(&serde_json::json!({ "do": "share_ready", "page": action["page"] }))?;

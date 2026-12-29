@@ -44,6 +44,27 @@ export function columns(blocks, d = depths(blocks)) {
   }
   return d.columns = all.filter((c) => c.length > 1).map((c) => ({ from: c[0].from, to: c.at(-1).to, cols: c }));
 }
+// How wide a group's columns are, each as a part of 100: what its first line that says so
+// says (`colwidth`), and an even part where none does. Null where all are even
+const wide = (b) => (Number.isInteger(b.colwidth) && b.colwidth >= 5 && b.colwidth <= 95 ? b.colwidth : 0);
+export function widths(blocks, g, d = depths(blocks)) {
+  const said = g.cols.map((c) => { for (let i = c.from; i < c.to; i++) if (!d[i] && wide(blocks[i])) return wide(blocks[i]); return 0; });
+  return said.some(Boolean) ? whole100(said.map((w) => w || 100 / said.length)) : null;
+}
+// whole numbers that are 100 together, none too narrow to write in
+export function whole100(list) {
+  const all = list.reduce((a, b) => a + b, 0), out = list.map((w) => Math.max(LEAST, Math.round((w * 100) / all)));
+  out[out.indexOf(Math.max(...out))] += 100 - out.reduce((a, b) => a + b, 0);
+  return out;
+}
+export const LEAST = 10;
+// the edge behind column `k` drawn by `by` of those hundred
+export function drawn(list, k, by) {
+  const out = [...list], to = Math.max(LEAST - out[k], Math.min(out[k + 1] - LEAST, by));
+  out[k] += to;
+  out[k + 1] -= to;
+  return out;
+}
 // the column line `i` is in, with its group (`of`), or null
 export function columnAt(blocks, i, d = depths(blocks)) {
   const of = columns(blocks, d).find((g) => i >= g.from && i < g.to);

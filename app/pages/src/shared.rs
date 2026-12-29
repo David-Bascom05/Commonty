@@ -455,6 +455,7 @@ fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
             let why = o.pages.why_behind();
             return if each { Ok((json!({ "wait": why }), false)) } else { Err(why) };
         }
+        o.pages.others = place.has.whose != Whose::Mine;
         let mut out = o.pages.handle(&a)?;
         if changes {
             let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };

@@ -175,7 +175,7 @@ pub fn rung_ok(s: &str) -> bool {
 
 /// The apps an organisation may hide in its space (the users Worker's
 /// orgs.rs HIDEABLE): its services and the others shared there, never Mail
-pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
+pub const HIDEABLE: [&str; 8] = ["files", "photos", "git", "games", "computers", "sites", "movies", "pages"];
 
 /// Passwords' shared folders in an organisation's record: the first kind after
 /// the four with names of their own (docs/design/accounts.md, The access
@@ -406,6 +406,7 @@ mod tests {
         assert!(check(r#"{"do":"configure","id":"$K","storage":"mine","leaving":"go"}"#).is_err());
         assert!(check(r#"{"do":"hide","id":"$K","apps":["git","photos"]}"#).is_ok());
         assert!(check(r#"{"do":"hide","id":"$K","apps":[]}"#).is_ok());
+        assert!(check(r#"{"do":"hide","id":"$K","apps":["pages"]}"#).is_ok());
         assert!(check(r#"{"do":"hide","id":"$K","apps":["mail"]}"#).is_err());
     }
 
