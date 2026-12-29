@@ -1,5 +1,6 @@
 // watchSizes (app/web/kit/sizes.js): nothing is done while the browser tells
-// sizes, and a watch begins with a frame
+// sizes, it is done right after, also where no frame comes, and a watch begins
+// with a frame
 //   node --test tests/kit/sizes.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,6 +8,9 @@ import assert from "node:assert/strict";
 let frames = [], tell = null, watched = [], telling = false;
 globalThis.requestAnimationFrame = (f) => { frames.push(f); return frames.length; };
 globalThis.cancelAnimationFrame = (n) => { frames[n - 1] = null; };
+let timers = [];
+globalThis.setTimeout = (f) => { timers.push(f); return timers.length; };
+globalThis.clearTimeout = (n) => { timers[n - 1] = null; };
 globalThis.ResizeObserver = class {
   constructor(f) { tell = (...es) => { telling = true; f(es.map((target) => ({ target }))); telling = false; }; }
   observe(e) { assert.ok(!telling, "a watch begun while sizes are told"); watched.push(e); }
@@ -14,9 +18,10 @@ globalThis.ResizeObserver = class {
   disconnect() { watched = []; }
 };
 const frame = () => { const all = frames; frames = []; for (const f of all) f?.(); };
+const timer = () => { const all = timers; timers = []; for (const f of all) f?.(); };
 const thing = (width, isConnected = true) => ({ width, isConnected, clientHeight: 1, get clientWidth() { return this.width; }, getBoundingClientRect() { return { width: this.width, height: 1 }; } });
 const { watchSizes } = await import("../../app/web/kit/sizes.js");
-const start = () => { frames = []; watched = []; const acts = []; return { acts, w: watchSizes((all) => { assert.ok(!telling, "done while sizes are told"); acts.push(all.map((e) => e.target)); }) }; };
+const start = () => { frames = []; timers = []; watched = []; const acts = []; return { acts, w: watchSizes((all) => { assert.ok(!telling, "done while sizes are told"); acts.push(all.map((e) => e.target)); }) }; };
 
 test("a watch begins with a frame, which acts before the browser tells, and not twice for one size", () => {
   const { acts, w } = start(), a = thing(10);
@@ -35,7 +40,7 @@ test("an act that changes the size is told of it, and what is told together come
   w.observe(a); w.observe(b); frame();
   a.width = 11;
   tell(a, b); tell(a);
-  assert.equal(acts.length, 1, "in the next frame, never at once");
+  assert.equal(acts.length, 1, "after it, never at once");
   frame();
   assert.deepEqual(acts[1], [a]);
 });
@@ -51,4 +56,24 @@ test("one not on the page yet is told of once it is; one let go, never", () => {
   tell(a); w.disconnect(); frame();
   assert.equal(acts.length, 1);
   assert.deepEqual(watched, []);
+});
+
+test("what is told is done right after, without waiting for a frame, and only once when one comes", () => {
+  const { acts, w } = start(), a = thing(10), b = thing(20);
+  w.observe(a); frame();
+  a.width = 11;
+  tell(a);
+  assert.equal(acts.length, 1, "never while sizes are told");
+  timer();
+  assert.deepEqual(acts.slice(1), [[a]], "no frame has come");
+  frame();
+  assert.equal(acts.length, 2);
+  // the frame first: nothing is left for the timer
+  a.width = 12; tell(a); frame(); timer();
+  assert.equal(acts.length, 3);
+  // a watch that waits for its frame still gets it
+  w.observe(b); a.width = 13; tell(a); timer(); frame();
+  assert.deepEqual(acts.slice(3), [[a], [b]]);
+  a.width = 14; tell(a); w.disconnect(); timer(); frame();
+  assert.equal(acts.length, 5);
 });

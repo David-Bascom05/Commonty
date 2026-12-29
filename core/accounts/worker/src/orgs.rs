@@ -342,6 +342,14 @@ pub fn hide_json(names: &[String]) -> Value {
     if more.is_empty() { json!({ "do": "hide", "apps": first }) } else { json!({ "do": "hide", "apps": first, "more": more }) }
 }
 
+/// The words in the `more` of the last `hide` among a record's changes that this
+/// version has no name for: whoever makes the next one hands them on
+pub fn unknown_hidden<'a>(ops: impl DoubleEndedIterator<Item = &'a str>) -> Vec<String> {
+    let last = ops.rev().filter_map(|o| serde_json::from_str::<Value>(o).ok()).find(|v| v["do"] == "hide");
+    let more = last.as_ref().and_then(|v| v["more"].as_array()).into_iter().flatten().filter_map(|n| n.as_str());
+    more.filter(|n| !HIDEABLE.contains(n)).map(String::from).collect()
+}
+
 /// A hidden mask as the apps' names
 pub fn hidden_names(mask: u8) -> Vec<&'static str> {
     HIDEABLE.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| *n).collect()

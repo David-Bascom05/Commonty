@@ -22,5 +22,6 @@ cp "$recordings"/05-0.* "$root/root/sp/"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 chroot "$root" espeak-ng -s 130 -w /root/sp/command.wav "Make it shorter."
-timeout 200 chroot "$root" env LIMIT=170 bash /root/x11_session.sh 2>&1 | grep -E '^ok|^   |FAILED|panicked|Traceback|Error'
+chroot "$root" espeak-ng -s 130 -w /root/sp/learn.wav "Learn this."
+timeout 220 chroot "$root" env LIMIT=190 bash /root/x11_session.sh 2>&1 | grep -E '^ok|^   |FAILED|panicked|Traceback|Error'
 ! grep -q panicked "$root/tmp/out/dictation.log"

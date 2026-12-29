@@ -134,6 +134,8 @@ MAY = {
     },
     "app/mail/src/mail.rs": {"the boxes hold the message and the inbox safely; not known is no": "take_in_mail"},
     # the opened messages kept on this device (a cache: each is in storage too)
+    # how far a picked file of old mail was read, on this device alone
+    "app/mail/src/old_files.rs": {SPENT: "gone"},
     "app/mail/src/opened.rs": {OWN: "drop keep remove shelf", ASKED: "clear"},
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},

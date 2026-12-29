@@ -11,6 +11,8 @@ use tauri::Manager;
 struct World {
     dropped: u8,
     stopped: u8,
+    // what the system's speech service was asked to say, and to stop
+    aloud: Vec<Value>,
     settings: Value,
     monty: Value,
     visited: Value,
@@ -61,6 +63,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         *w = Some(World {
             dropped: 0,
             stopped: 0,
+            aloud: vec![],
             visited: Value::Null,
             monty: json!({ "pin": null, "known": true }),
             settings: json!({ "on": false, "where": "anywhere", "services": {}, "at": 1 }),
@@ -218,6 +221,10 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         Some("warm") => Ok(json!({ "ok": true })),
+        // a computer whose own speech service has a voice (app/ai/src/aloud.rs)
+        Some("voices") => Ok(json!({ "voices": [{ "name": "English (America)", "lang": "en-US", "module": "espeak-ng", "default": true }] })),
+        Some("say" | "hush") => { w.aloud.push(action.clone()); Ok(json!({ "ok": true })) }
+        Some("walkAloud") => Ok(json!(w.aloud)),
         // a quarter is read, and the rest a moment later; one that asks to be cancelled waits for that
         Some("read") => {
             let (chat, waits) = (action["chat"].clone(), action["text"].as_str().unwrap_or("").starts_with("Cancel"));

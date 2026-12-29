@@ -20,6 +20,16 @@ description: Send mail to one or several members.
 
 The mail waits under **Drafts** and says when it goes. It sends when one of your devices is open and unlocked at that time, or as soon as one is after it. To stop it, open it and click **Do not send then**. If you change it, it no longer goes by itself: click **Send** or **Send later** again.
 
+## Groups
+
+For people you often write to together:
+
+1. Open the menu at the top right and choose "Mail settings".
+2. Under **Groups**, click **New group**.
+3. Type a name and the people, with commas between, and click **Save**.
+
+Then type the group's name in **To** and pick it. Its people are filled in, and you can still take one out.
+
 ## Signature
 
 1. Open the menu at the top right and choose "Mail settings".

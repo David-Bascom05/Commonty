@@ -7,6 +7,7 @@
 //! recorder, and how to type and paste.
 use crate::pipeline::Mode;
 use crate::settings::Account;
+use crate::tone::Tone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -210,7 +211,12 @@ impl Said {
         if text.is_empty() {
             return;
         }
-        let text = if h.before().is_some_and(|b| crate::typing::spaced(&b, &text)) { format!(" {text}") } else { text };
+        let text = match h.before().filter(|b| crate::typing::spaced(b, &text)) {
+            // the stop the tone left out at the end belongs between two sentences
+            Some(b) if account.tone_for(app.as_deref()) != Tone::Full && b.ends_with(char::is_alphanumeric) => format!(". {text}"),
+            Some(_) => format!(" {text}"),
+            None => text,
+        };
         h.typed("");
         match h.type_text(&text, mode) {
             Ok(()) => h.typed(&text),
@@ -254,6 +260,7 @@ mod tests {
         /// the text typed last, and whether it is known to stand before the cursor still
         last: String,
         stands: bool,
+        tone: Tone,
     }
 
     impl Host for Fake {
@@ -261,7 +268,7 @@ mod tests {
             if self.unread {
                 return Err("busy".into());
             }
-            let mut a = Account::default();
+            let mut a = Account { tone: self.tone, ..Account::default() };
             if self.then_never && !self.finished.is_empty() && self.held == 0 {
                 a.modes = vec![crate::settings::AppMode { app: "Firefox".into(), mode: Mode::Clean, never: true }];
             }
@@ -357,6 +364,20 @@ mod tests {
         press_release(&mut f);
         let typed: Vec<_> = f.typed.iter().map(|t| t.0.as_str()).collect();
         assert_eq!(typed, ["One.", " One.", "One.", " One.", "One."]);
+    }
+
+    #[test]
+    fn a_stop_the_tone_left_out_comes_back_between_two_dictations() {
+        let mut f = Fake { app: vec![app("Firefox")], said: "see you at five".into(), stands: true, tone: Tone::Small, ..Default::default() };
+        press_release(&mut f);
+        press_release(&mut f);
+        f.said = "really?".into();
+        press_release(&mut f);
+        press_release(&mut f);
+        f.stands = false;
+        press_release(&mut f);
+        let typed: Vec<_> = f.typed.iter().map(|t| t.0.as_str()).collect();
+        assert_eq!(typed, ["see you at five", ". see you at five", ". really?", " really?", "really?"]);
     }
 
     #[test]

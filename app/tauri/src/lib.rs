@@ -22,6 +22,7 @@ mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
+mod live;
 mod frametest;
 mod headless;
 mod leaving;
@@ -424,6 +425,7 @@ pub fn run() {
     tvtest::start();
     livecheck::start();
     frametest::start();
+    live::allow(&mut context);
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
@@ -444,6 +446,8 @@ pub fn run() {
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
+        // a website the person asked to see in a page: the app's page around it (live.rs)
+        .register_uri_scheme_protocol(live::SCHEME, |ctx, request| live::answer(ctx.app_handle(), request.uri().path()))
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();

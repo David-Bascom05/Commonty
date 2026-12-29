@@ -607,9 +607,9 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
     }
 }
 
-// What was let go leaves the process too: the C library keeps freed memory
-// for the next time (other systems' give it back by themselves)
-fn given_back() {
+/// What was let go leaves the process too: the C library keeps freed memory
+/// for the next time (other systems' give it back by themselves)
+pub fn given_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: takes no pointer; it may be called at any time, from any thread
     unsafe {
