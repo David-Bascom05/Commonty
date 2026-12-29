@@ -13530,6 +13530,14 @@ rec {
         libName = "commonty_voice_portal";
         dependencies = [
           {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
             name = "serde";
             packageId = "serde";
           }

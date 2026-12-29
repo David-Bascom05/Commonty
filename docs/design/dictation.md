@@ -127,7 +127,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Words of one's own | A list of words and one of corrections in Dictation settings, on all the person's devices; near misses are caught by spelling and sound | Learning from what the person corrects: Flow notices a word typed over; "Correct last dictation" (Vocabulary and corrections) is only designed |
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
-| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows and GNOME before 48 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, KDE and macOS. At the start of a dictation the phrases are typed as said |
+| "Make this an email", "as a list", "shorter" | On a page of Dictation: select, say or press it, read the answer, replace, undo (Commands on selected text); in other apps by a shortcut on X11, Windows, GNOME before 48 and KDE Plasma from 6.6 | The shortcut (Flow: Command Mode) on GNOME 48 and newer, older KDE and macOS. At the start of a dictation the phrases are typed as said |
 | Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
@@ -673,6 +673,14 @@ Built:
     offers to copy them.
   - A terminal cannot be told from another app there. Ctrl+V pastes nothing in one, and what is written has no line break.
   - Tried in the real GNOME 46 (`tests/dictation/gnome.sh`).
+- The same on KDE Plasma 6.6 (`There for Portal` in `app/dictation/src/wayland.rs`): Ctrl+Alt+Shift+Space, asked for with the first
+  shortcut in one question. KDE says no more than GNOME of whose window it is, so the text is shown first, sent after a press, and the
+  answer written by the same shortcut pressed there; a notice says to open Commonty.
+  - The selected text and the clipboard are asked of KWin by `ext_data_control_v1`, as a clipboard manager does
+    (`core/voice/portal/src/clipboard.rs`): X programs see them only while an X window is in front.
+  - The answer is pasted in one go. Ctrl and V go by the keys' numbers: KWin sets held keys aside for each character sent by keysym,
+    and Ctrl+V would arrive as the letter v. What the person still holds of the shortcut is let go in KWin first.
+  - Old words with a line break do not come back by Undo, as on GNOME. Tried in the real Plasma 6.6 (`tests/dictation/plasma.sh`).
 - Reading what is selected in another app, with no key pressed and the clipboard not touched:
   - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
     mouse button. Only that of the app with the keyboard is taken. It works in GNOME 46 on
@@ -685,7 +693,7 @@ Built:
   Where the app is not known (Wayland), the text is shown first and sent only after a press
   (`select::allowed`).
 
-Not built: the command shortcut on GNOME 48 and newer, KDE and macOS. Not tried: Windows, whose part compiles and passes the checks.
+Not built: the command shortcut on GNOME 48 and newer, KDE Plasma before 6.6 and macOS. Not tried: Windows, whose part compiles and passes the checks.
 
 ## Speaking into a message
 

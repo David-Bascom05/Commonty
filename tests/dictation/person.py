@@ -219,7 +219,12 @@ def main():
         me.key(CONTROL, False)
         time.sleep(0.5)
 
+    # the person has copied something
     all_selected()
+    me.key(CONTROL, True)
+    me.tap(0x63)
+    me.key(CONTROL, False)
+    time.sleep(0.5)
     me.tap(F8)
     d.until("the recording", lambda s: not s["level"], 8)
     picture("command")
@@ -255,6 +260,11 @@ def main():
     time.sleep(2)
     check(read("/tmp/field") == whole, "with other words selected it is a new command, and nothing is written")
     me.tap(END)
+    me.key(CONTROL, True)
+    me.tap(0x76)
+    me.key(CONTROL, False)
+    time.sleep(1)
+    check(read("/tmp/field") == whole * 2, f"what was on the clipboard is there again: {read('/tmp/field')[len(whole):]!r}")
 
     # a mail that can only be read, where letters do something
     mail = subprocess.Popen(["python3", "/root/field.py", "mail"])

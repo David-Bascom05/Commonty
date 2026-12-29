@@ -15,7 +15,7 @@ use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, first_layout, keyboard, keysym, kwin, presses, Closer, Edge, Error as PortalError, Keyboard, Pressed, Sign};
+use commonty_voice_portal::{bind, clipboard, first_layout, keyboard, keysym, kwin, layout_in_use, presses, Closer, Edge, Error as PortalError, Keyboard, Pressed, Sign, CONTROL, LEFT as LEFT_KEY, RIGHT as RIGHT_KEY, SHIFT};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use crate::known::{self, Known};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -65,6 +65,14 @@ impl Stopped {
         }
     }
 
+    /// For the page of the selected text, which is in no history
+    fn written(self) -> String {
+        match self {
+            Stopped::Locked => "Commonty was locked, or Dictation turned off, so nothing was written".into(),
+            Stopped::Desktop(e) => format!("Your desktop did not write it: {e}"),
+        }
+    }
+
     fn told(self) -> TypeError {
         TypeError::Refused(match self {
             Stopped::Locked => "Commonty was locked, or Dictation turned off, so no more was typed: what you said is in your history.".to_string(),
@@ -80,10 +88,7 @@ fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) 
         if !still() {
             return Err(Stopped::Locked);
         }
-        press(*k).map_err(|e| match e {
-            PortalError::Ended => Stopped::Locked,
-            e => Stopped::Desktop(e),
-        })?;
+        press(*k).map_err(of)?;
     }
     Ok(())
 }
@@ -130,6 +135,70 @@ impl Platform for Portal<'_> {
 
     fn paste_text(&mut self, _text: &str) -> Result<(), String> {
         Err("that text cannot be typed here".into())
+    }
+}
+
+/// The number of the key that has the letter v on the layout in use, or on another where that has no Latin letters: apps look for a
+/// shortcut there too. X counts from 8. None: no layout has one, or it is not one to press alone
+fn key_of_v(ways: &[gnome::Sym], group: i32) -> Option<i32> {
+    let first = |g: Option<i32>| ways.iter().filter(|w| w.level == 0 && g.is_none_or(|g| w.group == g % w.of.max(1))).min_by_key(|w| (w.group, w.keycode));
+    first(Some(group)).or_else(|| first(None)).and_then(|w| i32::try_from(w.keycode).ok()?.checked_sub(8))
+}
+
+/// KDE: the selected text and the clipboard are asked of its window manager, which says of neither whose window it is, and gives no
+/// window the keyboard back: the person goes there and presses the shortcut. Keys go by their numbers (`Keyboard::hold_code`).
+impl There for Portal<'_> {
+    fn window(&mut self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn selected(&mut self) -> Result<String, Unread> {
+        clipboard::selected(None)
+    }
+
+    fn go_to(&mut self, _: u64) -> bool {
+        true
+    }
+
+    // KDE does not say whether a place takes text either: letters are never pressed there
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        let kb = self.keyboard.as_ref().map_err(String::clone)?;
+        let group = layout_in_use(None).ok_or("Your keyboard's layout could not be read, so nothing was written")?;
+        let v = layout(&['v']).and_then(|w| key_of_v(w.first()?, group as i32)).ok_or(NO_V)?;
+        clipboard::paste(None, text, &mut || kb.with_held(CONTROL, &[v], &|| working(self.sitting)).map_err(|e| of(e).written()))
+    }
+
+    fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
+        let kb = self.keyboard.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
+        kb.with_held(SHIFT, &vec![LEFT_KEY; n], &|| working(self.sitting)).map_err(|e| TypeError::Refused(of(e).written()))
+    }
+
+    fn let_go(&mut self) {
+        if let Ok(kb) = &self.keyboard {
+            let _ = kb.hold_code(RIGHT_KEY, true).and_then(|()| kb.hold_code(RIGHT_KEY, false));
+        }
+    }
+}
+
+fn of(e: PortalError) -> Stopped {
+    match e {
+        PortalError::Ended => Stopped::Locked,
+        e => Stopped::Desktop(e),
+    }
+}
+
+/// Only reads
+fn of_kde(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
+    Some(Box::new(Portal { sitting, keyboard: Err(String::new()) }))
+}
+
+/// What the desktop made of the shortcut for selected text, for Settings: "on", or what the person has to know of it
+fn given_as(wanted: &str, given: Option<&str>) -> String {
+    let same = |a: &str, b: &str| matches!((commonty_voice::keys::parse(a), commonty_voice::keys::parse(b)), (Ok(a), Ok(b)) if a == b);
+    match given {
+        None => format!("Your desktop did not give {wanted}"),
+        Some(now) if now.is_empty() || same(now, wanted) => "on".into(),
+        Some(now) => format!("Your desktop set it as {now}"),
     }
 }
 
@@ -248,7 +317,7 @@ impl There for Alone<'_> {
         if !gnome::key(&Gsettings, self.of).is_some_and(|k| gnome::alone(&k)) {
             return Err(HELD_KEY.into());
         }
-        let v = gnome::keysyms("v", gnome::group(&Gsettings)?, layout).map_err(|_| "Your keyboard's layout has no V, which pasting needs, so nothing was written")?;
+        let v = gnome::keysyms("v", gnome::group(&Gsettings)?, layout).map_err(|_| NO_V)?;
         let Some((kb, _)) = &self.open else { return Err("Nothing was written".into()) };
         let still = || working(self.sitting);
         commonty_voice_typex::clipboard::paste(None, text, &mut || {
@@ -278,6 +347,7 @@ impl There for Alone<'_> {
     }
 }
 
+const NO_V: &str = "Your keyboard's layout has no V, which pasting needs, so nothing was written";
 const SHIFT_L: i32 = 0xffe1;
 const CONTROL_L: i32 = 0xffe3;
 const LEFT: i32 = 0xff51;
@@ -505,20 +575,28 @@ fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     while working(sitting) {
-        let chord = {
+        let settings = {
             let own = Own::new(device);
-            Api { files: &own, now: now(), sure: None, device: &id, mac: false }.current().map(|c| c.1.hotkey)
+            Api { files: &own, now: now(), sure: None, device: &id, mac: false }.current().map(|c| c.1)
         };
-        let Ok(chord) = chord else {
+        let Ok(settings) = settings else {
             std::thread::sleep(std::time::Duration::from_secs(1));
             continue;
         };
-        // the questions: the shortcut's, then the keyboard's, one after the other and before
+        let chord = settings.hotkey.clone();
+        // the second one, for the text selected in another app: only where it can be written over (`There for Portal`)
+        let types = types_past_held_keys();
+        let second = if types { command::chord(&settings) } else { Ok(None) };
+        let also = second.as_ref().ok().cloned().flatten();
+        let (first, more) = (trigger(&chord), also.as_deref().map(trigger));
+        let mut wanted = vec![("dictate", "Dictate: hold to talk", first.as_str())];
+        wanted.extend(more.as_deref().map(|t| ("command", "Selected text: hold and say what to do with it", t)));
+        // the questions: the shortcuts', then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
         let turn = sitting.memory(|l: &mut Live| l.asked).unwrap_or_default();
         let ours = || known::path().is_some_and(|p| known::ours(&p) == Ok(true));
         hotkey_state(device, &format!("Your desktop is asking whether Dictation may use {chord}. Answer its question to go on."));
-        let (mut shortcut, closer) = match ask_again(&ours, &mut || bind(None, APP_ID, "dictate", "Dictate: hold to talk", &trigger(&chord))) {
+        let (mut shortcut, closer) = match ask_again(&ours, &mut || bind(None, APP_ID, &wanted)) {
             Ok(b) => b,
             // GNOME before 48: a shortcut of the person's own instead
             Err(PortalError::NoPortal | PortalError::Unknown) if gnome::here(&Gsettings) => return own_key(sitting, &id),
@@ -532,14 +610,24 @@ fn run(sitting: &Sitting) {
             }
         };
         let _ = sitting.memory(|l: &mut Live| {
-            l.trigger = shortcut.trigger.clone();
+            l.trigger = shortcut.given.first().cloned().flatten().filter(|t| !t.is_empty());
+            // what the page names: the key to press in the other app
+            l.own_command = also.as_ref().and_then(|c| shortcut.given.get(1)?.as_ref().map(|now| if now.is_empty() { c.clone() } else { now.clone() }));
             l.known = ours().then_some(Known { set: true, works: true });
         });
         // the lock drops the closer with the sitting's memory, which ends the wait below
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
         }
-        let keyboard = if types_past_held_keys() { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
+        if types {
+            command_state(device, match (&second, &also) {
+                (Err(why), _) => Some(why.clone()),
+                (_, Some(c)) => Some(given_as(c, shortcut.given.get(1).and_then(|g| g.as_deref()))),
+                // the person wants none
+                _ => Some("on".into()),
+            });
+        }
+        let keyboard = if types { may_type(sitting, &id, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.").map(|(kb, closer)| {
             let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer)));
             kb
         }) } else { Err(NOT_TYPED.to_string()) };
@@ -548,10 +636,19 @@ fn run(sitting: &Sitting) {
             Ok(_) => "on",
             Err(why) => why.as_str(),
         });
+        // where the answer to a command is written
+        let mut there = Portal { sitting, keyboard: keyboard.clone() };
+        let mut commands = Commands::default();
+        // whether something is said to it, as far as the last edge showed
+        let mut spoken = false;
+        let mut sign = if also.is_some() { Sign::new(None, APP_ID).ok() } else { None };
+        let mut show = |body: &str| if let Some(s) = &mut sign {
+            s.show("Selected text", body, false);
+        };
         let typist = Typist::new(sitting, &id, move |sitting, work| work.type_all(sitting, &mut Portal { sitting, keyboard }));
         let mut platform = Portal { sitting, keyboard: Err(String::new()) };
         let mut dictator = Dictator::default();
-        while let Some(edge) = shortcut.wait() {
+        while let Some((which, edge)) = shortcut.wait() {
             if !working(sitting) {
                 break;
             }
@@ -559,11 +656,30 @@ fn run(sitting: &Sitting) {
                 Edge::Down => DEdge::Down,
                 Edge::Up => DEdge::Up,
             };
+            if which == 1 {
+                // an answer waits for this press, unless other words are selected by now
+                if edge == DEdge::Down && !spoken {
+                    if let Some(done) = command::pressed(sitting, &mut there, &id) {
+                        if let Err(why) = done {
+                            show(&why);
+                        }
+                        continue;
+                    }
+                }
+                commands.edge(sitting, &id, &mut there, of_kde, edge);
+                let rec = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten();
+                let before = std::mem::replace(&mut spoken, commands.dictator.run().is_some_and(|r| rec.is_some_and(|x| x.goes_on(r))));
+                // said, or nothing was selected: no app comes forward by itself here
+                if before && !spoken {
+                    show("Open Commonty to see it.");
+                }
+                continue;
+            }
             dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
         }
         if let Ok(rec) = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or(()) {
             // the desktop took the shortcut back: a meeting, or what the window records, goes on
-            match dictator.run() {
+            match dictator.run().or(commands.dictator.run()) {
                 _ if !working(sitting) => rec.cancel(),
                 Some(run) => rec.cancel_run(run),
                 None => {}
@@ -575,7 +691,8 @@ fn run(sitting: &Sitting) {
 
 #[cfg(test)]
 mod tests {
-    use super::{press_all, shortcut_refused, trigger, typing_refused, Stopped};
+    use super::{given_as, key_of_v, press_all, shortcut_refused, trigger, typing_refused, Stopped};
+    use crate::gnome::Sym;
     use commonty_voice_portal::Error;
 
     #[test]
@@ -584,6 +701,27 @@ mod tests {
         assert_eq!(trigger("Super+F9"), "SUPER+f9");
         assert_eq!(trigger("Fn"), "fn");
         assert_eq!(trigger(""), "");
+    }
+
+    #[test]
+    fn pasting_presses_the_key_that_has_the_v() {
+        let v = |group, of, keycode, level| Sym { keysym: 0x76, group, of, keycode, level };
+        // QWERTY and then Dvorak, whose v is on another key; the third, Russian, has none
+        let ways = [v(0, 3, 55, 0), v(1, 3, 60, 0)];
+        assert_eq!([0, 1, 2].map(|g| key_of_v(&ways, g)), [Some(47), Some(52), Some(47)]);
+        // not one that needs another key held, and not where there is none
+        assert_eq!(key_of_v(&[v(0, 1, 55, 2)], 0), None);
+        assert_eq!(key_of_v(&[], 0), None);
+    }
+
+    #[test]
+    fn settings_say_what_the_desktop_made_of_the_second_shortcut() {
+        let c = "Ctrl+Alt+Shift+Space";
+        assert_eq!(given_as(c, Some("Ctrl+Alt+Shift+Space")), "on");
+        assert_eq!(given_as(c, Some("Shift+Ctrl+Alt+Space")), "on");
+        assert_eq!(given_as(c, Some("")), "on");
+        assert!(given_as(c, Some("Ctrl+J")).contains("Ctrl+J"));
+        assert!(given_as(c, None).contains("did not give"));
     }
 
     #[test]
