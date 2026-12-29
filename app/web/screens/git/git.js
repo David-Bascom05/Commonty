@@ -25,6 +25,7 @@ import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
+import { releasesPage } from "./releases.js";
 
 // ---- addresses
 
@@ -362,6 +363,48 @@ async function withStars(host, list) {
   return list.map((r) => ({ ...r, stars: stars.get(r.name) ?? 0 }));
 }
 
+// What a device taken off the account had signed and one home alone has: only
+// the person knows whether it is theirs (docs/design/storage.md)
+function leftBehind(host, section) {
+  host.data.left().then(({ asks, earlier, deleted = [] }) => {
+    if (!section.isConnected) return;
+    // the newer one was deleted while the box that has this one was away
+    earlier = earlier?.filter((n) => !deleted.includes(n));
+    for (const n of deleted) {
+      const go = el("c-button", { variant: "danger", label: "Delete it too", onclick: () => confirmPopup({ title: `Delete the earlier ${n} too?`, yes: "Delete", safe: true,
+        text: "It is removed from every box, with its history. This cannot be undone.",
+        onyes: async () => { try { await host.data.removeEarlier(n); card.remove(); host.toast(`Deleted the earlier ${n}`); } catch (e) { host.fail(e); } } }) });
+      const card = el("section", { className: "card left-behind" },
+        el("h2", { text: "From a device you removed" }),
+        el("p", { text: `You deleted ${n}. An earlier repository of the same name is still on a box that was away then.` }),
+        el("div", { className: "with" }, go));
+      section.children[0].after(card);
+    }
+    // its name went to another one since: stored, and not joined with it
+    if (earlier?.length) {
+      section.children[0].after(el("section", { className: "card left-behind" },
+        el("h2", { text: "From a device you removed" }),
+        el("p", { text: "An earlier repository with the same name is still stored. The one in your list was made later." }),
+        el("ul", {}, ...earlier.map((n) => el("li", { text: n })))));
+    }
+    if (!asks?.length) return;
+    const keep = el("c-button", { variant: "secondary", label: "Keep" });
+    const leave = el("c-button", { variant: "secondary", label: "Leave out" });
+    const card = el("section", { className: "card left-behind" },
+      el("h2", { text: "From a device you removed" }),
+      el("p", { text: "Only one of your homes has these, and a device that has left your account signed them. Keep them if you know them." }),
+      el("ul", {}, ...asks.map((a) => el("li", { text: a }))),
+      el("div", { className: "with" }, keep, leave));
+    const say = (yes) => async () => {
+      keep.disabled = leave.disabled = true;
+      try { await host.data.left(yes); card.remove(); host.toast(yes ? "Kept" : "Left out"); } catch (e) { keep.disabled = leave.disabled = false; host.fail(e); }
+    };
+    keep.onclick = say(true);
+    leave.onclick = say(false);
+    section.children[0].after(card);
+  }).catch(() => {}); // asked again at the next look
+}
+
 function home(p, host, root) {
   let list = [];
   const [find, input] = findField("Find a repository", () => redraw(), 240);
@@ -369,6 +412,7 @@ function home(p, host, root) {
     el("div", { className: "head" }, el("h1", { text: "Your repositories" }), find,
       host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
+  if (!host.readOnly && !host.web) leftBehind(host, section);
   // the list redraws in place
   const redraw = () => {
     const q = input.value.trim().toLowerCase();
@@ -630,6 +674,7 @@ function repoPage(p, host, root, active, fill) {
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
+    if (r.coming?.again && active !== "settings") main.append(el("div", { className: "again" }, el("c-notice", { text: askedAgain(r) }), linkBtn(to.settings(p.owner, p.repo, "access"), "Choose")));
     fill(main, r, ref);
     host.beside?.(p, main, r, ref);
     if (!r.saving) host.data.prefetch?.(p.owner, p.repo, ref);
@@ -690,7 +735,7 @@ function cloneBox(p, host, repo) {
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
       el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
-      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)));
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)), ...(host.keep?.(p, repo) ?? []));
   return popup(button, panel);
 }
 
@@ -1197,9 +1242,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/preview), in a
+      // a file with a viewer of its own (app/web/shared/file), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.opened : null)?.(body, { id: b.id, repo: p.repo, at: b.commit ?? ref, name: path, size: b.size, plain: text ? plain : undefined, link: (at) => to.blob(p.owner, p.repo, ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -1554,64 +1599,7 @@ function pinnedActions(p, host, main) {
 // Releases on tags: notes and files; the member's own repository makes one
 // on a pushed tag (files go up with `commonty git release`)
 function releases(p, host, root) {
-  repoPage(p, host, root, "releases", (main) => {
-    const mine = !host.web && !host.readOnly && p.owner === host.me();
-    const form = el("form", { className: "card new-branch", hidden: true });
-    main.append(el("div", { className: "tools" }, el("h1", { text: "Releases" }), el("span", { className: "grow" }),
-      mine ? btn("New release", "plus", () => { form.hidden = !form.hidden; }, "primary") : null), form);
-    const list = el("div", { className: "rels" }, el("div", { className: "card" }, loading()));
-    main.append(list);
-    let all = [];
-    const save = async (rel, a) => {
-      try { const r = await host.data.saveRelease(p.repo, rel.tag, a.name); host.toast(`Saved to ${r.path}`); }
-      catch (e) { host.fail(e); }
-    };
-    const draw = () => list.replaceChildren(...(all.length ? all.map((rel) => el("section", { className: "card rel" },
-      el("div", { className: "rel-head" },
-        el("h2", { text: rel.name || rel.tag }),
-        link(to.tree(p.owner, p.repo, rel.tag, ""), { className: "mono tag", text: rel.tag }),
-        rel.prerelease ? el("c-badge", { text: "Pre-release", tone: "amber" }) : null,
-        el("span", { className: "grow" }),
-        el("span", { className: "when", text: ago(rel.created) }),
-        mine ? askDelete("Delete", "release", async () => {
-          try { await host.data.deleteRelease(p.repo, rel.tag); all = all.filter((x) => x !== rel); host.toast(`Deleted ${rel.tag}`); draw(); }
-          catch (e) { host.fail(e); }
-        }) : null),
-      rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
-      (rel.assets ?? []).length ? el("div", { className: "assets" }, ...(rel.assets ?? []).map((a) => el("div", { className: "asset" },
-        icon("file", 16),
-        fileOf(host, p, a, mine ? () => save(rel, a) : null),
-        el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
-      : [el("div", { className: "card" }, nothing("No releases yet"))]));
-    if (mine) {
-      const tag = el("c-select", { label: "Tag" });
-      const title = el("input", { ariaLabel: "Release name", placeholder: "Name", autocomplete: "off" });
-      const notes = el("textarea", { ariaLabel: "Notes", placeholder: "What changed (Markdown)", rows: 6 });
-      const pre = el("input", { type: "checkbox" });
-      const said = el("span", { className: "said", role: "alert" });
-      form.append(tag,
-        el("label", {}, el("span", { className: "label", text: "Name" }), title),
-        el("label", {}, el("span", { className: "label", text: "Notes" }), notes),
-        el("label", { className: "check" }, pre, el("span", { text: "Pre-release" })),
-        el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Publish release" }),
-          el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
-      host.data.tags(p.owner, p.repo).then((t) => {
-        tag.options = t.length ? t.map((x) => ({ value: x.name })) : [{ value: "", label: "Push a tag first" }];
-      }).catch(() => {});
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        if (!tag.value) { said.textContent = "Push a tag first"; return; }
-        try {
-          const r = await host.data.newRelease(p.repo, tag.value, title.value.trim(), notes.value, pre.checked);
-          all = [r, ...all.filter((x) => x.tag !== r.tag)];
-          form.hidden = true; said.textContent = ""; notes.value = ""; title.value = "";
-          host.toast(`Published ${r.tag}`);
-          draw();
-        } catch (err) { says(said, err); }
-      };
-    }
-    host.data.releases(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
-  });
+  repoPage(p, host, root, "releases", (main, repo) => releasesPage(p, host, main, repo, { to, ago, size, wrong, loading, nothing, askDelete, fileOf, httpsOf }));
 }
 
 // Packages: npm, PyPI, cargo and container registries in the repository,
@@ -1820,22 +1808,46 @@ function setting(title, control, refused) {
 
 const TOPIC = /^[a-z0-9-]+$/;
 
+// A move that stopped as something cannot be read now (talk.rs, WITHOUT):
+// whether to go on without them is the owner's to say. True when asked
+const askWithout = (e, yes, onyes) => {
+  if (!String(e?.message ?? e).includes("or go on without what is missing")) return false;
+  confirmPopup({ title: "Some of this repository cannot be read now", yes, onyes,
+    text: "A box does not answer, or what it lists is on none of them. Try again when every box is back, and nothing is lost. If you go on now, what is missing is gone for good: pushes, releases, packages, CI runs, issues, pull requests, comments and large files." });
+  return true;
+};
+
+// What waits for the rest of a repository another device made private
+// (commonty_git's later.rs), or why it could not be made
+const comes = (what, repo) => el("p", { className: "note", text: repo.coming.said ? `Not yet ${what}: ${repo.coming.said}` : `Becomes ${what} once your other device has sent the rest.` });
+// Going public that waited more than a day is asked again
+const added = ({ commits }) => (commits == null ? "" : commits === 0 ? " No commits were added since." : ` ${commits} ${commits === 1 ? "commit was" : "commits were"} added since.`);
+const askedAgain = (repo) => `You asked to make this repository public more than a day ago. It is still private.${added(repo.coming)}`;
+
 function general(p, host, repo, root) {
   const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
   const rename = el("c-button", { variant: "secondary", label: "Rename" });
   const named = setting("Name", el("span", { className: "with" }, name, rename));
   rename.onclick = () => {
     const n = name.value.trim();
-    if (n === repo.name || rename.disabled) return;
+    if ((n === repo.name && !repo.coming?.name) || rename.disabled) return;
     rename.disabled = true;
     named.save(async () => {
       const bad = nameProblem(n);
       if (bad) throw bad;
-      await host.data.rename(p.repo, n);
-      host.toast(`Renamed to ${n}`);
-      host.go(to.settings(p.owner, n));
+      const go = async (without) => {
+        const now = await host.data.rename(p.repo, n, without);
+        const name = now?.name ?? n;
+        if (name === n) host.toast(`Renamed to ${n}`);
+        host.go(to.settings(p.owner, name));
+      };
+      try { await go(false); } catch (e) {
+        askWithout(e, "Rename without them", () => go(true).catch((e2) => { host.fail(e2); throw e2; }));
+        throw e;
+      }
     }).finally(() => { rename.disabled = false; });
   };
+  if (repo.coming?.name) named.row.append(comes(repo.coming.name, repo));
   const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
   const described = setting("Description", about);
   about.onchange = () => {
@@ -1872,38 +1884,50 @@ function general(p, host, repo, root) {
 
 function access(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
-  const change = async (open) => {
+  const waits = repo.coming?.public, again = waits && repo.coming.again;
+  const change = async (open, without = false) => {
     flip.disabled = true;
+    if (not) not.disabled = true;
     try {
-      const r = await host.data.setPublic(p.repo, open);
-      host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
+      const r = await host.data.setPublic(p.repo, open, without);
+      if (r.public || !open) host.toast(r.public ? "Now public" : waits ? "Stays private" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
-    } catch (e) { host.fail(e); flip.disabled = false; }
+    } catch (e) {
+      flip.disabled = false;
+      if (not) not.disabled = false;
+      if (without || !askWithout(e, "Make private without them", () => change(open, true))) host.fail(e);
+    }
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
-    onclick: () => confirmPopup(repo.public
-      ? { title: `Make ${full} private?`, yes: "Make private", danger: false, onyes: () => change(false),
-        text: "Only you can open it then. Others can no longer clone it or read its issues, and what they wrote is hidden until it is public again. Copies they have already stay with them." }
-      : { title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
-        text: `The whole history of ${full} becomes public, with its issues, pull requests, earlier names, releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private.` }) });
-  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
+    onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
+      text: `${again ? `${added(repo.coming).trim()} ` : ""}The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
+  const not = waits && el("c-button", { variant: "secondary", icon: "lock", label: "Keep it private", onclick: () => change(false) });
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), waits ? not : flip, again ? flip : "",
+    again ? el("p", { className: "note", text: askedAgain(repo) }) : waits ? comes("public", repo) : ""))];
 }
 
 function danger(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
   const typed = el("c-field", { label: "Type the repository name", bare: true });
-  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
-    if (typed.value.trim() !== full) return;
+  const removes = async (both) => {
     gone.disabled = true;
     try {
-      const r = await host.data.remove(p.repo);
+      const r = await host.data.remove(p.repo, both);
       const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
         r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
       host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
       host.go(to.home());
     }
-    catch (e) { host.fail(e); gone.disabled = false; }
-  } });
+    catch (e) {
+      gone.disabled = false;
+      if (!both && String(e).includes("an earlier repository of this name")) {
+        const unsure = String(e).includes("cannot be told");
+        confirmPopup({ title: unsure ? `Delete everything named ${p.repo}?` : `Delete both repositories named ${p.repo}?`, yes: unsure ? "Delete all of it" : "Delete both", safe: true, onyes: () => removes(true),
+          text: unsure ? "Some of what is stored under this name cannot be read now, so it cannot be told whether an earlier repository of the same name is there too. It would be deleted with this one. Nothing is deleted yet." : "An earlier repository with the same name is still stored, made by a device you removed. They are stored together: deleting this one deletes the earlier one too. Nothing is deleted yet." });
+      } else host.fail(e);
+    }
+  };
+  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: () => { if (typed.value.trim() === full) removes(false); } });
   typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
   const confirm = el("div", { className: "confirm", hidden: true },
     el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
@@ -1928,34 +1952,8 @@ function settings(p, host, root) {
     };
     main.append(
       sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
-      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }),
-        ["general", "access"].includes(p.section) ? unreadCard(p, host) : "", bodies[p.section]()));
+      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
-}
-
-// shown only while some of its issues, comments or rules do not read: they
-// hold up a push, a new name and a change of who can see it
-function unreadCard(p, host) {
-  const card = el("div", { className: "card", hidden: true });
-  host.data.unread(p.repo).then(({ records, away }) => {
-    if (!records.length) return;
-    const one = records.length === 1;
-    const leave = el("c-button", { variant: "danger", label: "Leave out", onclick: () => confirmPopup({
-      title: one ? "Leave it out?" : `Leave ${records.length} out?`,
-      text: `${one ? "It" : "Each"} may be an issue, a comment or a branch rule, which then no longer protects its branch. ${one ? "It is" : "They are"} not kept when you rename the repository or change who can see it.${away ? " A box is away and may still have it." : ""}`,
-      yes: "Leave out", danger: true,
-      onyes: async () => {
-        try {
-          for (let i = 0; i < records.length; i += 1000) await host.data.setAside(p.repo, records.slice(i, i + 1000));
-          card.hidden = true; host.toast("Left out");
-        } catch (e) { host.fail(e); throw e; }
-      } }) });
-    card.append(el("div", { className: "setting" }, el("h3", { text: "Cannot be read" }), leave,
-      el("p", { className: "note", text: `${one ? "A record" : `${records.length} records`} of its issues, comments and rules. Pushing and renaming wait for ${one ? "it" : "them"}.` }),
-      el("p", { className: "note" }, ...records.slice(0, 20).flatMap((id) => [el("code", { text: id.slice(0, 16), title: id }), " "]))));
-    card.hidden = false;
-  }).catch(() => {}); // only a hint: a push, a new name or a change of who sees it says so itself
-  return card;
 }
 
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
@@ -2628,12 +2626,12 @@ export function appData(call, me, onChange) {
         return card;
       }, (e) => { k.drop(key); k.changed(); throw e; });
     },
-    rename: (r, toName) => wrote(call({ do: "rename", repo: r, to: toName })),
+    left: (keep) => (keep === undefined ? call({ do: "left" }) : wrote(call({ do: "left", keep }))),
+    rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
     // gone from every list at once, not drawn from what was kept
-    remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
-    unread: (r) => call({ do: "unread", repo: r }),
-    setAside: (r, ids) => wrote(call({ do: "setAside", repo: r, ids })),
-    setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    removeEarlier: (r) => wrote(call({ do: "deleteEarlier", repo: r })),
+    remove: (r, both = false) => wrote(call({ do: "delete", repo: r, both })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
+    setPublic: (r, isPublic, loseMissing = false) => wrote(call({ do: "visibility", repo: r, public: isPublic, loseMissing })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
     rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),
     rulesetDelete: (r, name) => wrote(call({ do: "rulesetDelete", repo: r, name })),
@@ -2676,7 +2674,10 @@ export function appData(call, me, onChange) {
     ...ciData(call, wrote),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
-    newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
+    newRelease: (r, tag, name, notes, prerelease, draft) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease, draft })),
+    // the app asks which files, in the system's dialog; null when it was closed
+    addReleaseFiles: (r, tag) => wrote(call({ do: "releaseAdd", repo: r, tag })),
+    removeReleaseFile: (r, tag, name) => wrote(call({ do: "releaseRemove", repo: r, tag, name })),
     deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
     archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
     savePublic: (o, r, oid, name) => call({ do: "publicSave", owner: o, repo: r, oid, name }),

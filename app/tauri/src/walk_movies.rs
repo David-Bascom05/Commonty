@@ -43,6 +43,8 @@ fn import_state() -> Value {
 const TMDB_MS: u64 = 1500;
 // a TV on the network (movies.md, Casting): none unless a step says so
 static TV: AtomicBool = AtomicBool::new(false);
+// and what it plays, once cast to
+static CAST: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 // the film unreadable to ffmpeg: its conversion dies before a picture
 static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
 // entries a refresh says it could not read
@@ -209,6 +211,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
             Ok(l)
         }
+        "named" => Ok(json!([{ "id": "v1", "title": library()["films"][0], "name": "Movies/Arrival (2016)/arrival.mkv", "size": 4_200_000_000u64, "time": 1_764_000_000 },
+            { "id": "v2", "title": library()["shows"][0], "name": "Movies/Otters/Season 1/otters 1x02.mkv", "size": 900_000_000u64, "time": 1_764_100_000 }])),
         // TMDB away: slow, then refused
         "lookup" if TMDB_DOWN.load(Ordering::SeqCst) => {
             std::thread::sleep(std::time::Duration::from_millis(TMDB_MS));
@@ -259,6 +263,26 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             Ok(json!({ "lang": lang, "vtt": vtt }))
         }
         "castFind" => Ok(json!({ "receivers": if TV.load(Ordering::SeqCst) { json!([{ "id": "tv1", "name": "Living room TV", "kind": "cast" }]) } else { json!([]) } })),
+        // the made-up TV: it takes every order, and says what it was told
+        "castStart" => {
+            let mut tv = CAST.lock().unwrap_or_else(|e| e.into_inner());
+            *tv = Some(json!({ "on": "Living room TV", "at": action["from"], "playing": true, "ended": false, "error": null, "sub": action["sub"], "burn": action["burn"] }));
+            Ok(json!({ "ok": true }))
+        }
+        "castControl" => {
+            let mut tv = CAST.lock().unwrap_or_else(|e| e.into_inner());
+            let tv = tv.as_mut().ok_or("nothing is cast")?;
+            match action["what"].as_str() {
+                Some("play") => tv["playing"] = json!(true),
+                Some("pause") => tv["playing"] = json!(false),
+                Some("seek") => tv["at"] = action["at"].clone(),
+                Some("subtitles") => { tv["sub"] = action["sub"].clone(); tv["burn"] = action["burn"].clone(); }
+                _ => return Err("not a cast order".into()),
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "castStop" => { *CAST.lock().unwrap_or_else(|e| e.into_inner()) = None; Ok(json!({ "ok": true })) }
+        "castState" => Ok(CAST.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(json!({ "on": null }))),
         // the film rewrapped by ffmpeg here, as the app does it
         "convert" => {
             let f = film().ok_or("no such video")?;

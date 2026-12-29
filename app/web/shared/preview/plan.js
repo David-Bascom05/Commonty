@@ -22,7 +22,7 @@ adopt("preview-plan", `
 @media (max-width: 640px) {
   .pv-plan .pv-pic { height: min(62vh, 460px); }
 }
-.pv.change .pv-plan .pv-pic { height: 100%; min-height: 0; }
+:is(.pv.change, .pv.fill) .pv-plan .pv-pic { height: 100%; min-height: 0; }
 `);
 
 const long = (v) => (v >= 100 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, "");

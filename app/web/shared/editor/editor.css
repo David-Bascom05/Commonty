@@ -13,17 +13,23 @@
 .editor .blk .txt.h3 { font-size: 19px; font-weight: 700; line-height: 1.35; margin-top: 10px; }
 .editor .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
 .editor .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
-.editor .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .blk:not(.code) .txt code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .pwho { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--link); font-weight: 600; }
+.editor .pdate { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--ink-2); cursor: pointer; }
+.editor .pdate.rings { background: var(--ok-bg); color: var(--ok-ink); }
 .editor .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }
 .editor .blk .txt [class*="bg-"] { border-radius: 3px; }
 .editor-bar c-button button { white-space: nowrap; }
-.editor-link { width: min(320px, calc(100vw - 32px)); }
-.editor-link form { display: flex; flex-direction: column; gap: var(--s3); }
-.editor-link .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
+.editor-link, .editor-date { width: min(320px, calc(100vw - 32px)); }
+.editor-link form, .editor-date form { display: flex; flex-direction: column; gap: var(--s3); }
+.editor-link .go, .editor-date .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
 .editor .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .editor .blk .tick { margin: 0 4px; align-self: center; }
 .editor .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
 .editor .blk[hidden] { display: none; }
+.editor .blocks { outline: 0; }
+.editor .blk.picked { border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.editor-sweep { position: fixed; z-index: 4; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
 .editor .blocks { --step: 26px; }
 .editor .plines { position: relative; }
 /* columns side by side; one below the other where they would be too narrow */
@@ -33,10 +39,12 @@
 .editor .col .slash { width: min(320px, calc(100vw - 48px)); }
 .editor .col:last-child:not(:first-child) .slash { left: auto; right: 0; }
 @media (max-width: 720px) { .editor .cols { flex-direction: column; gap: 0; } .editor .col:last-child:not(:first-child) .slash { left: 0; right: auto; } }
-.editor .pgrip { position: absolute; left: calc(var(--col, 0px) - 32px); top: 0; opacity: 0; touch-action: none; cursor: grab; }
-.editor .pgrip.on,
-.editor .pgrip:focus-within { opacity: 1; }
-@media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } }
+.editor :is(.pgrip, .pplus) { position: absolute; left: calc(var(--col, 0px) - 32px); top: 0; opacity: 0; }
+.editor .pgrip { touch-action: none; cursor: grab; }
+.editor .pplus[hidden] { display: none; }
+.editor .pplus { left: calc(var(--col, 0px) - 60px); }
+.editor :is(.pgrip, .pplus):is(.on, :focus-within) { opacity: 1; }
+@media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } .editor .pplus { display: none; } }
 .editor .pdrop.side { width: 3px; }
 .editor .pdrop { position: absolute; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .editor .blk.moved { opacity: .45; }
@@ -129,6 +137,7 @@
 .editor .plink { color: var(--navy); cursor: pointer; border-bottom: 1px solid var(--edge); text-decoration: none; }
 .editor .plink::before { content: attr(data-now); }
 .editor .plink > span { font-size: 0; }
+.editor .plink.signed { padding-left: 1.45em; background: left center / 1.2em no-repeat; }
 .editor .plink.gone { color: var(--ink-4); cursor: default; text-decoration: line-through; }
 /* one of the person's own emoji: the name is its text, the picture what is seen */
 .pemo::before { content: attr(data-now); color: var(--ink-3); }
@@ -163,3 +172,15 @@
 .eview blockquote > * { margin: 0; }
 .eview li.task li.task { margin-left: 0; }
 .eview li.task input:enabled { cursor: pointer; }
+/* a line of code: its language and Copy over its corner, and its colours (code.js) */
+.editor .blk.code { position: relative; }
+.editor .blk.code:has(> .codebar) .txt { padding-top: 36px; }
+.editor .codebar { position: absolute; top: 4px; left: 6px; right: 6px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+.editor .codebar > * { pointer-events: auto; }
+.editor .codelang { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font: 500 var(--t-xs) var(--sans); cursor: pointer; }
+.editor .codelang:hover { background: var(--picked); }
+.editor .blk.code .txt::highlight(code-comment) { color: var(--ink-4); }
+.editor .blk.code .txt::highlight(code-string), .editor .blk.code .txt::highlight(code-added) { color: var(--accent); }
+.editor .blk.code .txt::highlight(code-number) { color: var(--danger-ink); }
+.editor .blk.code .txt::highlight(code-word) { color: var(--head); text-decoration: none; }
+.editor .blk.code .txt::highlight(code-gone) { color: var(--danger-ink); }
