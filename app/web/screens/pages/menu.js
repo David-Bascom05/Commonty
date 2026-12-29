@@ -3,7 +3,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 
-// items: { label, icon, run, danger }, { note, icon } for a line that only says
+// items: { label, icon, run, danger }, a function that gives one as it is when the menu opens, { note, icon } for a line that only says
 // something, "-" for a rule
 export function pageMenu(items) {
   const button = el("button", { type: "button", className: "pmenu-open", title: "Page menu", ariaLabel: "Page menu", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
@@ -15,8 +15,14 @@ export function pageMenu(items) {
   const away = (e) => { if (!wrap.contains(e.target)) shut(); };
   const act = (run) => () => { shut(); button.focus(); run(); };
   const item = (props, run, ...inside) => el("button", { type: "button", role: "menuitem", tabIndex: -1, ...props, onclick: act(run) }, ...inside);
+  const fresh = [];
   const list = el("div", { className: "pmenu", role: "menu", ariaLabel: "Page menu", hidden: true }, ...items.filter(Boolean).map((i) => {
     if (i === "-") return el("hr", {});
+    if (typeof i === "function") {
+      const b = item({ className: "pmenu-item" }, () => i().run());
+      fresh.push(() => { const now = i(); b.replaceChildren(icon(now.icon, 16), now.label); });
+      return b;
+    }
     if (i.note) return el("p", { className: "pmenu-note" }, icon(i.icon, 16), i.note);
     return item({ className: `pmenu-item${i.danger ? " danger" : ""}` }, i.run, icon(i.icon, 16), i.label);
   }));
@@ -28,6 +34,7 @@ export function pageMenu(items) {
   } }, button, list);
   button.onclick = () => {
     if (!list.hidden) { shut(); return; }
+    fresh.forEach((draw) => draw());
     list.hidden = false;
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);

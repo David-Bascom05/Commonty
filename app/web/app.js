@@ -237,6 +237,7 @@ export function go(name, params = {}, sure = false) {
   renderOffline();
   const view = $("view");
   opens(screen.service ?? name);
+  nowOn(screen.frame === "app" ? name : "");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -246,6 +247,26 @@ export function go(name, params = {}, sure = false) {
 }
 
 export function here() { return current?.name; }
+
+// Notifications (docs/design/notifications.md): the app looked at says
+// nothing over itself, and a press of one opens what it is about, after the
+// unlock when the app was locked
+let on = "";
+function nowOn(name) {
+  if (!status?.unlocked || name === on) return;
+  on = name;
+  invoke("notices", { action: { do: "screen", app: name } }).catch(() => { on = ""; }); // said again at the next page; until then a note shows over its own
+}
+async function openNote() {
+  if (!status?.unlocked) return;
+  let n;
+  // locked in between: it is asked again at the unlock
+  try { n = await invoke("notices", { action: { do: "pressed" } }); } catch { return; }
+  if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
+}
+window.addEventListener("commonty-note", openNote);
+// a phone's list of them drawn over the app and one pressed there
+window.addEventListener("focus", openNote);
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
@@ -370,10 +391,10 @@ async function readStatus() {
 export async function refresh() {
   const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
-  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
+  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null, opened = !status?.unlocked && read.unlocked;
   status = read;
   // a lock that came by itself cannot ask: what was typed and not saved in Passwords is gone with it
-  if (!status.unlocked) passwordsScreens.drop();
+  if (!status.unlocked) { passwordsScreens.drop(); on = ""; }
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
@@ -385,6 +406,7 @@ export async function refresh() {
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
+  if (opened) openNote();
   return status;
 }
 
@@ -755,6 +777,6 @@ async function openedByCode() {
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { openedByCode(); openNote(); } });
 
 refresh().then(agentChanged).then(openedByCode).catch(fail);

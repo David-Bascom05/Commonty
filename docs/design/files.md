@@ -61,8 +61,9 @@ is named with a slash after it.
   beside the file that has its name.
 - A file changed and then renamed is shown as it was, under its old name,
   until its new contents are on the boxes (storage's `arrival.rs`).
-- Only the person's own files; in a shared space files are added (Shared
-  spaces, below), not yet moved or deleted.
+- Only the person's own files. In a shared space files are added, renamed and
+  moved within a shared folder, and deleted into that space's own Trash (Shared
+  spaces, below).
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -282,8 +283,8 @@ name. A second one of the same person and minute ends in `, 2`.
 ## Shared spaces
 
 `SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
-their lists in parts: nothing is put into a space, or taken back out of it, from
-the window, the drive or the terminal, and the window does not offer it.
+their lists in parts: nothing is put into a space, renamed, moved or
+deleted there, or taken back out of it, from the window, the drive or the terminal, and the window does not offer it.
 Reading a space, and Who has it, are as they are. Off, each way in is refused
 and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
 The rest of this part is how it is once it is on.
@@ -306,7 +307,12 @@ goes with the space's next round, also after a restart.
   `.commonty/computers/`, a computer's backups, were they in a space), say
   who has them, take them back or put anything there (given.rs, `an_apps`;
   `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
-- Take back deletes from the space what this person put there, by the signed
+- Delete is there once the device says `bins` in the space's list. It goes to
+  that space's Trash, where whoever may write there puts it back
+  (shared-content.md, Trash).
+- Take back is not offered: Delete does it. The page shows it once the device
+  says `takesBack`; no device does. What was asked for before still goes.
+- Take back puts in the space's Trash what this person put there, by the signed
   author of each file, and only the very file that was shown. What others added
   stays. What someone opened or saved before, they may keep. Cut off, it is
   kept sealed on this device (`shared/taken`), shown as gone, and goes with a
@@ -327,6 +333,12 @@ goes with the space's next round, also after a restart.
   twice). The answer is what `uploads` answers, without that save once it is
   placed. One that cannot be placed stays in `waits`. It holds up no other,
   and is there again after a restart.
+- Rename, F2, Move and dragging work in a space as in one's own files, where
+  the person may write, and Undo takes a move back. The page asks
+  `{ do: "name", space, names: [{ thing, from, to }] }` by the item's id; a
+  folder of several items is one entry for each. The answer has the names they
+  got. A device that can says `renames` in the space's list. How it is kept
+  and sent: shared-content.md, Renaming.
 - One the space refuses keeps its row, with why, to try again or let go. It
   holds up no other, and is tried once more in the next sitting.
 
