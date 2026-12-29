@@ -203,6 +203,7 @@
 .pdfv .pdfv-found-all { flex: none; border-right: 0; }
 .pdfv .pdfv-found-all del { color: var(--danger-ink); }
 .pdfv .pdfv-found-all ins { color: var(--green-dark); text-decoration: none; font-weight: 600; }
+.pdfv-layers { max-height: 50vh; overflow: auto; }
 .pdfv-refused:not(:empty) { margin-top: 12px; }
 .pdfv-pdfs { display: block; max-height: 50vh; margin-top: 12px; overflow: auto; }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }

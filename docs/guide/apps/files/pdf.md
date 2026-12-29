@@ -13,6 +13,12 @@ Choose **More**, then **Two pages side by side**. For a book, choose **First pag
 
 **Full screen**, also under **More** or with Ctrl+L, shows the PDF alone, a page at a time. Click or press an arrow key or the space bar to go on, and click on the left to go back. Esc ends it, at the page you were on.
 
+## Show or hide the layers of a PDF
+
+Some PDFs, such as plans and maps, have layers. When one has, choose **More** and **Layers**, and tick what you want to see. The pages, the search and what you print follow.
+
+This lasts until you close the PDF. To have it open like this every time, choose **Save**. To go back, choose **As in the file**.
+
 ## Open a PDF with a password
 
 Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.

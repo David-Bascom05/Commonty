@@ -16,11 +16,12 @@
 mod compare;
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
+use commonty_pdf::layers::{Layers, Listed};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, keep_layers, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -549,6 +550,10 @@ impl Viewer {
         if !action["shift"].is_null() {
             return self.shifted(&action["shift"], cancel);
         }
+        if action["layers"] == true {
+            let make = std::panic::AssertUnwindSafe(|| keep_layers(&self.doc, cancel));
+            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
         if !action["crop"].is_null() {
             let pages: Vec<(usize, Option<Bounds>)> = serde_json::from_value(action["crop"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| crop(&self.doc, &pages, cancel));
@@ -683,6 +688,14 @@ impl Viewer {
         let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??;
         let left = new.left.iter().map(|(text, pages)| json!({ "text": text, "pages": pages })).collect();
         Ok((new.doc.data().to_vec(), left))
+    }
+
+    /// Its layers as they are shown now, and whether the file would show them otherwise
+    pub fn layers(&self) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| (self.doc.layers(), Layers::of(&self.doc) != Layers::told(&self.doc)));
+        let (all, other) = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
+        let line = |l: &Listed| json!({ "name": l.name, "depth": l.depth, "id": l.layer.map(|l| l.0), "on": l.layer.is_some_and(|l| l.1), "locked": l.locked });
+        Ok(json!({ "layers": all.iter().map(line).collect::<Vec<_>>(), "other": other }))
     }
 
     /// The pages nothing is seen on, from the page `from` on, and the page to go on at
@@ -1112,7 +1125,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "parts" | "runs" | "attached" | "details" | "blanks" | "edges" | "places" | "compare" | "compareLook" | "typed" | "retype" | "shiftable" | "shift" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "parts" | "runs" | "attached" | "details" | "layers" | "layer" | "blanks" | "edges" | "places" | "compare" | "compareLook" | "typed" | "retype" | "shiftable" | "shift" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -1132,6 +1145,7 @@ impl Sessions {
                     "form": has_form(v.document()),
                     "password": v.has_lock(),
                     "contents": v.document().has_outline(),
+                    "layers": !v.document().layers().is_empty(),
                 }))
             }
             Some("text") => {
@@ -1194,6 +1208,18 @@ impl Sessions {
                 let read = std::panic::AssertUnwindSafe(|| details(&v.doc, &Cancel::new()).map_err(Failure::from));
                 let d = std::panic::catch_unwind(read).unwrap_or(Err(Failure::Crashed)).map_err(|e| e.to_string())?;
                 Ok(json!({ "said": d.said, "by": d.by, "files": d.files, "scripts": d.scripts }))
+            }
+            Some("layers") => self.get(id).ok_or("this PDF is not open")?.layers().map_err(|e| e.to_string()),
+            // one switched, or without `layer` all of them as the file has them; what is drawn and read from then on is so
+            Some("layer") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                match action["layer"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                    Some(n) if v.doc.show_layer(n, action["on"] == true) => {}
+                    Some(_) => return Err("This layer cannot be switched.".into()),
+                    None if action["layer"].is_null() => v.doc.show_layers_as_told(),
+                    None => return Err("no such layer".into()),
+                }
+                v.layers().map_err(|e| e.to_string())
             }
             // its blank pages, part by part
             Some("blanks") => {
