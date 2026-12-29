@@ -626,21 +626,19 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "crash" => crate::walk_crash::crash(&args["action"]),
         "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
-        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
-            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
-            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
-            "actions": ["get", "head", "list", "put"] }] })),
-        "git_keys" => {
-            let key = |id: &str, name: &Value, repos: &Value| json!({ "id": id, "name": name, "repos": repos, "ends": 1_800_000_000u64, "lastUsed": null,
-                "actions": ["create-branch", "fetch", "push"] });
-            let mut keys = vec![key("CMNTYEXAMPLE", &json!("Build server"), &json!(["garden"]))];
-            let asked = &args["action"];
-            // one made here is a key of the repositories chosen, its secret shown the once
-            let made = (asked["do"] == "key").then(|| {
-                keys.push(key("CMNTYLAPTOP", &asked["name"], &asked["repos"]));
-                json!({ "id": "CMNTYLAPTOP", "secret": "made-up-secret" })
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "public": {}, "not_sent": null,
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }] })),
+        "api_keys" => {
+            let key = |id: &str, name: &str, buckets: Value, repos: Value| {
+                json!({ "id": id, "name": name, "made": 1_790_000_000u64, "ends": 1_800_000_000u64, "lastUsed": null, "buckets": buckets, "repos": repos })
+            };
+            let bucket = json!({ "names": ["my-backups"], "reach": 1, "under": ["*"], "asks": true, "actions": ["bucket.add", "bucket.delete", "bucket.find", "bucket.list", "bucket.overwrite", "bucket.read"] });
+            let repo = json!({ "names": ["garden"], "reach": 1, "under": ["*"], "asks": false, "actions": ["repo.create-branch", "repo.fetch", "repo.push"] });
+            let made = matches!(args["action"]["do"].as_str(), Some("key" | "replace")).then(|| {
+                json!({ "key": { "id": "CMNTYEXAMPLE", "secret": "cmty_example" }, "s3": "http://127.0.0.1:41731", "git": "http://127.0.0.1:41732/ann/" })
             });
-            Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": made, "keys": keys }))
+            Ok(json!({ "buckets": ["my-backups"], "repos": ["garden"], "made": made, "keys": [
+                key("CMNTYEXAMPLE", "Backups", bucket.clone(), Value::Null), key("CMNTYEXAMPLF", "Build server", bucket, repo)] }))
         }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
@@ -3216,6 +3214,11 @@ fn desktop() -> Vec<Step> {
         s("SearchInside", "import('./app.js').then((a) => a.go('search', { query: 'ladder' }))", "=document.querySelector('.results .hit.said .found-line')?.textContent.includes('long ladder')"),
         s("SearchInsideOpen", "document.querySelector('.results .hit.said').click()", ".fv-page.md"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
+        // a key: the one form, opened from the bucket with it switched on; its
+        // secret once
+        s("ApiKeyNew", "__w.click('.buckets .key-list c-button button', 'New key')", "=document.querySelector('.key-form c-toggle button[aria-label=\"my-backups\"]')?.ariaChecked === 'true' && document.querySelector('.key-form c-toggle button[aria-label=\"garden\"]')?.ariaChecked === 'false'"),
+        s("ApiKeyMade", "__w.type('.key-form c-field input', 'Backups'); __w.click('.c-popup-foot c-button button', 'Make key')", "=document.querySelectorAll('.key-made section').length === 2 && document.querySelector('.key-made').textContent.includes('cmty_example')"),
+        s("ApiKeyDone", "__w.click('.c-popup-foot c-button button', 'Done')", "=!document.querySelector('.key-made') && !!document.querySelector('.buckets')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
@@ -3309,8 +3312,7 @@ fn desktop() -> Vec<Step> {
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         still("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row", "only the walk's network changes: the page stays as it is"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
-        s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
-        s("GitAccountKeyMade", "(() => { const f = document.querySelector('.key-form'); f.querySelector('c-field').value = 'Laptop editor'; [...f.querySelectorAll('.key-switch')].find((l) => l.textContent.startsWith('garden')).querySelector('c-toggle input, c-toggle button, c-toggle [role=switch]').click(); f.querySelector('button[type=submit]').click(); })()", "=document.querySelector('.made h2')?.textContent === 'Your new key' && document.querySelector('.made').textContent.includes('made-up-secret') && [...document.querySelectorAll('.keys-body c-row')].some((r) => r.textContent.includes('Laptop editor') && r.textContent.includes('garden'))"),
+        s("GitAccountSettings", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a')?.textContent === 'API keys' && document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Notifications' && document.querySelector('.settings-page h1')?.textContent === 'Notifications'"),
         s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
@@ -3451,15 +3453,15 @@ fn desktop() -> Vec<Step> {
         s("MakeMember", "__w.click('c-row .act', 'Make member')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('lingyun') && !r.querySelector('c-badge') && r.textContent.includes('Make admin'))"),
         s("RemoveMember", "__w.click('c-row .act', 'Ban uploads')", "c-row .ask"),
         s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=[...document.querySelectorAll('c-row')].some((r) => r.querySelector('.title .text')?.textContent === 'lingyun' && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Extend 30 days'))"),
-        s("AdminBoxRecords", "", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Publish')) && document.querySelectorAll('.fleet-boxes c-row').length === 2 && [...document.querySelectorAll('.fleet-boxes c-row .meta')].some((m) => m.textContent === 'Added by ann')"),
-        s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')"),
+        s("AdminBoxRecords", "", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key to see whose each box is') && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Publish')) && document.querySelectorAll('.fleet-boxes c-row').length === 2 && [...document.querySelectorAll('.fleet-boxes c-row .meta')].some((m) => m.textContent === 'Added by ann')"),
+        s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key to see whose each box is') && r.querySelector('c-badge')?.textContent === 'Published')"),
         s("AdminRemoveBox", "[...document.querySelectorAll('.fleet-boxes c-row')].find((r) => r.textContent.includes('Added by ann')).querySelector('.act').click()", ".fleet-boxes c-row .ask"),
         s("AdminBoxRemoved", "document.querySelector('.fleet-boxes c-row .act.danger').click()", "=[...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed')"),
         // the Admin tab opened again on a slow network: its box records and
         // the fleet's boxes drawn within 300 ms from what the device read
         // last, read again behind
         s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidenav button', 'Account'))", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'"),
-        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
+        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key to see whose each box is') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
         still("AdminBoxesFast", "__w.world({ netSlow: 0 })", ".fleet-boxes c-row", "only the walk's network changes: the page stays as it is"),
         // Settings, Storage (David 2026-12-14: missing in 0.13): what the
         // account stores, what this device keeps, and its uploads as they go
@@ -3468,6 +3470,8 @@ fn desktop() -> Vec<Step> {
         s("SettingsStopKeeping", "[...document.querySelectorAll('.kept-here c-row')].filter((r) => r.textContent.includes('Taxes 2026')).forEach((r) => r.querySelector('.act').click())", "=![...document.querySelectorAll('.kept-here c-row')].some((r) => r.textContent.includes('Taxes 2026'))"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
+        s("SettingsNetwork", "import('./app.js').then((a) => a.go('settings', { tab: 'network' })).then(() => setTimeout(() => __w.click('.network-tab .act', 'Addresses'), 500))", "=document.querySelectorAll('.network-tab .at .address c-iconbutton').length === 3 && document.querySelectorAll('.network-tab c-row').length === 7 && [...document.querySelectorAll('.network-tab h2')].map((h) => h.textContent).join() === 'Your network,Acme,Forwarded ports,This device' && document.querySelector('.network-tab c-toggle')?.checked === false"),
+        s("SettingsApiKeys", "__w.click('c-sidenav button', 'API keys')", "=document.querySelectorAll('.settings .key-list c-row').length === 2 && document.querySelector('c-settings .page-title').textContent === 'API keys'"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
@@ -3479,7 +3483,8 @@ fn desktop() -> Vec<Step> {
         s("BoxClaimed", "__w.type('#box-code input', 'K7D2 P4X9'); __w.click('.flow c-button button', 'Add to the fleet')", "c-field#box-name"),
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
-        s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        s("SettingsMonty", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Monty')", "=[...document.querySelectorAll('.tab .monty-note-row')].some((r) => r.querySelector('textarea')?.value === 'Tea, not coffee')"),
+        s("SettingsDeveloper", "__w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
         // no heading over nothing: on every page of Settings, each shown section has something under its heading
         s("SettingsNoEmptyHeading", "import('./app.js').then(async (a) => { window.__empty = null; const found = []; const none = (s) => ![...s.children].some((c) => !c.matches('h2, .sect-head') && !c.hidden && (c.children.length || c.textContent.trim())); for (const tab of ['account', 'apps', 'storage', 'hardware', 'monty', 'device', 'network', 'programs', 'developer']) { a.go('settings', { tab }); await new Promise((r) => setTimeout(r, 900)); for (const s of document.querySelectorAll('.sect')) if (!s.hidden && s.getClientRects().length && none(s)) found.push(`${tab}: ${s.querySelector('h2')?.textContent}`); } window.__empty = found; })", "=!!window.__empty && (window.__note = JSON.stringify(window.__empty)) && window.__empty.length === 0"),
         // drawn again from what was read, at once, while the app is slow
@@ -3501,7 +3506,7 @@ fn desktop() -> Vec<Step> {
         // what Monty remembers goes only by the question's own button
         s("SettingsMontyKept", "(async () => { const rest = () => new Promise((r) => setTimeout(r, 300)); window.__done = false; window.__asked = []; __w.click('c-sidenav button', 'Monty'); await rest(); for (const no of [() => document.activeElement.click(), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => document.querySelector('.c-veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))]) { __w.click('.sect-head c-button button', 'Delete all'); await rest(); window.__asked.push(document.querySelector('.c-popup h2')?.textContent, document.activeElement.textContent); no(); await rest(); window.__asked.push(document.querySelector('.c-popup') === null); } window.__done = true; })()",
           "=window.__done && window.__asked.join() === 'Delete everything?,Cancel,true,Delete everything?,Cancel,true,Delete everything?,Cancel,true' && document.querySelectorAll('.monty-note').length === 2"),
-        s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-row')].some((r) => r.textContent.includes('Nothing yet'))"),
+        s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-empty')].some((r) => r.textContent.includes('Nothing yet'))"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('c-sidenav [aria-selected=true] .label')?.textContent === 'This device' && !!document.querySelector('c-toggle')"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent
@@ -3510,7 +3515,7 @@ fn desktop() -> Vec<Step> {
         s("CrashAsked", "__w.world({ crashWaiting: 1 }).then(() => import('./app.js')).then((a) => a.refresh())", "=(() => { const p = document.querySelector('.crash-ask'); const t = p?.querySelector('pre.crash-report')?.textContent ?? ''; return p && JSON.parse(t).kind === 'panic' && JSON.parse(t).at === 'app/tauri/src/movies.rs:120:9' && [...p.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === \"Don't send,Always send,Send\"; })()"),
         s("CrashNotSent", "__w.click('.crash-ask .c-popup-foot button', \"Don't send\")", "=!document.querySelector('.crash-ask')"),
         // each row of About opens its own page
-        s("AboutRows", "(async () => { window.__about = []; const a = await import('./app.js'); for (const t of [\"What's new\", 'Licences', 'Report a bug']) { let r; while (!(r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === t))) await new Promise(requestAnimationFrame); r.querySelector('.act').click(); window.__about.push(document.querySelector('.licences .page-title')?.textContent); a.go('settings', { tab: 'device' }); } })()", "=window.__about?.join() === \"What's new,Licences,Report a bug\" && document.querySelector('.tab c-toggle')"),
+        s("AboutRows", "(async () => { window.__about = []; const a = await import('./app.js'); for (const t of [\"What's new\", 'Licences', 'Report a bug']) { let r; while (!(r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === t))) await new Promise(requestAnimationFrame); r.querySelector('.act').click(); window.__about.push(document.querySelector('.flow h1')?.textContent); a.go('settings', { tab: 'device' }); } })()", "=window.__about?.join() === \"What's new,Licences,Report a bug\" && document.querySelector('.tab c-toggle')"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=document.querySelector('.c-toast') && document.querySelector('c-toggle')"),
         // the code shows at once; a device asks; No is the default
@@ -3905,9 +3910,9 @@ fn desktop() -> Vec<Step> {
         s("GameManagerOff", "window.__all = null; __w.world({ gamesOff: true }).then(() => setTimeout(() => { const all = {}; for (const b of [...document.querySelectorAll('.server-page c-tabs button')]) { b.click(); all[b.textContent] = [...document.querySelectorAll('.server-page .gsection button, .server-page .spanel button')].map((x) => x.textContent); } window.__all = all; __w.click('.server-page c-tabs button', 'Mods'); }, 6000))", "=(window.__note = JSON.stringify(window.__all ?? null)) && window.__all && !Object.values(window.__all).flat().some((t) => /^(Start|Stop|Restart|Back up now|Roll back to this|Invite.*|Turn off|Turn on|Add)$/.test(t))"),
         s("GameManagerDone", "__w.world({ gamesManager: false, gamesOff: false }).then(() => { window.__managerDone = true; })", "=window.__managerDone"),
         // a guest has Games and no Settings: joining through the system is there
-        s("GuestGames", "__w.world({ guest: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('settings')).then(() => { window.__noSettings = !document.querySelector('.settings'); return m.go('games'); }))", "=window.__noSettings && !!document.querySelector('.games-page form.row') && !document.querySelector('.ggrid') && document.querySelector('.network-tab c-row')?.textContent.includes('Off:')"),
-        s("GuestServer", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .copy input')?.value === 'craft.sam.internal' && [...document.querySelectorAll('.server-page .network-tab button')].some((b) => b.textContent === 'Turn on')"),
-        s("GuestNetworkOn", "__w.click('.server-page .network-tab button', 'Turn on'); setTimeout(() => __w.click('.server-page .network-tab c-button button', 'Allow'), 100)", "=document.querySelector('.server-page .network-tab c-row')?.textContent.includes('On:')"),
+        s("GuestGames", "__w.world({ guest: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('settings')).then(() => { window.__noSettings = !document.querySelector('.settings'); return m.go('games'); }))", "=window.__noSettings && !!document.querySelector('.games-page form.row') && !document.querySelector('.ggrid') && document.querySelector('.network-tab c-toggle')?.checked === false"),
+        s("GuestServer", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .copy input')?.value === 'craft.sam.internal' && document.querySelector('.server-page .network-tab c-toggle')?.checked === false"),
+        s("GuestNetworkOn", "__w.click('.server-page .network-tab c-toggle button'); setTimeout(() => __w.click('.c-popup button', 'Allow'), 100)", "=!document.querySelector('.c-popup') && document.querySelector('.server-page .network-tab c-toggle')?.checked === true"),
         s("GuestGone", "__w.world({ guest: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('games')))", "=!!document.querySelector('.ggrid')"),
         // Projects (docs/design/projects.md, Screens), on the real core with a
         // made-up world: My issues, a team's list grouped by status, the filter

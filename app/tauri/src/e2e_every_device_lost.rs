@@ -574,10 +574,10 @@ impl commonty_storage::boxes::PieceStore for Space {
 
 // stock git, through the address the app gives a program with a key
 fn push(d: &Arc<Device>, at: &Path) {
-    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": ["garden"], "write": true, "force": false, "delete": false })).unwrap();
-    let view = commonty_app_git::keys::act(d, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let url = format!("http://{}:{}@{address}garden.git", view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": { "names": ["garden"], "write": true } })).unwrap();
+    let view = commonty_app_git::keys::act(d, 0, 0, key).unwrap();
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let url = format!("http://{}:{}@{address}garden.git", view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let work = at.join("work");
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
