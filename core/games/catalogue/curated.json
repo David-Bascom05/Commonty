@@ -7,7 +7,10 @@
    },
    "world": [
     ".local/share/7DaysToDie/Saves"
-   ]
+   ],
+   "commands": {
+    "say": "say \"{text}\""
+   }
   },
   "among-us-impostor": {
    "game": 945360,
@@ -28,7 +31,10 @@
    },
    "world": [
     "ShooterGame/Saved"
-   ]
+   ],
+   "commands": {
+    "say": "ServerChat {text}"
+   }
   },
   "ark-survival-evolved": {
    "auto_stop": {
@@ -41,7 +47,10 @@
    },
    "world": [
     "ShooterGame/Saved"
-   ]
+   ],
+   "commands": {
+    "say": "ServerChat {text}"
+   }
   },
   "astroneer": {
    "world": [
@@ -70,6 +79,12 @@
    },
    "memory_mib": 2048
   },
+  "custom-hlds-engine-game": {
+   "admin_password": true
+  },
+  "custom-rehlds-engine-game": {
+   "admin_password": true
+  },
   "ddnet": {
    "memory_mib": 512,
    "ports": {
@@ -81,6 +96,9 @@
    "name": "Don't Starve Together",
    "ports": {
     "SERVER_PORT": 10999
+   },
+   "commands": {
+    "say": "c_announce(\"{text}\")"
    }
   },
   "eco": {
@@ -484,7 +502,10 @@
     ".cache/Saves",
     ".cache/db",
     ".cache/Server"
-   ]
+   ],
+   "commands": {
+    "say": "servermsg \"{text}\""
+   }
   },
   "puck": {
    "game": 2994020
@@ -506,7 +527,10 @@
    },
    "world": [
     "server"
-   ]
+   ],
+   "commands": {
+    "say": "say {text}"
+   }
   },
   "rust-autowipe": {
    "cores": 4,
@@ -517,7 +541,10 @@
    },
    "world": [
     "server"
-   ]
+   ],
+   "commands": {
+    "say": "say {text}"
+   }
   },
   "rust-staging": {
    "cores": 4,
@@ -528,7 +555,10 @@
    },
    "world": [
     "server"
-   ]
+   ],
+   "commands": {
+    "say": "say {text}"
+   }
   },
   "satisfactory": {
    "cores": 4,
@@ -602,7 +632,8 @@
    }
   },
   "sven-co-op": {
-   "memory_mib": 1024
+   "memory_mib": 1024,
+   "admin_password": true
   },
   "team-fortress-2-classic": {
    "memory_mib": 2048

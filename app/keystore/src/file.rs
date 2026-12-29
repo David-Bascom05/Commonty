@@ -40,6 +40,22 @@ pub struct FileStore {
     v1: (u32, u32),
 }
 
+/// A key made from a PIN, each guess at it as dear as `kib` and `passes` say
+pub fn stretch(pin: &str, salt: &[u8], kib: u32, passes: u32) -> Result<Zeroizing<[u8; 32]>> {
+    if pin.is_empty() {
+        return Err(Error::NeedsPin);
+    }
+    if kib > MOST_KIB || passes > MOST_PASSES {
+        return Err(Error::Failed("the key file asks for more than any PIN takes".into()));
+    }
+    let params = Params::new(kib, passes, 1, Some(32)).map_err(|e| Error::Failed(format!("argon2: {e}")))?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(pin.as_bytes(), salt, key.as_mut())
+        .map_err(|e| Error::Failed(format!("argon2: {e}")))?;
+    Ok(key)
+}
+
 impl FileStore {
     pub fn new(dir: PathBuf) -> FileStore {
         FileStore { dir, kib: STRONG_KIB, passes: STRONG_PASSES, v1: (V1_KIB, V1_PASSES) }
@@ -48,21 +64,6 @@ impl FileStore {
     /// Cheaper settings, for tests: new files and CKF1 files alike
     pub fn with_cost(dir: PathBuf, kib: u32, passes: u32) -> FileStore {
         FileStore { dir, kib, passes, v1: (kib, passes) }
-    }
-
-    fn key(pin: &str, salt: &[u8], kib: u32, passes: u32) -> Result<Zeroizing<[u8; 32]>> {
-        if pin.is_empty() {
-            return Err(Error::NeedsPin);
-        }
-        if kib > MOST_KIB || passes > MOST_PASSES {
-            return Err(Error::Failed("the key file asks for more than any PIN takes".into()));
-        }
-        let params = Params::new(kib, passes, 1, Some(32)).map_err(|e| Error::Failed(format!("argon2: {e}")))?;
-        let mut key = Zeroizing::new([0u8; 32]);
-        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-            .hash_password_into(pin.as_bytes(), salt, key.as_mut())
-            .map_err(|e| Error::Failed(format!("argon2: {e}")))?;
-        Ok(key)
     }
 
     fn open(&self, name: &str, bytes: &[u8], pin: &str) -> Result<(Secret, bool)> {
@@ -80,7 +81,7 @@ impl FileStore {
         }
         let (salt, rest) = rest.split_at(SALT);
         let (nonce, sealed) = rest.split_at(NONCE);
-        let key = FileStore::key(pin, salt, kib, passes)?;
+        let key = stretch(pin, salt, kib, passes)?;
         let open = XChaCha20Poly1305::new(key.as_ref().into())
             .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: &aad(name, head) })
             .map_err(|_| Error::Refused)?;
@@ -110,7 +111,7 @@ impl KeyStore for FileStore {
         check_name(name)?;
         let salt: [u8; SALT] = random()?;
         let nonce: [u8; NONCE] = random()?;
-        let key = FileStore::key(pin.ok_or(Error::NeedsPin)?, &salt, self.kib, self.passes)?;
+        let key = stretch(pin.ok_or(Error::NeedsPin)?, &salt, self.kib, self.passes)?;
         let mut out = Vec::with_capacity(4 + COST + SALT + NONCE + secret.len() + 16);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.kib.to_le_bytes());
@@ -139,6 +140,15 @@ impl KeyStore for FileStore {
             }
         }
         Ok(Some(open))
+    }
+
+    fn delete_key(&self, name: &str) -> Result<()> {
+        check_name(name)?;
+        crate::remove_private(&self.path(name))
+    }
+
+    fn tidy(&self) -> Result<()> {
+        crate::tidy_private(&self.dir)
     }
 }
 
@@ -193,7 +203,7 @@ mod tests {
     fn v1_file(s: &FileStore, name: &str, secret: &[u8], pin: &str) -> Vec<u8> {
         let salt = [3u8; SALT];
         let nonce = [4u8; NONCE];
-        let key = FileStore::key(pin, &salt, s.v1.0, s.v1.1).unwrap();
+        let key = stretch(pin, &salt, s.v1.0, s.v1.1).unwrap();
         let sealed = XChaCha20Poly1305::new(key.as_ref().into())
             .encrypt(XNonce::from_slice(&nonce), Payload { msg: secret, aad: name.as_bytes() })
             .unwrap();
@@ -240,6 +250,24 @@ mod tests {
         let s = FileStore::new(PathBuf::from("/nonexistent"));
         assert_eq!((s.kib, s.passes), (STRONG_KIB, STRONG_PASSES));
         assert_eq!(s.v1, (64 * 1024, 3));
+    }
+
+    #[test]
+    fn a_name_removed_and_a_write_cut_short_leave_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        s.tidy().unwrap();
+        s.delete_key("spare").unwrap();
+        s.put("device-key", b"kept", Some("1234")).unwrap();
+        s.put("spare", b"kept", Some("1234")).unwrap();
+        std::fs::copy(s.path("spare"), dir.path().join("keys/.device-key.sealed.new")).unwrap();
+        s.delete_key("spare").unwrap();
+        s.tidy().unwrap();
+        let left: Vec<_> = std::fs::read_dir(dir.path().join("keys")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["device-key.sealed"]);
+        assert_eq!(s.get("spare", Some("1234")).unwrap(), None);
+        assert_eq!(s.get("device-key", Some("1234")).unwrap().unwrap().as_slice(), b"kept");
+        assert!(s.delete_key("../device-key").is_err());
     }
 
     #[test]

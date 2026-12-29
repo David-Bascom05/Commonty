@@ -9,6 +9,8 @@ import { browser, page, serve } from "./corner.mjs";
 
 const LONG = "A page with a name far too long for the side of the window it stands in";
 const APP = `(() => {
+  // the list of what was loaded ends at 250 files, and the app has more: tip.js would be missing in it
+  performance.setResourceTimingBufferSize(10_000);
   const tree = ["Welcome", "Costs", ${JSON.stringify(LONG)}, "Family trip"].map((title, i) => ({ id: "p" + i, title, icon: "", kind: "page", parent: null, section: "private" }));
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["pages"], settings: {} });

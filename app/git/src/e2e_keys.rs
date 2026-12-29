@@ -3,14 +3,14 @@
 //! names, and a lock closes the address.
 
 use crate::git::{action, GitExt};
-use crate::keys::{act, Action};
+use crate::keys::{act, Action, Repos};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
 use commonty_app_authn::Fake;
 use commonty_app_core::commands::{Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::{commonty, pin, ssh_key, World};
+use commonty_app_device::testing::{box_gate, commonty, pin, place_id, runtime, serve_box, ssh_key, Kind, World};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -51,10 +51,11 @@ fn ask(device: &Device, j: Value) {
 
 // a new key for `repo` that may push, as the address its git uses
 fn key_url(device: &Arc<Device>, repo: &str) -> String {
-    let key = Action::Key { name: "ci".into(), repos: vec![repo.into()], write: true, force: false, delete: false, pulls: false, releases: false, packages: false, workflows: true, ends: None };
-    let view = act(device, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let (id, secret) = (view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let repos = Repos { names: vec![repo.into()], write: true, workflows: true, ..Default::default() };
+    let view = act(device, 0, 0, Action::Key { name: "ci".into(), buckets: None, repos: Some(repos), ends: None }).unwrap();
+    let made = &view["made"];
+    let address = made["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let (id, secret) = (made["key"]["id"].as_str().unwrap(), made["key"]["secret"].as_str().unwrap());
     format!("http://{id}:{secret}@{address}{repo}.git")
 }
 
@@ -115,6 +116,8 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
     ask(&b, json!({ "do": "create", "repo": "garden" }));
     // with an id of its own, as its first key or issue gives it
     key_url(&b, "garden");
+    // sent behind the change, as the app's loop does: a key waits for no sync
+    b.sync_now().expect("no sync under way").unwrap();
     refused(&work, &["ls-remote", &old], "403");
     refused(&work, &["push", &old, "main"], "403");
 
@@ -130,7 +133,7 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     refused(&work, &["ls-remote", &new], "Failed to connect");
-    assert!(act(&a, 0, Action::List {}).is_err());
+    assert!(act(&a, 0, 0, Action::List {}).is_err());
 }
 
 #[test]
@@ -138,38 +141,39 @@ fn a_key_ends_when_chosen_and_is_stopped_at_once() {
     let (w, a, _b, _service) = signed_in();
     ask(&a, json!({ "do": "create", "repo": "garden" }));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let key = |ends| Action::Key { name: "deploy".into(), repos: vec!["garden".into()], write: false, force: false, delete: false, pulls: false, releases: false, packages: false, workflows: false, ends };
+    let key = |ends| Action::Key { name: "deploy".into(), buckets: None, repos: Some(Repos { names: vec!["garden".into()], ..Default::default() }), ends };
     // neither in the past nor past a year
-    assert!(act(&a, 0, key(Some(now - 1))).unwrap_err().contains("in the future"));
-    assert!(act(&a, 0, key(Some(now + 400 * 86400))).unwrap_err().contains("at most a year"));
-    let view = act(&a, 0, key(Some(now + 90 * 86400))).unwrap();
+    assert!(act(&a, 0, 0, key(Some(now - 1))).unwrap_err().contains("in the future"));
+    assert!(act(&a, 0, 0, key(Some(now + 400 * 86400))).unwrap_err().contains("at most a year"));
+    let view = act(&a, 0, 0, key(Some(now + 90 * 86400))).unwrap();
     let kept = &view["keys"][0];
-    assert_eq!((kept["reach"].as_u64(), view["keys"].as_array().unwrap().len()), (Some(1), 1));
+    assert_eq!((kept["repos"]["reach"].as_u64(), view["keys"].as_array().unwrap().len()), (Some(1), 1));
     let lasts = kept["ends"].as_u64().unwrap() - now;
     assert!((90 * 86400 - 60..=90 * 86400).contains(&lasts), "{lasts}");
 
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let (id, secret) = (view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let (id, secret) = (view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let url = format!("http://{id}:{secret}@{address}garden.git");
     let work = w.tmp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     ok(&work, &["init", "-q"]);
     ok(&work, &["ls-remote", &url]);
     // its use is on the list, and a stop counts from the next request
-    let used = act(&a, 0, Action::List {}).unwrap();
+    let used = act(&a, 0, 0, Action::List {}).unwrap();
     assert!(used["keys"][0]["lastUsed"].as_u64().is_some(), "{used}");
-    act(&a, 0, Action::Stop { id: id.into() }).unwrap();
+    act(&a, 0, 0, Action::Stop { id: id.into() }).unwrap();
     refused(&work, &["ls-remote", &url], "Authentication failed");
 }
 
 // a key with these rights: its address, id and secret
 fn key_of(device: &Arc<Device>, rights: Value) -> (String, String, String) {
-    let mut j = json!({ "do": "key", "name": "bot", "repos": ["garden"], "write": false, "force": false, "delete": false });
-    j.as_object_mut().unwrap().extend(rights.as_object().unwrap().clone());
-    let view = act(device, 0, serde_json::from_value(j).unwrap()).unwrap();
-    let address = view["address"].as_str().unwrap();
+    let mut repos = json!({ "names": ["garden"] });
+    repos.as_object_mut().unwrap().extend(rights.as_object().unwrap().clone());
+    let j = json!({ "do": "key", "name": "bot", "repos": repos });
+    let view = act(device, 0, 0, serde_json::from_value(j).unwrap()).unwrap();
+    let address = view["made"]["git"].as_str().unwrap();
     let address = address[..address.match_indices('/').nth(2).unwrap().0].to_string();
-    (address, view["made"]["id"].as_str().unwrap().into(), view["made"]["secret"].as_str().unwrap().into())
+    (address, view["made"]["key"]["id"].as_str().unwrap().into(), view["made"]["key"]["secret"].as_str().unwrap().into())
 }
 
 #[test]
@@ -267,4 +271,78 @@ fn a_front_pages_count_is_made_behind_it() {
     commonty_git::app::tell_moved("garden");
     let all = a.git(action(json!({ "do": "activity" })).unwrap()).unwrap();
     assert_eq!((&all["repos"][0]["days"], &all["elsewhere"]), (&counted["days"], &json!(0)), "{all}");
+}
+
+// One key for a bucket and a repository, as the form in Settings makes it: in
+// the one list, used at both addresses, and the bucket taken out of it when
+// the bucket goes
+#[test]
+fn one_key_reaches_a_bucket_and_a_repository_and_loses_only_what_goes() {
+    use commonty_app_device::buckets;
+    let (w, a, _b, _service) = signed_in();
+    // a bucket is a shared space, which only a box that is served takes
+    let rt = runtime();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[21; 32]);
+    let place = key.verifying_key().to_bytes();
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]).verifying_key().to_bytes();
+    let gate = box_gate(place, w.owner, names_key, &w.url);
+    let at = serve_box(&rt, &w.tmp.path().join("served"), Kind::Plain, a.test_storage_root(), gate, key);
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    a.with_client_mut(|c| {
+        c.know_box(place_id(&place), &at, "served").map_err(|e| e.to_string())?;
+        a.net.connect(c);
+        Ok(())
+    }).unwrap();
+    ask(&a, json!({ "do": "create", "repo": "garden" }));
+    let bucket = |j: Value| buckets::act(&a, 0, serde_json::from_value(j).unwrap()).unwrap();
+    bucket(json!({ "do": "make", "name": "docs" }));
+    let keys = |j: Value| act(&a, 0, 0, serde_json::from_value(j).unwrap());
+    let nothing = keys(json!({ "do": "key", "name": "none" })).unwrap_err();
+    assert!(nothing.contains("choose what the key reaches"), "{nothing}");
+    for other in [json!({ "buckets": { "names": ["cellar"], "may": "read" } }), json!({ "repos": { "names": ["cellar"] } })] {
+        let mut j = json!({ "do": "key", "name": "none" });
+        j.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+        assert!(keys(j).unwrap_err().contains("of yours"));
+    }
+    assert!(keys(json!({ "do": "list" })).unwrap()["keys"].as_array().unwrap().is_empty(), "a refused key is not made");
+
+    let view = keys(json!({ "do": "key", "name": "both", "buckets": { "names": ["docs"], "may": "everything", "asks": true },
+        "repos": { "names": ["garden"], "write": true, "force": true } })).unwrap();
+    let (id, secret) = (view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
+    let git_at = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let s3 = view["made"]["s3"].as_str().unwrap();
+    std::net::TcpStream::connect(s3.strip_prefix("http://").unwrap()).unwrap();
+    let k = &view["keys"][0];
+    assert_eq!((&k["buckets"]["names"], &k["buckets"]["asks"]), (&json!(["docs"]), &json!(true)));
+    assert_eq!((&k["repos"]["names"], &k["repos"]["asks"]), (&json!(["garden"]), &json!(false)));
+
+    let work = w.tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let url = format!("http://{id}:{secret}@{git_at}garden.git");
+    ok(&work, &["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
+    ok(&work, &["add", "-A"]);
+    ok(&work, &["commit", "-qm", "first"]);
+    ok(&work, &["push", "-q", &url, "main"]);
+    ok(&work, &["commit", "-q", "--amend", "-m", "again"]);
+    ok(&work, &["push", "-q", "--force", &url, "main"]);
+
+    bucket(json!({ "do": "forget", "name": "docs" }));
+    bucket(json!({ "do": "make", "name": "docs" }));
+    let k = keys(json!({ "do": "list" })).unwrap()["keys"][0].clone();
+    assert!(k["buckets"].is_null(), "a new bucket under the name is not the old key's: {k}");
+    assert_eq!(k["repos"]["names"], json!(["garden"]));
+    ok(&work, &["ls-remote", &url]);
+
+    // a new secret for the same, and the old one stops
+    let made = keys(json!({ "do": "replace", "id": id })).unwrap()["made"].clone();
+    assert!(made["s3"].is_null(), "it reaches no bucket now");
+    refused(&work, &["ls-remote", &url], "Authentication failed");
+    let url = format!("http://{}:{}@{git_at}garden.git", made["key"]["id"].as_str().unwrap(), made["key"]["secret"].as_str().unwrap());
+    ok(&work, &["ls-remote", &url]);
+    keys(json!({ "do": "stop", "id": made["key"]["id"] })).unwrap();
+    refused(&work, &["ls-remote", &url], "Authentication failed");
+    // not waited for: the box holds its open connections for a minute
+    rt.shutdown_background();
 }
