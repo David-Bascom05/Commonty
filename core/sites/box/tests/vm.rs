@@ -90,6 +90,11 @@ impl World {
 
     /// The starter as systemd runs it, once for each connection.
     fn vms(&self) -> Vms {
+        // the first place is taken: it says nothing
+        let taken = self.dir.path().join("taken.sock");
+        let _ = fs::remove_file(&taken);
+        let l = UnixListener::bind(&taken).unwrap();
+        tokio::spawn(async move { while l.accept().await.is_ok() {} });
         let socket = self.dir.path().join("starter.sock");
         let l = UnixListener::bind(&socket).unwrap();
         let config = self.config.clone();
@@ -102,7 +107,7 @@ impl World {
         let find = |_: &str| -> commonty_sites_box::awake::Doing<io::Result<Archive>> {
             Box::pin(async { Ok(Archive { start: Start { folder: "app".into(), command: "node server.js".into() }, size: ARCHIVE.len() as u64, bytes: Box::new(ARCHIVE) }) })
         };
-        Vms::new(socket, Channels::new(self.config.within.clone(), Default::default()), Arc::new(find), Waits { starts: Duration::from_secs(20), stops: Duration::from_secs(10) })
+        Vms::new(vec![taken, socket], Channels::new(self.config.within.clone(), Default::default()), Arc::new(find), Waits { starts: Duration::from_secs(20), stops: Duration::from_secs(10) })
     }
 
     /// The guest, once the hypervisor runs: it takes connections and says hello.
@@ -240,7 +245,7 @@ async fn what_is_no_server_starts_nothing() {
         // (what it left unread ends the connection with an error, after this)
         let mut said = [0; 200];
         let n = to.read(&mut said).await.unwrap();
-        assert!(said[..n].starts_with(b"no "), "{}", String::from_utf8_lossy(&said[..n]));
+        assert!(said[..n].starts_with(b"here\nno "), "{}", String::from_utf8_lossy(&said[..n]));
         assert!(w.number().is_none() && w.nothing_left());
     }
 }

@@ -32,6 +32,10 @@ let
       boots_ms = 60000;
     }
   );
+  numbers = map toString (lib.range 1 (2 * cfg.atOnce));
+  eachPlace =
+    make: lib.listToAttrs (map (n: lib.nameValuePair "commonty-site-server-${n}" (make n)) numbers);
+  eachPlace' = make: lib.mapAttrs' (n: lib.nameValuePair "${n}@") (eachPlace make);
 in
 {
   options.commonty.sites.servers = {
@@ -42,11 +46,11 @@ in
       defaultText = lib.literalExpression "core/sites/image.nix";
       description = "The disk every server's VM boots from.";
     };
-    socket = lib.mkOption {
+    places = lib.mkOption {
       type = lib.types.str;
-      default = "/run/commonty-site-server.sock";
+      default = "/run/commonty-site-places";
       readOnly = true;
-      description = "Where the sites program asks for one.";
+      description = "Where the sites program asks for one: a socket for each place, 1.sock and on.";
     };
     atOnce = lib.mkOption {
       type = lib.types.ints.positive;
@@ -74,21 +78,23 @@ in
       "d ${within} 3750 root ${name} -"
       "a+ ${within} - - - - group:${starters}:-wx"
     ];
-    systemd.sockets.commonty-site-server = {
-      description = "Asks for a site's server";
+    # a place for each that runs and as many for those that are ending: the next
+    # is not refused for one whose unit is not quite gone. What all may take is
+    # the slice's. Each place has a socket and a user of its own, for one
+    # template's instances would all be the same user
+    systemd.sockets = eachPlace (n: {
+      description = "Asks for a site's server, place ${n}";
       wantedBy = [ "sockets.target" ];
-      listenStreams = [ cfg.socket ];
+      listenStreams = [ "${cfg.places}/${n}.sock" ];
       socketConfig = {
         Accept = true;
         SocketUser = "commonty-sites";
         SocketMode = "0600";
-        # beside those that run, those that are ending: the next is not refused
-        # for one whose unit is not quite gone. What all may take is the slice's
-        MaxConnections = 2 * cfg.atOnce;
+        MaxConnections = 1;
         # a busy box starts them one after the other; none is refused for long
         TriggerLimitIntervalSec = 0;
       };
-    };
+    });
     # all of them together: a box is there for its members' files first
     systemd.slices.commonty-siteservers = {
       description = "The servers of members' sites";
@@ -100,7 +106,7 @@ in
         IOWeight = 20;
       };
     };
-    systemd.services."commonty-site-server@" = {
+    systemd.services = eachPlace' (n: {
       description = "A site's server, in a VM of its own";
       # nothing to look at later, and the next has its place
       unitConfig.CollectMode = "inactive-or-failed";
@@ -119,6 +125,7 @@ in
         # a user of its own, so that one hypervisor broken out of has nothing of
         # another site's
         DynamicUser = true;
+        User = "site-server-${n}";
         SupplementaryGroups = [
           "kvm"
           starters
@@ -171,6 +178,6 @@ in
         SystemCallArchitectures = "native";
         CapabilityBoundingSet = "";
       };
-    };
+    });
   };
 }

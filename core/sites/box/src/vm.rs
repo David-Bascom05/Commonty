@@ -30,6 +30,8 @@ use tokio::time::{sleep, timeout};
 pub const HEAD: usize = 8 << 10;
 /// What the guest finds that disk by.
 pub const SERIAL: &str = "commonty-site";
+/// Said by a starter as soon as it is there: a place that is taken says nothing.
+const HERE: &[u8] = b"here\n";
 /// The most said of why one did not start.
 const MOST_WHY: u64 = 300;
 
@@ -190,6 +192,7 @@ fn machine(config: &Config, left: &Left) -> io::Result<Command> {
 /// Starts what `asked` asks for and keeps it until that connection ends or it
 /// does.
 pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()> {
+    asked.write_all(HERE).await?;
     let done = one(config, &mut asked).await;
     if let Err(e) = &done {
         let _ = asked.write_all(format!("no {e}\n").as_bytes()).await;
@@ -264,7 +267,9 @@ impl Default for Waits {
 
 /// The servers' VMs, as the sites program has them: a connection for each.
 pub struct Vms {
-    starter: PathBuf,
+    /// Where to ask, a socket for each place: each place's starter is a user of
+    /// its own.
+    places: Vec<PathBuf>,
     channels: Channels,
     find: Arc<Find>,
     waits: Waits,
@@ -272,9 +277,32 @@ pub struct Vms {
 }
 
 impl Vms {
-    pub fn new(starter: PathBuf, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms {
-        Vms { starter, channels, find, waits, held: Arc::default() }
+    pub fn new(places: Vec<PathBuf>, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms {
+        Vms { places, channels, find, waits, held: Arc::default() }
     }
+}
+
+async fn line(from: &mut UnixStream) -> Vec<u8> {
+    let mut line = vec![];
+    while line.last() != Some(&b'\n') && (line.len() as u64) < MOST_WHY {
+        match from.read_u8().await {
+            Ok(b) => line.push(b),
+            Err(_) => break,
+        }
+    }
+    line
+}
+
+/// The first place that is free. One where a server still runs, or is just
+/// ending, closes the connection without a word.
+async fn free_place(places: &[PathBuf]) -> io::Result<UnixStream> {
+    for at in places {
+        let mut to = UnixStream::connect(at).await?;
+        if line(&mut to).await == HERE {
+            return Ok(to);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::ResourceBusy, "every place for a server is taken"))
 }
 
 async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::Result<()> {
@@ -285,13 +313,7 @@ async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::R
     };
     // one that refused says why, so what it says is read either way
     let sent = sends.await;
-    let mut line = vec![];
-    while line.last() != Some(&b'\n') && (line.len() as u64) < MOST_WHY {
-        match to.read_u8().await {
-            Ok(b) => line.push(b),
-            Err(_) => break,
-        }
-    }
+    let line = line(to).await;
     if line == b"up\n" {
         return Ok(());
     }
@@ -304,10 +326,10 @@ async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::R
 
 impl Machine for Vms {
     fn start(&self, deployment: &str) -> Doing<io::Result<()>> {
-        let (id, find, held, starter, waits) = (deployment.to_string(), self.find.clone(), self.held.clone(), self.starter.clone(), self.waits);
+        let (id, find, held, places, waits) = (deployment.to_string(), self.find.clone(), self.held.clone(), self.places.clone(), self.waits);
         Box::pin(async move {
             let archive = find(&id).await?;
-            let mut to = UnixStream::connect(starter).await?;
+            let mut to = timeout(waits.stops, free_place(&places)).await??;
             let done = timeout(waits.starts, ask(&mut to, id.clone(), archive)).await;
             // kept also when it failed: `stop` waits for its end
             held.lock().unwrap_or_else(PoisonError::into_inner).insert(id, to);

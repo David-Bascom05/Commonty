@@ -127,7 +127,7 @@ crate::vm: impl Default for Waits
 crate::vm: impl Drop for Left
 crate::vm: impl Machine for Vms
 crate::vm: impl Vms
-crate::vm: impl Vms :: pub fn new(starter: PathBuf, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms
+crate::vm: impl Vms :: pub fn new(places: Vec<PathBuf>, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms
 crate::vm: pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()>
 crate::vm: pub const HEAD: usize
 crate::vm: pub const SERIAL: &str
