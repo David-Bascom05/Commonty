@@ -70,7 +70,9 @@ const hiding = new Map();
 export function hiddenIn(space) { return space?.id ? hiding.get(space.id) ?? space.hidden ?? [] : []; }
 
 // The apps an organisation's space shows, which it may hide
-export const SPACE_APPS = ["files", "git", "movies"];
+export const SPACE_APPS = ["files", "git", "movies", "pages"];
+// whether a space has one: by its service, and its pages are among its files
+export const inSpace = (key, sections) => SPACE_APPS.includes(key) && sections.includes(key === "pages" ? "files" : key);
 
 // on here: for the person and, in an organisation's space, there too
 export function appOn(key, space = currentSpace()) {

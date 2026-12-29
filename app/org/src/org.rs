@@ -1036,6 +1036,11 @@ mod tests {
     }
 
     #[test]
+    fn the_worker_takes_every_app_that_can_be_hidden() {
+        assert_eq!(commonty_app_core::org::HIDEABLE, commonty_accounts_worker::orgs::HIDEABLE);
+    }
+
+    #[test]
     fn only_who_manages_acme_hides_its_apps() {
         let mem = acme();
         let names = Names { name_of: &name_of, person: &person };
@@ -1050,6 +1055,8 @@ mod tests {
         let a = mem.read(&ID).unwrap().access;
         assert_eq!(summary_view(&ID, "acme", &a, &SAM, false)["hidden"], json!(["photos", "git"]));
         assert_eq!(summary_view(&ID, "acme", &a, &DAVID, true)["canHide"], true);
+        hide(&DAVID, json!(["git", "pages"])).unwrap();
+        assert_eq!(summary_view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, false)["hidden"], json!(["git", "pages"]));
         // the other settings leave them hidden
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
         assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
