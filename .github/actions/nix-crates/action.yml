@@ -1,19 +1,26 @@
-# The outside crates of the flake's checks as main built them (kept.yml,
-# .github/nix-crates.py), which Nix takes by store path; one that is not there is built.
+# What main built of the flake's checks and keeps (kept.yml): the outside crates
+# (.github/nix-crates.py), or the translator's ONNX Runtime (.github/translate-kept.py).
+# Nix takes it by store path; what is not there is built.
 # After install-nix-action.
 name: nix-crates
 description: the outside crates main built, a substituter for this job's Nix
+inputs:
+  what:
+    description: crates, or translate
+    default: crates
 runs:
   using: composite
   steps:
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/crates
-        key: nix-crates-
-        restore-keys: nix-crates-
+        path: ${{ runner.temp }}/${{ inputs.what }}
+        key: nix-${{ inputs.what }}-
+        restore-keys: nix-${{ inputs.what }}-
     - shell: bash
+      env:
+        KEPT: ${{ runner.temp }}/${{ inputs.what }}
       run: |
-        [ -e "$RUNNER_TEMP/crates/nix-cache-info" ] || { echo "main keeps no crates: they are built"; exit 0; }
+        [ -e "$KEPT/nix-cache-info" ] || { echo "main keeps none: it is built"; exit 0; }
         mkdir -p ~/.config/nix
-        echo "extra-substituters = file://$RUNNER_TEMP/crates?trusted=true" >> ~/.config/nix/nix.conf
-        echo "$(find "$RUNNER_TEMP/crates" -name '*.narinfo' | wc -l) paths from main"
+        echo "extra-substituters = file://$KEPT?trusted=true" >> ~/.config/nix/nix.conf
+        echo "$(find "$KEPT" -name '*.narinfo' | wc -l) paths from main"

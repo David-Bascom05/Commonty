@@ -1575,10 +1575,11 @@ hash of its machines: GitHub's record of that step is its result, whatever its
 neighbours do. A test whose cases need nothing of each other lists them
 (`parts`): each is a step of its own.
 
-No job takes anything another one built, but three slow parts that only
+No job takes anything another one built, but some slow parts: three that only
 `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
 `tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
-it does the outside crates of the flake's checks, each a derivation of its own.
+it does the outside crates of the flake's checks, each a derivation of its own,
+and the ONNX Runtime of the translator's library for phones.
 All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
