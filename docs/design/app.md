@@ -130,7 +130,11 @@ Decided 2026-12-08 (David): most people will not want every app.
   device's clock, so a device whose clock runs fast cannot pin it.
 - An organisation hides apps in its space for everyone in it (the
   names the users Worker takes, `HIDEABLE`; Mail is each person's own). All
-  eight names of the setting's one byte are given: a ninth needs a new form. It is one of its
+  eight names of the setting's one byte are given: a ninth needs a new form.
+  The first seven stand in the change's `apps`, where a version refuses the
+  whole record for a name it does not know; Pages stands in `more`, which the
+  versions from before do not read. They go on showing Pages, and an app of
+  that kind that hides or shows another one shows Pages to everyone again. It is one of its
   settings, in its signed record (accounts.md, Organisations): a `hide`
   change, which only its owners and admins may make, as with its other
   settings; a member or someone with a grant, even Write on everything, is
