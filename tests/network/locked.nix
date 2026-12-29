@@ -35,6 +35,7 @@ let
   '';
 in
 {
+  passthru.scriptEnv.cafe = "${pkgs.python3}/bin/python3 ${./way-out-cafe.py}";
   nodes.machine =
     { ... }:
     {

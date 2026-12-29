@@ -11,7 +11,7 @@ use commonty_storage::kept;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const EXECUTE: u64 = 1;
 const WRITE_FILE: u64 = 1 << 1;
@@ -101,8 +101,28 @@ pub fn only(own: &[&Path]) -> io::Result<()> {
     Ok(())
 }
 
+/// where other disks are, and other people's computers and phones
+const DISKS: &[&str] = &["/mnt", "/media", "/srv", "/run/media"];
+
+// all under `at` but `shut`, and what holds one of `homes`: that is out as a
+// whole. By their real names, since a rule is of the folder a link leads to
+fn beside(at: &Path, shut: &[PathBuf], homes: &[PathBuf], out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for d in std::fs::read_dir(at)? {
+        let Ok(real) = std::fs::canonicalize(d?.path()) else { continue };
+        if shut.iter().any(|s| real.starts_with(s)) || homes.iter().any(|h| h.starts_with(&real)) {
+            continue;
+        }
+        if real != at && shut.iter().any(|s| s.starts_with(&real)) {
+            beside(&real, shut, homes, out)?;
+        } else {
+            out.push(real);
+        }
+    }
+    Ok(())
+}
+
 /// For a window that shows a stranger's page: it runs the system's programs
-/// and shows itself, and reads nothing of the person's. `needs`: what of
+/// and shows itself, and reads nothing of the person's, on no disk. `needs`: what of
 /// theirs it cannot do without
 pub fn not_the_persons(needs: &[&Path]) -> io::Result<()> {
     // SAFETY: asks for the version alone, with no attributes
@@ -114,14 +134,14 @@ pub fn not_the_persons(needs: &[&Path]) -> io::Result<()> {
     // SAFETY: a descriptor the kernel just gave, nobody else's
     let set = unsafe { OwnedFd::from_raw_fd(set as i32) };
     let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
-    let homes = ["/home", "/root", "/var/home"].map(std::path::PathBuf::from).into_iter().chain(home);
-    let homes: Vec<_> = homes.collect();
-    for d in std::fs::read_dir("/")?.flatten().map(|d| d.path()) {
-        // what holds a home is out as a whole
-        let real = std::fs::canonicalize(&d).unwrap_or(d.clone());
-        if !homes.iter().any(|h| h.starts_with(&real)) {
-            there(allow(&set, &d, files))?;
-        }
+    let homes: Vec<_> = ["/home", "/root", "/var/home"].map(PathBuf::from).into_iter().chain(home).collect();
+    // and what the desktop shows as folders of theirs: a phone, a share, a file handed to another app
+    let shown = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).and_then(|d| std::fs::canonicalize(d).ok()).into_iter().flat_map(|d| [d.join("gvfs"), d.join("doc")]);
+    let shut: Vec<_> = DISKS.iter().map(PathBuf::from).chain(shown).collect();
+    let mut open = vec![];
+    beside(Path::new("/"), &shut, &homes, &mut open)?;
+    for d in open {
+        there(allow(&set, &d, files))?;
     }
     for p in needs {
         there(allow(&set, p, READ_FILE | READ_DIR | EXECUTE))?;
@@ -174,6 +194,22 @@ fn allow(set: &OwnedFd, path: &Path, rights: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_strangers_page_has_no_disk_and_no_home() {
+        let t = std::env::temp_dir().join(format!("beside-{}", std::process::id()));
+        for d in ["usr", "mnt/disk", "run/media/ann/stick", "run/user/1000/gvfs/share", "run/user/1000/wayland", "run/dbus", "home/ann", "data/ann"] {
+            std::fs::create_dir_all(t.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(t.join("mnt"), t.join("disks")).unwrap();
+        let t = std::fs::canonicalize(t).unwrap();
+        let of = |all: &[&str]| all.iter().map(|d| t.join(d)).collect::<Vec<_>>();
+        let mut open = vec![];
+        beside(&t, &of(&["mnt", "media", "run/media", "run/user/1000/gvfs"]), &of(&["home", "data/ann"]), &mut open).unwrap();
+        open.sort();
+        std::fs::remove_dir_all(&t).unwrap();
+        assert_eq!(open, of(&["run/dbus", "run/user/1000/wayland", "usr"]));
+    }
 
     #[test]
     fn only_a_user_with_no_session_left_is_signed_out() {

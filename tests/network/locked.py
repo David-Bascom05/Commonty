@@ -165,27 +165,44 @@ try:
         told("ann", "unlock")
         goes()
         assert "not stopped" in told("ann", "signin")["said"]
+        # a Wi-Fi with a page and a name server of its own
+        cafe = "ip netns exec cafe "
+        machine.succeed(
+            "ip netns add cafe; ip link add wifi0 type veth peer name lan netns cafe; ip -n cafe link set lo up; ip -n cafe addr add 192.168.7.1/24 dev lan; ip -n cafe link set lan up",
+            "ip addr add 192.168.7.50/24 dev wifi0; ip link set wifi0 up; ip route add default via 192.168.7.1 dev wifi0 metric 1",
+            f"systemd-run --unit cafe-names {cafe} {nix['cafe']} says cafe 53",
+            f"systemd-run --unit cafe-page {cafe} {nix['cafe']} portal",
+        )
         machine.succeed("systemctl stop attic")
-        for ending in ("lock", "answers"):
+        for ending in ("lock", "another sitting", "answers"):
             told("ann", "unlock")
             for _ in range(60):
                 if told("ann", "look")["wayOut"]["is"] != "through":
                     break
                 machine.sleep(1)
+            if ending == "lock":
+                # locked while it was being asked for: nothing opens
+                machine.succeed("rm -f /home/ann/window")
+                assert "locked" in told("ann", "signin late")["said"]
+                machine.fail("pgrep -f '[s]ession the_signin'")
+                machine.fail("test -e /home/ann/window")
             assert told("ann", "signin")["said"] == "Ok(())"
             # what passes its traffic on runs where the service does, held as it is
-            machine.wait_until_succeeds("grep -q ' 403 ' /home/ann/window", timeout=30)
+            machine.wait_until_succeeds("test $(wc -l < /home/ann/window) -ge 2", timeout=30)
+            [refused, page] = machine.succeed("head -n2 /home/ann/window").splitlines()
+            assert " 403 " in refused and " 200 " in page and page.endswith("the hotel's page"), (refused, page)
             [passes] = machine.succeed("pgrep -f '[s]ession the_signin'").split()
             assert "/commonty.slice/" in machine.succeed(f"cat /proc/{passes}/cgroup")
             assert "Seccomp:\t2" in machine.succeed(f"grep -h Seccomp: /proc/{passes}/task/*/status")
             machine.fail(SITE)
-            if ending == "lock":
-                told("ann", "lock")
+            if ending != "answers":
+                told("ann", ending)
             else:
                 machine.succeed("systemctl start attic")
             machine.wait_until_fails("pgrep -f '[s]ession the_signin'", timeout=180)
             machine.wait_until_fails("pgrep -f '[s]ession the_window'", timeout=30)
             assert ("told signed in" in machine.succeed("cat /home/ann/window")) == (ending == "answers")
+        machine.succeed("systemctl stop cafe-names cafe-page; ip link del wifi0; ip netns del cafe")
         goes()
         told("ann", "lock")
         told("ann", "quit")

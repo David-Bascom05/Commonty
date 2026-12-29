@@ -103,8 +103,9 @@ impl SignIn {
 
     /// One at a time. `over` is asked twice a second whether it is no longer
     /// needed. `homes`: the networks the person's boxes stand in, where the
-    /// window may never lead
-    pub(crate) fn begin(&self, homes: &[String], over: impl Fn() -> Option<Over> + Send + 'static) -> Result<(), String> {
+    /// window may never lead. `sits`: whether the app is unlocked, and has been
+    /// since this was asked for; a lock before the place was taken ended nothing
+    pub(crate) fn begin(&self, homes: &[String], sits: impl Fn() -> bool + Send + 'static, over: impl Fn() -> Option<Over> + Send + 'static) -> Result<(), String> {
         // the place is taken first and nothing held meanwhile: a lock never waits
         let stop = Arc::new(AtomicBool::new(false));
         {
@@ -115,13 +116,18 @@ impl SignIn {
             *now = Some(stop.clone());
         }
         let begun = password().and_then(|p| Ok((passes(&p, homes)?, p))).and_then(|((mut passer, way, port), password)| {
+            if stop.load(SeqCst) || !sits() {
+                drop(way);
+                ended(&mut passer);
+                return Err("locked".into());
+            }
             let window = begins("network-signin-window").and_then(|mut c| held(c.arg(port.to_string()).stdout(Stdio::null()), &password));
             window.map(|w| (w, way)).inspect_err(|_| ended(&mut passer)).map(|(w, way)| (w, way, passer))
         });
         let ((mut window, mut tells), way, mut passer) = begun.inspect_err(|_| stop.store(true, SeqCst))?;
         std::thread::spawn(move || {
             let mut why = None;
-            while !stop.load(SeqCst) && why.is_none() && matches!(window.try_wait(), Ok(None)) && matches!(passer.try_wait(), Ok(None)) {
+            while !stop.load(SeqCst) && sits() && why.is_none() && matches!(window.try_wait(), Ok(None)) && matches!(passer.try_wait(), Ok(None)) {
                 std::thread::sleep(Duration::from_millis(500));
                 why = over();
             }

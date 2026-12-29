@@ -668,12 +668,12 @@ impl Drive {
     /// "Sign in to this Wi-Fi": only while the internet is stopped. Ends by
     /// itself once the box answers
     #[cfg(target_os = "linux")]
-    pub fn sign_in(&self, homes: &[String]) -> Result<(), String> {
+    pub fn sign_in(&self, homes: &[String], sits: impl Fn() -> bool + Send + 'static) -> Result<(), String> {
         if self.way_out_now().is_none_or(|w| w["is"] == "through") {
             return Err("the internet is not stopped".into());
         }
         let s = self.carrying.socket.get().ok_or("your private network is not on")?.clone();
-        self.carrying.sign_in.begin(homes, move || {
+        self.carrying.sign_in.begin(homes, sits, move || {
             if !crate::way_out::on() {
                 return Some(crate::signin::Over::Off);
             }

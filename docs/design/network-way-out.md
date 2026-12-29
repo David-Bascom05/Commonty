@@ -161,8 +161,9 @@ the app is killed, and each has its own clock.
 - It takes connections on this computer alone, with a password made for this
   one window, so no other program gets out by it.
 - **Each connection is opened by the Wi-Fi's own interface, to an address judged
-  after its name was looked up**, and each request has a connection of its own,
-  so a redirect is judged too. It reaches what lies on this Wi-Fi and the public
+  after its name was looked up**, by the addresses this computer has at that
+  moment, as it may be given another while the window is open. Each request has
+  a connection of its own, so a redirect is judged too. It reaches what lies on this Wi-Fi and the public
   internet: never this computer by any of its addresses, nor a private network
   that is not the one the Wi-Fi's interface is on.
 - **One address beyond that: the Wi-Fi's own page.** Many hotels and trains have
@@ -182,8 +183,9 @@ the app is killed, and each has its own clock.
 
 **The window is a program without the app.** It is told a port and that one
 password, and nothing of the account. The page finds none of the app's commands.
-The kernel keeps it, and the web view's own programs, from the person's files,
-which is also how it keeps nothing: no cookies, history or passwords. It refuses
+The kernel keeps it, and the web view's own programs, from the person's files
+and from every other disk, share or phone the computer shows, which is also how
+it keeps nothing: no cookies, history or passwords. It refuses
 bad certificates, every address that is not a web page's, downloads, choosing a
 file, the camera, and links that open other programs.
 
@@ -199,15 +201,16 @@ address anyway.
 
 **What will not work.** A Wi-Fi whose page needs a second private address beyond
 the computer's range, or whose page lies in the same range as a box of the
-person's. A box's home is taken for the /24 around the address this device knows
+person's. One that leads to such an address by a script or a refresh of the page
+and not by a redirect, or whose name server has one. A box's home is taken for the /24 around the address this device knows
 it by. There the person takes "Use this connection instead", signs in, and turns
 it on again.
 
 | Threat | Test |
 |---|---|
 | another program gets out while it is open | `tests/network/way-out-device.py`: every way refused with it open, only its own packets beside the tunnel; without the password it refuses |
-| a name or a redirect leads to this computer or a private network | the same, by name, by redirect and through it; `only_what_is_on_the_wifi_or_public`, `one_address_of_the_wifis_own_is_let_through_and_the_first_answer_says_which`, `core/network/tests/out_signin.rs` |
-| it stays open: the app killed, a lock, another network, the clock changed, the computer asleep | the same two; `tests/network/locked.py`; `it_ends_when_its_time_is_up_also_when_the_computer_slept_meanwhile` |
+| a name or a redirect leads to this computer, also by an address it was given meanwhile, or to a private network | the same, by name, by redirect and through it; `only_what_is_on_the_wifi_or_public`, `one_address_of_the_wifis_own_is_let_through_and_the_first_answer_says_which`, `core/network/tests/out_signin.rs` |
+| it stays open, or opens after a lock that fell while it was asked for: the app killed, a lock, another network, the clock changed, the computer asleep | the same two; `tests/network/locked.py`; `it_ends_when_its_time_is_up_also_when_the_computer_slept_meanwhile` |
 | the page reaches the app or the person's files, opens another program, saves something, or is kept | `commonty-app --signin-test` (`app/tauri/src/signintest.rs`): a page that tries each, a site with a false certificate, and a second window after it |
 | it opens while locked | the locked app's door test |
 

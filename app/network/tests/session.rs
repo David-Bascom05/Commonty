@@ -36,8 +36,9 @@ fn the_signin() {
     commonty_app_network::signin::started(&a).unwrap();
 }
 
-// in the place of the app's window: asks for one page of this computer's by
-// the way it was given, and writes down that answer and all it is told
+// in the place of the app's window: asks for one page of this computer's and
+// for the Wi-Fi's by the way it was given, and writes down both answers and all
+// it is told
 #[test]
 fn the_window() {
     use std::io::{Read, Write};
@@ -47,11 +48,13 @@ fn the_window() {
     std::io::stdin().read_line(&mut word).unwrap();
     use base64::Engine;
     let word = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", commonty_network::out::signin::USER, word.trim()));
-    let mut c = std::net::TcpStream::connect(("127.0.0.1", a[0].parse().unwrap())).unwrap();
-    write!(c, "GET http://127.0.0.1:8080/ HTTP/1.1\r\nProxy-Authorization: Basic {word}\r\n\r\n").unwrap();
-    let mut said = String::new();
-    c.read_to_string(&mut said).unwrap();
-    writeln!(out, "{}", said.lines().next().unwrap_or("")).unwrap();
+    for page in ["127.0.0.1:8080", "portal.hotel:8080"] {
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", a[0].parse().unwrap())).unwrap();
+        write!(c, "GET http://{page}/ HTTP/1.1\r\nHost: {page}\r\nProxy-Authorization: Basic {word}\r\n\r\n").unwrap();
+        let mut said = String::new();
+        c.read_to_string(&mut said).unwrap();
+        writeln!(out, "{} {}", said.lines().next().unwrap_or(""), said.lines().last().unwrap_or("")).unwrap();
+    }
     for l in std::io::stdin().lines() {
         writeln!(out, "told {}", l.unwrap()).unwrap();
     }
@@ -234,6 +237,7 @@ mod there {
         let mine = Mine { account: public(&key(1)), device: public(&key(TABLET)) };
         let at = NodeAddr::parse(nk(&key(BOX1)), &format!("direct={BOX_AT}")).unwrap();
         let mut open: Option<Open> = None;
+        let sits = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // one reader for good: the pipe is opened to write too, and never ends
         let mut ask = std::io::BufReader::new(std::fs::File::options().read(true).write(true).open(own.join("ask")).unwrap());
         loop {
@@ -286,9 +290,14 @@ mod there {
                 "out" | "in" => {
                     said = format!("{:?}", tokio::task::block_in_place(|| if told == "out" { drive.way_out(&at.key) } else { drive.way_out_ends() }));
                 }
-                "signin" => {
-                    said = format!("{:?}", tokio::task::block_in_place(|| drive.sign_in(&["192.168.1.0/24".into()])));
+                "signin" | "signin late" => {
+                    // late: the app was locked while it was being asked for
+                    sits.store(told == "signin", std::sync::atomic::Ordering::SeqCst);
+                    let sits = sits.clone();
+                    let sits = move || sits.load(std::sync::atomic::Ordering::SeqCst);
+                    said = format!("{:?}", tokio::task::block_in_place(|| drive.sign_in(&["192.168.1.0/24".into()], sits)));
                 }
+                "another sitting" => sits.store(false, std::sync::atomic::Ordering::SeqCst),
                 "off" | "on" => {
                     said = format!("{:?}", tokio::task::block_in_place(|| drive.switch(told == "on")));
                 }

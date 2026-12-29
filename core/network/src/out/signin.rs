@@ -62,6 +62,18 @@ fn within(a: IpAddr, (net, bits): Net) -> bool {
 }
 
 impl Wifi {
+    fn with(name: String, gateway: Option<IpAddr>) -> io::Result<Wifi> {
+        let (on_it, others): (Vec<_>, Vec<_>) = addresses()?.into_iter().partition(|(n, _)| *n == name);
+        let nets = |all: Vec<(String, Net)>| all.into_iter().map(|(_, net)| net).collect();
+        Ok(Wifi { on_it: nets(on_it), others: nets(others), name, gateway })
+    }
+
+    /// The same with the addresses this computer has at this moment: a lease
+    /// or a prefix that came since is its own too
+    fn now(&self) -> io::Result<Wifi> {
+        Wifi::with(self.name.clone(), self.gateway)
+    }
+
     /// What lies on this Wi-Fi or in the public internet; never this computer,
     /// nor a private network that is not the Wi-Fi's own
     pub fn may(&self, a: IpAddr) -> bool {
@@ -105,7 +117,7 @@ impl Own {
     }
 
     fn may(&self, w: &Wifi, a: IpAddr) -> bool {
-        w.may(a) || self.page.get() == Some(&Some(a))
+        w.may(a) || (self.page.get() == Some(&Some(a)) && self.could_be(w, a))
     }
 }
 
@@ -186,11 +198,7 @@ fn defaults6(table: &str) -> Vec<(String, IpAddr, u32)> {
 pub fn wifi() -> Option<Wifi> {
     let best = |all: Vec<(String, IpAddr, u32)>| all.into_iter().filter(|(n, ..)| a_card(n)).min_by_key(|(.., m)| *m);
     let (name, gateway, _) = best(defaults4(&std::fs::read_to_string("/proc/net/route").unwrap_or_default())).or_else(|| best(defaults6(&std::fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default())))?;
-    let (mut on_it, mut others) = (vec![], vec![]);
-    for (n, net) in addresses().ok()? {
-        if n == name { on_it.push(net) } else { others.push(net) }
-    }
-    Some(Wifi { name, gateway: Some(gateway), on_it, others })
+    Wifi::with(name, Some(gateway)).ok()
 }
 
 // the name servers the Wi-Fi gave, wherever this system keeps them
@@ -284,6 +292,7 @@ async fn resolved(w: &Wifi, host: &str) -> Vec<IpAddr> {
     if let Ok(a) = host.trim_start_matches('[').trim_end_matches(']').parse() {
         return vec![a];
     }
+    let Ok(w) = &w.now() else { return vec![] };
     let servers = servers(w);
     for kind in [1, 28] {
         let all: Vec<_> = servers.iter().map(|s| Box::pin(asked(w, *s, host, kind))).collect();
@@ -310,25 +319,33 @@ async fn dial(w: &Wifi, own: &Own, host: &str, port: u16) -> Result<TcpStream, N
     if !(port == 80 || port == 443 || port >= 1024) {
         return Err(No::Refused);
     }
-    let found = resolved(w, host).await;
+    let found: Vec<IpAddr> = resolved(w, host).await.iter().map(|a| a.to_canonical()).collect();
+    let now = || w.now().map_err(|_| No::Nothing);
+    let w = &now()?;
     // its name server may name its own page's address at once
     if host.eq_ignore_ascii_case(FIRST) && port == 80 && found.iter().any(|a| !w.may(*a)) {
         own.answered(w, &found);
     }
-    let may: Vec<IpAddr> = found.iter().map(|a| a.to_canonical()).filter(|a| own.may(w, *a)).take(4).collect();
-    if may.is_empty() {
-        return Err(if found.is_empty() { No::Nothing } else { No::Refused });
-    }
-    for a in may {
+    let mut said = if found.is_empty() { No::Nothing } else { No::Refused };
+    for a in found.into_iter().take(8) {
+        // by the addresses of this moment, not of the window's start
+        if !own.may(&now()?, a) {
+            continue;
+        }
+        said = No::Nothing;
         let s = if a.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }.map_err(|_| No::Nothing)?;
         // no other way than the Wi-Fi, whatever the routes say
         s.bind_device(Some(w.name.as_bytes())).map_err(|_| No::Nothing)?;
         // the very address that was judged
         if let Ok(Ok(s)) = tokio::time::timeout(DIAL, s.connect(SocketAddr::new(a, port))).await {
+            // one that became this computer's in between is spoken to by nobody
+            if !own.may(&now()?, a) {
+                return Err(No::Refused);
+            }
             return Ok(s);
         }
     }
-    Err(No::Nothing)
+    Err(said)
 }
 
 // up to and with the empty line, and what came after it
@@ -417,7 +434,9 @@ async fn one(mut c: TcpStream, word: &str, w: &Wifi, own: &Own) -> io::Result<()
         let to = field(&lines, "location").and_then(|l| l.strip_prefix("http://").map(|r| (r, 80)).or_else(|| l.strip_prefix("https://").map(|r| (r, 443))));
         let to = to.and_then(|(r, or)| place(r.split(['/', '?', '#']).next().unwrap_or(""), or));
         let at = match to { Some((h, _)) => resolved(w, &h).await, None => vec![] };
-        own.answered(w, &at);
+        if let Ok(w) = w.now() {
+            own.answered(&w, &at);
+        }
     }
     into.write_all(format!("{first}\r\n{}", kept(&lines)).as_bytes()).await?;
     into.write_all(&rest).await?;
@@ -509,6 +528,11 @@ mod tests {
             o.answered(&w, &[ip("10.0.0.2")]);
             assert!(!o.may(&w, ip("10.0.0.2")));
         }
+        // it became this computer's own meanwhile
+        let (o, mut later) = (own(), w.clone());
+        o.answered(&w, &[ip("10.0.0.1")]);
+        later.on_it.push((ip("10.0.0.1"), 32));
+        assert!(o.may(&w, ip("10.0.0.1")) && !o.may(&later, ip("10.0.0.1")));
         // home's, this computer's, ours, a VPN's, containers', and no hotel's
         for a in ["192.168.1.1", "192.168.7.50", "127.0.0.1", "100.77.3.9", "203.1.112.9", "172.17.0.2", "169.254.169.254", "fd00::1", "::1", "0.0.0.0", "192.0.2.2", "198.18.0.1"] {
             let o = own();

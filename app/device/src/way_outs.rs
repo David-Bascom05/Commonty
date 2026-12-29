@@ -123,7 +123,8 @@ impl Device {
         #[cfg(target_os = "linux")]
         {
             if on {
-                return self.privnet.drive.sign_in(&self.home_ranges()?);
+                let sitting = self.this_sitting().ok_or("locked")?;
+                return self.privnet.drive.sign_in(&self.home_ranges()?, move || sitting.now());
             }
             self.privnet.drive.sign_in_ends();
         }

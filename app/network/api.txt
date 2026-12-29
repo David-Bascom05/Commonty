@@ -119,7 +119,7 @@ crate::drive::carrying: impl Carrying :: pub fn in_memory(&self) -> bool
 crate::drive::carrying: impl Carrying :: pub fn one_vpn(&self) -> bool
 crate::drive::carrying: impl Default for Carrying
 crate::drive::carrying: impl Drive
-crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in(&self, homes: &[String]) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in(&self, homes: &[String], sits: impl Fn() -> bool + Send + 'static) -> Result<(), String>
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in_ends(&self)
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn signing_in(&self) -> bool
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out(&self, by: &NodeKey) -> Result<(), String>

@@ -19,7 +19,7 @@ runs("says-home", f"exec ip netns exec home {nix['cafe']} says home 53")
 runs("box", f"exec ip netns exec home {nix['privnet']} way home 81.2.69.142:7000 81.2.69.142:53")
 runs("portal", f"exec ip netns exec cafe {nix['cafe']} portal")
 # a program of this computer's own, which no page may lead to
-runs("own", "exec python3 -m http.server 9999 --bind 0.0.0.0 --directory /etc/ssh")
+runs("own", "exec python3 -m http.server 9999 --bind :: --directory /etc/ssh")
 runs("records", f"exec ip netns exec cafe {nix['cafe']} records /tmp/sent")
 machine.wait_until_succeeds("test -e /tmp/sent && systemctl is-active box says-home says-site")
 
@@ -166,6 +166,17 @@ with subtest("a sign-in: one window alone reaches the Wi-Fi's page, and it leads
     said = machine.succeed("sudo -u ann sh /tmp/traps").splitlines()
     print("\n".join(said))
     assert len(said) == 36 and all("403" in l.split()[:2] for l in said), said
+    # an address it is given while the window is open is its own as well
+    for more in ("192.168.7.77/24", "10.9.0.7/32", "2a02:7::77/64"):
+        machine.succeed(f"ip addr add {more} dev wifi0 {'nodad' if ':' in more else ''}")
+        at = more.split("/")[0]
+        at = f"[{at}]" if ":" in at else at
+        for how in (f"GET http://{at}:9999/", f"CONNECT {at}:9999"):
+            said = machine.succeed(f"printf '{how} HTTP/1.1\\r\\nProxy-Authorization: Basic d2luZG93OmEtd29yZA==\\r\\n\\r\\n' | timeout 10 curl -s telnet://127.0.0.1:7480 | head -n1")
+            assert " 403 " in said, (how, said)
+        machine.succeed(f"ip addr del {more} dev wifi0")
+    # and the page is still there
+    assert page("http://portal.hotel:8080/") == "the hotel's page 200"
     assert "407" in page("http://portal.hotel:8080/", who="window:another")
     assert "GET" not in machine.succeed("journalctl -u own --no-pager")
     said = machine.succeed("journalctl -u portal --no-pager")
