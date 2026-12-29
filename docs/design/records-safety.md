@@ -103,7 +103,7 @@ settled checkpoint, may differ until both have synced. Where devices with differ
 links each settled a checkpoint, unknown to the other, all go on from one of the two: the
 one that counts no log past where the list closes it, else the one made under more of the list.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 112, 114. Today: code for which of two
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 112, 114, 121. Today: code for which of two
 writes to a *latest* cell stands and that any order of the same writes leaves the same one,
 repeated ones among them (`gives_way_eq`, `any_order_same`; given B3, and that `apply` asks the
 rule each time, which is tested); model for the other kinds (`merge_any_order`, `latest_one`: that a function
@@ -284,15 +284,16 @@ self may be gone; what it had counted is asked about. While a box has a checkpoi
 cannot be read for want of new keys, what of an earlier log counts is not judged: it waits.
 A question goes by itself once what it asks about shows.
 Rests on *Disk*. Code: `unsent`, `remake`, `remake_other`, `close_left`, `shut_since`,
-`answered`, `rules::make_again`, `rules::made_now`. Today: code for which batches of an
-earlier log are made again, whatever checkpoints settle and however often it syncs: one that
-does not count is made again or asked about at that sync or was before
-(`counts_or_made_again`), never twice (`made_again_once`), and not while it counts
-(`what_counts_stays`). That proof takes from the code around it, which is only tested: that
-the device or a box still holds the batch, that where the log ends is told right, and that
-each batch the rule names is then written or asked about. Tested beside that
+`answered`, `rules::make_again`. Today: code for which batches of an earlier log are made
+again, whatever checkpoints settle, however often it syncs and whenever a batch comes to
+light: at a sync that has it and finds that it does not count, it is made again or asked
+about, or was before (`counts_or_made_again`), never twice (`made_again_once`), and not
+while it counts (`what_counts_stays`). That proof takes from the code around it, which is
+only tested: that some sync does have the batch, that where the log ends is told right, that
+each batch the rule names is then written or asked about, and that just those are noted as
+made. Tested beside that
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` and `between.rs` for
-counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 107, 113, 118 (the last three: asked needlessly). **Known and open**: a
+counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 122, 107, 113, 118 (the last three: asked needlessly). **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -453,7 +454,7 @@ made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
 Today: tested (`view.rs` against the obvious way; `between.rs` compares every record of
 the copy with the store's cells after each step of its histories). **Was false**: 10, 43,
-76, 90, 96, 106, 109, 110, 119. Where a page of the copy
+76, 90, 96, 106, 109, 110, 119, 120. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -616,6 +617,9 @@ Each was red before its mend.
 | 117 | C3 | A folder put back could not read, for want of new keys, the checkpoint that counted its play. It took the play for uncounted and added it again |
 | 118 | E1 | The same, but asked about: once the keys came the play was seen to count, and the question stayed for good |
 | 119 | I1 | A checkpoint settled in the same sync in which a device's own log changed under it. Its records were right, but the app's read copy showed one play too few until a later sync |
+| 120 | I1 | A device whose log was closed might not write for a while. Opened anew once it might, its records showed again what it wrote past that end, and the app's read copy did not |
+| 121 | B1 | The mend for 114 had a device refuse a checkpoint that counts more of a log than the list does, even one that went on from its own. All others stood on it, and that device showed less for good |
+| 122 | E1 | Only the second box answered as a tag was sent, its log was closed unheard, and its folder was put back from before the tag. All of that log was noted as made again before the device had read what that box had: the tag was gone everywhere |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

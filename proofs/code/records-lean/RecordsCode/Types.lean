@@ -100,10 +100,12 @@ structure Ranked where
   first : Stamp
 
 /-- [commonty_records_rules::Past]
-    Source: 'core/records/rules/src/lib.rs', lines 289:0-292:1
+    Source: 'core/records/rules/src/lib.rs', lines 288:0-296:1
     Visibility: public -/
 structure Past where
   counts : Std.U64
-  made : Std.U64
+  n : Std.U64
+  held : Bool
+  made : Bool
 
 end RecordsRules

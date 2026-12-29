@@ -734,81 +734,64 @@ theorem any_order_same (l m : List Ranked) (perm : l.Perm m)
 
 /-! ### What of an earlier log is made again -/
 
-theorem make_again_eq (p : Past) (n : U64) :
-    make_again p n = ok (decide (p.counts.val ≤ n.val ∧ n.val < p.made.val)) := by
+theorem make_again_eq (p : Past) :
+    make_again p = ok (decide (p.held = true ∧ p.counts.val ≤ p.n.val ∧ p.made = false)) := by
   unfold make_again
-  by_cases h : p.counts ≤ n
-  · have : p.counts.val ≤ n.val := h
-    simp [h, this]
-  · have : ¬ p.counts.val ≤ n.val := h
-    simp [h, this]
+  rcases p with ⟨counts, n, held, made⟩
+  by_cases h : counts ≤ n
+  · have : counts.val ≤ n.val := h
+    cases held <;> cases made <;> simp [h, this]
+  · have : ¬ counts.val ≤ n.val := h
+    cases held <;> cases made <;> simp [h, this]
 
-theorem made_now_eq (p : Past) : ∃ m, made_now p = ok m ∧ m.val = min p.counts.val p.made.val := by
-  unfold made_now
-  by_cases h : p.counts < p.made
-  · have : p.counts.val < p.made.val := h
-    exact ⟨p.counts, by simp [h], by omega⟩
-  · have : ¬ p.counts.val < p.made.val := h
-    exact ⟨p.made, by simp [h], by omega⟩
+/-- A batch `n` of a log its writer moved on from, through one sync after another. At the `k`th
+the first `counts k` batches of that log count, `held k` says whether the writer has this one, and
+`made k` whether it was made again, or asked about, before. `noted`: that is noted of the batches
+the rule names, and of no others. -/
+structure Syncs (n : U64) (counts : ℕ → U64) (held made : ℕ → Bool) : Prop where
+  begins : made 0 = false
+  noted : ∀ k, made (k + 1) = true ↔ made k = true ∨ make_again ⟨counts k, n, held k, made k⟩ = ok true
 
-/-- One sync after another over a log its writer moved on from. At the `k`th the first
-`counts k` of its batches count, and those from `made k` on had been made again before it. -/
-structure Syncs (counts made : ℕ → U64) : Prop where
-  goes_on : ∀ k, made_now ⟨counts k, made k⟩ = ok (made (k + 1))
+variable {n : U64} {counts : ℕ → U64} {held made : ℕ → Bool}
 
-variable {counts made : ℕ → U64}
-
-theorem Syncs.falls (s : Syncs counts made) (k : ℕ) :
-    (made (k + 1)).val = min (counts k).val (made k).val := by
-  obtain ⟨m, e, h⟩ := made_now_eq ⟨counts k, made k⟩
-  rw [s.goes_on k] at e
-  have : made (k + 1) = m := by simpa using e
-  rw [this]
-  exact h
-
-theorem Syncs.stays (s : Syncs counts made) {i j : ℕ} (h : i ≤ j) : (made j).val ≤ (made i).val := by
+theorem Syncs.stays (s : Syncs n counts held made) {i j : ℕ} (h : i ≤ j) (m : made i = true) : made j = true := by
   induction j, h using Nat.le_induction with
-  | base => exact le_rfl
-  | succ j _ ih => rw [s.falls j]; exact (min_le_right _ _).trans ih
+  | base => exact m
+  | succ j _ ih => exact (s.noted j).2 (Or.inl ih)
 
-/-- No confirmed change of an earlier log is left behind, whatever checkpoints settle and
-whenever: once a sync finds that a batch does not count, it was made again, or asked about, in
-that sync or in one before it. -/
-theorem counts_or_made_again (s : Syncs counts made) (n : U64) (start : n.val < (made 0).val)
-    (k : ℕ) (out : (counts k).val ≤ n.val) :
-    ∃ j ≤ k, make_again ⟨counts j, made j⟩ n = ok true := by
-  by_contra none
-  push Not at none
-  have still : ∀ j ≤ k, n.val < (made j).val := by
-    intro j
-    induction j with
-    | zero => exact fun _ => start
-    | succ j ih =>
-      intro h
-      have before := ih (by omega)
-      have := none j (by omega)
-      rw [make_again_eq] at this
-      have low : ¬ (counts j).val ≤ n.val := fun c => this (by simp [c, before])
-      rw [s.falls j]
-      omega
-  apply none k le_rfl
+/-- No confirmed change of an earlier log is left behind, whatever checkpoints settle and whenever
+the batch comes to light: at a sync that has it and finds that it does not count, it is made
+again, or asked about, unless it was before. -/
+theorem counts_or_made_again (s : Syncs n counts held made) (k : ℕ) (here : held k = true)
+    (out : (counts k).val ≤ n.val) :
+    ∃ j ≤ k, make_again ⟨counts j, n, held j, made j⟩ = ok true := by
+  have back : ∀ k, made k = true → ∃ j < k, make_again ⟨counts j, n, held j, made j⟩ = ok true := by
+    intro k
+    induction k with
+    | zero => intro m; simp [s.begins] at m
+    | succ k ih =>
+      intro m
+      rcases (s.noted k).1 m with m | m
+      · obtain ⟨j, h, e⟩ := ih m
+        exact ⟨j, by omega, e⟩
+      · exact ⟨k, by omega, m⟩
+  by_cases m : made k = true
+  · obtain ⟨j, h, e⟩ := back k m
+    exact ⟨j, by omega, e⟩
+  · refine ⟨k, le_rfl, ?_⟩
+    rw [make_again_eq]
+    simp [here, out, m]
+
+/-- And never twice, so nothing counted in it counts double. -/
+theorem made_again_once (s : Syncs n counts held made) {i j : ℕ} (h : i < j)
+    (first : make_again ⟨counts i, n, held i, made i⟩ = ok true) :
+    make_again ⟨counts j, n, held j, made j⟩ = ok false := by
+  have : made j = true := s.stays h ((s.noted i).2 (Or.inr first))
   rw [make_again_eq]
-  simp [out, still k le_rfl]
-
-/-- And no batch is made again twice, so nothing counted in it counts double. -/
-theorem made_again_once (s : Syncs counts made) (n : U64) {i j : ℕ} (h : i < j)
-    (first : make_again ⟨counts i, made i⟩ n = ok true) :
-    make_again ⟨counts j, made j⟩ n = ok false := by
-  rw [make_again_eq] at first ⊢
-  have out : (counts i).val ≤ n.val := by simp at first; exact first.1
-  have low := s.stays (show i + 1 ≤ j from h)
-  rw [s.falls i] at low
-  simp
-  intro _
-  omega
+  simp [this]
 
 /-- What counts at a sync is not made again in it. -/
-theorem what_counts_stays (p : Past) (n : U64) (h : n.val < p.counts.val) : make_again p n = ok false := by
+theorem what_counts_stays (p : Past) (h : p.n.val < p.counts.val) : make_again p = ok false := by
   rw [make_again_eq]
   simp
   omega
