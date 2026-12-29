@@ -552,7 +552,7 @@ fn the_voice_says_a_doubted_line_only_after_its_sign_was_seen() {
     let (t, p) = translator(dir.path(), Plan { wrong: true, ..Plan::default() }, phone());
     ask(&t, json!({ "do": "set", "speak": true }));
     ask(&t, json!({ "do": "start" }));
-    let sign = || lines(&t).into_iter().find(|l| l["doubts"].as_array().unwrap().iter().any(|d| d["thing"] == "left")).map(|l| l["line"].clone());
+    let sign = || lines(&t).iter().find(|l| l["doubts"].as_array().unwrap().iter().any(|d| d["thing"] == "left")).map(|l| l["line"].clone());
     let mut seen = None;
     hear_until(&t, "the wrong word said", || {
         let said = on(&p, Out::Speaker).contains('右');
@@ -1236,7 +1236,7 @@ fn one_table_has_every_fixed_phrase_for_a_native_speaker_to_read() {
     let parts = [include_str!("../../web/screens/translate/phrases.js"), include_str!("../../web/screens/translate/words.js")];
     // and the words a wrong translation is found by, as the sign shows them
     let shown = |code: &str| commonty_app_translate::careful::shown(commonty_translate::Tongue::of(code).unwrap());
-    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).chain(shown(code).into_iter().map(Into::into)).collect::<Vec<_>>();
+    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).chain(shown(code)).collect::<Vec<_>>();
     let mut table = String::from("# Every fixed phrase, for native speakers
 
 No native speaker has read these yet. They were written for the app, and are

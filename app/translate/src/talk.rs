@@ -1,6 +1,7 @@
 //! The conversation as the screen shows it, kept in memory only: built from
 //! the engine's events, gone on Close or a lock
 use crate::careful::{doubts, so_far, Doubt};
+use crate::holding::Sure;
 use commonty_translate::{Event, Lang, Tongue};
 use serde::Serialize;
 use std::time::Instant;
@@ -98,7 +99,7 @@ impl Talk {
                 l.said = solid;
                 l.draft = open;
                 if whole {
-                    let found = self.doubts_so_far(line);
+                    let found = self.doubts_so_far(line).0;
                     let number = self.base + line;
                     if self.doubted(line) != found {
                         self.line(number).doubts = found;
@@ -170,19 +171,19 @@ impl Talk {
 
     // the same for a line still spoken, of all that is translated of it, also
     // what may change
-    fn doubts_so_far(&self, line: u64) -> Vec<Doubt> {
+    fn doubts_so_far(&self, line: u64) -> (Vec<Doubt>, Sure) {
         let number = self.base + line;
-        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return Vec::new() };
-        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return Vec::new() };
+        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return (Vec::new(), Sure::Right) };
+        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return (Vec::new(), Sure::Right) };
         let mine = mine.into();
         let (from, to) = if l.side == Some(Side::Yours) { (mine, theirs) } else { (theirs, mine) };
         let made = zeroize::Zeroizing::new(format!("{}{}", l.said, l.draft));
-        so_far(from, &l.heard, to, &made)
+        so_far(from, &l.heard, to, &made, &l.said)
     }
 
-    /// Nothing is doubted in line `line` of this sitting, as far as it is made
-    pub fn sure(&self, line: u64) -> bool {
-        self.doubts_so_far(line).is_empty()
+    /// What is known of line `line` of this sitting, as far as it is made
+    pub fn sure(&self, line: u64) -> Sure {
+        self.doubts_so_far(line).1
     }
 
     /// The line of this sitting that `number` is

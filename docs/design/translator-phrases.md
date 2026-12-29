@@ -859,7 +859,7 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 66 | at least | минимум | |
 | 67 | monday | понедельник | |
 | 68 | tuesday | вторник | |
-| 69 | wednesday | среда | |
+| 69 | wednesday | среду | |
 | 70 | thursday | четверг | |
 | 71 | friday | пятниц | |
 | 72 | saturday | суббот | |

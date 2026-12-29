@@ -71,14 +71,19 @@ crate::careful: impl Sentence
 crate::careful: pub const THINGS: [&str; 15]
 crate::careful: pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt>
 crate::careful: pub fn shown(t: &Tongue) -> Vec<String>
-crate::careful: pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt>
+crate::careful: pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str, solid: &str) -> (Vec<Doubt>, Sure)
+crate::holding: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sure
+crate::holding: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sure :: Perhaps
+crate::holding: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sure :: Right
+crate::holding: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sure :: Wrong
 crate::holding: #[derive(Default)] pub struct Holding
 crate::holding: impl Holding
 crate::holding: impl Holding :: pub fn clear(&mut self)
 crate::holding: impl Holding :: pub fn drop_line(&mut self, line: u64) -> Option<Piece>
 crate::holding: impl Holding :: pub fn due(&self) -> Option<Instant>
+crate::holding: impl Holding :: pub fn over(&mut self, line: u64, doubts: &[Doubt], now: Instant)
 crate::holding: impl Holding :: pub fn ready(&mut self, now: Instant) -> Vec<Piece>
-crate::holding: impl Holding :: pub fn take(&mut self, piece: (u64, Lang, &str, u64), sure: bool, whole: bool, doubts: &[Doubt], now: Instant)
+crate::holding: impl Holding :: pub fn take(&mut self, piece: (u64, Lang, &str, u64), sure: Sure, doubts: &[Doubt], now: Instant)
 crate::holding: pub const SEEN: Duration
 crate::holding: pub struct Piece
 crate::holding: pub struct Piece :: pub after_ms: u64
@@ -121,6 +126,7 @@ crate::models: pub struct Fetch<'a> :: pub manifest: &'a Manifest
 crate::models: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
 crate::numbers: impl Reading
 crate::numbers: pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str, not: impl Fn(&str) -> bool, not_made: impl Fn(&str) -> bool) -> Vec<Doubt>
+crate::numbers: pub fn made_up(from: &Tongue, said: &str, to: &Tongue, made: &str) -> bool
 crate::numbers: pub fn words(t: &Tongue) -> Vec<String>
 crate::selftest: pub fn run(dir: PathBuf)
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side
@@ -157,7 +163,7 @@ crate::talk: impl Talk :: pub fn heard_as(&self, number: u64) -> Option<u64>
 crate::talk: impl Talk :: pub fn mine(&self) -> Option<Lang>
 crate::talk: impl Talk :: pub fn open(&mut self, mine: Lang, with: &'static Tongue)
 crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
-crate::talk: impl Talk :: pub fn sure(&self, line: u64) -> bool
+crate::talk: impl Talk :: pub fn sure(&self, line: u64) -> Sure
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
 crate::talk: impl Talk :: pub fn tell(&mut self, side: Side, text: &str) -> u64
 crate::talk: impl Talk :: pub fn telling(&mut self, number: u64, said: String, draft: String, back: Option<String>) -> bool

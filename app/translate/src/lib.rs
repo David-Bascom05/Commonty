@@ -729,14 +729,18 @@ impl Translate {
                     continue;
                 }
                 let translated = match &event {
-                    Event::Translated { line, lang, solid, after_ms, whole, .. } => Some((*line, *lang, zeroize::Zeroizing::new(solid.clone()), *after_ms, *whole)),
+                    Event::Translated { line, lang, solid, after_ms, .. } => Some((*line, *lang, zeroize::Zeroizing::new(solid.clone()), *after_ms)),
                     _ => None,
                 };
+                let over = if let Event::Done { line } = &event { Some(*line) } else { None };
                 talk.take(event);
-                if let Some((line, lang, solid, after_ms, whole)) = translated {
+                if let Some(line) = over {
+                    lock(&self.holding).over(line, talk.doubted(line), Instant::now());
+                }
+                if let Some((line, lang, solid, after_ms)) = translated {
                     // the sign is up before the voice says it
                     let sure = talk.sure(line);
-                    lock(&self.holding).take((line, lang, &solid, after_ms), sure, whole, talk.doubted(line), Instant::now());
+                    lock(&self.holding).take((line, lang, &solid, after_ms), sure, talk.doubted(line), Instant::now());
                 }
             }
             self.pass_on();

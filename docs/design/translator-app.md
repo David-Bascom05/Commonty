@@ -93,9 +93,14 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   halves, each in its reader's language: "Check this: peanuts (cacahuetes)", and "yes
   or no?" for a "not". For an allergen it offers the fixed phrase, which then stands
   in the talk. Rules only, no model: where they cannot tell, they say so too.
-  They do not look at numbers, days, or words outside the list, a wrong
-  word beside the right one goes unseen, and no native speaker has read the
-  words. In a talk the voice may have said the line before the sign shows.
+  Numbers, times of day, weekdays, "at most" and "at least" are compared the same
+  way, in digits or in words (`app/translate/src/numbers.rs`): "Check this: 7:50;
+  Thursday (jueves)". They do not look at months, a lone "one", the order of two
+  numbers or days ("Tuesday instead of Wednesday"), or words outside the list, a wrong
+  word beside the right one goes unseen, and no native speaker has read the words.
+- **The voice waits for the sign** (`app/translate/src/holding.rs`): a line in
+  doubt is said half a second after its sign is on the screen (measured below), and nothing
+  overtakes it. The fixed phrase pressed meanwhile is said in its place.
 - **Save** writes the text, never sound, to `Translations/<time> <name>.txt` in the
   person's own files, only when pressed. It asks once what the talk is called,
   which can be left empty; said more after it, the same file gets all of it, and
@@ -425,6 +430,40 @@ the 15 words or its "not" wrong counted by hand (2026-12-29, not by native speak
 "Then" is after rules were mended for what the row showed, so the first
 number is the one to expect of new sentences. The two missed: "never more than
 four" tablets became "never more than four times" in Russian and Ukrainian.
+
+Numbers, times, weekdays, "at most" and "at least" (2026-12-29). The rules were
+made on the 60 sentences above, 30 more about numbers and FLEURS' test part, then
+frozen, and only then met these:
+
+| New to the rules | Translations | Wrong there | Got the sign | Got it needlessly |
+| --- | --- | --- | --- | --- |
+| Thirty about doses, prices, trains and days, into 15 languages | 450 | 18 | 8, then 16 | 21, then 2 |
+| Twenty of the kind from Chinese into English | 20 | 0 | - | 1 |
+| FLEURS' dev part, translated by people, both ways | 4,248 | not read | - | 155 (3.6 %), then 109 |
+
+"Then" is after rules were mended for what the row showed; the first number is the
+one to expect. Eight of the ten missed were one sentence, "every second Sunday",
+made "every Sunday". Still missed: "Wednesday instead of Tuesday" turned round in
+Chinese, and 86 made 80 and six tenths in Arabic.
+
+**The voice's wait**, two recorded talks of 2.5 minutes (22 sentences read in
+English, 24 in Mandarin, nearly all with a number) through the real listener and
+translator:
+
+| | English | Mandarin |
+| --- | --- | --- |
+| Pieces for the voice | 267 | 214 |
+| Held back | 11 | 43 |
+| Held, median and longest | 0.33 s, 0.5 s | 0.41 s, 1.4 s |
+| Signs that came, and went again | 3, 1 | 8, 3 |
+| The numbers two, three, five and six all made nine: said wrong | 21 | 15 |
+| Said before their sign | 0 | 0 |
+
+A word whose translation only lacks something waits half a second at most, as the
+last words said are often translated later; it gets its sign when three more
+words have come, or at the end of the line. So an allergen lost at the very end of
+a line may be said before its sign. A number nobody said waits until its sign is
+there.
 
 ## On the phone
 

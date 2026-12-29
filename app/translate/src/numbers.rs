@@ -43,7 +43,7 @@ static COUNTS: [Count; 16] = [
             (2, "two|twice|~second|~seconds|?couple|?both|?pair"), (3, "three|thrice|~third|~thirds"), (4, "four|~fourth"), (5, "five|~fifth"), (6, "six|~sixth"), (7, "seven|~seventh"),
             (8, "eight|~eighth"), (9, "nine|~ninth"), (10, "ten|~tenth"), (11, "eleven|~eleventh"), (12, "twelve|dozen|~twelfth"), (13, "thirteen|~thirteenth"), (14, "fourteen|?fortnight|~fourteenth"), (15, "fifteen|~fifteenth"), (16, "sixteen|~sixteenth"),
             (17, "seventeen|~seventeenth"), (18, "eighteen|~eighteenth"), (19, "nineteen|~nineteenth"), (20, "twenty|~twentieth"), (30, "thirty|~thirtieth"), (40, "forty|fourty"), (50, "fifty"), (60, "sixty"), (70, "seventy"), (80, "eighty"),
-            (90, "ninety"), (100, "hundred|hundreds"), (1000, "thousand|thousands"), (1_000_000, "million|millions"), (1_000_000_000, "billion|billions"), (1, "one|?once|~first|?a|?an"),
+            (90, "ninety"), (100, "hundred|?hundreds"), (1000, "thousand|?thousands"), (1_000_000, "million|?millions"), (1_000_000_000, "billion|?billions"), (1, "one|?once|~first|?a|?an"),
         ],
         and: "and",
         half: "half",
@@ -81,7 +81,7 @@ static COUNTS: [Count; 16] = [
         quarter: "seperempat",
         to: "kurang",
         times: "kali",
-        most: "paling banyak|maksimal|maksimum|paling lama|paling lambat|sebanyak banyaknya|?sebanyak|?sampai|?hingga|?dalam",
+        most: "paling banyak|maksimal|maksimum*|paling lama|paling lambat|sebanyak banyaknya|?sebanyak|?sampai|?hingga|?dalam",
         least: "paling tidak|setidaknya|minimal|sekurang kurangnya|sedikitnya|minimum|paling sedikit",
         more: "lebih dari|lebih daripada|melebihi|lebih lama|lebih berat",
         less: "kurang dari|kurang daripada",
@@ -98,7 +98,7 @@ static COUNTS: [Count; 16] = [
         quarter: "suku",
         to: "kurang",
         times: "kali",
-        most: "paling banyak|maksimum|maksimal|paling lama|selebih lebihnya|?sehingga|?hingga|?sampai|?dalam",
+        most: "paling banyak|maksimum*|maksimal|paling lama|selebih lebihnya|?sehingga|?hingga|?sampai|?dalam",
         least: "sekurang kurangnya|paling tidak|setidaknya|minimum|minimal|paling sedikit|sekurangnya",
         more: "lebih dari|lebih daripada|melebihi|lebih lama|lebih berat",
         less: "kurang dari|kurang daripada",
@@ -166,7 +166,7 @@ static COUNTS: [Count; 16] = [
         numbers: &[
             (2, "twee|tweemaal|?beide|?tweede"), (3, "drie|driemaal|?derde"), (4, "vier|viermaal|?vierde"), (5, "vijf|?vijfde"), (6, "zes|?zesde"), (7, "zeven|?zevende"), (8, "acht|?achtste"), (9, "negen|?negende"), (10, "tien|?tiende"),
             (11, "elf"), (12, "twaalf|dozijn"), (13, "dertien"), (14, "veertien"), (15, "vijftien"), (16, "zestien"), (17, "zeventien"), (18, "achttien"), (19, "negentien"), (20, "twintig"), (30, "dertig"), (40, "veertig"),
-            (50, "vijftig"), (60, "zestig"), (70, "zeventig"), (80, "tachtig"), (90, "negentig"), (100, "honderd|honderden"), (1000, "duizend|duizenden"), (1_000_000, "miljoen|miljoenen"), (1_000_000_000, "miljard"), (1, "?een|één|?eerste|?eenmaal"),
+            (50, "vijftig"), (60, "zestig"), (70, "zeventig"), (80, "tachtig"), (90, "negentig"), (100, "honderd|?honderden"), (1000, "duizend|?duizenden"), (1_000_000, "miljoen|miljoenen"), (1_000_000_000, "miljard"), (1, "?een|één|?eerste|?eenmaal"),
         ],
         and: "en|ën",
         half: "half|halve|halfuur|helft",
@@ -253,7 +253,7 @@ static COUNTS: [Count; 16] = [
         least: "минимум|как минимум|по крайней мере|по меньшей мере|хотя бы|минимальн*",
         more: "более|больше|дольше|превыш*|свыше|тяжелее|позднее|позже",
         less: "менее|меньше",
-        days: ["понедельник*", "вторник*", "среда|среду|средам|?среды|?среде", "четверг*", "пятниц*", "суббот*", "воскресень*"],
+        days: ["понедельник*", "вторник*", "среду|?среда|?средам|?среды|?среде", "четверг*", "пятниц*", "суббот*", "воскресень*"],
     },
     Count {
         code: "uk",
@@ -262,7 +262,7 @@ static COUNTS: [Count; 16] = [
             (6, "шість|шести|шістьох|?шост*"), (7, "сім|семи|сімох|?сьом*"), (8, "вісім|восьми|вісьмох|?восьм*"), (9, "девять|девяти|девятьох|?девят*"), (10, "десять|десяти|десятьох|?десят*"), (11, "одинадцят*"), (12, "дванадцят*|дюжин*"),
             (13, "тринадцят*"), (14, "чотирнадцят*"), (15, "пятнадцят*"), (16, "шістнадцят*"), (17, "сімнадцят*"), (18, "вісімнадцят*"), (19, "девятнадцят*"), (20, "двадцят*"), (30, "тридцят*"), (40, "сорок|сорока"),
             (50, "пятдесят|пятдесяти"), (60, "шістдесят|шістдесяти"), (70, "сімдесят|сімдесяти"), (80, "вісімдесят|вісімдесяти"), (90, "девяносто|девяноста"), (200, "двісті|двохсот"), (300, "триста|трьохсот"), (400, "чотириста|чотирьохсот"),
-            (500, "пятсот|пятисот"), (600, "шістсот|шестисот"), (700, "сімсот|семисот"), (800, "вісімсот|восьмисот"), (900, "девятсот|девятисот"), (100, "сто|ста|сотні|сотень|стовідсотк*"), (1000, "тисяч*"), (1_000_000, "мільйон*"),
+            (500, "пятсот|пятисот"), (600, "шістсот|шестисот|шестсот"), (700, "сімсот|семисот"), (800, "вісімсот|восьмисот"), (900, "девятсот|девятисот"), (100, "сто|ста|сотні|сотень|стовідсотк*"), (1000, "тисяч*"), (1_000_000, "мільйон*"),
             (1_000_000_000, "мільярд*"), (1, "?один|?одна|?одне|?одну|?одної|?одного|?перш*"),
         ],
         and: "",
@@ -282,7 +282,7 @@ static COUNTS: [Count; 16] = [
             (2, "اثنان|اثنين|اثنتين|اثنتان|?اثني|اثنا|اثنتي|اثنتا|مرتين|مرتان|?الثاني|?الثانيه"), (3, "ثلاث|ثلاثه|?الثالث|?الثالثه"), (4, "اربع|اربعه|?الرابع|?الرابعه"), (5, "خمس|خمسه|?الخامس|?الخامسه"), (6, "ست|سته|?السادس|?السادسه"), (7, "سبع|سبعه|?السابع|?السابعه"),
             (8, "ثمان|ثماني|ثمانيه|?الثامن|?الثامنه"), (9, "تسع|تسعه|?التاسع|?التاسعه"), (TEEN, "عشر|عشره|?العاشر|?العاشره"), (20, "عشرون|عشرين"), (30, "ثلاثون|ثلاثين"), (40, "اربعون|اربعين"), (50, "خمسون|خمسين"), (60, "ستون|ستين"),
             (70, "سبعون|سبعين"), (80, "ثمانون|ثمانين"), (90, "تسعون|تسعين"), (200, "مئتي|مئتان|مئتين|مائتي|مائتين|مائتان"), (300, "ثلاثمائه|ثلاثمئه"), (400, "اربعمائه|اربعمئه"), (500, "خمسمائه|خمسمئه"), (600, "ستمائه|ستمئه"), (100, "مئه|مائه|مئات"),
-            (2000, "الفين|الفان|الفي"), (1000, "الف|الاف"), (1_000_000, "مليون|ملايين"), (1_000_000_000, "مليار|مليارات"), (1, "?واحد|?واحده|?احد|?احدي|?الاول|?الاولي"), (2, "?*تين|?*تان|?*ين|?*ان"),
+            (2000, "الفين|الفان|الفي"), (1000, "الف|الاف"), (1_000_000, "مليون|ملايين"), (1_000_000_000, "مليار|مليارات"), (1, "?واحد|?واحده|?احد|?احدي|?الحادي|?الحاديه|?الاول|?الاولي"), (2, "?*تين|?*تان|?*ين|?*ان"),
         ],
         and: "",
         half: "نصف|النصف",
@@ -353,6 +353,24 @@ struct Found {
     days: Vec<(usize, bool)>,
 }
 
+// 30 and 15 minutes, for half an hour and a quarter
+fn in_other_words(n: i64, other: &Found) -> bool {
+    (n == 30_000 && other.half) || (n == 15_000 && other.quarter)
+}
+
+/// Whether `made` has a number or a day that nobody said. A translation is
+/// never ahead, so where something is in doubt that is wrong also while somebody
+/// is still speaking
+pub fn made_up(from: &Tongue, said: &str, to: &Tongue, made: &str) -> bool {
+    let (Some(a), Some(b)) = (count(from), count(to)) else { return false };
+    let (x, mut y) = (find(a, said, |_| false), find(b, made, |_| false));
+    // also what is only maybe a number: something is in doubt already
+    y.numbers.iter_mut().for_each(|n| n.sure = true);
+    // "both" is two
+    let (new, _) = lost(&y, &x);
+    new.iter().any(|n| n.is != 2000 && !in_other_words(n.is, &x)) || y.days.iter().any(|(d, sure)| *sure && !x.days.iter().any(|o| o.0 == *d))
+}
+
 /// What `said` and its translation do not have in common. `not` and `not_made`:
 /// whether a sentence of them says "not"
 pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str, not: impl Fn(&str) -> bool, not_made: impl Fn(&str) -> bool) -> Vec<Doubt> {
@@ -364,15 +382,16 @@ pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str, not: impl Fn(&
             out.push(Doubt { thing, said, meant, not: false, phrase: None });
         }
     };
-    let (missing, used) = lost(&x, &y);
+    let (mut missing, used) = lost(&x, &y);
+    let half = |a: i64, b: &Found| a == 30_000 && b.half; // 30 minutes
+    missing.retain(|n| !half(n.is, &y));
     for n in &missing {
         add("number", shown(n), shown(n));
     }
     if missing.is_empty() {
         let one = x.numbers.iter().any(|n| n.is == 1000);
         for n in lost(&y, &x).0 {
-            // "both" and "the latter" are two, where nobody said one
-            if !used.contains(&n.is) && (n.is != 2000 || one) && !(n.is == 30_000 && x.half) && !(n.is == 15_000 && x.quarter) {
+            if !used.contains(&n.is) && (n.is != 2000 || one) && !in_other_words(n.is, &x) {
                 add("number", shown(&n), shown(&n));
             }
         }
@@ -421,7 +440,9 @@ fn lost(a: &Found, b: &Found) -> (Vec<Number>, Vec<i64>) {
         b.numbers.iter().find(|n| {
             // '68 is 1968
             let year = |long: i64, short: i64| (1_900_000..2_100_000).contains(&long) && short < 100_000 && long % 100_000 == short;
-            let off = |n: i64| n == v || year(n, v) || year(v, n) || ((hour || b.numbers.iter().any(|n| n.hour)) && v <= 24_000 && n <= 24_000 && (n - v).abs() == 12_000);
+            // 十几: a dozen
+            let dozen = !n.sure && n.is == 10_000 && v == 12_000;
+            let off = |n: i64| dozen || n == v || year(n, v) || year(v, n) || ((hour || b.numbers.iter().any(|n| n.hour)) && v <= 24_000 && n <= 24_000 && (n - v).abs() == 12_000);
             off(n.is) || n.parts.is_some_and(|(x, y)| off(x * 1000) || y * 1000 == v)
         })
     };
@@ -431,7 +452,7 @@ fn lost(a: &Found, b: &Found) -> (Vec<Number>, Vec<i64>) {
             continue;
         }
         // 12:00 written 1200
-        let military = |a: i64, b: i64| a >= 100_000 && a < 2_400_000 && a % 100_000 == 0 && b == a / 100;
+        let military = |a: i64, b: i64| (100_000..2_400_000).contains(&a) && a % 100_000 == 0 && b == a / 100;
         let there = b.numbers.iter().any(|o| military(n.is, o.is) || military(o.is, n.is)) || match n.parts {
             Some((h, m)) => {
                 let (hour, next, m) = (h * 1000, if h % 12 == 0 && h > 0 { 1000 } else { (h + 1) * 1000 }, m * 1000);
@@ -483,6 +504,29 @@ fn find(c: &Count, text: &str, not: impl Fn(&str) -> bool) -> Found {
     }
     if c.code == "en" {
         text = text.replace("p.m.", "pm ").replace("a.m.", "am ");
+    }
+    if c.code == "en" {
+        text = text.replace("every second ", "every 2 ").replace("every other ", "every 2 ");
+    }
+    if c.code == "fr" {
+        for ten in ["dix", "vingt", "trente", "quarante", "cinquante", "soixante", "quinze"] {
+            text = text.replace(&format!("{ten} cents"), &format!("{ten} centimes")); // money
+        }
+    }
+    if c.code == "ar" {
+        text = text.replace("السنين", "السنه"); // years, and no two
+    }
+    if joined(c) {
+        for sign in ["万", "萬", "亿", "億", "月"] {
+            text = text.replace(&format!(" {sign}"), sign); // 40 万
+        }
+    }
+    if c.code == "vi" {
+        // December is the twelfth month, a share is no billion, and "năm" after
+        // ten is a year: five is "lăm" there
+        for (words, stands) in [("tháng mười hai", "tháng"), ("tháng mười một", "tháng"), ("tháng mười", "tháng"), ("tỷ lệ", " "), ("tỉ lệ", " "), ("phần trăm", "%"), ("mười năm", "mười niên"), ("mươi năm", "mươi niên"), ("trăm năm", "trăm niên"), ("nghìn năm", "nghìn niên"), ("ngàn năm", "ngàn niên")] {
+            text = text.replace(words, stands);
+        }
     }
     // no hundred
     for percent in ["pour cent", "por ciento", "por cento", "per cent", "في المائه", "بالمائه", "بالمئه", "في المئه"] {
@@ -536,10 +580,10 @@ fn bounds(c: &Count, text: &str, not: &impl Fn(&str) -> bool, out: &mut Found) {
     }
     let parts = parts(text);
     let of = |patterns: &str| {
-        let near = |p: &str| if joined(c) { near_sign(text, p) } else { near_number(c, &parts, p) };
-        let maybe = |p: &str| p.starts_with('?');
-        let sure = patterns.split('|').any(|p| !maybe(p) && near(p));
-        (sure, sure || patterns.split('|').filter(|p| maybe(p)).any(|p| near(&p[1..])))
+        // "un" is an article too, so a one is only maybe a number
+        let near = |p: &str, one: bool| if joined(c) { near_sign(text, p) } else { near_number(c, &parts, p, one) };
+        let sure = patterns.split('|').any(|p| !p.starts_with('?') && near(p, false));
+        (sure, sure || patterns.split('|').any(|p| near(p.trim_start_matches('?'), true)))
     };
     let not = not(text);
     let add = |to: &mut (bool, bool), itself: (bool, bool), other: (bool, bool)| {
@@ -555,14 +599,14 @@ fn bounds(c: &Count, text: &str, not: &impl Fn(&str) -> bool, out: &mut Found) {
 }
 
 // whether `pattern` stands by a number: "at most" of something counted
-fn near_number(c: &Count, parts: &[Part], pattern: &str) -> bool {
+fn near_number(c: &Count, parts: &[Part], pattern: &str, one: bool) -> bool {
     const NEAR: usize = 4;
     let len = pattern.split(' ').count();
     let number = |i: usize| match &parts[i] {
         Part::Digits(_) => true,
         Part::Mark => false,
         Part::Word(w) if c.code == "ko" => hangul(w, if let Some(Part::Word(n)) = parts.get(i + 1) { n } else { "" }).is_some(),
-        Part::Word(w) => known(c, w).is_some_and(|k| k.0 != 1 || !k.1) || c.half.split('|').any(|p| fits_in(c.code, w, p)) || split_dutch(c, w).is_some(),
+        Part::Word(w) => known(c, w).is_some_and(|k| k.0 != 1 || k.1 || one) || c.half.split('|').any(|p| fits_in(c.code, w, p)) || split_dutch(c, w).is_some(),
     };
     (0..parts.len()).any(|i| at(c, &parts[i..parts.len().min(i + len)], pattern).is_some() && (i.saturating_sub(NEAR)..parts.len().min(i + len + NEAR)).any(|k| !(i..i + len).contains(&k) && number(k)))
 }
@@ -921,7 +965,7 @@ fn signs(c: &Count, text: &str) -> Vec<Number> {
         }
         let next = cs.get(i).copied().unwrap_or(' ');
         // a month has a name elsewhere, and the first, the second a word
-        if matches!(next, '世' | '年') && matches!(cs.get(i + 1), Some('纪' | '紀' | '代')) || (next == '月' && cs.get(i.wrapping_sub(1)).is_some()) || (from > 0 && cs[from - 1] == '第') || cs[from..i].iter().collect::<String>() == "十" && next == '分' && cs.get(i + 1) != Some(&'钟') && c.code == "zh" {
+        if matches!(next, '世' | '年') && matches!(cs.get(i + 1), Some('纪' | '紀' | '代')) || matches!(next, '几' | '幾') || (next == '月' && cs.get(i.wrapping_sub(1)).is_some()) || (from > 0 && cs[from - 1] == '第') || cs[from..i].iter().collect::<String>() == "十" && next == '分' && cs.get(i + 1) != Some(&'钟') && c.code == "zh" {
             n.sure = false;
         }
         n.hour |= matches!(next, '点' | '點' | '时' | '時') && n.is < 25_000 && cs.get(i + 1) != Some(&'間') && cs.get(i + 1) != Some(&'间');
@@ -1059,6 +1103,8 @@ mod tests {
     #[test]
     fn a_wrong_number_time_or_day_is_doubted() {
         for (said, to, made, shown) in [
+            ("The injection is every second Sunday.", "ja", "注射は毎週日曜日です。", "2"),
+            ("Wait at least one minute.", "es", "Espere un minuto.", "at least"),
             ("The flight was moved from Saturday to Sunday.", "vi", "Chuyến bay được chuyển từ thứ Bảy sang thứ Bảy.", "Sunday"),
             ("The taxi on Thursday morning?", "es", "¿El taxi el lunes por la mañana?", "Thursday"),
             ("It costs forty-five euros.", "ar", "السعر هو أربعة وأربعون يورو.", "45"),
@@ -1085,6 +1131,12 @@ mod tests {
             ("Tuesday at 2 p.m.", "fr", "Mardi à 14 heures."),
             ("I paid 1,250 euros.", "ru", "Я заплатил 1 250 евро."),
             ("It was 39.5 yesterday.", "cs", "Včera to bylo 39,5."),
+            ("Every second Sunday.", "ru", "Каждое второе воскресенье."),
+            ("Every second Sunday.", "nl", "Elke tweede zondag."),
+            ("It is eighty dollars and fifty cents.", "fr", "C'est quatre-vingts dollars et cinquante cents."),
+            ("My blood pressure is 160 over 95.", "es", "Mi presión arterial es 160 sobre 95."),
+            ("In December, 400,000 people.", "zh", "12 月有 40 万人。"),
+            ("Ten years later.", "vi", "Mười năm sau."),
             ("Ninety-seven people.", "fr", "Quatre-vingt-dix-sept personnes."),
             ("Thirty percent.", "zh", "百分之三十。"),
             ("Twenty-five kilos.", "nl", "Vijfentwintig kilo."),
@@ -1098,6 +1150,7 @@ mod tests {
             ("On Monday, room 12.", "vi", "Vào thứ Hai, phòng 12."),
             ("Two thousand four hundred.", "zh", "两千四。"),
             ("Three million people.", "ko", "300만 명."),
+            ("A dozen houses.", "zh", "十几套房产。"),
             ("One moment, please.", "zh", "请等一下。"),
             ("Is it fifteen or fifty?", "tr", "On beş mi elli mi?"),
         ] {

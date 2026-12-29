@@ -19,7 +19,7 @@ English and Mandarin can be spoken. In the other languages both of you type.
 It can turn a word into another one, also where it matters: an allergy, a medicine, left and right. Two things help you see it:
 
 - "Translated back" under what you typed says what they read, in your language.
-- "Check this" names a word that may be lost, such as peanuts, medicine or left. For an allergy, press the phrase below it. It comes from fixed rules, and it does not catch every mistake.
+- "Check this" names a word, number, time or weekday that may be wrong, such as peanuts, left or 7:50. The voice waits until it shows. For an allergy, press the phrase below it. It comes from fixed rules, and it does not catch every mistake.
 
 Best of all, show the [fixed phrase](phrases.md) for an allergy.
 

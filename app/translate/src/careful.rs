@@ -4,6 +4,7 @@
 //! only one of the two says "not", the line says so. By fixed rules, without a
 //! model: where they cannot tell, they say so too rather than nothing
 use crate::numbers;
+use crate::holding::Sure;
 use commonty_translate::Tongue;
 use serde::Serialize;
 
@@ -46,11 +47,28 @@ struct Words {
 }
 
 /// `doubts` while somebody is still speaking: `made` is all of the translation,
-/// also what may change, of what was `said` so far
-pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt> {
+/// also what may change, of what was `said` so far. Only what is
+/// sure enough to show: the last words said are often not translated until more follow. `solid`
+/// is what of `made` stays, and what the voice says
+pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str, solid: &str) -> (Vec<Doubt>, Sure) {
     // a time that has only begun is not translated yet
     let said = if matches!(from.code, "en" | "zh") { commonty_translate::times_told(said, false) } else { said.into() };
-    doubts(from, &said, to, made)
+    let all = doubts(from, &said, to, made);
+    if all.is_empty() {
+        return (all, Sure::Right);
+    }
+    if crate::numbers::made_up(from, &said, to, solid) {
+        return (all, Sure::Wrong);
+    }
+    let before = doubts(from, settled(&said, from.code == "zh"), to, made);
+    (all.into_iter().filter(|d| before.contains(d)).collect(), Sure::Perhaps)
+}
+
+// without the last three words, or six signs
+fn settled(said: &str, signs: bool) -> &str {
+    let said = said.trim_end();
+    let end = if signs { said.char_indices().rev().nth(5) } else { said.char_indices().rev().filter(|(_, c)| c.is_whitespace()).nth(2) };
+    end.map_or("", |(at, _)| &said[..at])
 }
 
 /// What to look at again in `made`, the translation of `said`
@@ -222,7 +240,7 @@ static WORDS: [Words; 16] = [
             ("medicamento", "medicamento*|medicina|medicinas|medicación|fármaco*|?remedio*"),
             ("pastillas", "pastilla*|comprimido*|tableta*|píldora*"),
             ("dosis", "dosis|dosific*"),
-            ("sangre", "sangr*|sanguíne*"),
+            ("sangre", "sangr*|sanguíne*|?arterial"),
             ("embarazada", "embaraz*"),
             ("izquierda", "izquierd*"),
             ("derecha", "derecha*|derecho|derechos"),
@@ -246,7 +264,7 @@ static WORDS: [Words; 16] = [
             ("médicament", "médicament*|?remède*"),
             ("comprimés", "comprimé*|cachet|cachets|pilule*|gélule*"),
             ("dose", "dose|doses|dosage*|posologie"),
-            ("sang", "sang|saign*|sanguin*"),
+            ("sang", "sang|saign*|sanguin*|?artériel*|?tension"),
             ("enceinte", "enceinte|enceintes|grossesse*"),
             ("gauche", "gauche*"),
             ("droite", "droite|droites|bras droit|côté droit|genou droit|œil droit|pied droit|?droit"),
@@ -294,7 +312,7 @@ static WORDS: [Words; 16] = [
             ("remédio", "remédio*|medicamento*|medicação|medicações"),
             ("comprimidos", "comprimido*|pílula*"),
             ("dose", "dose|doses|dosagem*"),
-            ("sangue", "sangue*|sangra*|sanguíne*"),
+            ("sangue", "sangue*|sangra*|sanguíne*|?arterial"),
             ("grávida", "grávid*|gravidez|gestante*"),
             ("esquerda", "esquerd*"),
             ("direita", "direita|direitas|direito|direitos"),
@@ -318,7 +336,7 @@ static WORDS: [Words; 16] = [
             ("thuốc", "thuốc"),
             ("viên thuốc", "viên thuốc|viên nén|!công viên|!nhân viên|!sinh viên|?viên"),
             ("liều lượng", "liều|liều lượng"),
-            ("máu", "máu"),
+            ("máu", "máu|?huyết"),
             ("mang thai", "mang thai|có thai|có bầu|bà bầu|thai kỳ"),
             ("bên trái", "bên trái|rẽ trái|quẹo trái|tay trái|phía trái|sang trái|mắt trái|chân trái|tai trái|gối trái|?trái"),
             ("bên phải", "bên phải|rẽ phải|quẹo phải|tay phải|phía phải|sang phải|mắt phải|chân phải|tai phải|gối phải"),
@@ -366,7 +384,7 @@ static WORDS: [Words; 16] = [
             ("лекарство", "лекарств*|препарат*|медикамент*"),
             ("таблетки", "таблет*|пилюл*"),
             ("доза", "доза|дозы|дозу|дозе|дозой|дозиров*|доз"),
-            ("кровь", "кровь*|крови*|кровью|кровот*|кровоточ*|кровян*"),
+            ("кровь", "кровь*|крови*|кровью|кровот*|кровоточ*|кровян*|?давлени*"),
             ("беременна", "беремен*"),
             ("налево", "налево|слева|влево|левый|левая|левое|левую|левой|левого|левом|левым|левым"),
             ("направо", "направо|справа|вправо|правый|правая|правое|правую|правой|правого|правом|правым"),
@@ -390,7 +408,7 @@ static WORDS: [Words; 16] = [
             ("ліки", "ліки|ліків|лікам*|ліками|ліках|препарат*|медикамент*|лікарськ*|?лікувальн*|?лік"),
             ("таблетки", "таблет*|пігул*"),
             ("доза", "доза|дози|дозу|дозі|дозою|дозув*|доз"),
-            ("кров", "кров|крові*|кровот*|кровоточ*|кривав*"),
+            ("кров", "кров|крові*|кровот*|кровоточ*|кривав*|кров'ян*|?тиск*"),
             ("вагітна", "вагітн*"),
             ("ліворуч", "ліворуч|зліва|наліво|вліво|?ліво|лівий|ліва|ліве|ліву|лівої|лівій|лівого|лівому|лівим"),
             ("праворуч", "праворуч|справа|направо|вправо|правий|права|праве|праву|правої|правій|правого|правому|правим"),
@@ -585,6 +603,19 @@ mod tests {
 
     fn about(from: &str, said: &str, to: &str, made: &str) -> Vec<(&'static str, bool)> {
         doubts(Tongue::of(from).unwrap(), said, Tongue::of(to).unwrap(), made).into_iter().map(|d| (d.thing, d.not)).collect()
+    }
+
+    #[test]
+    fn the_last_words_said_have_no_sign_yet() {
+        let (en, zh) = (Tongue::of("en").unwrap(), Tongue::of("zh").unwrap());
+        assert_eq!(so_far(en, "He is allergic to peanuts", zh, "他过敏", ""), (vec![], Sure::Perhaps));
+        assert_eq!(so_far(en, "He is allergic to peanuts and we need", zh, "他对苹果过敏，我们", "").0.len(), 1);
+        // a number that nobody said is wrong at once
+        assert!(so_far(en, "It costs forty", zh, "它要五十", "").0.is_empty());
+        let (shown, sure) = so_far(en, "It costs forty", zh, "它要五十", "它要五十");
+        assert!(sure == Sure::Wrong && shown.len() == 1);
+        assert_eq!(settled("两匹马", true), "");
+        assert_eq!(settled("one two three four ", false), "one");
     }
 
     #[test]
