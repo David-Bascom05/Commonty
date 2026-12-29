@@ -152,6 +152,9 @@ async function loadList(p = place) {
   return ans;
 }
 
+// the place Projects was left at, while it is opened there again
+let resumed = null;
+
 // draw what is known, then ask and draw again if the answer moved
 async function refresh() {
   const p = place;
@@ -173,7 +176,17 @@ async function refresh() {
     await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load(p.team) : null]);
     if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
     if (broken?.k === k) broken = null;
+    if (resumed === p) resumed = null;
   } catch (e) {
+    // the issue or project it was left at is gone since: back to where that was
+    // opened from, and no error. One that was pressed says that it is gone
+    if (resumed === p && place === p && ["issue", "project"].includes(p.kind) && /^no such /u.test(e?.text)) {
+      issues.delete(p.id); projectAns.delete(p.project);
+      place = p.from ?? { kind: "mine" };
+      resumed = place;
+      takeShape(place);
+      return refresh();
+    }
     broken = { k, e };
     // said on the page while it has nothing else to show, and else over it
     if (placeKey(place) !== k || !root?.querySelector(".pj-loading, .pj-empty, .pj-broken")) fail(e);
@@ -220,6 +233,7 @@ export const screens = {
   projects: {
     frame: "app", service: "Projects", placeholder: "Search issues", flush: settle,
     render: (params) => {
+      resumed = params.place ? null : place;
       if (params.place) { place = params.place; selected = new Set(); cursor = 0; } // what was picked is the last page's
       takeShape(place);
       root = el("div", { className: "pj-page" });

@@ -70,6 +70,7 @@ const APP = `(() => {
       // "part": the teams are known, and nothing else is answered
       if (window.__mode === "refused" || (window.__mode === "part" && args.action.do !== "home")) return Promise.reject("the disk does not answer");
       if (window.__no && args.action.kind === window.__no) return Promise.reject("the disk does not answer");
+      if (window.__gone && args.action.id === window.__gone) return Promise.reject("no such " + args.action.do);
       if (window.__mode === "waiting") return new Promise(() => {});
     }
     return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
@@ -298,6 +299,10 @@ async function reading(p) {
     no("too few rows to go through", rows.length > 2);
     const low = new CSSStyleSheet(); low.replaceSync(".pj-main { height: 500px !important; align-self: start; } .pj-main .pj-list { min-height: 1500px; }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, low];
     main.scrollTop = 40; const top = main.scrollTop; no("the list does not scroll", top === 40);
+    // left at an issue that is gone when Projects is opened again: back where it was opened from; one pressed says that it is gone
+    for (const at of [{ kind: "issue", id: "i9", from: { kind: "list", team: "T", scope: "" } }, { kind: "project", team: "T", project: "Z", from: { kind: "list", team: "T", scope: "" } }]) {
+      window.__gone = at.id ?? at.project; m.go("projects", { place: at }); await wait(250); no("a gone " + at.kind + " that was pressed is not said", $(".pj-broken") || $(".c-toast")); document.querySelectorAll(".c-toast").forEach((t) => t.remove());
+      m.go("home"); await wait(60); m.go("projects"); await wait(300); no("Projects opens at a gone " + at.kind, !$(".pj-broken") && !$(".c-toast") && $(".pj-list:not(.away) .pj-row")); window.__gone = null; } $(".pj-main").scrollTop = top;
     document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait(200);
     const asked = () => window.__sent.filter((a) => a.do === "issue").at(-1)?.id, n = () => $(".pj-walk .n")?.textContent;
     no("where it is in the list: " + n(), n() === "1 of " + rows.length && $(".pj-walk .before button").disabled);
