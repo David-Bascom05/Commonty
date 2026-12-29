@@ -1963,7 +1963,9 @@ function writer(p, over, under = null) {
     let measured = 0;
     const drawPhotos = async () => {
       const one = ++measured;
-      const s = files.some((f) => f.mime === "image/jpeg") && !begun ? await mailDo({ do: "photoSizes", files }).catch(() => null) : null;
+      let s = null;
+      // sizes that cannot be told are not offered: the photos go as they are
+      try { if (files.some((f) => f.mime === "image/jpeg") && !begun) s = await mailDo({ do: "photoSizes", files }); } catch (e) { console.error("mail: photo sizes", e); }
       if (one !== measured) return;
       photos.hidden = !s;
       if (!s) return;
