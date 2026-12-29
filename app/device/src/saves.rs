@@ -3838,6 +3838,7 @@ mod tests {
     }
 
     // Saved again and again while the folder is tidied: each save is in its file
+    #[cfg(unix)]
     #[test]
     fn tidying_leaves_a_name_alone_while_it_is_being_saved() {
         let tmp = crate::testing::in_memory();
