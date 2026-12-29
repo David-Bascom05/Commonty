@@ -203,10 +203,10 @@ pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io:
     // SAFETY: the descriptor is ours alone, owned by the AsyncFd until it ends
     let fd = Arc::new(unsafe { AsyncFd::register(fd) }.map_err(|e| e.into_parts().1)?);
     let nets: Vec<(NetId, String)> = ports.iter().map(|p| (p.net, p.node.clone())).collect();
-    let mut outs = vec![];
+    let mut outs = tokio::task::JoinSet::new();
     for mut port in ports {
         let w = fd.clone();
-        outs.push(tokio::spawn(async move {
+        outs.spawn(async move {
             while let Some(p) = port.rx.recv().await {
                 loop {
                     let Ok(mut g) = w.writable().await else { return };
@@ -219,11 +219,15 @@ pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io:
                     }
                 }
             }
-        }));
+        });
     }
     let mut buf = vec![0u8; 65536];
     let r = loop {
-        let mut g = fd.readable().await?;
+        // the last of the networks is gone, as in `run`
+        let mut g = tokio::select! {
+            g = fd.readable() => g?,
+            _ = async { while outs.join_next().await.is_some() {} } => return Ok(()),
+        };
         match g.try_io(|f| {
             let n = unsafe { libc::read(f.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) };
             if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
@@ -241,9 +245,6 @@ pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io:
             Err(_would_block) => continue,
         }
     };
-    for o in outs {
-        o.abort();
-    }
     r
 }
 

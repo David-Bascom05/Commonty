@@ -37,11 +37,17 @@ async fn inside() {
     for args in [&["tuntap", "add", "dev", &name, "mode", "tun"][..], &["link", "set", &name, "up"]] {
         assert!(std::process::Command::new("ip").args(args).status().unwrap().success());
     }
-    let fd = tun::open(&name).unwrap();
-    let carried = tokio::spawn(tun::run(router.clone(), router.attach(&net.id, &me.key()).unwrap(), fd));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!carried.is_finished() && tun::open(&name).is_err(), "held while the network is here");
-    router.set(vec![]);
-    tokio::time::timeout(Duration::from_secs(5), carried).await.expect("let go").unwrap().unwrap();
+    // a phone's one interface for all its networks ends as one network's does
+    for many in [false, true] {
+        router.set(vec![net.clone()]);
+        let fd = tun::open(&name).unwrap();
+        let port = router.attach(&net.id, &me.key()).unwrap();
+        let r = router.clone();
+        let carried = tokio::spawn(async move { if many { tun::run_many(r, vec![port], fd).await } else { tun::run(r, port, fd).await } });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!carried.is_finished() && tun::open(&name).is_err(), "held while the network is here");
+        router.set(vec![]);
+        tokio::time::timeout(Duration::from_secs(5), carried).await.expect("let go").unwrap().unwrap();
+    }
     tun::open(&name).unwrap();
 }
