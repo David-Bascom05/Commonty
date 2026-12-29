@@ -1703,6 +1703,17 @@ fn in_place(c: &Client, name: &str, k: Option<&Kept>) -> (Option<Stamp>, Vec<Sta
     (top, heads)
 }
 
+// a version as `overlay`'s lists say it
+fn mark(v: VersionId) -> String {
+    format!("{}.{}", v.device, v.seq)
+}
+
+// where a copy's name leaves its path: before the ending
+fn stem_of(name: &str) -> usize {
+    let folder = name.rfind('/').map_or(0, |i| i + 1);
+    name[folder..].rfind('.').map_or(name.len(), |i| folder + i)
+}
+
 // the path of a listed name: its own, or that of the file it is a copy of
 fn path_of(c: &Client, listed: &str) -> String {
     let copy = listed.contains(COPY).then(|| c.resolve(listed).ok()).flatten();
@@ -2124,24 +2135,30 @@ impl Saves {
     /// device left of a file that waits here is listed beside it once storage
     /// has both
     pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {
-        if !self.waits() {
+        let f = self.folder();
+        // storage took these, perhaps after the list was made
+        let listed: BTreeSet<String> = list.iter().map(|l| l.1.clone()).collect();
+        let taken = |here: &[(Arc<str>, Arc<Kept>)]| -> Vec<VersionId> {
+            here.iter().filter(|(_, k)| k.kind == Kind::Sent).filter_map(|(_, k)| Some(k.given?.1)).filter(|v| !listed.contains(&mark(*v))).collect()
+        };
+        if !self.waits() && taken(&f.heads(Some(self.app))).is_empty() {
             return Ok(());
         }
         if !under(self.app, &format!("{prefix}x")) {
             return Err(format!("not a name of {}'s", self.app));
         }
-        let f = self.folder();
         f.write_all_next();
         // what is here first: a text given to storage meanwhile is in the copy
         let here = f.heads(Some(self.app));
         let c = self.device.read_copy()?;
         let mut all: BTreeMap<String, String> = std::mem::take(list).into_iter().collect();
+        for name in taken(&here).into_iter().filter_map(|v| Some(String::from_utf8_lossy(&c.version(v)?.path).into_owned())).filter(|n| n.starts_with(prefix)) {
+            all.remove(&name);
+            all.extend(c.list_under(&name[..stem_of(&name)]).into_iter().filter(|l| l.path == name).map(|l| (l.name, mark(l.version))));
+        }
         for (file, _) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
             let Some(name) = f.name_in(c.ring(), file) else { continue };
-            // a copy's name leaves its path before the ending
-            let folder = name.rfind('/').map_or(0, |i| i + 1);
-            let stem = name[folder..].rfind('.').map_or(name.len(), |i| folder + i);
-            let listed: Vec<_> = c.list_under(&name[..stem]).into_iter().filter(|l| l.path == name).collect();
+            let listed: Vec<_> = c.list_under(&name[..stem_of(&name)]).into_iter().filter(|l| l.path == name).collect();
             let k = f.stands(&c, &name)?;
             let (top, beside) = in_place(&c, &name, k.as_ref());
             all.remove(&name);
@@ -2149,8 +2166,7 @@ impl Saves {
                 all.remove(&l.name);
             }
             if let Some(s) = top.filter(|_| name.starts_with(prefix)) {
-                let mark = s.base.filter(|_| s.at == 0).map_or_else(|| format!("saved here {}", s.at), |v| format!("{}.{}", v.device, v.seq));
-                all.insert(name, mark);
+                all.insert(name, s.base.filter(|_| s.at == 0).map_or_else(|| format!("saved here {}", s.at), mark));
             }
         }
         list.extend(all);
@@ -3383,6 +3399,40 @@ mod tests {
         }
         assert_eq!(d.saves_waiting(), []);
         assert_eq!(d.with_client(|c| Ok(c.list().into_iter().map(|l| (c.get(&l.name).unwrap(), l.name)).collect::<Vec<_>>())).unwrap(), [(b"theirs".to_vec(), theirs.to_string())]);
+    }
+
+    // storage's list is made, then storage takes what waited, then the list
+    // is asked to be as it is with what waits
+    #[cfg(unix)]
+    #[test]
+    fn a_file_given_after_the_list_was_made_is_in_it() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let m = d.saves("mail");
+        let list = |of: &str| d.with_client(|c| Ok(c.list_under(of).into_iter().map(|l| (l.name, mark(l.version))).collect::<Vec<_>>())).unwrap();
+        let give = || d.with_client_mut(|c| Ok(folder(&d.storage_dir()).give(c, true))).unwrap();
+        let sync = crate::testing::hold_client(&d);
+        m.write("mail/t/new.json", b"new").unwrap();
+        m.write("mail/other.json", b"other").unwrap();
+        drop(sync);
+        let mut all = list("mail/t/");
+        assert_eq!(all, []);
+        give();
+        assert!(!m.waits());
+        m.overlay("mail/t/", &mut all).unwrap();
+        assert_eq!(all, list("mail/t/"));
+        assert_eq!(all.len(), 1);
+        // written again: once, by its newest mark
+        let sync = crate::testing::hold_client(&d);
+        m.write("mail/t/new.json", b"newer").unwrap();
+        drop(sync);
+        let mut all = list("mail/t/");
+        give();
+        m.overlay("mail/t/", &mut all).unwrap();
+        assert_eq!(all, list("mail/t/"));
+        assert_eq!(all.len(), 1);
     }
 
     // Files written and deleted whole, in every order, some with versions other
