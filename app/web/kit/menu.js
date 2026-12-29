@@ -34,7 +34,9 @@ adopt("menu", `
 .c-menu .hint { font-weight: 400; color: var(--ink-4); }
 .c-menu hr { width: 100%; margin: 5px 0; border: 0; border-top: 1px solid var(--line-soft); }
 .c-menu .group { padding: 8px 10px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
-@media (pointer: coarse) { .c-menu button { min-height: 46px; font-size: var(--t); } }
+@media (pointer: coarse) { .c-menu button { min-height: 46px; font-size: var(--t); }
+  /* with large letters what is said beside a name goes into two lines, not the name */
+  .c-menu .words:has(+ .hint) { flex-shrink: 0; flex-basis: auto; max-width: 75%; } .c-menu .hint { text-align: right; } }
 @media (forced-colors: active) { .c-menu button:focus { outline: 2px solid Highlight; } }
 `);
 

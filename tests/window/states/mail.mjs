@@ -153,8 +153,66 @@ const APP = `(() => {
 
 const why = "the disk does not answer";
 const PRESS = (name) => `[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("${name}")).click()`;
+// the letters as large as Android's settings make them, and nothing else
+const LETTERS = (k) => `(() => { const seen = window.__letters ??= new Map(), walk = (rules) => { for (const r of rules) {
+  if (r.cssRules?.length) walk(r.cssRules);
+  const st = r.style;
+  if (!st || seen.get(r) === st.cssText) continue;
+  st.cssText = st.cssText.replace(/(^|[;\\s])(--t(?:-[a-z]+)?|font-size|font)(\\s*:\\s*)([^;]*)/g, (_, a, n, c, v) => a + n + c + v.replace(n === "font" ? /([\\d.]+)px/ : /([\\d.]+)px/g, (_, x) => x * ${k} + "px"));
+  seen.set(r, st.cssText);
+} }; for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) { let rules; try { rules = s.cssRules; } catch { continue; } walk(rules); } })()`;
+// a tablet, upright and on its side, and large letters on both and on a phone
+async function sizes(p, width) {
+  const found = [];
+  if (width !== 390) return found;
+  await p.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  const wait = (what, words) => p.until(what).catch(() => { found.push(words); });
+  const show = async (name) => { await p.settled(); if (process.argv[4]) writeFileSync(`${process.argv[4]}/sizes-${name}.png`, await p.shot()); };
+  const go = (s) => p.run(`import("./app.js").then((m) => { m.go("${s}"); })`);
+  for (const [w, h, k] of [[800, 1280, 1], [1280, 800, 1], [800, 1280, 1.5], [390, 844, 1.5], [390, 844, 2]]) {
+    const at = `${w}x${h}, letters x${k}`, letters = async () => { if (k > 1) { await p.run(LETTERS(k)); await p.settled(); await p.run(LETTERS(k)); await p.settled(); } };
+    if (k === 1.5 && w === 390) { await p.run("window.__letters = new Map(); location.reload()"); await p.until("document.querySelector('.home-page .app')"); }
+    if (k === 2) { await p.run("location.reload()"); await p.until("!window.__letters && document.querySelector('.home-page .app')"); }
+    await p.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: true });
+    await go("mail");
+    await wait("document.querySelector('.mail .msg')", `${at}: no list`);
+    await letters();
+    await show(`${w}-${k}-list`);
+    if (w > 720) {
+      const small = await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .folder")].filter((b) => b.checkVisibility() && b.getBoundingClientRect().height < 44).map((b) => (b.ariaLabel || b.textContent).trim())`);
+      if (small.length) found.push(`${at}: too small for a finger: ${small.join(", ")}`);
+      if (await p.run(`(() => { const h = document.querySelector(".list-head h1"); return h.scrollWidth > h.clientWidth; })()`)) found.push(`${at}: the folder's name is cut`);
+    } else if (await p.run(`document.querySelector(".list").getBoundingClientRect().width < innerWidth`)) found.push(`${at}: the list is not as wide as the phone`);
+    await p.run(`document.querySelector('.msg[data-id="1"]').click()`);
+    await wait(`document.querySelector(".turn-head")`, `${at}: no conversation`);
+    await letters();
+    await show(`${w}-${k}-message`);
+    const over = await p.run(`(() => { const r = document.querySelector(".reader-in"); return r.scrollWidth - r.clientWidth; })()`);
+    if (over > 0) found.push(`${at}: a conversation is ${over} px too wide`);
+    if (await p.run(`(() => { const a = document.querySelector(".sender .route").getBoundingClientRect(), s = document.querySelector(".sender").getBoundingClientRect(); return innerWidth <= 1000 && a.width < s.width - 1; })()`)) found.push(`${at}: to whom a mail went has not the whole width`);
+    await go("compose");
+    await wait(`document.querySelector(".compose-form textarea")`, `${at}: nothing to write in`);
+    await letters();
+    if (await p.run(`(() => { const h = document.querySelector(".compose-bar h1"), b = document.querySelector(".compose-bar").getBoundingClientRect(), r = h.getBoundingClientRect(); return h.scrollWidth > h.clientWidth || r.top < b.top || r.bottom > b.bottom; })()`)) found.push(`${at}: "New email" is cut`);
+    await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send later")).click()`);
+    await wait(`document.querySelector(".c-menu .hint")`, `${at}: no times to send at`);
+    await letters();
+    await show(`${w}-${k}-later`);
+    if (await p.run(`[...document.querySelectorAll(".c-menu .words")].some((e) => e.scrollWidth > e.clientWidth)`)) found.push(`${at}: a time to send at is cut`);
+    await p.run(`document.querySelector(".c-menu button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    // the keyboard up
+    await p.send("Emulation.setDeviceMetricsOverride", { width: w, height: h / 2, deviceScaleFactor: 1, mobile: true });
+    await p.run(`document.querySelector(".compose-form textarea").focus()`);
+    await show(`${w}-${k}-keyboard`);
+    const room = await p.run(`(() => { const f = document.querySelector(".compose-form").getBoundingClientRect(), t = document.querySelector(".compose-form textarea").getBoundingClientRect(); return Math.round(Math.min(f.bottom, t.bottom) - Math.max(f.top, t.top)); })()`);
+    if (room < 100) found.push(`${at}: with the keyboard up ${room} px are left to write in`);
+    await go("home");
+  }
+  return found;
+}
 await look({
   app: APP,
+  alone: { full: [sizes] },
   views: [
     ["list", "mail", {}, "", { full: [["About the boiler", true]], empty: [["Inbox is empty", true]], refused: [["Inbox is empty", false], [why, true], ["Try again", true]], waiting: [["Inbox is empty", false]] }],
     ["message", "mail", { open: "2" }],
