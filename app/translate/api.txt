@@ -52,6 +52,7 @@ crate: pub trait Host: Send + Sync :: fn mic_ask(&self) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_settings(&self)
 crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
+crate: pub trait Host: Send + Sync :: fn patience(&self) -> Duration
 crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>
 crate: pub trait Host: Send + Sync :: fn short(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn used(&self)
@@ -112,6 +113,7 @@ crate::talk: #[derive(Default)] pub struct Talk :: pub lost: bool
 crate::talk: #[derive(Default)] pub struct Talk :: pub rev: u64
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
+crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
 crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
 crate::talk: impl Talk :: pub fn text(&self) -> String
