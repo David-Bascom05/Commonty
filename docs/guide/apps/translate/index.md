@@ -16,7 +16,12 @@ English and Mandarin can be spoken. In the other languages both of you type.
 
 ## A translation can be wrong
 
-It can turn a word into another one, also where it matters: an allergy, a medicine, left and right. Look at "Translated back" under what you typed, and use the [phrases](phrases.md) for an allergy.
+It can turn a word into another one, also where it matters: an allergy, a medicine, left and right. Two things help you see it:
+
+- "Translated back" under what you typed says what they read, in your language.
+- "Check this" names a word that may be lost, such as peanuts, medicine or left. For an allergy, press the phrase below it. It comes from fixed rules, and it does not catch every mistake.
+
+Best of all, show the [fixed phrase](phrases.md) for an allergy.
 
 ## Tasks
 

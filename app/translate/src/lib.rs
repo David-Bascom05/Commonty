@@ -8,6 +8,7 @@ mod mic;
 #[cfg(target_os = "android")]
 mod selftest;
 pub mod models;
+pub mod careful;
 pub mod talk;
 mod typed;
 mod unsaid;
@@ -329,7 +330,7 @@ impl Translate {
     }
 
     /// The typed text as it now stands, translated behind the window
-    fn write(self: &Arc<Self>, text: &str) -> Result<(), String> {
+    fn write(self: &Arc<Self>, text: &str, theirs: Option<&'static Tongue>) -> Result<(), String> {
         if text.chars().count() > typed::MOST {
             return Err(format!("At most {} characters at a time.", typed::MOST));
         }
@@ -344,7 +345,7 @@ impl Translate {
                 return Err("locked".into());
             }
             let c = self.choices();
-            typed.set(text, Tongue::of(&c.into), c.yours)
+            typed.set(text, Tongue::of(&c.into), theirs, c.yours)
         };
         self.left.store(false, Ordering::SeqCst);
         if begin {
@@ -360,8 +361,9 @@ impl Translate {
     }
 
     /// Typed during a talk, or under one that was stopped: it stands among the
-    /// lines at once as typed, for the other person to read, then translated
-    fn tell(self: &Arc<Self>, side: talk::Side, text: &str) -> Result<(), String> {
+    /// lines at once as typed, for the other person to read, then translated.
+    /// `fixed`: a phrase of the app's own, with what it means in their language
+    fn tell(self: &Arc<Self>, side: talk::Side, text: &str, fixed: Option<&str>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -388,11 +390,11 @@ impl Translate {
             };
             let number = talk.tell(side, text);
             // they can read it as it is: an address copied in their language
-            if to.has(text) {
-                talk.telling(number, text.into(), String::new(), None);
+            if fixed.is_some() || to.has(text) {
+                talk.telling(number, fixed.unwrap_or(text).into(), String::new(), None);
                 return Ok(());
             }
-            typed.set(text, Some(to), own.unwrap_or(mine));
+            typed.set(text, Some(to), None, own.unwrap_or(mine));
             number
         };
         self.telling.fetch_add(1, Ordering::SeqCst);
@@ -463,8 +465,12 @@ impl Translate {
                 }
             }
             let (said, draft) = typed.said();
-            if !lock(&self.talk).telling(number, said, draft, typed.back()) {
+            let mut talk = lock(&self.talk);
+            if !talk.telling(number, said, draft, typed.back()) {
                 break;
+            }
+            if !typed.translating() {
+                talk.doubt(number);
             }
         }
         typed.clear();
@@ -1091,7 +1097,7 @@ impl Translate {
         let typed = {
             let t = lock(&self.typed);
             let (said, draft) = t.said();
-            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.translating(), "back": t.back(), "checking": t.working && !t.translating(), "error": t.error })
+            json!({ "text": t.text(), "said": said, "draft": draft, "lang": t.to().or_else(|| Tongue::of(&c.into)).unwrap_or_else(|| other(c.yours).into()).code, "tongues": TONGUES.iter().map(|t| [t.code, t.name, t.english]).collect::<Vec<_>>(), "working": t.translating(), "back": t.back(), "doubts": t.doubts(), "checking": t.working && !t.translating(), "error": t.error })
         };
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
@@ -1172,7 +1178,7 @@ impl Translate {
                 if action.get("into").is_some() {
                     let text = zeroize::Zeroizing::new(lock(&self.typed).text().to_string());
                     if !text.is_empty() {
-                        self.write(&text)?;
+                        self.write(&text, None)?;
                     }
                 }
                 if action.get("speak").is_some() || action.get("ownSpeaker").is_some() {
@@ -1194,9 +1200,9 @@ impl Translate {
                 lock(&self.talk).clear(None);
                 lock(&self.typed).clear();
             }
-            "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
+            "write" => self.write(action["text"].as_str().ok_or("no text")?, action["from"].as_str().and_then(Tongue::of))?,
             "open" => self.open(action["with"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
-            "tell" => self.tell(if action["side"] == "theirs" { talk::Side::Theirs } else { talk::Side::Yours }, action["text"].as_str().ok_or("no text")?)?,
+            "tell" => self.tell(if action["side"] == "theirs" { talk::Side::Theirs } else { talk::Side::Yours }, action["text"].as_str().ok_or("no text")?, action["fixed"].as_str())?,
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {

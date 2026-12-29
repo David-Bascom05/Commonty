@@ -3,7 +3,7 @@
 No native speaker has read these yet. They were written for the app, and are
 shown and said to people as they stand here. For your language: read each line,
 and say what is wrong or what one would say instead. Polite, to a stranger; the
-last lines are words on buttons.
+last lines are words on buttons, and single words that matter.
 
 Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 
@@ -58,6 +58,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | 请在这里输入 | |
 | 46 | Show | 显示 | |
 | 47 | Cancel | 取消 | |
+| 48 | Check this | 请核对 | |
+| 49 | yes or no? | 是还是不是？ | |
+| 50 | peanuts | 花生 | |
+| 51 | nuts | 坚果 | |
+| 52 | eggs | 鸡蛋 | |
+| 53 | milk | 牛奶 | |
+| 54 | fish | 鱼 | |
+| 55 | shellfish | 虾蟹贝类 | |
+| 56 | wheat | 小麦 | |
+| 57 | allergic | 过敏 | |
+| 58 | medicine | 药 | |
+| 59 | tablets | 药片 | |
+| 60 | dose | 剂量 | |
+| 61 | blood | 血 | |
+| 62 | pregnant | 怀孕 | |
+| 63 | left | 左 | |
+| 64 | right | 右 | |
 
 ## Indonesian
 
@@ -110,6 +127,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Tulis di sini | |
 | 46 | Show | Tampilkan | |
 | 47 | Cancel | Batal | |
+| 48 | Check this | Periksa ini | |
+| 49 | yes or no? | ya atau tidak? | |
+| 50 | peanuts | kacang tanah | |
+| 51 | nuts | kacang (almon, mete) | |
+| 52 | eggs | telur | |
+| 53 | milk | susu | |
+| 54 | fish | ikan | |
+| 55 | shellfish | kerang | |
+| 56 | wheat | gandum | |
+| 57 | allergic | alergi | |
+| 58 | medicine | obat | |
+| 59 | tablets | tablet | |
+| 60 | dose | dosis | |
+| 61 | blood | darah | |
+| 62 | pregnant | hamil | |
+| 63 | left | kiri | |
+| 64 | right | kanan | |
 
 ## Malay
 
@@ -162,6 +196,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Tulis di sini | |
 | 46 | Show | Tunjukkan | |
 | 47 | Cancel | Batal | |
+| 48 | Check this | Semak ini | |
+| 49 | yes or no? | ya atau tidak? | |
+| 50 | peanuts | kacang tanah | |
+| 51 | nuts | kacang (badam, gajus) | |
+| 52 | eggs | telur | |
+| 53 | milk | susu | |
+| 54 | fish | ikan | |
+| 55 | shellfish | kerang | |
+| 56 | wheat | gandum | |
+| 57 | allergic | alahan | |
+| 58 | medicine | ubat | |
+| 59 | tablets | tablet | |
+| 60 | dose | dos | |
+| 61 | blood | darah | |
+| 62 | pregnant | hamil | |
+| 63 | left | kiri | |
+| 64 | right | kanan | |
 
 ## Czech
 
@@ -214,6 +265,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Pište sem | |
 | 46 | Show | Ukázat | |
 | 47 | Cancel | Zrušit | |
+| 48 | Check this | Ověřte si | |
+| 49 | yes or no? | ano, nebo ne? | |
+| 50 | peanuts | arašídy | |
+| 51 | nuts | ořechy | |
+| 52 | eggs | vejce | |
+| 53 | milk | mléko | |
+| 54 | fish | ryby | |
+| 55 | shellfish | korýši a měkkýši | |
+| 56 | wheat | pšenice | |
+| 57 | allergic | alergie | |
+| 58 | medicine | lék | |
+| 59 | tablets | tablety | |
+| 60 | dose | dávka | |
+| 61 | blood | krev | |
+| 62 | pregnant | těhotná | |
+| 63 | left | vlevo | |
+| 64 | right | vpravo | |
 
 ## Spanish
 
@@ -266,6 +334,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Escriba aquí | |
 | 46 | Show | Mostrar | |
 | 47 | Cancel | Cancelar | |
+| 48 | Check this | Compruebe esto | |
+| 49 | yes or no? | ¿sí o no? | |
+| 50 | peanuts | cacahuetes | |
+| 51 | nuts | frutos secos | |
+| 52 | eggs | huevos | |
+| 53 | milk | leche | |
+| 54 | fish | pescado | |
+| 55 | shellfish | marisco | |
+| 56 | wheat | trigo | |
+| 57 | allergic | alergia | |
+| 58 | medicine | medicamento | |
+| 59 | tablets | pastillas | |
+| 60 | dose | dosis | |
+| 61 | blood | sangre | |
+| 62 | pregnant | embarazada | |
+| 63 | left | izquierda | |
+| 64 | right | derecha | |
 
 ## French
 
@@ -318,6 +403,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Écrivez ici | |
 | 46 | Show | Afficher | |
 | 47 | Cancel | Annuler | |
+| 48 | Check this | À vérifier | |
+| 49 | yes or no? | oui ou non ? | |
+| 50 | peanuts | cacahuètes | |
+| 51 | nuts | fruits à coque | |
+| 52 | eggs | œufs | |
+| 53 | milk | lait | |
+| 54 | fish | poisson | |
+| 55 | shellfish | crustacés et coquillages | |
+| 56 | wheat | blé | |
+| 57 | allergic | allergie | |
+| 58 | medicine | médicament | |
+| 59 | tablets | comprimés | |
+| 60 | dose | dose | |
+| 61 | blood | sang | |
+| 62 | pregnant | enceinte | |
+| 63 | left | gauche | |
+| 64 | right | droite | |
 
 ## Dutch
 
@@ -370,6 +472,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Typ hier | |
 | 46 | Show | Tonen | |
 | 47 | Cancel | Annuleren | |
+| 48 | Check this | Controleer dit | |
+| 49 | yes or no? | ja of nee? | |
+| 50 | peanuts | pinda's | |
+| 51 | nuts | noten | |
+| 52 | eggs | eieren | |
+| 53 | milk | melk | |
+| 54 | fish | vis | |
+| 55 | shellfish | schaal- en schelpdieren | |
+| 56 | wheat | tarwe | |
+| 57 | allergic | allergisch | |
+| 58 | medicine | medicijn | |
+| 59 | tablets | tabletten | |
+| 60 | dose | dosis | |
+| 61 | blood | bloed | |
+| 62 | pregnant | zwanger | |
+| 63 | left | links | |
+| 64 | right | rechts | |
 
 ## Portuguese
 
@@ -422,6 +541,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Escreva aqui | |
 | 46 | Show | Mostrar | |
 | 47 | Cancel | Cancelar | |
+| 48 | Check this | Confira isto | |
+| 49 | yes or no? | sim ou não? | |
+| 50 | peanuts | amendoim | |
+| 51 | nuts | nozes e castanhas | |
+| 52 | eggs | ovos | |
+| 53 | milk | leite | |
+| 54 | fish | peixe | |
+| 55 | shellfish | crustáceos e moluscos | |
+| 56 | wheat | trigo | |
+| 57 | allergic | alergia | |
+| 58 | medicine | remédio | |
+| 59 | tablets | comprimidos | |
+| 60 | dose | dose | |
+| 61 | blood | sangue | |
+| 62 | pregnant | grávida | |
+| 63 | left | esquerda | |
+| 64 | right | direita | |
 
 ## Vietnamese
 
@@ -474,6 +610,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Viết ở đây | |
 | 46 | Show | Hiện | |
 | 47 | Cancel | Hủy | |
+| 48 | Check this | Hãy kiểm tra | |
+| 49 | yes or no? | có hay không? | |
+| 50 | peanuts | đậu phộng | |
+| 51 | nuts | các loại hạt | |
+| 52 | eggs | trứng | |
+| 53 | milk | sữa | |
+| 54 | fish | cá | |
+| 55 | shellfish | tôm, cua, sò ốc | |
+| 56 | wheat | lúa mì | |
+| 57 | allergic | dị ứng | |
+| 58 | medicine | thuốc | |
+| 59 | tablets | viên thuốc | |
+| 60 | dose | liều lượng | |
+| 61 | blood | máu | |
+| 62 | pregnant | mang thai | |
+| 63 | left | bên trái | |
+| 64 | right | bên phải | |
 
 ## Turkish
 
@@ -526,6 +679,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Buraya yazın | |
 | 46 | Show | Göster | |
 | 47 | Cancel | İptal | |
+| 48 | Check this | Bunu kontrol edin | |
+| 49 | yes or no? | evet mi, hayır mı? | |
+| 50 | peanuts | yer fıstığı | |
+| 51 | nuts | kuruyemiş | |
+| 52 | eggs | yumurta | |
+| 53 | milk | süt | |
+| 54 | fish | balık | |
+| 55 | shellfish | kabuklu deniz ürünleri | |
+| 56 | wheat | buğday | |
+| 57 | allergic | alerji | |
+| 58 | medicine | ilaç | |
+| 59 | tablets | tablet | |
+| 60 | dose | doz | |
+| 61 | blood | kan | |
+| 62 | pregnant | hamile | |
+| 63 | left | sol | |
+| 64 | right | sağ | |
 
 ## Russian
 
@@ -578,6 +748,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Напишите здесь | |
 | 46 | Show | Показать | |
 | 47 | Cancel | Отмена | |
+| 48 | Check this | Проверьте | |
+| 49 | yes or no? | да или нет? | |
+| 50 | peanuts | арахис | |
+| 51 | nuts | орехи | |
+| 52 | eggs | яйца | |
+| 53 | milk | молоко | |
+| 54 | fish | рыба | |
+| 55 | shellfish | моллюски и ракообразные | |
+| 56 | wheat | пшеница | |
+| 57 | allergic | аллергия | |
+| 58 | medicine | лекарство | |
+| 59 | tablets | таблетки | |
+| 60 | dose | доза | |
+| 61 | blood | кровь | |
+| 62 | pregnant | беременна | |
+| 63 | left | налево | |
+| 64 | right | направо | |
 
 ## Ukrainian
 
@@ -630,6 +817,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | Напишіть тут | |
 | 46 | Show | Показати | |
 | 47 | Cancel | Скасувати | |
+| 48 | Check this | Перевірте | |
+| 49 | yes or no? | так чи ні? | |
+| 50 | peanuts | арахіс | |
+| 51 | nuts | горіхи | |
+| 52 | eggs | яйця | |
+| 53 | milk | молоко | |
+| 54 | fish | риба | |
+| 55 | shellfish | молюски і ракоподібні | |
+| 56 | wheat | пшениця | |
+| 57 | allergic | алергія | |
+| 58 | medicine | ліки | |
+| 59 | tablets | таблетки | |
+| 60 | dose | доза | |
+| 61 | blood | кров | |
+| 62 | pregnant | вагітна | |
+| 63 | left | ліворуч | |
+| 64 | right | праворуч | |
 
 ## Arabic
 
@@ -682,6 +886,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | اكتب هنا | |
 | 46 | Show | عرض | |
 | 47 | Cancel | إلغاء | |
+| 48 | Check this | تحقق من هذا | |
+| 49 | yes or no? | نعم أم لا؟ | |
+| 50 | peanuts | الفول السوداني | |
+| 51 | nuts | المكسرات | |
+| 52 | eggs | البيض | |
+| 53 | milk | الحليب | |
+| 54 | fish | السمك | |
+| 55 | shellfish | المحار والقشريات | |
+| 56 | wheat | القمح | |
+| 57 | allergic | حساسية | |
+| 58 | medicine | الدواء | |
+| 59 | tablets | الأقراص | |
+| 60 | dose | الجرعة | |
+| 61 | blood | الدم | |
+| 62 | pregnant | حامل | |
+| 63 | left | يسار | |
+| 64 | right | يمين | |
 
 ## Korean
 
@@ -734,6 +955,23 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | 여기에 쓰세요 | |
 | 46 | Show | 보이기 | |
 | 47 | Cancel | 취소 | |
+| 48 | Check this | 확인하세요 | |
+| 49 | yes or no? | 예, 아니요? | |
+| 50 | peanuts | 땅콩 | |
+| 51 | nuts | 견과류 | |
+| 52 | eggs | 계란 | |
+| 53 | milk | 우유 | |
+| 54 | fish | 생선 | |
+| 55 | shellfish | 새우, 게, 조개 | |
+| 56 | wheat | 밀 | |
+| 57 | allergic | 알레르기 | |
+| 58 | medicine | 약 | |
+| 59 | tablets | 알약 | |
+| 60 | dose | 복용량 | |
+| 61 | blood | 피 | |
+| 62 | pregnant | 임신 | |
+| 63 | left | 왼쪽 | |
+| 64 | right | 오른쪽 | |
 
 ## Japanese
 
@@ -786,3 +1024,20 @@ Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 | 45 | Type or paste text | ここに入力してください | |
 | 46 | Show | 表示 | |
 | 47 | Cancel | キャンセル | |
+| 48 | Check this | ご確認ください | |
+| 49 | yes or no? | はい、いいえ？ | |
+| 50 | peanuts | ピーナッツ | |
+| 51 | nuts | ナッツ | |
+| 52 | eggs | 卵 | |
+| 53 | milk | 牛乳 | |
+| 54 | fish | 魚 | |
+| 55 | shellfish | エビ、カニ、貝 | |
+| 56 | wheat | 小麦 | |
+| 57 | allergic | アレルギー | |
+| 58 | medicine | 薬 | |
+| 59 | tablets | 錠剤 | |
+| 60 | dose | 用量 | |
+| 61 | blood | 血 | |
+| 62 | pregnant | 妊娠 | |
+| 63 | left | 左 | |
+| 64 | right | 右 | |

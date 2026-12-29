@@ -1,5 +1,6 @@
 //! The conversation as the screen shows it, kept in memory only: built from
 //! the engine's events, gone on Close or a lock
+use crate::careful::{doubts, Doubt};
 use commonty_translate::{Event, Lang, Tongue};
 use serde::Serialize;
 use std::time::Instant;
@@ -26,6 +27,8 @@ pub struct Line {
     pub back: Option<String>,
     /// not spoken: typed during the talk, to be read as it stands
     pub typed: bool,
+    /// words of it that may hurt if they are wrong, seen when it is over
+    pub doubts: Vec<Doubt>,
     /// when it last changed (Talk::since)
     #[serde(skip)]
     pub rev: u64,
@@ -95,7 +98,7 @@ impl Talk {
                 l.said = solid;
                 l.draft = open;
             }
-            Event::Done { .. } => {}
+            Event::Done { line } => self.doubt(self.base + line),
             Event::Behind { ms, lost_ms } => {
                 self.behind = ms > 0;
                 self.lost |= lost_ms > 0;
@@ -144,6 +147,18 @@ impl Talk {
             (l.said, l.draft, l.back) = (said, draft, back);
         }
         there
+    }
+
+    /// Looks for words in line `number` that may be wrong and would hurt
+    pub fn doubt(&mut self, number: u64) {
+        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return };
+        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return };
+        let mine = mine.into();
+        let (from, to) = if l.side == Some(Side::Yours) { (mine, theirs) } else { (theirs, mine) };
+        let found = doubts(from, &l.heard, to, &l.said);
+        if l.doubts != found {
+            self.line(number).doubts = found;
+        }
     }
 
     /// The person's own language, as the talk has it
@@ -203,4 +218,5 @@ fn wipe(l: &mut Line) {
         s.zeroize();
     }
     l.back.zeroize();
+    l.doubts.clear();
 }

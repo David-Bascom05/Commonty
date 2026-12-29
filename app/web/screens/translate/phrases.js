@@ -24,5 +24,11 @@ const PHRASES = {
 /// What a group of them is about, and how many it has, in order
 export const GROUPS = [["First words", 6], ["Getting around", 4], ["Paying and eating", 7], ["Help", 8], ["Allergies", 15]];
 
+const FOODS = ["peanuts", "nuts", "eggs", "milk", "fish", "shellfish", "wheat"];
+
+/// Where the phrase about one of them (`thing`) is: "allergic" to it, or can only
+/// eat "without" it
+export const phraseAt = (thing, kind) => 25 + (kind === "without" ? FOODS.length : 0) + FOODS.indexOf(thing);
+
 /// [what the person reads, what the other one does]
 export const phrasesFor = (yours, theirs) => PHRASES[yours].map((mine, i) => [mine, PHRASES[theirs][i]]);

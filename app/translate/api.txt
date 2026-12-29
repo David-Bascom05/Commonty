@@ -41,6 +41,7 @@ crate: pub const MEMORY: u64
 crate: pub const TEXT_SIZES: u8
 crate: pub fn of(sitting: &Sitting, make: impl FnOnce() -> Arc<Translate>) -> Option<Arc<Translate>>
 crate: pub fn register()
+crate: pub mod careful
 crate: pub mod models
 crate: pub mod talk
 crate: pub mod voice
@@ -60,6 +61,16 @@ crate: pub trait Host: Send + Sync :: fn short(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn used(&self)
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub meant: &'static str
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub not: bool
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub phrase: Option<&'static str>
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub said: &'static str
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub thing: &'static str
+crate::careful: impl Sentence
+crate::careful: pub const THINGS: [&str; 15]
+crate::careful: pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt>
+crate::careful: pub fn shown(t: &Tongue) -> Vec<&'static str>
 crate::mic: impl Host for Phone
 crate::mic: impl Told for Translate
 crate::mic: impl Voice for Phone
@@ -100,6 +111,7 @@ crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Si
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side :: Yours
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub back: Option<String>
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub doubts: Vec<Doubt>
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub draft: String
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub heard: String
 crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub hearing: String
@@ -121,6 +133,7 @@ crate::talk: #[derive(Default)] pub struct Talk :: pub saved: Option<(String, u6
 crate::talk: #[derive(Default)] pub struct Talk :: pub with: Option<&'static Tongue>
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
+crate::talk: impl Talk :: pub fn doubt(&mut self, number: u64)
 crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
 crate::talk: impl Talk :: pub fn mine(&self) -> Option<Lang>
 crate::talk: impl Talk :: pub fn open(&mut self, mine: Lang, with: &'static Tongue)
@@ -140,12 +153,13 @@ crate::typed: impl Drop for Next
 crate::typed: impl Typed
 crate::typed: impl Typed :: pub fn back(&self) -> Option<String>
 crate::typed: impl Typed :: pub fn clear(&mut self)
+crate::typed: impl Typed :: pub fn doubts(&self) -> Vec<Doubt>
 crate::typed: impl Typed :: pub fn drafted(&mut self, next: &Next, made: &str) -> bool
 crate::typed: impl Typed :: pub fn failed(&mut self, next: &Next, why: String)
 crate::typed: impl Typed :: pub fn made(&mut self, next: &Next, made: String)
 crate::typed: impl Typed :: pub fn next(&mut self) -> Option<Next>
 crate::typed: impl Typed :: pub fn said(&self) -> (String, String)
-crate::typed: impl Typed :: pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool
+crate::typed: impl Typed :: pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, theirs: Option<&'static Tongue>, yours: Lang) -> bool
 crate::typed: impl Typed :: pub fn stands(&self, next: &Next) -> bool
 crate::typed: impl Typed :: pub fn text(&self) -> &str
 crate::typed: impl Typed :: pub fn to(&self) -> Option<&'static Tongue>

@@ -1204,13 +1204,15 @@ fn listed(script: &str, code: &str) -> Vec<String> {
 #[test]
 fn one_table_has_every_fixed_phrase_for_a_native_speaker_to_read() {
     let parts = [include_str!("../../web/screens/translate/phrases.js"), include_str!("../../web/screens/translate/words.js")];
-    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).collect::<Vec<_>>();
+    // and the words a wrong translation is found by, as the sign shows them
+    let shown = |code: &str| commonty_app_translate::careful::shown(commonty_translate::Tongue::of(code).unwrap());
+    let all = |code: &str| parts.iter().flat_map(|p| listed(p, code)).chain(shown(code).into_iter().map(Into::into)).collect::<Vec<_>>();
     let mut table = String::from("# Every fixed phrase, for native speakers
 
 No native speaker has read these yet. They were written for the app, and are
 shown and said to people as they stand here. For your language: read each line,
 and say what is wrong or what one would say instead. Polite, to a stranger; the
-last lines are words on buttons.
+last lines are words on buttons, and single words that matter.
 
 Made from the app's own files by a test (`one_table_has_every_fixed_phrase`).
 ");
@@ -1486,6 +1488,14 @@ fn two_people_type_to_each_other_in_a_language_nobody_listens_for() {
     // said aloud in the language of the one who reads it
     ask(&t, json!({ "do": "again", "line": line(0)["line"] }));
     soon("said", || p.said.lock().unwrap().iter().any(|u| u.lang == "es" && u.text.contains("estación")));
+    // a word that would hurt was lost: it says so, with the phrase that is sure
+    assert_eq!(line(0)["doubts"], json!([]));
+    tell("yours", "Peanuts too.").unwrap();
+    let doubt = json!([{ "thing": "peanuts", "said": "peanuts", "meant": "cacahuetes", "not": false, "phrase": "allergic" }]);
+    soon("doubted", || line(2)["doubts"] == doubt);
+    assert_eq!(line(2)["said"], "Las manzanas también.");
+    ask(&t, json!({ "do": "tell", "text": "I am allergic to peanuts.", "fixed": "Tengo alergia a los cacahuetes." }));
+    assert_eq!((&line(3)["said"], &line(3)["doubts"]), (&json!("Tengo alergia a los cacahuetes."), &json!([])));
     // nobody listens, and no talk that is listened to begins over it
     assert!(t.handle(&json!({ "do": "start" })).is_err() && !p.mic.load(Ordering::SeqCst));
     assert!(t.handle(&json!({ "do": "open", "with": "fr" })).is_err());
