@@ -1685,8 +1685,12 @@ test("no passkey is made unasked, for another site, or after a no", async () => 
   await makes(p, { rp: "www.library.test" }); const own = await askUp(p);
   assert.equal(await own.locator("h1").textContent(), "Save a passkey for www.library.test?");
   await own.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
-  // for the name it is under, and by itself without a press: not ours
-  await makes(p); await wait(1200); assert.ok(!askOf(p));
+  // for the name it is under: said so, with who asks; and by itself without a press: not ours
+  await makes(p); const above = await askUp(p);
+  assert.deepEqual([await above.locator("h1").textContent(), (await above.locator("p").allTextContents())[0]], ["Save a passkey for library.test?", "Asked by www.library.test"]);
+  await above.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
+  // for an ending others have names under
+  await makes(p, { rp: "test" }); await wait(1200); assert.ok(!askOf(p));
   const evil = await visit("/none", "evil.test"); await browsers(evil);
   await makes(evil, { rp: "library.test" }); await wait(1200); assert.ok(!askOf(evil));
   seen = [];

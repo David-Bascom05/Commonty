@@ -184,10 +184,8 @@ mod tests {
     }
 
     fn dir() -> PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let d = std::env::temp_dir().join(format!("commonty-draft-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        // not named by the process: its number comes round again
+        tempfile::tempdir().unwrap().keep()
     }
 
     /// every file's bytes and every file name under `d`

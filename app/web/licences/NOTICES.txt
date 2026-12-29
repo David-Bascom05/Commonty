@@ -19,8 +19,8 @@ Unicode's emoji list and the English search words for it from its CLDR
   https://github.com/unicode-org/cldr
 
 The public suffix list (Mozilla Foundation and its contributors), under the
-  Mozilla Public License 2.0 (MPL-2.0.txt): in the browser extension, the
-  names under which others get names of their own. Source:
+  Mozilla Public License 2.0 (MPL-2.0.txt): in the app and its browser
+  extension, the names under which others get names of their own. Source:
   https://publicsuffix.org/list
 
 Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
