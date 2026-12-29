@@ -1909,6 +1909,7 @@ fn a_send_goes_on_the_day_chosen_for_it() {
         let name = format!("sends/{id}.json");
         let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
         r["deletionDate"] = commonty_passwords::vault::iso(at).into();
+        r["revisionDate"] = commonty_passwords::vault::iso(at - 7 * DAY).into();
         store.put(&name, r.to_string().as_bytes()).unwrap();
     };
     for id in &made[..3] {
@@ -1918,18 +1919,64 @@ fn a_send_goes_on_the_day_chosen_for_it() {
         d.host.links.0.lock().unwrap().get_mut(id).unwrap().0 = now - DAY;
     }
     opened_again(&api);
-    assert!(api.has_past_sends());
+    assert!(api.has_new_sends());
+    // first seen now: nothing goes at this look
+    api.delete_past_sends(now, &[made[2].clone()].into());
+    assert_eq!(there(), 4);
+    assert!(!api.has_new_sends());
+    let now = now + 9 * DAY;
+    assert!(!api.has_past_sends(), "by this device's clock none is over");
     // shown still, and that it opens no more
     let list = api.screen(&json!({ "do": "sends" })).unwrap();
     let first = list["sends"].as_array().unwrap().iter().find(|s| s["id"] == made[0].as_str()).unwrap().clone();
     assert!(first["address"].is_null() && first["text"] == "4711", "{first}");
     to(&made[1], now + DAY);
+    to(&made[3], now + DAY);
     let open = [made[2].clone()].into();
     api.delete_past_sends(now, &open);
     assert_eq!(there(), 3);
     assert!(store.get(&format!("sends/{}.json", made[0])).is_err());
     api.delete_past_sends(now, &open);
     assert_eq!(there(), 3);
+}
+
+// The day was chosen under a clock a month behind: a week chosen is a week from when
+// the Send was first seen at a confirmed time, in storage by then. So is one whose own
+// dates say nothing of the days: the most there is to choose. Another device's note counts,
+// one from later than now does not, and none stays of a Send that is gone
+#[test]
+fn a_send_made_under_a_slow_clock_has_its_days() {
+    use commonty_passwords::vault::{iso, Vault};
+    const DAY: i64 = 86_400_000;
+    let store = commonty_passwords::vault::MemoryStore::default();
+    let now = commonty_passwords::vault::now_ms();
+    let id = |n: u8| format!("0000000{n}-0000-4000-8000-000000000000");
+    let send = |n: u8, made: i64, goes: i64| {
+        let r = json!({ "id": id(n), "type": 0, "name": "x", "text": "4711", "revisionDate": iso(made), "deletionDate": iso(goes) });
+        store.put(&format!("sends/{}.json", id(n)), r.to_string().as_bytes()).unwrap();
+    };
+    send(1, now - 30 * DAY, now - 23 * DAY);
+    send(2, now + 30 * DAY, now - DAY);
+    let left = |at: i64| {
+        let mut v = Vault::load(&store).unwrap();
+        v.delete_past_sends(&store, at, &|_| false).unwrap();
+        Vault::load(&store).unwrap().sends.into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(left(now + 100 * DAY), [id(1), id(2)], "never seen at a confirmed time");
+    let later = json!({ "id": id(9), "seen": [{ "send": id(1), "revisionDate": iso(now - 30 * DAY), "at": now + 300 * DAY }] });
+    store.put(&format!("sends-seen/{}.json", id(9)), later.to_string().as_bytes()).unwrap();
+    let mut v = Vault::load(&store).unwrap();
+    assert!(v.new_sends(now));
+    v.note_sends(&store, now).unwrap();
+    assert!(!v.new_sends(now));
+    // looked at again later, here or elsewhere: the first time counts
+    Vault::load(&store).unwrap().note_sends(&store, now + 3 * DAY).unwrap();
+    assert_eq!(left(now + 6 * DAY), [id(1), id(2)]);
+    assert_eq!(left(now + 8 * DAY), [id(2)]);
+    assert_eq!(left(now + 30 * DAY), [id(2)]);
+    assert_eq!(left(now + 32 * DAY), Vec::<String>::new());
+    Vault::load(&store).unwrap().note_sends(&store, now + 32 * DAY).unwrap();
+    assert!(!store.load().unwrap().iter().any(|s| s.name.starts_with("sends-seen/")));
 }
 
 // Emergency access through the screen's API: a grant, its two shares, a refusal, an end

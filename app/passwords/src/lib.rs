@@ -56,6 +56,7 @@ impl Service for Passwords {
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
+        passwords::note_sends(device);
     }
     fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
         Some(passwords_links::linked(device, from))

@@ -464,6 +464,11 @@ pub(crate) fn let_files_go(device: &Device) {
     device.behind("passwords", |s| {
         let d = s.device();
         let heard = d.heard_whole();
+        if d.with_client(|c| Ok(!files_to_bring_back(c).is_empty())) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(bring_back) {
+                eprintln!("a shared file is not back for now: {e}");
+            }
+        }
         // out of the memory while it is worked on: the storage takes its time
         let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
         let known = &mut noted;
@@ -476,6 +481,26 @@ pub(crate) fn let_files_go(device: &Device) {
         }
         s.memory(|u: &mut Unnamed| u.0 = noted);
     });
+}
+
+// The files of Sends that are there, but went with their Send: a device that was
+// off then has given it a later day. The storage keeps what was deleted, and which
+fn files_to_bring_back(c: &Client) -> Vec<(String, commonty_storage::VersionId)> {
+    let sends: BTreeSet<String> = c.list_under(&format!("{FOLDER}sends/")).into_iter().map(|l| l.path).collect();
+    let lost = |send: &String| {
+        let file = format!("{FOLDER}files/sends/{}", send.strip_prefix(FOLDER)?.strip_prefix("sends/")?.strip_suffix(".json")?);
+        let last = c.versions_of(&file).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| (v.time, v.id.device, v.id.seq))?;
+        c.heads_of(&file).is_empty().then_some((file, last.id))
+    };
+    sends.iter().filter_map(lost).collect()
+}
+
+fn bring_back(c: &mut Client) -> Result<(), String> {
+    let files = files_to_bring_back(c);
+    for (file, version) in &files {
+        c.restore(file, *version).map_err(|e| e.to_string())?;
+    }
+    if files.is_empty() { Ok(()) } else { c.save().map_err(|e| e.to_string()) }
 }
 
 // Whether every version of every entry could be read, and so is on this device
@@ -554,7 +579,7 @@ fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Op
 fn look_through(device: &Device) {
     let dir = device.dir.clone();
     device.behind("passwords", move |s| {
-        let Some(api) = server(&dir).api().filter(|a| a.has_trash() || a.has_past_sends() || commonty_passwords::recent::any(&dir)) else { return };
+        let Some(api) = server(&dir).api().filter(|a| a.has_trash() || a.has_new_sends() || a.has_past_sends() || commonty_passwords::recent::any(&dir)) else { return };
         if let Some(now) = s.device().confirmed_now() {
             let now = i64::try_from(now * 1000).unwrap_or(0);
             api.empty_trash(now);
@@ -563,6 +588,22 @@ fn look_through(device: &Device) {
                 api.delete_past_sends(now, &open);
             }
             api.age_made(&dir, now);
+        }
+    });
+}
+
+// A Send that came in, or was made here: when it was first there is noted soon
+// after, for its days count from then. Offline, or with a clock that is off, later
+pub(crate) fn note_sends(device: &Device) {
+    let new = |dir: &Path| server(dir).api().filter(|a| a.has_new_sends());
+    if new(&device.dir).is_none() {
+        return;
+    }
+    let dir = device.dir.clone();
+    device.behind("passwords", move |s| {
+        let Some(api) = new(&dir) else { return };
+        if let Some(now) = s.device().confirmed_now() {
+            api.note_sends(i64::try_from(now * 1000).unwrap_or(0));
         }
     });
 }
@@ -1410,6 +1451,7 @@ mod tests {
     #[test]
     fn opening_passwords_looks_through_trash() {
         use super::PasswordsExt;
+        use commonty_app_device::hooks::Service;
         use commonty_app_device::testing::{alone, told_the_time, PIN};
         let tmp = tempfile::tempdir().unwrap();
         drop(alone(tmp.path()));
@@ -1465,12 +1507,30 @@ mod tests {
         super::synced(&d.dir);
         d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
+        // noted now, for the first time: it goes when its days have passed since
+        let seen = || s.load().unwrap().into_iter().filter(|f| f.name.starts_with("sends-seen/")).collect::<Vec<_>>();
+        wait("the Sends noted", &|| seen().len() == 1);
+        assert_eq!(sends(), ["past", "coming", "undated"]);
+        for f in seen() {
+            let mut v: Value = serde_json::from_slice(&f.bytes).unwrap();
+            for n in v["seen"].as_array_mut().unwrap() {
+                n["at"] = (n["at"].as_i64().unwrap() - 8 * DAY).into();
+            }
+            s.put(&f.name, v.to_string().as_bytes()).unwrap();
+        }
+        super::synced(&d.dir);
+        d.passwords_unlock(Some(PIN)).unwrap();
         wait("the Send gone", &|| sends() == ["coming", "undated"]);
+        // one made now is noted without another opening
+        let late = "00000004-0000-4000-8000-000000000000";
+        s.put(&format!("sends/{late}.json"), json!({ "id": late, "type": 0, "name": "zlate", "deletionDate": ago(-7), "revisionDate": ago(0) }).to_string().as_bytes()).unwrap();
+        crate::Passwords.records_changed(&d);
+        wait("the new Send noted", &|| seen().iter().any(|f| String::from_utf8_lossy(&f.bytes).contains(late)));
+        s.delete(&format!("sends/{late}.json")).unwrap();
         assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
 
         // what is kept of the passwords made goes when the device leaves the
         // account, and when Passwords is turned off on it; a lock leaves it
-        use commonty_app_device::hooks::Service;
         let made = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len();
         let file = d.dir.join("passwords-made");
         // a clock 40 days ahead, or no answer, takes none of them; noted at the
@@ -1713,6 +1773,7 @@ mod tests {
                 let c = self.0.c();
                 look_for_unnamed(&c, &mut self.1, self.2, true) && entries_read(&c)
             };
+            bring_back(&mut self.0.c())?;
             if ready { drop_unnamed(&mut self.0.c(), &mut self.1, self.2) } else { Ok(()) }
         }
     }
@@ -1848,6 +1909,7 @@ mod tests {
                 Vault::load(&b).unwrap().save_send(&b, send(1, on(9))).unwrap();
             }
             let mut v = Vault::load(&a).unwrap();
+            v.note_sends(&a, now - 40 * DAY).unwrap();
             assert!(!v.delete_past_sends(&a, now, &|_| true).unwrap(), "its link still opens");
             assert!(v.delete_past_sends(&a, now, &|_| false).unwrap());
             assert!(a.get(&file(1)).is_ok(), "no other device was heard yet");
@@ -1858,6 +1920,57 @@ mod tests {
             assert_eq!(Vault::load(&a).unwrap().sends.len(), if moved { 2 } else { 1 });
             assert_eq!([1, 2, 3].map(|n| a.get(&file(n)).is_ok()), [moved, true, true]);
         }
+    }
+
+    // The phone was off when the Send's day came, and has chosen a later one: its Send
+    // is there after its next sync, and the file with it, on both, also when both look
+    // for it at once. When that day is over too, both go for good
+    #[test]
+    fn a_later_day_chosen_offline_finds_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = "00000001-0000-4000-8000-000000000000";
+        let file = format!("files/sends/{id}");
+        let on = |days: i64| commonty_passwords::vault::iso(now() + days * DAY);
+        a.put(&file, b"sealed").unwrap();
+        Vault::load(&a).unwrap().save_send(&a, json!({ "id": id, "type": 1, "name": "x", "fileName": "f", "deletionDate": on(1) })).unwrap();
+        a.sync();
+        b.sync();
+        // off from here on
+        let mut r = Vault::load(&b).unwrap().sends[id].clone();
+        r["deletionDate"] = on(9).into();
+        Vault::load(&b).unwrap().save_send(&b, r).unwrap();
+        let goes = |d: &Mine, at: i64| {
+            let mut v = Vault::load(d).unwrap();
+            v.note_sends(d, now()).unwrap();
+            v.delete_past_sends(d, at, &|_| false).unwrap()
+        };
+        assert!(goes(&a, now() + 2 * DAY));
+        let (mut here, mut there) = (Sitting(&a, BTreeMap::new(), None), Sitting(&b, BTreeMap::new(), None));
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert!(a.get(&file).is_err(), "gone here, as nobody knew better");
+        b.sync();
+        a.sync();
+        b.sync();
+        here.look().unwrap();
+        there.look().unwrap();
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        for d in [&a, &b] {
+            assert_eq!(Vault::load(d).unwrap().sends.len(), 1);
+            assert_eq!(d.get(&file).as_deref(), Ok(&b"sealed"[..]));
+        }
+        assert!(!goes(&a, now() + 8 * DAY));
+        assert!(goes(&a, now() + 10 * DAY));
+        for _ in 0..3 {
+            here.sync();
+            there.sync();
+        }
+        assert!([&a, &b].iter().all(|d| Vault::load(*d).unwrap().sends.is_empty() && d.get(&file).is_err()));
     }
 
     // In the app: a box that says nothing takes nothing, however often it is

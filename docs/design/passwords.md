@@ -281,6 +281,7 @@ passwords/vault/                     (and the same in each shared folder)
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
   trash/<uuid>.json       entries first seen in Trash, and when
+  sends-seen/<uuid>.json  Sends first seen, and when
   emergency/<grant>.json  a grant the member made (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
@@ -616,9 +617,19 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   the text, then its sealed file. It goes the next time Passwords is opened
   after that day, by a time the users service has just confirmed; offline, or
   with a clock that is off, it stays, and until it goes it is listed as ended.
-  It is read again first: with a later day in any version, or with a link that
+- The day was set by the clock of the device that saved the Send. So a device
+  that sees one for the first time at a confirmed time notes that with the
+  Send's `revisionDate` in `sends-seen/<uuid>.json`, as Trash does, and it goes
+  only once as many days as were chosen have passed since then too. As many as
+  were chosen is the day less the `revisionDate`, both of one clock; where that
+  says nothing, 31, the most there is to choose. A change begins them again.
+  Older versions ignore these files.
+- It is read again first: with a later day in any version, or with a link that
   still opens, it stays. The file goes by the attachments' rule: once no version
-  of its Send is there after every device was heard.
+  of its Send is there after every device was heard. A device that was off then
+  may have chosen a later day: its Send is there again after its next sync, and
+  the file is brought back out of the storage's history, which keeps what was
+  deleted for at least 30 days.
 - Also built: a link to one entry that opens once (links.md, Passwords).
 
 ### Passkeys
@@ -1119,9 +1130,10 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
   off, over a later day chosen on another device, or with another Send's file.
   Tests: `opening_passwords_looks_through_trash` (clocks ahead, behind, and
   nobody to ask), `a_send_goes_on_the_day_chosen_for_it` and
-  `a_sends_file_goes_with_it_and_no_other_and_stays_with_a_later_day`. Not
-  covered: a day that was itself chosen under a clock far behind has passed as
-  soon as the clock is right.
+  `a_sends_file_goes_with_it_and_no_other_and_stays_with_a_later_day`; a day
+  chosen under a clock far behind, `a_send_made_under_a_slow_clock_has_its_days`;
+  a later day chosen offline, `a_later_day_chosen_offline_finds_the_file`. Not
+  covered: a later day that comes in after the history let the file go.
 - Website icons used to reach the local network or track. Only public
   addresses, size and type checks, cached on the device, and nothing
   through Commonty. Test: `icon_fetch_rules`: names resolving to private,
