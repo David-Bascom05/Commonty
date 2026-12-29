@@ -107,8 +107,6 @@ let
   tvSdk = emulated "36" "android-tv";
   # the oldest the app runs on, Android 9
   oldSdk = emulated "28" "google_apis";
-  # the first that tells an app which network it uses beside a VPN, Android 12
-  middleSdk = emulated "31" "google_apis";
   emulated =
     platform: image:
     (apkgs.androidenv.composeAndroidPackages {
@@ -343,7 +341,6 @@ in
     emulatorSdk
     tvSdk
     oldSdk
-    middleSdk
     ;
   inherit rustLib translate listen;
   # what phones install: arm64, unsigned

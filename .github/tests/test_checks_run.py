@@ -47,7 +47,6 @@ ALLOWED = {
     "android-tv-vm": "the app on an Android TV emulator (KVM): by hand, as android-vm",
     "android-vpn-vm": "what Android does with a VPN like ours (KVM): by hand, those on names judged, the others only answered",
     "android-9-names-vm": "its part on names, on Android 9 (KVM): by hand",
-    "android-12-names-vm": "the same on Android 12 (KVM): by hand",
     "android-13-names-vm": "the same on Android 13 (KVM): by hand",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
