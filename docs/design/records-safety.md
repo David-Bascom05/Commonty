@@ -101,7 +101,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 106 (in the app's read copy). Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 106 and 109 (in the app's read copy). Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -141,7 +141,7 @@ Today: code for what a change written again replaces
 writer saw, that a value of the writer's own log was written before the change, and that
 `next` replaces only what the rule says yes to: these three are only tested. Model for the
 rest (`live`, `checkpoint_eq_live`); tested by the simulator for *both* and *member*
-(`contract.rs`, `hunt.rs`). **Was false**: 104.
+(`contract.rs`, `hunt.rs`). **Was false**: 104, 108 (until the next whole sync).
 
 **C2. Where the later one is to win, the same one wins everywhere, a change always
 beats what its writer had seen, and nobody can make a value that cannot be changed.**
@@ -568,6 +568,8 @@ Each was red before its mend.
 | 105 | E1 | A note reached a box while its log was being set aside, and its folder was put back from a copy made before it had that log. The note was on the box and nobody made it again |
 | 106 | B1 | Of two batches under one number a device had read the one that does not count. Once it read the other its records were right, but the app's read copy went on showing what the first had written, such as a deleted note |
 | 107 | E1 | One taken off the list, whose folder was put back, was asked about a note of its own that counts: it had been sent in a batch with others |
+| 108 | C1 | A folder was put back from a copy and its next sync broke off. A password written then stood under the number of one its earlier self had sent, which another device had replaced: that hid the new one until the next whole sync |
+| 109 | B1 | A record was written on where it had been deleted, on a device that had not cleaned it up yet. Once it had, its records showed it, but the app's read copy went on hiding it there for good |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

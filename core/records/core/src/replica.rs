@@ -114,6 +114,9 @@ pub struct Replica<D: Disk, S: Seal> {
     lacking: BTreeMap<LogId, u64>,
     /// see [`Replica::shut_out`]
     shut: BTreeMap<LogId, u64>,
+    /// records whose deletion a new base forgot, and that something written
+    /// since still holds: they show again, though no batch came
+    again: BTreeSet<(String, crate::RecordId)>,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -121,7 +124,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new() };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new(), again: BTreeSet::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -333,11 +336,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn adopt(&mut self, base: Base) {
+        let deleted = self.fold.cells.deleted_under(|_| true);
         self.base = base;
         self.candidate = None;
         self.ack = None;
         self.rewrite_journal();
         self.refold();
+        self.note_again(deleted);
     }
 
     /// Whether a box's settled checkpoint counted other batches of this
@@ -399,9 +404,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let mut theirs = |name: &Hash| own.page(name);
         let root = &own.base.checkpoint.root;
         if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) && (root.is_empty() || checkpoint::gather(root, &self.seal.list_keys(), &*self.pages, Some(&mut theirs))) {
+            let deleted = self.fold.cells.deleted_under(|_| true);
             self.base = own.base.clone();
             self.rewrite_journal();
             self.refold();
+            self.note_again(deleted);
         }
     }
 
@@ -501,7 +508,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// count of each log then). None when that cannot say what changed: a
     /// batch of them is under a checkpoint now.
     pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
-        let mut out = std::collections::BTreeSet::new();
+        let mut out = self.again.clone();
         let logs: BTreeSet<&LogId> = self.fold.applied.keys().chain(before.keys()).collect();
         for log in logs {
             let head = self.fold.applied.get(log).copied().unwrap_or_default();
@@ -827,6 +834,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let before = fold.seen.get(&b.log).into_iter().flatten();
         let shut = b.log != self.log && self.shut.get(&b.log).is_some_and(|n| *n <= b.n);
         if shut || !self.saw_all(b, before.copied()) {
+            return false;
+        }
+        // it saw another under a number of this log than the one here, which was
+        // written after it: what it replaces is not that
+        let other = |c: u64| c.checked_sub(1).and_then(|n| self.held.get(&(self.log, n))).is_some_and(|v| v.len() == 1 && v[0].own && v[0].batch.num >= b.num);
+        if b.log != self.log && other(b.saw(&self.log)) {
             return false;
         }
         // everything it saw that counts is applied, so replaced values are gone
@@ -1243,6 +1256,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).max(self.after).saturating_add(1);
         let mut batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
+        // others that saw this number already saw a later self of this folder,
+        // before it was put back from a copy: this one stands after them
+        let of_another = self.held.values().flatten().filter(|h| h.batch.log != self.log && h.batch.saw(&self.log) > n).map(|h| h.batch.num).max();
+        if let Some(past) = of_another {
+            batch.num = num.max(past.saturating_add(1)).min(self.most_num(&batch).max(num));
+        }
         // what it is to agree to may have been undone by a fork since
         if self.candidate.as_ref().is_some_and(|(id, cp)| batch.ack == Some(*id) && !self.saw_under(&batch, cp)) {
             batch.ack = None;
@@ -1421,6 +1440,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.ack.is_some()
     }
 
+    fn note_again(&mut self, deleted: BTreeSet<(std::sync::Arc<str>, crate::RecordId)>) {
+        let cells = &self.fold.cells;
+        self.again.extend(deleted.into_iter().filter(|(table, id)| !cells.is_deleted(table, id) && !cells.record(table, id).is_empty()).map(|(table, id)| (table.to_string(), id)));
+    }
+
     /// Once every open writer agreed to the candidate, it becomes the base and
     /// the batches under it go
     fn settle(&mut self) {
@@ -1440,11 +1464,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return;
         }
         let Some((_, checkpoint)) = self.candidate.take() else { return };
+        let deleted = self.fold.cells.deleted_under(|_| true);
         self.base = Base { id: Some(id), checkpoint, acks };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         self.rewrite_journal();
         self.refold();
+        self.note_again(deleted);
     }
 
     fn rewrite_journal(&mut self) {

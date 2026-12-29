@@ -282,12 +282,16 @@ impl Store {
     /// Puts to the person, once, what this device wrote that no longer counts
     /// and that it may not write again
     pub(crate) fn tell_uncounted(&mut self) -> Result<(), Error> {
-        if self.chain.access.cut(&self.replica.log).is_none() || self.read_local("told") == self.replica.log {
+        let log = self.replica.log;
+        let Some((cut, _)) = self.chain.access.cut(&log) else { return Ok(()) };
+        if self.read_local("told") == log {
             return Ok(());
         }
-        // told by what is in the batches that count, not by their number: some
-        // may have been sent, joined into fewer, before this folder was put back
-        let (safe, mut unsure) = self.replica.unsent(0, &self.replica).ok_or(Error::Keys)?;
+        // where two stand under a number, from there on, and by what is in those
+        // that count: some may have been sent, joined into fewer, before this
+        // folder was put back from a copy
+        let twice = self.replica.batches().filter(|x| x.0 == log && x.1 < cut).find(|x| self.replica.batches().any(|y| y.0 == log && y.1 == x.1 && y.2 != x.2)).map(|x| x.1);
+        let (safe, mut unsure) = self.replica.unsent(twice.unwrap_or(cut), &self.replica).ok_or(Error::Keys)?;
         unsure.extend(safe);
         if !unsure.is_empty() {
             self.keep_unsent(&unsure)?;
