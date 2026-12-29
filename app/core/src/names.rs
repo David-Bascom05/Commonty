@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
     // (before the line that has all of the folder: a picture in a text is Projects')
-    ("projects", &[".commonty/projects/{hex32}/f/{hex32}"]),
+    ("projects", &[".commonty/projects/{hex32}/f/{hex32}", ".commonty/projects/{hex32}/s/{hex16}/{n}", ".commonty/projects/{hex32}/g/{hex32}/{hex16}/{n}"]),
     ("commonty", &[".commonty/**"]),
     ("mail", &["mail/**"]),
     ("git", &["git/**"]),

@@ -469,6 +469,15 @@ c-repohead .forked a { color: var(--link); }
 .git .tside .check-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .git .tside .check-row c-badge { height: 22px; padding: 0 9px; }
 .git .tside .check-row .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .linked { display: flex; flex-direction: column; gap: var(--s2); }
+.git .linked:empty { display: none; }
+.git .linked-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.git .linked-row c-button:first-child { flex: 1; min-width: 0; }
+.git .linked-row c-button:first-child > button { width: 100%; min-width: 0; padding-inline: 0; }
+.git .linked-row c-button:first-child > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .linked-row.done c-button:first-child > button > span { text-decoration: line-through; }
+.git .linked-issues > c-button > button { padding-inline: 0; }
+.git .linked-issues > c-button { align-self: flex-start; }
 .git .tside.merge.ready { border-color: var(--green); }
 .git .tside.merge .why { color: var(--ink-2); }
 .git .tside.merge .row { display: flex; gap: 10px; }

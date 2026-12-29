@@ -333,6 +333,38 @@ impl Client {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
     }
 
+    /// The files these versions are of as they are now, each by the version of
+    /// it that is current: a file written again, moved or renamed since is the
+    /// same file, and so is one put back after it was deleted. One that is
+    /// deleted, or never was here, is left out
+    pub fn now_of(&self, ids: &BTreeSet<VersionId>) -> BTreeMap<VersionId, VersionId> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return out;
+        }
+        let by_id: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        // the file that kept its name before a conflicting copy of it
+        let mut now = self.list();
+        now.sort_by_key(|l| l.conflict);
+        // where it went before what is at its old name since: that one comes
+        // after a deletion
+        for past_deletion in [false, true] {
+            for l in &now {
+                let (mut at, mut seen) = (Some(l.version), BTreeSet::new());
+                while let Some(v) = at.filter(|v| seen.insert(*v)).and_then(|v| by_id.get(&v)) {
+                    if v.deleted && !past_deletion {
+                        break;
+                    }
+                    if ids.contains(&v.id) {
+                        out.entry(v.id).or_insert(l.version);
+                    }
+                    at = v.parent;
+                }
+            }
+        }
+        out
+    }
+
     /// What became of the version `id`, stored at `path`. One whose newer
     /// version is still on its way is here until that can be read
     pub fn since(&self, path: &str, id: VersionId) -> Since {

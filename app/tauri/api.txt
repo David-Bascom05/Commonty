@@ -279,8 +279,10 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
+crate::projects: pub struct Beside
 crate::save: #[cfg(not(target_os = "android"))] pub fn pick(app: &tauri::AppHandle, title: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
 crate::save: #[cfg(target_os = "android")] pub fn pick(_: &tauri::AppHandle, _: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>

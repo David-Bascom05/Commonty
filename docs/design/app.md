@@ -390,6 +390,14 @@ now, pressed to change it, is `c-property` (`kit/property.js`): with its name
 beside it, or `compact`, a symbol alone. For several things that differ it is
 `mixed`, and the list has a dash at what only some have.
 
+A property in a row, on a card or in a bar is a small symbol that opens its
+list, not a labelled field: `compact`, or `bare`, a chip with its symbol and
+value. What it is and its key stand in the tooltip (`key`; `keys` at a
+`c-iconbutton`). A line of a menu can lead to a menu (`items`) or a list
+(`list`) of its own, so what can be set on a thing is in its menu too, each
+line with its symbol and its key. A `c-select` opens the same list, on a touch
+screen the system's; it too can be `compact`.
+
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.

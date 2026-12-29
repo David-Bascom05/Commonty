@@ -73,6 +73,28 @@ fn bundle_bytes(c: &Client) -> u64 {
 }
 
 #[test]
+fn a_file_is_found_by_any_version_of_it_wherever_it_went() {
+    let mut w = world();
+    let first = w.c.put("docs/plan.txt", b"one").unwrap();
+    let other = w.c.put("docs/other.txt", b"one").unwrap();
+    let second = w.c.put("docs/plan.txt", b"two").unwrap();
+    let ids = [first, second, other].into_iter().collect();
+    let at = |c: &Client| -> Vec<Option<String>> {
+        let now = c.now_of(&ids);
+        [first, second, other].iter().map(|v| now.get(v).map(|n| c.list().into_iter().find(|l| l.version == *n).unwrap().name)).collect()
+    };
+    let named = |s: &str| Some(s.to_string());
+    assert_eq!(at(&w.c), [named("docs/plan.txt"), named("docs/plan.txt"), named("docs/other.txt")]);
+    w.c.rename("docs/plan.txt", "old/plan 2.txt").unwrap();
+    // another file under the name it had is another file
+    w.c.put("docs/plan.txt", b"three").unwrap();
+    w.c.delete("docs/other.txt").unwrap();
+    assert_eq!(at(&w.c), [named("old/plan 2.txt"), named("old/plan 2.txt"), None]);
+    w.c.restore("docs/other.txt", other).unwrap();
+    assert_eq!(at(&w.c)[2], named("docs/other.txt"), "put back from Trash");
+}
+
+#[test]
 fn a_rename_keeps_its_chunks_and_its_history() {
     let mut w = world();
     let one = data(600_000, 1);

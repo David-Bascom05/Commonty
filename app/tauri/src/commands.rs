@@ -443,10 +443,15 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
     let began = std::time::Instant::now();
+    let writes = commonty_app_git::git::writes(&action);
     let r = match space {
         None => device.git(action),
         Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
     };
+    if writes && r.is_ok() {
+        // a pull request opened or merged here moves the issues it names
+        commonty_app_projects::git_changed(&device);
+    }
     // the library's images with how they stand on boxes (images.rs)
     let r = if what == "library" { r.map(|v| device.with_builds(v)) } else { r };
     // a page waits on every call it shows: the slow ones are said, to be fixed

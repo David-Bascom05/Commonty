@@ -554,7 +554,7 @@ c-sections > .half.right { float: right; clear: right; }
 c-sections:has(> .half > .sect-head) > .half > h2:first-child { min-height: 38px; display: flex; align-items: center; }
 /* fields that fill a wide page side by side, each as wide as a field is */
 .c-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }
-.i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); } .i-download { --i: url(icons/download.svg); } .i-starred { --i: url(icons/starred.svg); }
+.i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); } .i-download { --i: url(icons/download.svg); } .i-starred { --i: url(icons/starred.svg); } .i-board { --i: url(icons/board.svg); }
 
 /* the colour menu (colour.js) */
 .c-colour { width: 276px; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); font-size: 13px; cursor: default; }
