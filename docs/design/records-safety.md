@@ -101,7 +101,10 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85, 112. Today: code for which of two
+writes to a *latest* cell stands and that any order of the same writes leaves the same one,
+repeated ones among them (`gives_way_eq`, `any_order_same`; given B3, and that `apply` asks the
+rule each time, which is tested); model for the other kinds (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -189,6 +192,19 @@ again and the rest put to the person.
 Rests on *Disk*. Code: `advance`, `Db::edit`, `remake`. Today: tested on one device
 only; the exception follows from the code and has no test.
 
+**C7. Bringing a deleted record back never beats what a person wrote.**
+Exactly: a field written once more as a record is brought back stands right after the write
+it repeats. It gives way to every write that stood after that one, whether the one who
+brought it back had seen it or not, and whatever the numbers of the batches; and a clean-up
+that forgets the deletion takes with it nothing that whoever brought the record back had
+seen when agreeing.
+Rests on nothing. Code: `rules::gives_way`; `put_back`, `kept_back`. Today: code for the
+order (`back_gives_way_to_newer`, `back_gives_way_to_who_saw`, `back_stands_where_first_stood`); tested that
+these fields are written so and that the clean-up loses none (`hunt.rs`). *newest* fields
+go by the writer's time, which a repeat keeps: tested. A set member taken out, or a field
+that keeps both changed, while another brings the record back can stand again beside the
+new state. **Was false**: 111.
+
 ## D. Clean-up throws away nothing that is needed
 
 **D1. A checkpoint with what came after it is the whole history.**
@@ -222,9 +238,7 @@ for the condition (`may_forget_spec`, `forgetting_is_safe`). That a writer who a
 having seen the frontier is no longer assumed: it follows from what `saw_all` answers
 for each batch (`agreements_settle`). That the fold asks it of each batch is tested.
 Restored while a clean-up forgets the record, it comes back with the fields the
-restorer saw. **Known and open**: bringing it back writes all its fields anew, so a name
-another gave it meanwhile, which the restorer had not seen, loses to the old one
-everywhere, and one the clean-up forgets with the record is gone.
+restorer saw then or when agreeing to the clean-up, and what others wrote since (C7).
 **Was false**: 16, 23.
 
 **D4. A box is told to drop something only when what replaces it is whole on that
@@ -260,7 +274,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`, `shut_since`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 107 (asked needlessly). **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 107, 113 (the last two: asked needlessly). **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -326,7 +340,7 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59, 61. A link by a
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59, 61, 112. A link by a
 member since removed that nobody had read is followed only if it leaves out nothing of
 what another wrote, and removes nobody still listed; otherwise it is taken off the box.
 
@@ -447,7 +461,7 @@ Exactly: unknown tables and fields are kept, merged and passed on byte for byte;
 batch, link or journal entry of an unknown form is never dropped as if it were
 nothing, and nothing is agreed to be cleaned up over it.
 Rests on nothing. Code: `decode`, `Replica::open`, `Chain::take`. Today: tested for
-fields; that a newer app's writer is not taken for silent (`hunt.rs`). Not shown: a
+fields and for what a change carries besides (`hostile.rs`); that a newer app's writer is not taken for silent (`hunt.rs`). Not shown: a
 batch of an unknown form is not taken, and nobody is told. **Was false**: 27.
 
 **K2. An app writes records only to boxes that keep them.**
@@ -575,6 +589,9 @@ Each was red before its mend.
 | 108 | C1 | A folder was put back from a copy and its next sync broke off. A password written then stood under the number of one its earlier self had sent, which another device had replaced: that hid the new one until the next whole sync |
 | 109 | I1 | A record was written on where it had been deleted, on a device that had not cleaned it up yet. Once it had, its records showed it, but the app's read copy went on hiding it there for good |
 | 110 | I1 | A record was brought back while a clean-up forgot its fields: the records had lost its name, and the app's read copy went on showing it |
+| 111 | C7 | A deleted record was brought back while another device renamed it: its old name was written anew and beat the new one everywhere, or a clean-up forgot the new one with the deletion |
+| 112 | F4, B1 | A member said they had seen a batch, under a number no higher than that one's. The device that wrote it did not take theirs, all others did: from then on it did not show what the others wrote. The mend for 108 did that |
+| 113 | E1 | A writer who could only read for a while was asked about what they had written before. Let in again, their device made it again itself, and the question stayed: a play added on it would count twice |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

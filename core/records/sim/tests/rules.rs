@@ -535,10 +535,10 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
             });
     }
     let mut firsts = std::collections::BTreeSet::new();
-    for more in 0..8 {
+    for more in 0..16 {
         let acc = access(&[A, B, C]);
         let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
-        put(&mut a, "f", "a");
+        put(&mut a, "f", &format!("a{more}"));
         put(&mut b, "g", &format!("b{more}"));
         let of_a = a.make_checkpoint().unwrap();
         let of_b = b.make_checkpoint().unwrap();

@@ -227,6 +227,62 @@ pub struct Place {
     pub index: u32,
 }
 
+/// Where a write stands among all: its number, then a fixed tie-break
+#[derive(Clone, Copy)]
+pub struct Stamp {
+    pub num: u64,
+    pub log: u128,
+    pub n: u64,
+    pub index: u32,
+}
+
+/// Whether `a` stands before `b`
+pub fn stamp_before(a: Stamp, b: Stamp) -> bool {
+    if a.num != b.num {
+        return a.num < b.num;
+    }
+    if a.log != b.log {
+        return a.log < b.log;
+    }
+    if a.n != b.n {
+        return a.n < b.n;
+    }
+    a.index < b.index
+}
+
+/// One write as it is ranked: the stamp of its own batch, and where a deleted
+/// record brought back holds it once more, the stamp of the write it repeats
+#[derive(Clone, Copy)]
+pub struct Ranked {
+    pub own: Stamp,
+    pub repeats: bool,
+    pub first: Stamp,
+}
+
+/// The stamp a write counts by. One said to repeat a write that is not older
+/// than its own batch repeats nothing
+pub fn counts_as(w: Ranked) -> Stamp {
+    if w.repeats && w.first.num < w.own.num {
+        w.first
+    } else {
+        w.own
+    }
+}
+
+/// Whether `a` gives way to `b`: a write repeated stands right after the one it
+/// repeats, and before every write that stood after that one
+pub fn gives_way(a: Ranked, b: Ranked) -> bool {
+    let first = counts_as(a);
+    let second = counts_as(b);
+    if stamp_before(first, second) {
+        return true;
+    }
+    if stamp_before(second, first) {
+        return false;
+    }
+    stamp_before(a.own, b.own)
+}
+
 /// Whether a change written again replaces the value at `there`, which shows
 /// now: only one of its `own` log, written before it, or one that its version
 /// before this replaced too (`before`). What came meanwhile its writer had not

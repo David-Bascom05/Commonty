@@ -342,7 +342,7 @@ impl Store {
     /// Writes one batch: on this device when it returns, on the boxes at the
     /// next sync
     pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(), Error> {
-        ops.iter_mut().for_each(|o| o.time = time);
+        commonty_records::replica::stamp_time(&mut ops, time);
         self.write_again(ops)
     }
 

@@ -836,14 +836,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if shut || !self.saw_all(b, before.copied()) {
             return false;
         }
-        // it saw another under a number of this log than the one here, which was
-        // written after it: what it replaces is not that
-        let other = |c: u64| c.checked_sub(1).and_then(|n| self.held.get(&(self.log, n))).is_some_and(|v| v.len() == 1 && v[0].own && v[0].batch.num >= b.num);
-        if b.log != self.log && other(b.saw(&self.log)) {
-            return false;
-        }
-        // everything it saw that counts is applied, so replaced values are gone
-        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.upto(log)).min(self.lacking.get(log).copied().unwrap_or(u64::MAX)))
+        // everything it saw that counts is applied, so replaced values are gone.
+        // And it is numbered past that, as an honest writer's is: if not, it saw
+        // another batch under that number than the one here, from before that
+        // folder was put back. All who hold the same say the same
+        b.seen.iter().all(|(log, c)| {
+            let c = (*c).min(self.upto(log)).min(self.lacking.get(log).copied().unwrap_or(u64::MAX));
+            let head = fold.applied.get(log).copied().unwrap_or_default();
+            let last = || if head.count == c { Some(head.num) } else { self.chosen(log, c - 1).map(|h| h.batch.num) };
+            head.count >= c && (c == 0 || last().is_none_or(|num| num < b.num))
+        })
     }
 
     /// Applies every batch that can be, up to `limit` for each log
@@ -962,12 +964,30 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Writes one batch: confirmed, on disk, when this returns
     pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
-        ops.iter_mut().for_each(|o| o.time = time);
+        stamp_time(&mut ops, time);
         self.write_again(ops)
     }
 
     /// The same for changes made before: each keeps its writer's time
-    pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused> {
+    pub fn write_again(&mut self, mut ops: Vec<Op>) -> Result<u64, Refused> {
+        let mut back = self.kept_back();
+        // more than one batch takes goes before the agreement, in its own
+        while back.iter().map(size_of_op).sum::<usize>() > MOST_BATCH / 4 {
+            let mut size = 0;
+            let fits = back.iter().take_while(|o| { size += size_of_op(o); size <= MOST_BATCH / 4 }).count().max(1);
+            let part: Vec<Op> = back.drain(..fits).collect();
+            let ack = self.ack.take();
+            let done = self.write_one(part);
+            self.ack = ack.filter(|id| self.candidate.as_ref().is_some_and(|c| c.0 == *id));
+            done?;
+        }
+        // what is written now stands over it
+        back.retain(|b| !ops.iter().any(|o| o.table == b.table && o.record == b.record && o.field == b.field && o.member == b.member));
+        ops.extend(back);
+        self.write_one(ops)
+    }
+
+    fn write_one(&mut self, ops: Vec<Op>) -> Result<u64, Refused> {
         let (n, plain, batch) = self.next(ops, false)?;
         // what it replaces was not all read
         if self.broken() {
@@ -1209,13 +1229,52 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return out;
         }
         for (key, values) in cells.iter().filter(|(k, _)| &*k.field != DELETED) {
-            let others = key.kind == Kind::Counter && !key.member.starts_with(&self.log);
-            let kept: Vec<&crate::state::Value> = match key.kind {
-                _ if others => Vec::new(),
-                Kind::Both => values.iter().collect(),
-                kind => crate::state::shown(kind, values).into_iter().collect(),
-            };
-            out.extend(kept.iter().map(|v| set(table, *record, &key.field, key.kind, &key.member, Some(&v.bytes))));
+            out.extend(self.repeated(key, values));
+        }
+        out
+    }
+
+    /// What of a cell is written once more as its record is brought back: not a
+    /// new write, but one that stands where the old one stood, so what another
+    /// wrote since, not seen here, is not lost to it. A count is this log's own,
+    /// which nobody else writes
+    fn repeated(&self, key: &Key, values: &[crate::state::Value]) -> Vec<Op> {
+        let kept: Vec<&crate::state::Value> = match key.kind {
+            Kind::Counter if !key.member.starts_with(&self.log) => Vec::new(),
+            Kind::Both => values.iter().collect(),
+            kind => crate::state::shown(kind, values).into_iter().collect(),
+        };
+        let again = |v: &crate::state::Value| {
+            let mut op = set(&key.table, key.record, &key.field, key.kind, &key.member, Some(&v.bytes));
+            if key.kind != Kind::Counter {
+                let unknown = v.extra.as_ref().map_or_else(Vec::new, |e| e.unknown.clone());
+                (op.time, op.extra) = (v.time, Some(Box::new(crate::batch::Extra { first: Some(v.first()), unknown })));
+            }
+            op
+        };
+        kept.into_iter().map(again).collect()
+    }
+
+    /// What this log brought back and the checkpoint it is to agree to forgets
+    /// with the deletion: others' changes to it that came since. Written once
+    /// more before the agreement, they stay
+    fn kept_back(&self) -> Vec<Op> {
+        let Some((id, cp)) = &self.candidate else { return Vec::new() };
+        if self.ack != Some(*id) || cp.floor.is_empty() {
+            return Vec::new();
+        }
+        let under = |at: &OpRef| at.n < count(&cp.frontier, &at.log);
+        let there = checkpoint::cells_of(&cp.root, &self.seal.list_keys(), &self.pages, &self.failed);
+        let mut out = Vec::new();
+        for ((table, record), cells) in self.fold.cells.marked() {
+            let mine = |(k, v): &(Key, Vec<crate::state::Value>)| &*k.field == DELETED && k.kind == Kind::Latest && v.last().is_some_and(|v| v.bytes != [1] && v.at.log == self.log && !under(&v.at));
+            if !cells.iter().any(mine) || !there.record(&table, &record).is_empty() {
+                continue;
+            }
+            for (key, values) in cells.iter().filter(|(k, _)| &*k.field != DELETED) {
+                let lost: Vec<_> = values.iter().filter(|v| under(&v.at)).cloned().collect();
+                out.extend(self.repeated(key, &lost));
+            }
         }
         out
     }
@@ -1639,7 +1698,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                         let total = value.as_slice().try_into().map_or(0, u64::from_le_bytes);
                         value = total.saturating_sub(counts(key)).to_le_bytes().to_vec();
                     }
-                    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: v.time, creates: false, value: Some(value), replaces: Vec::new() };
+                    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: v.time, creates: false, value: Some(value), replaces: Vec::new(), extra: v.extra.clone() };
                     let record = now.record(&op.table, &op.record);
                     let exists = !record.is_empty() || saw_floor;
                     let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !v.iter().all(covers));
@@ -1653,7 +1712,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // longer told, so the person is
             now.each(|key, values| {
                 if values.iter().all(covers) && left.get(key).is_none() {
-                    unsure.push(Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: None, replaces: Vec::new() });
+                    unsure.push(Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: None, replaces: Vec::new(), extra: None });
                 }
             });
         }
@@ -1766,9 +1825,19 @@ pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> C
     out
 }
 
+/// Gives changes their writer's time; one that repeats another keeps that one's
+pub fn stamp_time(ops: &mut [Op], time: u64) {
+    ops.iter_mut().filter(|o| o.first().is_none()).for_each(|o| o.time = time);
+}
+
+/// About what a change takes in a batch
+fn size_of_op(o: &Op) -> usize {
+    256 + o.member.len() + o.value.as_ref().map_or(0, Vec::len) + o.replaces.len() * 32
+}
+
 /// A plain write of one field
 pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op {
-    Op { table: table.into(), record, field: field.into(), member: member.to_vec(), kind, time: 0, creates: false, value: value.map(<[u8]>::to_vec), replaces: Vec::new() }
+    Op { table: table.into(), record, field: field.into(), member: member.to_vec(), kind, time: 0, creates: false, value: value.map(<[u8]>::to_vec), replaces: Vec::new(), extra: None }
 }
 
 fn write_acks(base: &Base) -> Writer {

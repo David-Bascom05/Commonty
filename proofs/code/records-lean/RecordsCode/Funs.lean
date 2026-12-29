@@ -395,8 +395,86 @@ def Place.Insts.CoreMarkerCopy : core.marker.Copy Place := {
   cloneInst := Place.Insts.CoreCloneClone
 }
 
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Stamp}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 231:9-231:14
+    Visibility: public -/
+def Stamp.Insts.CoreCloneClone.clone (self : Stamp) : Result Stamp := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Stamp}]
+    Source: 'core/records/rules/src/lib.rs', lines 231:9-231:14 -/
+@[reducible]
+def Stamp.Insts.CoreCloneClone : core.clone.Clone Stamp := {
+  clone := Stamp.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Stamp}]
+    Source: 'core/records/rules/src/lib.rs', lines 231:16-231:20 -/
+@[reducible]
+def Stamp.Insts.CoreMarkerCopy : core.marker.Copy Stamp := {
+  cloneInst := Stamp.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::stamp_before]:
+    Source: 'core/records/rules/src/lib.rs', lines 240:0-251:1
+    Visibility: public -/
+def stamp_before (a : Stamp) (b : Stamp) : Result Bool := do
+  if a.num != b.num
+  then ok (a.num < b.num)
+  else
+    if a.log != b.log
+    then ok (a.log < b.log)
+    else if a.n != b.n
+         then ok (a.n < b.n)
+         else ok (a.index < b.index)
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Ranked}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 255:9-255:14
+    Visibility: public -/
+def Ranked.Insts.CoreCloneClone.clone (self : Ranked) : Result Ranked := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Ranked}]
+    Source: 'core/records/rules/src/lib.rs', lines 255:9-255:14 -/
+@[reducible]
+def Ranked.Insts.CoreCloneClone : core.clone.Clone Ranked := {
+  clone := Ranked.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Ranked}]
+    Source: 'core/records/rules/src/lib.rs', lines 255:16-255:20 -/
+@[reducible]
+def Ranked.Insts.CoreMarkerCopy : core.marker.Copy Ranked := {
+  cloneInst := Ranked.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::counts_as]:
+    Source: 'core/records/rules/src/lib.rs', lines 264:0-270:1
+    Visibility: public -/
+def counts_as (w : Ranked) : Result Stamp := do
+  if w.repeats
+  then if w.first.num < w.own.num
+       then ok w.first
+       else ok w.own
+  else ok w.own
+
+/-- [commonty_records_rules::gives_way]:
+    Source: 'core/records/rules/src/lib.rs', lines 274:0-284:1
+    Visibility: public -/
+def gives_way (a : Ranked) (b : Ranked) : Result Bool := do
+  let first ← counts_as a
+  let second ← counts_as b
+  let b1 ← stamp_before first second
+  if b1
+  then ok true
+  else
+    let b2 ← stamp_before second first
+    if b2
+    then ok false
+    else stamp_before a.own b.own
+
 /-- [commonty_records_rules::replaces_again]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 1:0-246:1
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-302:1
     Visibility: public -/
 @[rust_loop]
 def replaces_again_loop
@@ -424,7 +502,7 @@ def replaces_again_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::replaces_again]:
-    Source: 'core/records/rules/src/lib.rs', lines 234:0-246:1
+    Source: 'core/records/rules/src/lib.rs', lines 290:0-302:1
     Visibility: public -/
 def replaces_again
   (own : Std.U128) (there : Place) (before : Slice Place) : Result Bool := do
