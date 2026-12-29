@@ -1642,6 +1642,22 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
             return device.upload_picked(commonty_app_device::android::pick_files()?, to, space.as_deref());
         }
     }
+    if let commonty_app_device::files::Action::FoldersAdd {} = &action {
+        device.unlocked_here()?;
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let picked = crate::agenttest::picked(true).unwrap_or_else(|| app.dialog().file().set_title("Folders whose new files go into Files").blocking_pick_folders()
+                .unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect());
+            return commonty_app_files::watch(&device, picked);
+        }
+        #[cfg(target_os = "android")]
+        return Err("A phone has no folders to pick here".into());
+    }
+    if let commonty_app_device::files::Action::FoldersLook {} = &action {
+        commonty_app_files::look(&device);
+        return device.folders();
+    }
     if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
     if let commonty_app_device::files::Action::Sheet { ask } = &action { return commonty_app_files::sheet(&device, ask); }
     if let commonty_app_device::files::Action::Download { names } = &action {

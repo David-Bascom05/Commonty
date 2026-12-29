@@ -180,6 +180,45 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | names of the computer's files are read off the disk | each record is sealed to the device's key | `what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed` |
 | a link or an empty folder is left out and nobody knows | they are named at the end | `links_are_named_at_the_end_and_empty_folders_kept_or_named` |
 
+## Watched folders
+
+Folders of this computer whose new files go into Files by themselves
+(`app/device/src/from_folders.rs`), looked through after each unlock and every
+five minutes while unlocked. Photos and Movies share how they are looked
+through (`app/shared/take`, `watched.rs`). Computers only.
+
+- One way: nothing in a folder is changed or deleted. A file deleted there
+  stays in Files; one deleted in Files comes back only once it is changed there.
+- A folder comes in under its own name, with the folders in it. Where one was
+  renamed or moved in Files, what is new goes along: it is followed as an
+  upload's folder is.
+- A file changed on the computer is the next version of the one made from it,
+  on top of the version that was taken: what was changed in Files since stands
+  beside it.
+- Another document saved under an old name is a file of its own (`same.rs`): a
+  scanner calls each one `scan.pdf`. It is the same one when three quarters of
+  what was taken stand in it still, or, in the same file on the disk, half of
+  its lines, or when it is of a kind its program writes anew at each save
+  (Word, Excel, a drawing). In doubt there are two files.
+- Hidden files, links, a browser's unfinished downloads and what programs
+  leave for themselves stay out. A file changed in the last minute waits.
+- What the person uploads goes first. With no room the pass ends.
+- What is kept of it (`from-folders`: the folders, what was taken and where it
+  went) is sealed to the device's key and stays on this device. The page gets
+  the folders' names, never a path.
+
+| What could go wrong | What holds it | Test (`from_folders/tests.rs`) |
+|---|---|---|
+| a file in Files is written over | a new file goes beside one of its name, a changed one on the version it came from | `nothing_in_files_is_written_over_and_nothing_comes_twice`, `what_is_new_or_changed_comes_in_once_and_the_folder_is_only_read` |
+| another document under an old name takes the old one's place, or that of what it was renamed to | it is compared with what was taken | `another_document_under_an_old_name_is_a_file_of_its_own`, `a_change_is_told_from_another_document` (`same.rs`) |
+| a file comes in twice after a crash | one there of its name with the same bytes is the one | the first of these |
+| something renamed in Files comes back under its old name | the version it became is followed | `what_was_renamed_in_files_is_followed_there` |
+| Commonty's own folder is watched and comes into itself without end | it is refused, and left out inside another | `files_never_comes_into_itself_and_no_file_is_in_two_folders` |
+| a link brings in a file from elsewhere | links are not followed | `what_is_new_or_changed_comes_in_once_and_the_folder_is_only_read` |
+| half a file goes in | it waits a minute, and its size and time are compared at its end | `one_that_changes_while_it_is_read_does_not_go_in` |
+| a file is left out and nobody knows | it is named with why | `one_that_cannot_be_read_is_said_and_the_rest_come` |
+| names of the computer's files are read off the disk | sealed to the device's key | `what_is_known_is_sealed_and_goes_on_after_a_restart` |
+
 ## Opening
 
 A file's bytes come by address from the window's `photo:` scheme, a part at a

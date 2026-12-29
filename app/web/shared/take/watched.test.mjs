@@ -39,6 +39,15 @@ test("the folders, each stopped by its place, and what the last look found", asy
   assert.deepEqual(asked.slice(-2).map((a) => a[0]), ["now", "view"]);
 });
 
+test("an app that asks for it names those that did not come in", async () => {
+  const b = { folders: [], last: 5, lastSent: 0, running: false, failed: ["tax.pdf: Permission denied"] };
+  for (const which of [false, true]) {
+    const w = watched({ look: "fs", button, when: String, fail: assert.fail, stopping: String, which, ask: async () => b });
+    await w.start();
+    assert.equal(w.parts.flatMap(all).filter((e) => e.text === b.failed[0]).length, which ? 1 : 0);
+  }
+});
+
 test("a pass under way is looked at again, and no more once the page is left", async () => {
   const real = [globalThis.setTimeout, globalThis.clearTimeout];
   let waits = null, asked = 0;

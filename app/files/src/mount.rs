@@ -65,6 +65,10 @@ fn off() {
     }
 }
 
+pub(crate) fn at() -> Option<PathBuf> {
+    here().as_ref().and_then(|h| h.at.clone())
+}
+
 pub(crate) fn status() -> Value {
     match here().as_ref() {
         Some(h) => json!({ "path": h.at, "mounted": h.session.is_some(), "problem": h.problem }),

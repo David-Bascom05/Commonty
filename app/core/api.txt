@@ -794,10 +794,10 @@ crate::message: pub const FRAME_SCRIPT: &str
 crate::message: pub const FRAME_SCRIPT_HASH: &str
 crate::message: pub const MOST: usize
 crate::message: pub const MOST_PEOPLE: usize
+crate::message: pub const TOO_LARGE: &str
 crate::message: pub const WRITTEN_HERE: &str
 crate::message: pub fn after(raw: &[u8]) -> Vec<String>
 crate::message: pub fn answer_to(raw: &[u8]) -> Vec<String>
-crate::message: pub const TOO_LARGE: &str
 crate::message: pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
 crate::message: pub fn compose(from: &str, people: &People, subject: &str, date: u64, body: &str, files: &[Attached], emoji: &[Picture], called: &Called) -> Result<Vec<u8>, String>
 crate::message: pub fn count_attachments(raw: &[u8]) -> u32

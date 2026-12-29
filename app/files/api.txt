@@ -1,11 +1,13 @@
 # commonty-app-files: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Service for Files
+crate: pub fn look(device: &Device)
 crate: pub fn register()
 crate: pub fn start(device: &Device)
 crate: pub fn start_nowhere(device: &Device)
 crate: pub fn status() -> Value
 crate: pub fn stop()
 crate: pub fn switched(device: &Device)
+crate: pub fn watch(device: &Device, folders: Vec<std::path::PathBuf>) -> Result<Value, String>
 crate: pub use search::search
 crate: pub use sheets::
 crate::fs: impl Chunk

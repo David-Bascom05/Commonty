@@ -21,6 +21,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
+crate: pub mod from_folders
 crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
@@ -523,6 +524,10 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Download { names: Vec<St
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadRetry {}
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadStop {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String, space: Option<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Folders {}
+crate::files: #[derive(Deserialize)] pub enum Action :: FoldersAdd {}
+crate::files: #[derive(Deserialize)] pub enum Action :: FoldersLook {}
+crate::files: #[derive(Deserialize)] pub enum Action :: FoldersStop { at: usize }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
@@ -560,6 +565,16 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::from_folders: impl Device
+crate::from_folders: impl Device :: pub fn folders(&self) -> Result<Value, String>
+crate::from_folders: impl Device :: pub fn folders_add(&self, folders: Vec<PathBuf>, never: &[PathBuf]) -> Result<Value, String>
+crate::from_folders: impl Device :: pub fn folders_look(&self, never: &[PathBuf])
+crate::from_folders: impl Device :: pub fn folders_stop(&self, at: usize) -> Result<Value, String>
+crate::from_folders: impl Kept
+crate::from_folders: impl OfSitting for Pass
+crate::from_folders: impl Read for Whole<'_>
+crate::from_folders: impl Take for Taking<'_>
+crate::from_folders: impl Taking<'_>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>

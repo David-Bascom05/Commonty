@@ -56,6 +56,7 @@ pub mod trust;
 mod tv_lock;
 pub mod tv_page;
 pub mod tvs;
+pub mod from_folders;
 pub mod uploads;
 mod uploads_folder;
 mod uploads_list;

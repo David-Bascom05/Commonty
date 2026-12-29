@@ -575,7 +575,7 @@ pub fn run() {
             }
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
-            // gone on with (photos_import.rs); not during the walk or tests
+            // gone on with (photos_import.rs), and Files' (from_folders.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
@@ -585,6 +585,7 @@ pub fn run() {
                     device.photos_resume();
                     // device backups' schedule, and one a lock stopped (backups.rs)
                     backups::BackupsExt::backups_tick(&*device, &handle);
+                    commonty_app_files::look(&device);
                 });
             }
 

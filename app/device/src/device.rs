@@ -432,7 +432,7 @@ impl By<'_> {
     }
 
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.device.take_file_by(Some(self.app), name, false, reader)
+        self.device.take_file_by(Some(self.app), name, None, reader).map(drop)
     }
 
     // one of the app's own records, about to be written here
@@ -483,7 +483,7 @@ impl By<'_> {
     /// A new file, never a new version of one: what has the name by the time
     /// it is in, brought by a sync it waited for, stays beside it
     pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.device.take_file_by(Some(self.app), name, true, reader)
+        self.device.take_file_by(Some(self.app), name, Some(None), reader).map(drop)
     }
 }
 
@@ -1891,10 +1891,12 @@ impl Device {
     /// one step at most. A lock ends it with no file; the same file given
     /// again is not stored or sent a second time
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.take_file_by(None, name, false, reader)
+        self.take_file_by(None, name, None, reader).map(drop)
     }
 
-    fn take_file_by(&self, by: Option<&'static str>, name: &str, new: bool, reader: &mut dyn std::io::Read) -> Result<(), String> {
+    // `base`: the version it is made from, if it is to stand beside what came
+    // since; none of it for a new file
+    pub(crate) fn take_file_by(&self, by: Option<&'static str>, name: &str, base: Option<Option<commonty_storage::VersionId>>, reader: &mut dyn std::io::Read) -> Result<commonty_storage::VersionId, String> {
         use commonty_storage::client::{take_reader, take_reader_on, TakeStep};
         let sitting = self.sitting();
         let mut held = |step: &mut TakeStep<'_>| {
@@ -1918,8 +1920,8 @@ impl Device {
             })
             .map_err(commonty_storage::Error::Refused)
         };
-        let done = if new { take_reader_on(name, reader, None, &mut held) } else { take_reader(name, reader, &mut held) };
-        done.map(|_| ())
+        let done = match base { Some(base) => take_reader_on(name, reader, base, &mut held), None => take_reader(name, reader, &mut held) };
+        done
         // for lack of room outside a step (the copy it reads ahead)
         .map_err(|e| self.write_failed(e))
     }

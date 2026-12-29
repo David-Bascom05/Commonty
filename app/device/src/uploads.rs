@@ -615,7 +615,7 @@ fn too_large(d: &Device, name: &str, size: u64) -> Result<Option<Value>, String>
 }
 
 // whether the person has a file of this name with the very bytes of the one at `p`
-fn is_in(d: &Device, name: &str, p: &Path) -> bool {
+pub(crate) fn is_in(d: &Device, name: &str, p: &Path) -> bool {
     let same = || -> Option<bool> {
         let c = d.read_copy().ok()?;
         let at = crate::device::persons_file(&c, name).ok()?;
@@ -658,8 +658,9 @@ impl Read for Stream {
 }
 
 // the names there, read again now and then: another device's come in too
-struct Taken {
-    names: BTreeSet<String>,
+#[derive(Default)]
+pub(crate) struct Taken {
+    pub(crate) names: BTreeSet<String>,
     read: Option<Instant>,
     // how long that took: with very many files it is done less often
     took: Duration,
@@ -693,7 +694,7 @@ impl Taken {
         self.spaces.get_mut(space).ok_or_else(|| "locked".into())
     }
 
-    fn has(&mut self, d: &Device, name: &str) -> Result<bool, String> {
+    pub(crate) fn has(&mut self, d: &Device, name: &str) -> Result<bool, String> {
         if self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(1).max(20 * self.took)) {
             let began = Instant::now();
             self.names = names_taken(&*d.read_copy()?);
@@ -744,7 +745,7 @@ fn give(s: &Sitting) {
 }
 
 fn run(s: &Sitting) {
-    let mut taken = Taken { names: BTreeSet::new(), read: None, took: Duration::ZERO, spaces: BTreeMap::new() };
+    let mut taken = Taken::default();
     let mut told = Instant::now();
     loop {
         // the first of what is left; none: the next `go` begins again
