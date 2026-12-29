@@ -93,10 +93,11 @@ impl World {
         (d, page, recovery)
     }
     // the way in is taken away, with the week's wait where there is one
-    fn remove(&self, by: &Device, gone: &Key) {
+    fn remove(&self, by: &Device, gone: &Key) { self.remove_by(by, gone, pin()) }
+    fn remove_by(&self, by: &Device, gone: &Key, pin: Option<Zeroizing<String>>) {
         let account = by.bound().and_then(|b| b.key()).unwrap();
         self.ahead.fetch_add(ASK_EVERY + 1, Ordering::SeqCst);
-        let ask = || by.manage(&Manage::Revoke { key: hex::encode(gone), pin: pin() }).unwrap();
+        let ask = || by.manage(&Manage::Revoke { key: hex::encode(gone), pin: pin.clone() }).unwrap();
         ask();
         let ways = || { let st = self.service.lock().unwrap().state().clone(); st.signin.accounts[rules::find(&st.signin, &account).unwrap()].clone() };
         if rules::pending_of(&ways().pending, gone).is_some() {
@@ -193,15 +194,20 @@ fn a_device_that_joins_after_the_removal_reads_it_too() {
     assert_eq!(shown(&next, &page), all());
 }
 
-// the PIN is forgotten: the same device signs in another way, under a new key
+// the PIN is forgotten: the same device signs in another way, under a new key. Its old
+// entry stays until the person removes it (docs/design/accounts.md)
 #[test]
 fn the_pin_is_forgotten() {
     let w = World::new();
     let (laptop, page, _) = w.laptop();
     let was = key(&laptop);
+    let new = || Some(Zeroizing::new("246801".to_string()));
     laptop.lock(Why::Asked);
-    laptop.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: Some(Zeroizing::new("246801".into())) }).unwrap();
-    assert!(!lists(&laptop, &was), "the old key is cut off at once");
+    laptop.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: new() }).unwrap();
+    assert!(lists(&laptop, &was), "no entry goes by itself");
+    assert_eq!(shown(&laptop, &page), all());
+    w.remove_by(&laptop, &was, new());
+    assert!(!lists(&laptop, &was));
     assert_eq!(shown(&laptop, &page), all());
 }
 
