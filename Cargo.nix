@@ -583,6 +583,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-drive" = rec {
+      packageId = "commonty-drive";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-drive";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -1163,6 +1173,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sim" = rec {
+      packageId = "commonty-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -1217,6 +1237,16 @@ rec {
       packageId = "commonty-storage-net";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-storage-net";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-storage-sim" = rec {
+      packageId = "commonty-storage-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-storage-sim";
       };
 
       # Debug support which might change between releases.
@@ -9666,6 +9696,55 @@ rec {
         ];
 
       };
+      "commonty-drive" = rec {
+        crateName = "commonty-drive";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/drive; };
+        libName = "commonty_drive";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-feed" = rec {
         crateName = "commonty-feed";
         version = "0.1.0";
@@ -12148,6 +12227,14 @@ rec {
         ];
 
       };
+      "commonty-sim" = rec {
+        crateName = "commonty-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sim; };
+        libName = "commonty_sim";
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -12538,6 +12625,44 @@ rec {
           "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
         };
         resolvedDefaultFeatures = [ "home-loss-protection" ];
+      };
+      "commonty-storage-sim" = rec {
+        crateName = "commonty-storage-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/sim; };
+        libName = "commonty_storage_sim";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
+            name = "commonty-sim";
+            packageId = "commonty-sim";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
       };
       "commonty-transport" = rec {
         crateName = "commonty-transport";

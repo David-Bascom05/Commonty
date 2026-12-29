@@ -764,6 +764,7 @@ crate::client: pub use direct::
 crate::client: pub use missing::
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
+crate::client: pub use seen::FolderMove
 crate::client: pub use take::
 crate::client: pub use upload::
 crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read
@@ -961,6 +962,20 @@ crate::client::recovery_client: impl Client :: pub fn verify_recovery_ciphertext
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_sample(&self, limit:usize) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_synthetic(&self) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Record
+crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove
+crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub from: String
+crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub now: VersionId
+crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub to: String
+crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub was: VersionId
+crate::client::seen: impl Client
+crate::client::seen: impl Client :: pub fn became(&self, was: VersionId) -> Option<VersionId>
+crate::client::seen: impl Client :: pub fn delete_folder_entry(&mut self, path: &str) -> Result<bool, Error>
+crate::client::seen: impl Client :: pub fn delete_seen(&mut self, seen: VersionId) -> Result<bool, Error>
+crate::client::seen: impl Client :: pub fn get_seen(&self, seen: VersionId) -> Result<Option<Vec<u8>>, Error>
+crate::client::seen: impl Client :: pub fn put_seen(&mut self, name: &str, reader: impl Read, seen: Option<VersionId>) -> Result<VersionId, Error>
+crate::client::seen: impl Client :: pub fn rename_folder_seen(&mut self, from: &str, to: &str, seen: &[VersionId]) -> Result<Option<Vec<FolderMove>>, Error>
+crate::client::seen: impl Client :: pub fn rename_seen(&mut self, seen: VersionId, to: &str, over: Option<VersionId>) -> Result<Option<VersionId>, Error>
+crate::client::seen: impl Client :: pub fn version_at(&self, name: &str) -> Option<VersionId>
 crate::client::take: pub const STEP: usize
 crate::client::take: pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result<VersionId, Error>
 crate::client::take: pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, held: &mut Held<'_>) -> Result<VersionId, Error>

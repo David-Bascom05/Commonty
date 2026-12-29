@@ -36,6 +36,9 @@ use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
 pub(crate) use drive::is_folder_entry;
+#[path = "seen.rs"]
+mod seen;
+pub use seen::FolderMove;
 #[path = "backup.rs"]
 mod backup;
 pub use backup::{
@@ -4352,7 +4355,7 @@ impl Client {
             parent,
             content,
             size,
-            time: if let Base::Late(made) = base { made } else { self.now() },
+            time: self.time_for(path, parent, base),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
