@@ -21,6 +21,7 @@
 mod away;
 #[cfg(target_os = "linux")]
 mod phone;
+mod chats;
 mod shared;
 
 use crate::services::prelude::*;
@@ -213,6 +214,13 @@ fn loses(at: &Path, device: &str) {
     for e in std::fs::read_dir(at).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("home-")) {
         std::fs::remove_dir_all(e.path()).unwrap();
     }
+}
+
+/// Devices of several people in this very process, one test at a time: a lock
+/// of any takes away the order of Git's records that another set (order::forget)
+static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn here() -> std::sync::MutexGuard<'static, ()> {
+    HERE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// `play` once for every test that looks at it, also when it fails

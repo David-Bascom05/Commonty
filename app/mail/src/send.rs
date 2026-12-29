@@ -225,7 +225,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let of = drafts::content(l.to, l.cc, l.bcc, l.subject, l.body, &files);
     // a time it had is over: it goes now
     later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
-    if let Err(e) = drafts::wait(d, &draft.id, &of) {
+    let noted = drafts::wait(d, &draft.id, &of, l.confirm);
+    if let Err(e) = &noted {
         eprintln!("mail: that a draft waits is not written down: {e}");
     }
     let went = go(d, l, Some((&of, false)), Some(draft), false);
@@ -233,6 +234,10 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     if matches!(went, Ok(Sent::Later | Sent::Full)) && matches!(drafts::says(d, &draft.id, &of), Ok(false)) {
         drafts::settled(d, &draft.id, &of);
         return Err("The mail service did not answer: not sent".into());
+    }
+    // nor does what is not known to wait: the person is told, not promised
+    if let (Ok(Sent::Later | Sent::Full), Err(e)) = (&went, &noted) {
+        return Err(format!("The mail service did not answer: not sent. That it waits could not be saved here: {e}"));
     }
     settle(d, draft, &of, &went);
     went
@@ -327,7 +332,7 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
     let (mut sent, mut waiting, mut problems) = (0, 0, Vec::new());
     let mut heard = true;
     for id in drafts::waiting(d)? {
-        if !heard || sent > 0 || but.contains(&id) {
+        if !heard || sent > 0 || but.contains(&id) || drafts::undo_stands(d, &id) {
             waiting += 1;
             continue;
         }
@@ -353,7 +358,14 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
         let timed = later::sent_at(d, &draft.id, &of);
         let confirm = timed.clone().map(|t| t.1).unwrap_or_default();
         let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &confirm, files: &files };
-        let went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        let mut went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        // the person said so when they pressed Send
+        if let Ok(Sent::Aliases(whose)) = &went {
+            if drafts::confirmed(d, &draft.id, whose) {
+                let confirm = confirm.iter().chain(whose).map(|(a, w)| (a.clone(), w.clone())).collect();
+                went = go(d, &Letter { confirm: &confirm, ..letter }, Some((&of, true)), Some(&draft), false);
+            }
+        }
         // it did not go for a reason the person has to see: not by itself again
         if timed.is_some() && matches!(went, Ok(Sent::Aliases(_)) | Err(_)) {
             later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));

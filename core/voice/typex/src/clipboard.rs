@@ -348,7 +348,7 @@ mod tests {
         // far from a real session's, and from those of tests/x11.rs
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let name = format!(":{}", 50_000 + (std::process::id() % 1500) * 8 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-        let s = Server(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"), name);
+        let s = Server(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path (Ubuntu: xvfb)"), name);
         let end = Instant::now() + Duration::from_secs(120);
         while Typer::open(Some(&s.1)).is_err() {
             assert!(Instant::now() < end, "Xvfb did not open in two minutes");

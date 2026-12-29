@@ -6,7 +6,8 @@
 // notifications"), seldom and mostly on a busy machine. So nothing is done
 // while sizes are told: `act(entries)` comes with the next frame, once for all
 // that was told by then, and a watch begins with a frame too, where `act` comes
-// before anything is drawn. Of an entry only `target` is sure to be there.
+// before anything is drawn. `act` is in a frame already: what it draws, it
+// draws there, as a frame asked for in it comes one later. Of an entry only `target` is sure to be there.
 //   const w = watchSizes(act); w.observe(e); w.unobserve(e); w.disconnect();
 "use strict";
 

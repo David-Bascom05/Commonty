@@ -409,6 +409,29 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
 }
 
 #[test]
+fn the_shortcuts_thread_of_a_sitting_that_is_over_leaves_the_next_ones_recording_alone() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let (id, before) = (device_id(&d).unwrap(), sitting(&d).unwrap());
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    hears(&d, 1, Arc::new(Hears(|| {})));
+    let run = begin_as(&d, Kind::Meeting);
+    // it comes to its end only now: it slept, or waited for a key
+    #[cfg(target_os = "linux")]
+    x11::run(&before);
+    #[cfg(target_os = "macos")]
+    mac::run(&before);
+    #[cfg(windows)]
+    windows::run(&before);
+    // nor does a key let go that late end it, though both are the first of their sitting
+    let mut chord = Dictator::holding(run, None);
+    chord.edge_at(&mut host::Hosted { sitting: &before, id: &id, platform: &mut Nowhere, typist: None, spoken: None }, Edge::Up, std::time::Duration::from_secs(2));
+    assert_eq!(ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().map(|t| t.contains("Good morning.")), Some(true));
+}
+
+#[test]
 fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_offered() {
     let tmp = tempfile::tempdir().unwrap();
     let there = Arc::new(std::sync::atomic::AtomicBool::new(false));

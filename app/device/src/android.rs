@@ -527,6 +527,11 @@ pub fn memory() -> Option<u64> {
     call("memory", "").ok()?["total"].as_u64()
 }
 
+/// The phone says its memory is short
+pub fn memory_short() -> bool {
+    call("memory", "").ok().is_some_and(|v| v["short"] == true)
+}
+
 /// On a network that counts what it carries
 pub fn metered() -> bool {
     call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)

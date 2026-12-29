@@ -134,7 +134,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       for (const w of all.wide) lefts.push(lefts[lefts.length - 1] + Math.round(w * 9.6 + 26));
       const notes = all.notes.length ? [el("div", { className: "pv-notes", tabIndex: 0, role: "note" }, ...all.notes.map(([said, text]) => el("div", { className: said, text })))] : [];
       body.replaceChildren(...notes, box);
-      looks = watchSizes(later);
+      looks = watchSizes(() => draw());
       looks.observe(box);
       const whole = count(all.rows, "row", "rows") + (all.shown < all.rows ? `, the first ${all.shown.toLocaleString("en")} shown` : "");
       if (!all.count) {

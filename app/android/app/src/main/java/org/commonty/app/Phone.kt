@@ -728,7 +728,7 @@ object Phone {
     fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val info = android.app.ActivityManager.MemoryInfo()
         context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
-        return JSONObject().put("total", info.totalMem).toString()
+        return JSONObject().put("total", info.totalMem).put("short", info.lowMemory).toString()
     }
 
     // The update Rust checked against the release key, waiting to be put in
