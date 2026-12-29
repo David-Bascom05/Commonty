@@ -5,7 +5,8 @@
 // machine is. So: the pages Monty's tours go through, one after the other as
 // the walk's MontyToursAll does, after the end of a tour, with answers that
 // come late, on a processor slowed as Chromium can, and in windows whose size
-// changes: no error of the page.
+// changes: no error of the page. And a press in the moment a size changes, before
+// the browser has told it, goes where it would have gone after.
 //   node sizes.mjs <app/web> <chromium>
 // The app's own page with made-up answers; nothing is asked of any network.
 import { browser, page, serve } from "./corner.mjs";
@@ -107,6 +108,38 @@ await Promise.all([[1280, 800], [1000, 640], [390, 844]].map(async ([width, heig
     return JSON.stringify(out);
   })()`);
   if (over !== "[0,0,0,0]") failed.push(`${width}x${height}: lines past a terminal's edge two frames after its size changed, at its first and three later sizes: ${over}`);
+  // a press in the same moment as a new size: a photo is zoomed at the place
+  // pressed, and a PDF goes to the page asked for and stays there
+  const pressed = JSON.parse(await p.run(`(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), out = {};
+    const box = document.createElement("div"); box.style.cssText = "position: fixed; inset: 0 auto auto 0; width: 380px; height: 500px; display: grid; z-index: 9";
+    document.body.append(box);
+    const { viewer } = await import("./shared/photo/viewer.js");
+    const c = Object.assign(document.createElement("canvas"), { width: 1600, height: 1000 }), img = new Image(); c.getContext("2d").fillRect(0, 0, 1600, 1000); img.src = c.toDataURL(); await img.decode();
+    const v = viewer({ actions: [], step() {}, again: async () => null, original: async () => null, letGo() {} }); v.root.style.cssText = "position: absolute; inset: 0"; box.append(v.root);
+    await wait(100);
+    const spot = async (late) => {
+      box.style.width = "380px"; v.show("a" + late, img.cloneNode(), { w: 1600, h: 1000 }); await wait(150);
+      box.style.width = "240px"; if (late) await wait(150);
+      const r = v.stage.getBoundingClientRect(), x = r.left + r.width * 0.7, y = r.top + r.height / 2;
+      v.stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: x, clientY: y })); await wait(150);
+      const b = v.stage.querySelector(".ph-pic").getBoundingClientRect(); return Math.round((x - b.left) / b.width * 100);
+    };
+    out.photo = [await spot(false), await spot(true)]; v.leave(); box.replaceChildren();
+    const { mountPdf } = await import("./shared/pdf/pdf.js"), pages = Array.from({ length: 9 }, () => ({ w: 595, h: 842 }));
+    const pdf = mountPdf(box, { session: "s", title: "lease", call: async (a) => (a.do === "info" ? { pages } : { lines: [], links: [], marks: [], fields: [], contents: [] }) });
+    await wait(400);
+    const field = box.querySelector(".pdfv-where input");
+    out.pdf = [];
+    for (const [width, page] of [[260, 6], [380, 3]]) {
+      box.style.width = width + "px"; field.focus(); field.value = page; field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); field.blur();
+      await wait(300); out.pdf.push(page, Number(field.value));
+    }
+    pdf.close?.(); box.remove();
+    return JSON.stringify(out);
+  })()`));
+  if (Math.abs(pressed.photo[0] - pressed.photo[1]) > 1) failed.push(`${width}x${height}: a photo pressed as its size changed is zoomed at ${pressed.photo[0]} % of its width, not at ${pressed.photo[1]} %`);
+  if (pressed.pdf.join() !== "6,6,3,3") failed.push(`${width}x${height}: a PDF's pages asked for as its size changed, and where it is then: ${pressed.pdf}`);
 }));
 for (const f of failed) console.error(`NOT SO: ${f}`);
 if (!failed.length) console.log(`${STOPS.length} pages on a quick and a slowed machine, in windows whose size changes: sizes are told without an error`);

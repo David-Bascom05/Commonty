@@ -49,7 +49,7 @@ crate::photos: impl OfSitting for Read
 crate::photos: impl PhotosExt for Device
 crate::photos: impl Store<'_>
 crate::photos: impl<'a> Sending<'a>
-crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
+crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device, waited_for: bool) -> Sending<'a>
 crate::photos: pub enum Bring
 crate::photos: pub enum Bring :: Big(Picked, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
@@ -76,7 +76,7 @@ crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result
 crate::photos: pub trait PhotosExt :: fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
-crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
+crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>, waited_for: bool) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_prefetch(&self, action: &Value)

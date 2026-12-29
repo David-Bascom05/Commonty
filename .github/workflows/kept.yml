@@ -1,7 +1,7 @@
 # What takes minutes to build and changes only with a lock file, kept in
 # main's cache for every run: the few parts of the VM tests' machines
-# (tests/kept.nix), the outside crates of os.yml's checks and the translator's
-# ONNX Runtime. GitHub lets no
+# (tests/kept.nix), the outside crates of os.yml's checks, the AI engine's C
+# and C++ and the translator's ONNX Runtime. GitHub lets no
 # branch write what main's runs saved
 name: kept
 on:
@@ -11,6 +11,8 @@ on:
       - flake.lock
       - Cargo.nix
       - core/rust.nix
+      - core/ai/engine/native/**
+      - core/ai/engine/vendor/**
       - tests/kept.nix
       - core/translate/native/listen.nix
       - core/translate/native/onnxruntime/**

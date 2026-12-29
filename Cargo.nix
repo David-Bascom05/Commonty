@@ -8638,6 +8638,10 @@ rec {
             packageId = "commonty-pages-engine";
           }
           {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

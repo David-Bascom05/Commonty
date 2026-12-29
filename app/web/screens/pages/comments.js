@@ -5,14 +5,16 @@
 
 import { el } from "../../kit/dom.js";
 import { place } from "../../shared/editor/code.js";
+import { namedIn, offers, parts } from "./names.js";
 import { near } from "./words.js";
 
 // where the panel lies over the page (pages.css)
 const over = matchMedia("(max-width: 1100px)");
 const words = (b) => b.text?.trim() || b.title || b.name || "A line without words";
 
-// `who`: writers.js
-export function comments({ ask, fail, flush, who: writers }) {
+// `who`: writers.js. able(page): a promise of the people who can open it, [{ key, name, me }].
+// used(): the emoji chosen last
+export function comments({ ask, fail, flush, who: writers, able = async () => [], used = () => [] }) {
   const nameOf = (r) => (r.mine ? "You" : writers.device(r.device)?.name ?? "Someone else");
   let which = "all"; // those shown: all, open, resolved, or { by } a person
   let shown = null; // the panel: { v, el, draw }
@@ -72,7 +74,7 @@ export function comments({ ask, fail, flush, who: writers }) {
     if (!v.presses) { v.presses = true; v.ed.body.addEventListener("click", () => pressed(v)); v.ed.body.addEventListener("input", () => again(v)); painted(v); }
     mark(v);
     if (shown?.v === v && shown.el.isConnected) shown.draw();
-    const others = v.threads.flatMap((t) => t.replies).filter((r) => !r.mine).map((r) => String(r.device));
+    const others = v.threads.flatMap((t) => t.replies).flatMap((r) => [...(r.mine ? [] : [String(r.device)]), ...(r.signs ?? []).flatMap((s) => s.devices)]);
     if (others.length) writers.load(v.mirror.id, { devices: others }).then((some) => { if (some && shown?.v === v && shown.el.isConnected) shown.draw(); });
   }
 
@@ -96,6 +98,11 @@ export function comments({ ask, fail, flush, who: writers }) {
         v.ed.focusAt(id, to?.()?.[1] ?? "end");
       } });
     };
+    // asked once, when the first "@" is typed; with no answer nobody is offered
+    let known = null;
+    const people = () => (known ??= able(page).catch(() => { known = null; return []; }));
+    // what goes with the words: whom they name. (A comment waits for no answer from elsewhere)
+    const saying = async (text) => { const on = text.includes("@") ? namedIn(text, await Promise.race([people(), new Promise((r) => setTimeout(r, 1500, []))])) : undefined; return { text, ...(on ? { people: on } : {}) }; };
     const fresh = el("c-field", { label: "New comment", placeholder: "Add a comment…", bare: true, lines: 3, maxlength: 10000 });
     const about = el("div", { className: "cabout" });
     const drawAbout = () => about.replaceChildren(...(block ? [quote(block, words_?.words, () => Object.values(chosen())), el("c-iconbutton", { icon: "x", size: "small", label: "Comment on the page instead", onclick: () => { block = null; drawAbout(); fresh.focus(); } })] : []));
@@ -107,18 +114,27 @@ export function comments({ ask, fail, flush, who: writers }) {
       const key = `${t.id} ${r.name}`, who = el("div", { className: "cwho" }, el("span", { className: "cface", ariaHidden: "true", text: [...nameOf(r)][0].toUpperCase() }), el("b", { text: nameOf(r) }),
         el("span", { className: "cat", text: `${new Date(r.at).toLocaleString()}${r.edited ? " (edited)" : ""}`, title: r.edited ? `Edited ${new Date(r.edited).toLocaleString()}` : "" }));
       const box = el("div", { className: "cmsg", dataset: { reply: r.name ?? "" } }, who);
-      const words = el("span", { className: "ctext", text: r.text });
+      const words = el("span", { className: "ctext" }, ...parts(r.text, r.people).map((p) => (p.name ? el("span", { className: "cnamed", text: p.text }) : p.text)));
+      // the emoji under it: who put each there, and a press puts one's own there or takes it away
+      const react = (sign, on) => done({ do: "comment_react", thread: t.id, reply: r.key, sign, on });
+      const byWhom = (s) => [...new Set([...(s.mine ? ["You"] : []), ...s.devices.map((d) => writers.device(d)).filter((w) => !w?.me).map((w) => w?.name ?? "Someone else")])];
+      const signs = el("div", { className: "csigns", hidden: !r.signs?.length }, ...(r.signs ?? []).map((s) => {
+        const by = byWhom(s), n = Math.max(1, by.length);
+        return el("button", { type: "button", className: "csign", ariaPressed: String(s.mine), title: by.join(", "), ariaLabel: `${s.sign} ${n}: ${by.join(", ")}`, onclick: () => react(s.sign, !s.mine) }, s.sign, el("b", { text: String(n) })); // a pill that is on or off
+      }));
+      const add = r.key && el("c-iconbutton", { className: "cadd", icon: "smile", size: "small", label: "Add a reaction", popup: "dialog", onclick: () => import("../../shared/emoji/picker.js").then((m) => m.pickEmoji({ anchor: add, used, what: "Reaction", choose: (sign) => react(sign, true) })).catch(fail) });
       const change = (text) => {
         const field = el("c-field", { label: "Edit comment", bare: true, lines: 2, maxlength: 10000, value: text, oninput: () => changing.set(key, field.value) });
-        const stop = () => { changing.delete(key); box.replaceChildren(who, words); };
-        const save = () => { if (field.value.trim()) done({ do: "comment_edit", thread: t.id, reply: r.name, text: field.value }, () => changing.delete(key)); };
+        const stop = () => { changing.delete(key); box.replaceChildren(who, words, signs); };
+        const save = async () => { if (field.value.trim()) done({ do: "comment_edit", thread: t.id, reply: r.name, ...await saying(field.value) }, () => changing.delete(key)); };
         changing.set(key, text);
         box.replaceChildren(who, el("div", { className: "cedit", onkeydown: (e) => {
           if (e.key === "Escape") { e.stopPropagation(); stop(); }
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
-        } }, field, el("div", { className: "cdo" }, el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: stop }), el("c-button", { label: "Save", variant: "secondary", size: "small", onclick: save }))));
+        } }, offers(field, people), el("div", { className: "cdo" }, el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: stop }), el("c-button", { label: "Save", variant: "secondary", size: "small", onclick: save }))));
         return field;
       };
+      if (add) who.append(add);
       if (r.name) {
         const more = el("c-iconbutton", { className: "cmore", icon: "more", size: "small", label: "Comment", popup: "menu", onclick: () => import("../../kit/menu.js").then((m) => m.menu(more, [
           r.mine && { label: "Edit", icon: "pen", onpick: () => change(r.text).focus() },
@@ -126,7 +142,7 @@ export function comments({ ask, fail, flush, who: writers }) {
             onyes: async () => { if (!await done({ do: "comment_delete", thread: t.id, reply: r.name })) throw new Error("not deleted"); } })).catch(fail) }].filter(Boolean), { label: "Comment" })).catch(fail) });
         who.append(more);
       }
-      box.append(words);
+      box.append(words, signs);
       if (changing.has(key)) change(changing.get(key));
       return box;
     };
@@ -134,8 +150,8 @@ export function comments({ ask, fail, flush, who: writers }) {
       const answer = el("c-field", { label: "Reply", placeholder: "Reply…", bare: true, lines: 2, maxlength: 10000 });
       return el("section", { className: `cthread${t.resolved ? " resolved" : ""}`, dataset: { thread: t.id } }, t.block ? quote(t.block, t.words, () => now(v, t)) : null,
         ...t.replies.map((r) => said(t, r)),
-        t.resolved ? el("div", { className: "cdo" }, settle(t)) : el("div", { className: "creply" }, answer, el("div", { className: "cdo" }, settle(t), el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
-          if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
+        t.resolved ? el("div", { className: "cdo" }, settle(t)) : el("div", { className: "creply" }, offers(answer, people), el("div", { className: "cdo" }, settle(t), el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: async () => {
+          if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, ...await saying(answer.value) }, () => { answer.value = ""; });
         } }))));
     };
     // all of them, the open ones, those that are done, or those a person wrote in
@@ -160,8 +176,8 @@ export function comments({ ask, fail, flush, who: writers }) {
     };
     const box = el("aside", { className: "cpanel", ariaLabel: "Comments", onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } } },
       el("div", { className: "chead" }, el("h2", { text: "Comments" }), show, el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Close comments", onclick: shut })),
-      el("div", { className: "cnew" }, about, fresh, el("c-button", { label: "Comment", variant: "secondary", size: "small", onclick: async () => {
-        if (!fresh.value.trim() || !await done({ do: "comment_add", text: fresh.value, ...(block ? { block, ...chosen() } : {}) })) return;
+      el("div", { className: "cnew" }, about, offers(fresh, people), el("c-button", { label: "Comment", variant: "secondary", size: "small", onclick: async () => {
+        if (!fresh.value.trim() || !await done({ do: "comment_add", ...await saying(fresh.value), ...(block ? { block, ...chosen() } : {}) })) return;
         fresh.value = "";
         block = null;
         drawAbout();

@@ -9,6 +9,8 @@ rust-version = "1.92"
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+# who is named in a comment is told of it (tell.rs)
+commonty-shared-notify = { path = "../shared/notify" }
 # the engine behind our types, and what the window's `pages` command does with it (pages.rs)
 commonty-pages-engine = { path = "../../core/pages/engine" }
 commonty-pages-core = { path = "../../core/pages/core" }

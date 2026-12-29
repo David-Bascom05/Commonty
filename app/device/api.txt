@@ -23,6 +23,7 @@ crate: pub mod files
 crate: pub mod files_open
 crate: pub mod given
 crate: pub mod guest_words
+crate: pub mod held
 crate: pub mod here
 crate: pub mod hooks
 crate: pub mod invites
@@ -605,6 +606,17 @@ crate::given: pub fn an_apps(name: &str) -> bool
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
+crate::held: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where
+crate::held: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where :: Here
+crate::held: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where :: Storage
+crate::held: impl Device
+crate::held: impl Device :: pub fn room_twice(&self, size: u64) -> bool
+crate::held: impl Opens for Account
+crate::held: impl Saves
+crate::held: impl Saves :: pub fn add_file(&self, name: &str, size: Option<u64>, from: &mut dyn Read) -> Result<Where, String>
+crate::held: impl Saves :: pub fn on_boxes(&self, names: &[String], most: std::time::Duration) -> Result<(), String>
+crate::held: impl Saves :: pub fn waits_for_room(&self) -> bool
+crate::held: impl Saves :: pub fn without_room<T>(&self, f: impl FnOnce() -> T) -> T
 crate::here: #[cfg(any(test, feature = "testing"))] pub static MOBILE: Mutex<Vec<PathBuf>>
 crate::here: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub enum Waits
 crate::here: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub enum Waits :: Boxes
@@ -760,20 +772,24 @@ crate::kept: impl KeptFiles :: pub fn give_now(&self, d: &Device)
 crate::kept: impl KeptFiles :: pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String>
 crate::kept: impl KeptFiles :: pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn list(&self) -> Result<Vec<PathBuf>, Error>
-crate::kept: impl KeptFiles :: pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String>
-crate::kept: impl KeptFiles :: pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String>
+crate::kept: impl KeptFiles :: pub fn name_of(&self, id: &str, key: impl Opens + 'static) -> Result<String, String>
+crate::kept: impl KeptFiles :: pub fn open(&self, path: &str, key: impl Opens + 'static) -> Result<Option<impl Read>, String>
+crate::kept: impl KeptFiles :: pub fn range(&self, path: &str, key: impl Opens + 'static, offset: u64, len: u64) -> Result<Option<Vec<u8>>, String>
 crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
 crate::kept: impl KeptFiles :: pub fn sent(&self, path: &str, done: &Result<(), String>)
 crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
 crate::kept: impl KeptFiles :: pub fn tidy(&self)
 crate::kept: impl KeptFiles :: pub fn why(&self, path: &str) -> Option<String>
+crate::kept: impl Opens for Arc<dyn DeviceKey>
 crate::kept: impl Read for Kept
 crate::kept: pub struct KeptFiles
 crate::kept: pub struct KeptFiles :: pub app: &'static str
 crate::kept: pub struct KeptFiles :: pub dir: PathBuf
 crate::kept: pub struct KeptFiles :: pub id: Id
-crate::kept: pub type Id = fn(&str) -> Option<&str>
+crate::kept: pub trait Opens: Send
+crate::kept: pub trait Opens: Send :: fn opens(&self, sealed: &[u8]) -> Result<Vec<u8>, commonty_storage::Error>
+crate::kept: pub type Id = fn(&str) -> Option<String>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
@@ -1103,7 +1119,7 @@ crate::saves: impl Held
 crate::saves: impl Kept
 crate::saves: impl Of
 crate::saves: impl Saves
-crate::saves: impl Saves :: pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String>
+crate::saves: impl Saves :: pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String>
 crate::saves: impl Saves :: pub fn delete(&self, name: &str) -> Result<(), String>
 crate::saves: impl Saves :: pub fn grow(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn here(&self, prefix: &str) -> Result<BTreeSet<String>, String>
@@ -1111,6 +1127,7 @@ crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) ->
 crate::saves: impl Saves :: pub fn kept(&self, name: &str) -> Result<Option<Option<Vec<u8>>>, String>
 crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
+crate::saves: impl Saves :: pub fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String>
 crate::saves: impl Saves :: pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String>
 crate::saves: impl Saves :: pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String>
 crate::saves: impl Saves :: pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
@@ -1123,6 +1140,7 @@ crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Opt
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self, name: Option<&str>) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String>
 crate::saves: impl Saves :: pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String>
+crate::saves: impl Saves :: pub fn stands(&self, name: &str) -> Result<bool, String>
 crate::saves: impl Saves :: pub fn update<T: Mergeable + Send + Sync + 'static>(&self, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String>
 crate::saves: impl Saves :: pub fn update_here(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
@@ -1330,6 +1348,7 @@ crate::testing: impl Authenticator for Plugged
 crate::testing: impl Drop for Held
 crate::testing: impl Slow
 crate::testing: impl Slow :: pub fn asked(&self) -> usize
+crate::testing: impl Slow :: pub fn back(&self)
 crate::testing: impl Slow :: pub fn each(&self, ms: u64)
 crate::testing: impl Slow :: pub fn halve(&self, on: bool)
 crate::testing: impl Slow :: pub fn hold(&self)

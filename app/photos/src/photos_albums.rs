@@ -413,6 +413,9 @@ impl PhotosAlbumsExt for Device {
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
+        // one added just now goes up first
+        let names: Vec<String> = items.iter().flat_map(album::files).collect();
+        self.saves("photos").on_boxes(&names, std::time::Duration::from_secs(300))?;
         // files from before chunk keys get them first, the client held only
         // between the steps, one change of an album at a time; a photo without
         // a half has nothing to send
