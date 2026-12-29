@@ -252,10 +252,15 @@
   `~k:<id>` says that somebody said yes, and `access/mine` says it with the
   record (`accepted`), so no device asks for it. The change is then made by
   the first device of someone who may (`access_take_in`), which checks both
-  signatures and that the person neither came nor went since: the service's
-  word takes nobody in. `/v1/info` says `invitations`; the record's form is
+  signatures and that nothing was taken from the person since: the service's
+  word takes nobody in. A signature counts while its way speaks for them: with
+  the person's gone they are asked again, with the inviter's gone there is no
+  invitation. An invitation is made to the record as it stands (`Index`), and
+  anything taken from the person (a role, a grant, a place in a team) ends it. `/v1/info` says `invitations`; the record's form is
   as it was. Tests: `nobody_comes_into_an_organisation_without_their_own_yes`,
-  `a_device_takes_nobody_in_on_the_services_word`.
+  `a_device_takes_nobody_in_on_the_services_word`,
+  `an_invitation_signed_by_a_device_since_removed_is_asked_again`,
+  `nobody_comes_back_by_an_invitation_from_before_their_access_was_taken`.
 - An organisation's key is a hash of the fleet, its founder, the founding's
   sequence number and its name (`wire::org_key`): no secret exists for it,
   and it cannot be aimed at a key in use. A held name is not founded over.

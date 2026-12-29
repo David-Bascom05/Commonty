@@ -6,22 +6,25 @@
 // every device and box reads it as before.
 //
 // An invitation is one stored value under its person, with a mark under its
-// record; both go with the answer no, with the invitation withdrawn, and with
-// the change made. It runs out after `LASTS`. What the inviter and the person
-// signed is kept and handed out with it, so the device that makes the change
-// takes neither on the Worker's word.
+// record; both go with the answer no, with the invitation withdrawn, with the
+// change made, and with anything the person had in the record being taken from
+// them. It runs out after `LASTS`. What the inviter and the person signed is
+// kept and handed out with it, so the device that makes the change takes
+// neither on the Worker's word. Each counts while the way that signed it
+// speaks for them: with the inviter's gone there is no invitation, with the
+// person's gone they are asked again.
 
-use crate::orgs::{op_from, record_id, takes_back, Book, Parsed, AT_SLACK, OP_MAX};
+use crate::orgs::{op_from, record_id, takes_back, where_json, who_json, Book, Parsed, Stored, AT_SLACK, OP_MAX};
 use crate::service::{Failure, Reply, State, Writes};
 use crate::wire::{hex32, Malformed};
-use commonty_accounts_core::access::{act, allows, belongs, role_of, Access, Kind, Op, Rung, Where, Who};
+use commonty_accounts_core::access::{act, allows, belongs, level, role_of, same_where, same_who, Access, Grant, Kind, Op, Rung, Where, Who};
 use commonty_accounts_core::log::{self, Key};
 use commonty_accounts_core::signin;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const STEP_DOMAIN: &[u8] = b"commonty access invitation v1\n";
 pub const READ_DOMAIN: &[u8] = b"commonty access invitations v1\n";
@@ -56,7 +59,7 @@ pub enum Say {
 /// The bytes a way signs for `say`. `op` is the change as its text, `since`
 /// the time of the invitation answered or withdrawn, so a yes is to one
 /// invitation and to nothing sent after it. In a new one it is how many
-/// changes the record had: it is good for nobody who went or came since
+/// changes the record had: it is good for nobody something was taken from since
 #[allow(clippy::too_many_arguments)]
 pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &Key, at: u64) -> Vec<u8> {
     let mut b = STEP_DOMAIN.to_vec();
@@ -119,9 +122,20 @@ impl Invitation {
         now > self.at.saturating_add(LASTS)
     }
 
-    /// Whether the inviter signed it with a way that speaks for them in `st`,
-    /// and the person their yes, if there is one
-    pub fn checks(&self, owner: &Key, st: &State, record: &Key, person: &Key) -> bool {
+    // as it counts now: `None` once it ran out or its inviter's way speaks for
+    // them no more, and without a yes whose way does not
+    fn counts(mut self, st: &State, person: &Key, now: u64) -> Option<Invitation> {
+        let speaks = |account: &Key, s: &Said| hex32(&s.by).is_ok_and(|by| signin::speaker_ok(&st.signin, &st.names, account, &by));
+        if self.over(now) || !hex32(&self.account).is_ok_and(|a| speaks(&a, &self.said)) {
+            return None;
+        }
+        self.yes = self.yes.filter(|y| speaks(person, y));
+        Some(self)
+    }
+
+    /// The invitation if its inviter signed it with a way that speaks for them
+    /// in `st`, with the yes if the person signed that so
+    pub fn checked(mut self, owner: &Key, st: &State, record: &Key, person: &Key) -> Option<Invitation> {
         let signed = |say, account: &Key, s: &Said, since| {
             let mut sig = [0u8; 64];
             let Ok(by) = hex32(&s.by) else { return false };
@@ -131,8 +145,12 @@ impl Invitation {
                     k.verify_strict(&step_bytes(owner, record, person, say, &self.op, since, account, &by, s.at), &Signature::from_bytes(&sig)).is_ok()
                 })
         };
-        hex32(&self.account).is_ok_and(|a| signed(Say::Invite, &a, &self.said, self.since))
-            && self.yes.as_ref().is_none_or(|y| signed(Say::Accept, person, y, self.at))
+        if !hex32(&self.account).is_ok_and(|a| signed(Say::Invite, &a, &self.said, self.since)) {
+            return None;
+        }
+        let yes = self.yes.as_ref().is_some_and(|y| signed(Say::Accept, person, y, self.at));
+        self.yes = self.yes.filter(|_| yes);
+        Some(self)
     }
 }
 
@@ -155,6 +173,62 @@ pub fn taken_in(a: &Access, after: &Access, op: &Op) -> Vec<Key> {
         _ => BTreeSet::new(),
     };
     named.into_iter().filter(|k| !inside(a, k) && inside(after, k)).collect()
+}
+
+/// From whom `op`, made by `by`, takes something they had in the record: a
+/// role, a grant or a lower rung of it, a place in a team. `team` says who was
+/// in one, `had` the level of the grant to the same at the same place
+pub fn taken_from(team: &dyn Fn(u64) -> Vec<Key>, had: &dyn Fn(&Grant) -> u8, by: &Key, op: &Op) -> Vec<Key> {
+    let to = |w: &Who| match w {
+        Who::Person(k) => vec![*k],
+        Who::Team(t) => team(*t),
+    };
+    match op {
+        Op::Remove(k) | Op::Part(_, k) => vec![*k],
+        Op::Leave => vec![*by],
+        Op::DropTeam(t) => team(*t),
+        Op::Ungrant(w, _) => to(w),
+        Op::Grant(g) if had(g) > level(g.rung) => to(&g.who),
+        _ => vec![],
+    }
+}
+
+/// Whether anything was taken from `person` by a change after the first
+/// `since` of a record: its invitation from then is none any more
+pub fn taken_since(changes: &[Stored], since: u64, person: &Key) -> bool {
+    let mut teams: BTreeSet<u64> = BTreeSet::new();
+    let mut grants: BTreeMap<String, u8> = BTreeMap::new();
+    let place = |w: &Who, at: &Where| format!("{}{}", who_json(w), where_json(at));
+    for (n, s) in changes.iter().enumerate() {
+        let (Ok(Parsed::Op(op)), Ok(by)) = (op_from(&s.change.op), hex32(&s.change.account)) else { continue };
+        let team = |t: u64| if teams.contains(&t) { vec![*person] } else { vec![] };
+        let had = |g: &Grant| grants.get(&place(&g.who, &g.at)).copied().unwrap_or(0);
+        let taken = taken_from(&team, &had, &by, &op).contains(person);
+        if taken && n as u64 >= since {
+            return true;
+        }
+        match &op {
+            Op::Join(t, k) if k == person => {
+                teams.insert(*t);
+            }
+            Op::Part(t, k) if k == person => {
+                teams.remove(t);
+            }
+            Op::Grant(g) => {
+                grants.insert(place(&g.who, &g.at), level(g.rung));
+            }
+            Op::Ungrant(w, at) => {
+                grants.remove(&place(w, at));
+            }
+            Op::Remove(_) | Op::Leave if taken => {
+                teams.clear();
+                let own = who_json(&Who::Person(*person)).to_string();
+                grants.retain(|k, _| !k.starts_with(&own));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 // one change and another the same, whatever their text
@@ -224,10 +298,13 @@ impl Book {
         cfg!(target_arch = "wasm32") || self.reads
     }
 
-    // the stored invitations under `keys`, or a reply that asks for them. On
-    // Cloudflare each was read for this answer and is not kept after it
-    fn invitations(&mut self, keys: &[String]) -> Result<Vec<Option<Invitation>>, Box<Reply>> {
-        Ok(self.values(keys)?.into_iter().map(|v| serde_json::from_str(&v?).ok()).collect())
+    // the invitations that count of these (record, person), or a reply that
+    // asks for them. On Cloudflare each was read for this answer and is not
+    // kept after it
+    fn invitations(&mut self, st: &State, of: &[(Key, Key)], now: u64) -> Result<Vec<Option<Invitation>>, Box<Reply>> {
+        let keys: Vec<String> = of.iter().map(|(record, person)| stored_key(person, record)).collect();
+        let kept = self.values(&keys)?;
+        Ok(of.iter().zip(kept).map(|((_, person), v)| serde_json::from_str::<Invitation>(&v?).ok()?.counts(st, person, now)).collect())
     }
 
     // which of `records` somebody said yes to and is not in yet, or a reply
@@ -283,21 +360,23 @@ impl Book {
     #[allow(clippy::too_many_arguments)]
     /// Whether everybody `op`, made by `account`, takes into an organisation said yes to it: what
     /// goes with the change made, or a reply that asks for what is stored
-    pub(crate) fn agreed(&mut self, record: &Key, kind: Kind, before: &Access, after: &Access, account: &Key, op: &Op, now: u64) -> Result<Writes, Box<Result<Reply, Failure>>> {
+    pub(crate) fn agreed(&mut self, st: &State, record: &Key, kind: Kind, before: &Access, after: &Access, account: &Key, op: &Op, now: u64) -> Result<Writes, Box<Result<Reply, Failure>>> {
         let mut w = Writes::default();
-        let new = if kind == Kind::Personal { vec![] } else { taken_in(before, after, op) };
-        let keys: Vec<String> = new.iter().map(|k| stored_key(k, record)).collect();
-        for (k, i) in new.iter().zip(self.invitations(&keys).map_err(|ask| Box::new(Ok(*ask)))?) {
-            if !i.is_some_and(|i| i.yes.is_some() && !i.over(now) && same(&i.op, op)) {
+        if kind == Kind::Personal {
+            return Ok(w);
+        }
+        let new: Vec<(Key, Key)> = taken_in(before, after, op).into_iter().map(|k| (*record, k)).collect();
+        for ((_, k), i) in new.iter().zip(self.invitations(st, &new, now).map_err(|ask| Box::new(Ok(*ask)))?) {
+            if !i.is_some_and(|i| i.yes.is_some() && same(&i.op, op)) {
                 return Err(Box::new(Err(no("NotAccepted"))));
             }
             w.uninvite(record, k);
         }
-        // out of it: an invitation from before is not one any more
-        match op {
-            Op::Remove(k) => w.uninvite(record, k),
-            Op::Leave => w.uninvite(record, account),
-            _ => {}
+        // an invitation from before something was taken from them is none any more
+        let team = |t: u64| before.teams.iter().filter(|x| x.id == t).flat_map(|x| x.people.iter().copied()).collect();
+        let had = |g: &Grant| before.grants.iter().find(|h| same_who(&h.who, &g.who) && same_where(&h.at, &g.at)).map_or(0, |h| level(h.rung));
+        for k in taken_from(&team, &had, account, op) {
+            w.uninvite(record, &k);
         }
         Ok(w)
     }
@@ -339,10 +418,11 @@ impl Book {
         let mut out = Reply::json(json!({}));
         if r.say == Say::Invite {
             let h = held.ok_or_else(|| no("NotHolder"))?;
-            let after = made(&h.access, &account, &op, now)?;
-            if r.since > h.len {
+            // to the record as it is, as a change is made to it
+            if r.since != h.len {
                 return Err(no("Index"));
             }
+            let after = made(&h.access, &account, &op, now)?;
             if h.create.kind == Kind::Personal || h.quarantined || !taken_in(&h.access, &after, &op).contains(&person) {
                 return Err(no("NotAllowed"));
             }
@@ -353,13 +433,13 @@ impl Book {
                 Ok(m) => m,
                 Err(ask) => return Ok(*ask),
             };
-            let was = match self.invitations(std::slice::from_ref(&slot)) {
+            let was = match self.invitations(st, &[(record, person)], now) {
                 Ok(mut v) => v.pop().flatten(),
                 Err(ask) => return Ok(*ask),
             };
             // asked again for the same by the same way, one still good stands,
             // its yes too
-            if was.as_ref().is_some_and(|i| same(&i.op, &op) && i.said.by == r.by && !i.over(now)) {
+            if was.as_ref().is_some_and(|i| same(&i.op, &op) && i.said.by == r.by) {
                 return Ok(self.wrote(out));
             }
             let mark = mark_key(&record, &person);
@@ -375,11 +455,11 @@ impl Book {
             out.writes.put.insert(mark, "1".into());
             return Ok(self.wrote(out));
         }
-        let was = match self.invitations(std::slice::from_ref(&slot)) {
+        let was = match self.invitations(st, &[(record, person)], now) {
             Ok(mut v) => v.pop().flatten(),
             Err(ask) => return Ok(*ask),
         };
-        let mut i = was.filter(|i| i.at == r.since && i.op == r.op && !i.over(now)).ok_or_else(|| no("NoInvitation"))?;
+        let mut i = was.filter(|i| i.at == r.since && i.op == r.op).ok_or_else(|| no("NoInvitation"))?;
         match r.say {
             Say::Accept => {
                 i.yes = Some(Said { by: r.by, at: r.at, signature: r.signature });
@@ -439,15 +519,14 @@ impl Book {
                 of.push((rec, person));
             }
         }
-        let slots: Vec<String> = of.iter().map(|(rec, person)| stored_key(person, rec)).collect();
-        let found = match self.invitations(&slots) {
+        let found = match self.invitations(st, &of, now) {
             Ok(f) => f,
             Err(ask) => return Ok(*ask),
         };
         let mut list = Vec::new();
         let mut yes = false;
         for ((rec, person), i) in of.iter().zip(found) {
-            let (Some(i), Some(ix)) = (i.filter(|i| !i.over(now)), self.index.get(rec)) else {
+            let (Some(i), Some(ix)) = (i, self.index.get(rec)) else {
                 out.writes.uninvite(rec, person);
                 continue;
             };

@@ -4,10 +4,10 @@
 // Nothing the Worker says about who may do what is taken on its word.
 
 use crate::users::{hex32, Speaker, Users};
-use commonty_accounts_core::access::{act, Access, Kind, Op};
+use commonty_accounts_core::access::{act, Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::invited::{read_bytes, step_bytes, taken_in, Invitation, Say};
+use commonty_accounts_worker::invited::{read_bytes, step_bytes, taken_in, taken_since, Invitation, Say};
 use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, op_from, page_bytes, Parsed, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
@@ -131,8 +131,8 @@ impl Users {
     }
 
     /// The invitations a record waits on, for who may invite; without a
-    /// record the account's own. Each is as its inviter signed it, and its yes
-    /// as the person did; one that is not is left out
+    /// record the account's own. Each is as its inviter signed it, else left
+    /// out, and shows a yes only as the person signed it
     pub fn access_invited(&self, record: Option<&Key>, account: &Key, by: &dyn Speaker) -> Result<Vec<Invited>, String> {
         let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
         let sig = by.sign(&read_bytes(&self.owner(), record, account, &by.public(), at));
@@ -161,13 +161,16 @@ impl Users {
                 }
                 Ok(i)
             })
-            .filter(|i| !matches!(i, Ok(i) if !i.what.checks(&self.owner(), &st, &i.record, &i.person)))
+            .filter_map(|i| {
+                let checked = |i: Invited| Some(Invited { what: i.what.clone().checked(&self.owner(), &st, &i.record, &i.person)?, ..i });
+                i.map(checked).transpose()
+            })
             .collect()
     }
 
     /// Whoever said yes to an invitation of this record is taken in, by
     /// `account`. Both signatures count, not the service's word: the inviter
-    /// may make the change now, and the person neither came nor went since.
+    /// may make the change now, and nothing was taken from the person since.
     /// How many came in; none at a service from before there were invitations
     pub fn access_take_in(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<usize, String> {
         let mut came = 0;
@@ -179,19 +182,13 @@ impl Users {
             let ch = self.access_read(record, account, by)?;
             let Ok(Parsed::Op(op)) = op_from(&i.what.op) else { continue };
             let inviter = hex32(&i.what.account)?;
-            let since = ch.changes.iter().skip(i.what.since as usize);
-            let moved = since.into_iter().any(|s| match op_from(&s.change.op) {
-                Ok(Parsed::Op(Op::Add(k, _) | Op::Remove(k))) => k == i.person,
-                Ok(Parsed::Op(Op::Leave)) => s.change.account == hex::encode(i.person),
-                _ => false,
-            });
             let after = |who: &Key| {
                 let mut a = ch.access.clone();
                 act(&mut a, who, &op, now(), &[]).ok().map(|()| a)
             };
             // it takes this person in and nobody else
             let takes = |a: &Access| taken_in(&ch.access, a, &op) == [i.person];
-            if moved || i.what.since > ch.changes.len() as u64 || after(&inviter).is_none() || !after(account).as_ref().is_some_and(takes) {
+            if i.what.since > ch.changes.len() as u64 || taken_since(&ch.changes, i.what.since, &i.person) || after(&inviter).is_none() || !after(account).as_ref().is_some_and(takes) {
                 continue;
             }
             let op: Value = serde_json::from_str(&i.what.op).map_err(|e| e.to_string())?;

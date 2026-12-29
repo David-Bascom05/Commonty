@@ -806,8 +806,13 @@ one, so the app and boxes that know it go out before the first is published.
   then Accepted, with Withdraw. A yes is to that one invitation; after it the
   first device of anybody who may add people takes them in, with its next
   sync or when it opens the page, and their keys follow. A team with somebody
-  who is not in the organisation is not given all of it. Test:
-  `an_organisation_founded_shared_with_git_only_and_left`.
+  who is not in the organisation is not given all of it. What a device signed
+  counts while it is one of theirs: with it gone, the person is asked again,
+  and an invitation of the inviter's is none any more. Anything taken from
+  the person in the organisation ends the invitation from before it too. Tests:
+  `an_organisation_founded_shared_with_git_only_and_left`,
+  `an_invitation_signed_by_a_device_since_removed_is_asked_again`,
+  `nobody_comes_back_by_an_invitation_from_before_their_access_was_taken`.
 - At an older service adding is at once, and an organisation is joined by the
   person's own yes on their side only: until then their devices
   take no part in its private network, and its game servers are asked about as

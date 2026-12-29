@@ -106,7 +106,7 @@ fn a_device_takes_nobody_in_on_the_services_word() {
     let fleet = Speaker::public(&key(200));
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
-    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - commonty_accounts_core::signin::DAY;
     local.service.lock().unwrap().set_names_key(key(77));
     let u = Users::new(Box::new(local.clone()), fleet, admins);
     u.set_names_key(Some(Speaker::public(&key(77))));
@@ -156,6 +156,55 @@ fn a_device_takes_nobody_in_on_the_services_word() {
     u.access_change(&rec, next, &boss, &way, &json!({"do": "remove", "key": hex::encode(ravi)})).unwrap();
     put(&real);
     assert_eq!(comes(), 0);
+    local.service.lock().unwrap().access.cold.remove(&slot);
+    // nor any other way of taking what they had, in a team or by themselves
+    let boss_does = |op: serde_json::Value| {
+        let (_, next) = u.access_state(&rec, &boss, &way).unwrap();
+        u.access_change(&rec, next, &boss, &way, &op).unwrap();
+    };
+    let (git, ravi_hex) = (json!({"service": "git"}), hex::encode(ravi));
+    let team = u.access_state(&rec, &boss, &way).unwrap().0.next_team;
+    boss_does(json!({"do": "addTeam", "name": "Ops"}));
+    let given = |who: &serde_json::Value, rung: &str| json!({"do": "grant", "who": who, "rung": rung, "at": git});
+    let (his_own, ops) = (json!({"person": ravi_hex}), json!({"team": team}));
+    boss_does(given(&ops, "write"));
+    let join = json!({"do": "join", "team": team, "key": ravi_hex});
+    for (give, take) in [
+        (given(&his_own, "write"), json!({"do": "ungrant", "who": his_own, "at": git})),
+        (given(&his_own, "manage"), given(&his_own, "read")),
+        (join.clone(), json!({"do": "part", "team": team, "key": ravi_hex})),
+        (join.clone(), json!({"do": "ungrant", "who": ops, "at": git})),
+        (json!({"do": "grant", "who": his_own, "rung": "write", "at": {"service": "files"}}), json!({"do": "dropTeam", "team": team})),
+    ] {
+        boss_does(give.clone());
+        let (_, next) = u.access_state(&rec, &boss, &way).unwrap();
+        u.access_invite(&rec, next, &ravi, &member, &boss, &way).unwrap();
+        u.access_answer(&u.access_invited(None, &ravi, &his).unwrap()[0], commonty_accounts_worker::invited::Say::Accept, &ravi, &his).unwrap();
+        let real = held();
+        boss_does(take.clone());
+        put(&real);
+        assert_eq!(comes(), 0, "{take}");
+        local.service.lock().unwrap().access.cold.remove(&slot);
+    }
+    // what somebody else lost since is nothing to his
+    let (_, next) = u.access_state(&rec, &boss, &way).unwrap();
+    u.access_invite(&rec, next, &ravi, &member, &boss, &way).unwrap();
+    u.access_answer(&u.access_invited(None, &ravi, &his).unwrap()[0], commonty_accounts_worker::invited::Say::Accept, &ravi, &his).unwrap();
+    boss_does(json!({"do": "addTeam", "name": "Others"}));
+    boss_does(json!({"do": "dropTeam", "team": team + 1}));
+    // his device goes, and his yes with it, also if the service shows it on
+    let tablet = key(40);
+    u.add_way(&ravi, &his, &tablet, commonty_accounts_core::signin::DEVICE, None).unwrap();
+    let real = held();
+    u.remove_way(&ravi, &tablet, &Speaker::public(&his)).unwrap();
+    *local.now.lock().unwrap() += commonty_accounts_core::signin::DAY;
+    u.remove_way(&ravi, &tablet, &Speaker::public(&his)).unwrap();
+    put(&real);
+    assert_eq!(comes(), 0);
+    let asked = &u.access_invited(None, &ravi, &tablet).unwrap()[0];
+    assert!(asked.what.yes.is_none(), "he is not asked again");
+    u.access_answer(asked, commonty_accounts_worker::invited::Say::Accept, &ravi, &tablet).unwrap();
+    assert_eq!(comes(), 1);
 }
 
 // An app from before it said how many kinds it knows.

@@ -437,7 +437,13 @@ fn apply(r: &dyn Records, me: &Key, id: &Key, build: &dyn Fn(&Access) -> Result<
         if !new.is_empty() && r.invites()? {
             return match (&parsed, new.as_slice()) {
                 (Op::Grant(Grant { who: AWho::Team(_), .. }), _) => Err("some of this team are not in the organisation yet: add them first".into()),
-                (_, [one]) => r.invite(id, rd.next, one, &op),
+                (_, [one]) => match r.invite(id, rd.next, one, &op) {
+                    Err(e) if lost_place(&e) && tries < 4 => {
+                        tries += 1;
+                        continue;
+                    }
+                    other => other,
+                },
                 _ => Err("one person at a time".into()),
             };
         }

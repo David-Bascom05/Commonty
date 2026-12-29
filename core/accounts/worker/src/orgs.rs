@@ -885,7 +885,7 @@ impl Book {
         // nobody comes into an organisation without their own yes (invited.rs):
         // the last check, as what it reads is not kept
         let mut w = match (self.chains.get(&id).map(|h| h.access.clone()), op_from(&s.change.op)?) {
-            (Some(before), Parsed::Op(op)) => match self.agreed(&id, cr.kind, &before, &held.access, &account, &op, now) {
+            (Some(before), Parsed::Op(op)) => match self.agreed(st, &id, cr.kind, &before, &held.access, &account, &op, now) {
                 Ok(w) => w,
                 Err(asks) => return *asks,
             },

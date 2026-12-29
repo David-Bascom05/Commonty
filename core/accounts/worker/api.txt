@@ -497,7 +497,7 @@ crate::invited: impl Book
 crate::invited: impl Book :: pub fn invite(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure>
 crate::invited: impl Book :: pub fn invited(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure>
 crate::invited: impl Invitation
-crate::invited: impl Invitation :: pub fn checks(&self, owner: &Key, st: &State, record: &Key, person: &Key) -> bool
+crate::invited: impl Invitation :: pub fn checked(mut self, owner: &Key, st: &State, record: &Key, person: &Key) -> Option<Invitation>
 crate::invited: impl Writes
 crate::invited: pub const LASTS: u64
 crate::invited: pub const LISTED: usize
@@ -512,7 +512,9 @@ crate::invited: pub fn mark_key(record: &Key, person: &Key) -> String
 crate::invited: pub fn read_bytes(owner: &Key, record: Option<&Key>, account: &Key, by: &Key, at: u64) -> Vec<u8>
 crate::invited: pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &Key, at: u64) -> Vec<u8>
 crate::invited: pub fn stored_key(person: &Key, record: &Key) -> String
+crate::invited: pub fn taken_from(team: &dyn Fn(u64) -> Vec<Key>, had: &dyn Fn(&Grant) -> u8, by: &Key, op: &Op) -> Vec<Key>
 crate::invited: pub fn taken_in(a: &Access, after: &Access, op: &Op) -> Vec<Key>
+crate::invited: pub fn taken_since(changes: &[Stored], since: u64, person: &Key) -> bool
 crate::invited: pub fn yes_key(record: &Key) -> String
 crate::limits: #[derive(Default)] pub struct Limits
 crate::limits: impl Limits
