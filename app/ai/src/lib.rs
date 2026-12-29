@@ -45,6 +45,7 @@ mod keys;
 mod local;
 pub mod memory;
 pub mod projects;
+pub mod share;
 pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
 
@@ -827,6 +828,7 @@ impl AiDevice for Device {
             }
             Some("send") => self.ai_send(action),
             Some("keep") => files::keep(self, action),
+            Some(what @ ("shareSee" | "share")) => share::handle(self, what, action),
             Some("stop") => {
                 let id = action["id"].as_str().ok_or("which answer")?;
                 stop_answers(|w| held(&w.record).id == id);
@@ -839,7 +841,11 @@ impl AiDevice for Device {
                 still_there(self, id)?;
                 let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
                 if let Some(t) = action["title"].as_str() {
-                    m.title = t.trim().chars().take(120).collect();
+                    m.title = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+                    m.named = true;
+                    if m.title.is_empty() {
+                        return Err("Give it a name".into());
+                    }
                 }
                 if action.get("pin").is_some() {
                     m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;
@@ -910,7 +916,7 @@ impl AiDevice for Device {
         }
         let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
         let mut ch = self.ai_chat(&chat_id)?;
-        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
         let mut meta = self.ai_meta(&chat_id);
@@ -998,7 +1004,7 @@ impl AiDevice for Device {
             if parts.is_empty() && files.is_empty() {
                 return Err("an empty message".into());
             }
-            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at: now(), unfinished: false };
             self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
             ch.add(q.clone());
             q.id
@@ -1014,7 +1020,7 @@ impl AiDevice for Device {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
-        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: true };
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at: now(), unfinished: true };
         write(self, &chat_id, &ch, &meta, &project, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
@@ -1170,6 +1176,9 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, project: &Project, r
             // one gone on with keeps what its first words were made from
             from.extend(r.from.iter().filter(|a| !from.contains(a)).cloned().collect::<Vec<_>>());
             (r.from, r.without) = (from, without);
+            if let Some(used) = project.used() {
+                used.into(&mut r.projects);
+            }
         }
         if own_things && passages.is_empty() {
             if let Some(m) = messages.iter_mut().rfind(|m| m.role == Role::User) {

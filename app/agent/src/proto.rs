@@ -170,7 +170,15 @@ pub enum Request {
         size: u64,
     },
     #[serde(rename = "git.lfsUpload")]
-    GitLfsUpload { repo: String, oid: String, size: u64 },
+    GitLfsUpload {
+        repo: String,
+        oid: String,
+        size: u64,
+        /// a draft release's file: kept in the owner's storage, though the
+        /// repository is public
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        draft: bool,
+    },
     #[serde(rename = "git.lfsDownload")]
     GitLfsDownload { repo: String, oid: String, size: u64 },
     #[serde(rename = "git.public")]
@@ -1291,7 +1299,7 @@ impl Request {
                 }
                 Ok(())
             }
-            GitLfsUpload { repo: r, oid, size } | GitLfsDownload { repo: r, oid, size } => {
+            GitLfsUpload { repo: r, oid, size, .. } | GitLfsDownload { repo: r, oid, size } => {
                 repo(r)?;
                 if !oid_ok(oid.as_bytes()) {
                     return Err(format!("{oid}: not a Git LFS object id"));

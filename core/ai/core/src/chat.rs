@@ -89,6 +89,9 @@ pub struct Record {
     /// the earlier answers that were not sent for it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub without: Option<Without>,
+    /// the projects whose instructions or files were sent for it. Not among `from`: they are for whoever answers its chats
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::project::Used>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -120,6 +123,9 @@ impl Record {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub title: String,
+    /// the person gave it that title; else it is the first question's words, which may have been edited since
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     /// the project it is in (project.rs), or none
     #[serde(default)]
     pub folder: String,
@@ -138,6 +144,9 @@ pub struct Meta {
     /// what the person has remembered is left out of it
     #[serde(default)]
     pub no_memory: bool,
+    /// its copies in shared spaces, one of each (share.rs)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<crate::share::Copy>,
     pub at: u64,
 }
 
@@ -234,10 +243,15 @@ impl Chat {
 
     /// A short title from the first question
     pub fn title(&self) -> String {
-        let first = self.children(None).into_iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
-        let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
-        if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
+        title_of(&self.children(None))
     }
+}
+
+/// The same from the first question of `all`: of one branch, say, when another holds words taken back
+pub fn title_of(all: &[&Record]) -> String {
+    let first = all.iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
+    let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
 }
 
 #[cfg(test)]
@@ -249,7 +263,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, projects: vec![], error: None, at, unfinished: false }
     }
 
     #[test]

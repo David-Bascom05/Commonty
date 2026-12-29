@@ -45,6 +45,36 @@ pub const KINDS: [NoteKind; 10] = [
     NoteKind::Dates, NoteKind::Blocker, NoteKind::Updates, NoteKind::Triage, NoteKind::Due,
 ];
 
+impl NoteKind {
+    /// Its name as it is stored
+    pub fn word(self) -> &'static str {
+        match self {
+            NoteKind::Assigned => "assigned",
+            NoteKind::Mentioned => "mentioned",
+            NoteKind::Comments => "comments",
+            NoteKind::Status => "status",
+            NoteKind::SubIssues => "subIssues",
+            NoteKind::Dates => "dates",
+            NoteKind::Blocker => "blocker",
+            NoteKind::Updates => "updates",
+            NoteKind::Triage => "triage",
+            NoteKind::Due => "due",
+        }
+    }
+}
+
+/// One thing for the person to be told outside the app
+#[derive(Debug, Clone, PartialEq)]
+pub struct Say {
+    pub kind: NoteKind,
+    /// what it is about: a later one of the same takes the first one's place
+    pub about: String,
+    pub title: String,
+    pub text: String,
+    /// where it opens, as the pages name places
+    pub place: serde_json::Value,
+}
+
 /// Where a kind reaches the person
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +185,9 @@ impl Settings {
 /// person's own views, under this and the place, as a view with no team. An
 /// app that does not know of it keeps it and shows it nowhere
 const SHAPE: &str = "shape:";
+/// In a place's shape, which of its groups are folded, by what it is grouped
+/// by. An app that does not know of it keeps it when it saves the shape
+pub const FOLDED: &str = "folded";
 /// The most places whose shape is kept: past it the oldest go
 pub const MAX_SHAPES: usize = 500;
 
@@ -249,7 +282,10 @@ impl Personal {
         let key = format!("{SHAPE}{place}");
         let was = self.views.remove(&key);
         let at = was.as_ref().map_or(now, |w| now.max(w.0 + 1));
-        shape.more = was.and_then(|w| w.2).map(|v| v.more).unwrap_or_default();
+        let mut more = was.and_then(|w| w.2).map(|v| v.more).unwrap_or_default();
+        more.append(&mut shape.more);
+        more.retain(|k, v| k != FOLDED || v.as_object().is_some_and(|f| !f.is_empty()));
+        shape.more = more;
         self.views.insert(key, (at, String::new(), Some(shape)));
         self.few_shapes();
         at
@@ -472,9 +508,10 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
     if seen.ready && seen.version == team.version {
         return vec![];
     }
-    let me_l = me.to_ascii_lowercase();
+    let who = team.access().people().into_iter().find(|x| x.account == me);
+    let means_me = |m: &String| m.eq_ignore_ascii_case(me) || who.as_ref().is_some_and(|w| w.is(m));
     let issues = team.issues();
-    let (rung, role) = team.rung_of(me, 0);
+    let (rung, role) = team.rung_of(me, crate::store::NOW);
     let triages = rung >= Rung::Write && !role.forbids(Limit::Triage) && team.access().kind(me) != Kind::Guest;
     let first = !seen.ready;
     let mut made: Vec<Note> = Vec::new();
@@ -504,7 +541,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         if i.assignee.as_deref() == Some(me) {
             p.auto_sub(&i.id, i.updated);
         }
-        if mentions.contains(&me_l) {
+        if mentions.iter().any(means_me) {
             p.auto_sub(&i.id, i.updated);
         }
         if !first {
@@ -517,7 +554,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
                 made.push(note(NoteKind::Assigned, "unassigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
             }
             let (d_by, d_at) = stamp_of(team, Entity::Issue, &i.id, "description");
-            if mentions.contains(&me_l) && !was.is_some_and(|w| w.mentions.contains(&me_l)) && d_by != me && !d_by.is_empty() {
+            if mentions.iter().any(means_me) && !was.is_some_and(|w| w.mentions.iter().any(means_me)) && d_by != me && !d_by.is_empty() {
                 made.push(note(NoteKind::Mentioned, "mentioned", i, &d_by, d_at, stamp_str(team, &i.id, "description"), excerpt(&i.description)));
             }
             match was {
@@ -575,7 +612,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
             if seen.comments.contains(&c.id) || c.deleted {
                 continue;
             }
-            let mentioned = words::mentions(&c.text).contains(&me_l);
+            let mentioned = words::mentions(&c.text).iter().any(means_me);
             if c.by == me {
                 p.auto_sub(&i.id, c.at);
                 continue;
@@ -600,6 +637,31 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         let subbed = p.projects.get(&pr.id).map(|s| s.on).unwrap_or(lead);
         for u in team.updates(&pr.id) {
             updates_now.insert(u.id.clone());
+            // an answer is told to who posted the update, who answered it and
+            // who follows the project, and to anybody it names
+            let answers = team.answers(&u.id);
+            let in_it = subbed || u.by == me || answers.iter().any(|c| c.by == me);
+            for c in answers {
+                let new = comments_now.insert(c.id.clone()) && !seen.comments.contains(&c.id);
+                let named = words::mentions(&c.text).iter().any(means_me);
+                if first || !new || c.deleted || c.by == me || !(in_it || named) {
+                    continue;
+                }
+                let (kind, what) = if named { (NoteKind::Mentioned, "mentioned") } else { (NoteKind::Updates, "answered") };
+                made.push(Note {
+                    id: note_id(what, &tid, &c.id, ""),
+                    kind,
+                    what: what.into(),
+                    team: tid.clone(),
+                    project: Some(pr.id.clone()),
+                    issue: None,
+                    by: c.by.clone(),
+                    at: c.at,
+                    detail: excerpt(&c.text),
+                    popup: false,
+                    more: Default::default(),
+                });
+            }
             if first || seen.updates.contains(&u.id) || u.by == me || !subbed {
                 continue;
             }
@@ -648,10 +710,11 @@ pub struct Preview {
 /// The preview notes a writer's changes call for: each person they assign
 /// or mention, never the writer, and only people of the team
 pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview> {
-    let people: Vec<String> = team.access().people().into_iter().map(|p| p.account).collect();
+    let people = team.access().people();
     let mut out: Vec<Preview> = Vec::new();
     let mut add = |who: &str, what: &str, issue_id: &str| {
-        let Some(who) = people.iter().find(|p| p.eq_ignore_ascii_case(who)) else { return };
+        // a mention names a person, a change's value their account
+        let Some(who) = people.iter().find(|p| p.is(who)).map(|p| &p.account) else { return };
         if who == writer || out.iter().any(|x| &x.who == who && x.what == what && x.issue == issue_id) {
             return;
         }

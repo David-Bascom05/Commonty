@@ -21,6 +21,7 @@
 mod away;
 #[cfg(target_os = "linux")]
 mod phone;
+mod chats;
 mod shared;
 
 use crate::services::prelude::*;
@@ -213,6 +214,13 @@ fn loses(at: &Path, device: &str) {
     for e in std::fs::read_dir(at).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("home-")) {
         std::fs::remove_dir_all(e.path()).unwrap();
     }
+}
+
+/// Devices of several people in this very process, one test at a time: a lock
+/// of any takes away the order of Git's records that another set (order::forget)
+static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn here() -> std::sync::MutexGuard<'static, ()> {
+    HERE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// `play` once for every test that looks at it, also when it fails
@@ -574,10 +582,10 @@ impl commonty_storage::boxes::PieceStore for Space {
 
 // stock git, through the address the app gives a program with a key
 fn push(d: &Arc<Device>, at: &Path) {
-    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": ["garden"], "write": true, "force": false, "delete": false })).unwrap();
-    let view = commonty_app_git::keys::act(d, 0, key).unwrap();
-    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
-    let url = format!("http://{}:{}@{address}garden.git", view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let key = serde_json::from_value(json!({ "do": "key", "name": "laptop", "repos": { "names": ["garden"], "write": true } })).unwrap();
+    let view = commonty_app_git::keys::act(d, 0, 0, key).unwrap();
+    let address = view["made"]["git"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let url = format!("http://{}:{}@{address}garden.git", view["made"]["key"]["id"].as_str().unwrap(), view["made"]["key"]["secret"].as_str().unwrap());
     let work = at.join("work");
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
@@ -617,7 +625,7 @@ fn fill_released(d: &Device, at: &Path) {
         use sha2::Digest as _;
         let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
         std::fs::write(&file, bytes).unwrap();
-        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64, draft: false }, Some(&file));
         ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
     };
     up("aerial.tif", &noise(5_000_000));

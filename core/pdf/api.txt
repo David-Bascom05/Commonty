@@ -358,6 +358,7 @@ crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub depth
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub goal: Option<Goal>
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub title: String
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link :: pub at: usize
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link :: pub bounds: [f64; 4]
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link :: pub goal: Goal
 crate::links: impl Document
@@ -365,6 +366,8 @@ crate::links: impl Document :: pub fn has_outline(&self) -> bool
 crate::links: impl Document :: pub fn links(&self, page: &Page, pages: &[Page], places: &Places) -> Vec<Link>
 crate::links: impl Document :: pub fn outline(&self, pages: &[Page], places: &Places, cancel: &Cancel) -> Result<Vec<Heading>>
 crate::links: impl Document :: pub fn places(&self, pages: &[Page], cancel: &Cancel) -> Result<Places>
+crate::links: pub const LINKS: usize
+crate::links: pub fn address(b: &[u8]) -> Option<String>
 crate::mq: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Cx(u8)
 crate::mq: #[derive(Clone, Debug)] pub struct Mq<'a>
 crate::mq: impl Cx

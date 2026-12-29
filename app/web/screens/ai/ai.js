@@ -7,7 +7,7 @@
 
 import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
-import { confirmPopup } from "../../kit/popup.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
@@ -15,7 +15,8 @@ import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
 import { remembered, writeLine } from "./memory.js";
-import { nameOf, nameProject, projectPage } from "./project.js";
+import { canShare, shareChat } from "./share.js";
+import { givenOf, nameOf, nameProject, projectPage } from "./project.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
 
@@ -60,6 +61,10 @@ function thingsOf(of) {
   return el("div", { className: "ai-sources", role: "group", ariaLabel: "Used for this answer" }, ...of.things.filter((t) => APPS[t.service]).map((t) =>
     el("c-button", { label: short(t.title) || APPS[t.service].none, icon: APPS[t.service].icon, variant: "secondary", size: "tiny", title: `${APPS[t.service].name}: ${t.title || APPS[t.service].none}`, onclick: () => open(t).catch(fail) })));
 }
+// the projects whose instructions or files it was given
+const projectsOf = (of) => (of.projects ?? []).map((p) => (nameOf(p.id)
+  ? el("div", { className: "ai-sources ai-given" }, el("span", { text: `Used ${givenOf(p, "")}` }), el("c-button", { label: short(p.name), icon: "folder", variant: "secondary", size: "tiny", title: p.name, onclick: () => go("ai", { project: p.id }) }))
+  : el("p", { className: "ai-none", text: `Used ${givenOf(p)}` })));
 const nameOfChat = (id) => ai.opened.get(id)?.meta?.title;
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
 const body = (text, of = {}) => {
@@ -369,6 +374,7 @@ function message(chat, c, r, comp, redraw, edit) {
     words(r) ? body(words(r), { ...r, chat }) : null,
     sourcesOf({ ...r, chat }),
     thingsOf(r),
+    ...projectsOf(r),
     r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("div", { className: "ai-failed" }, el("c-notice", { tone: "warn", text: r.error }),
       el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: () => comp.send({ again: r }) })) : null,
     el("div", { className: "ai-foot" },
@@ -495,6 +501,8 @@ const aiScreen = {
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             ai.projects.length ? projectOf(chatId, c) : null,
+            el("c-iconbutton", { icon: "pen", label: "Rename this chat", onclick: () => renameChat(chatId, c) }),
+            canShare() && c.leaf ? el("c-iconbutton", { icon: "team", label: "Share a copy", onclick: () => shareChat(chatId, path(c).at(-1).id).catch(fail) }) : null,
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
           ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
@@ -535,6 +543,24 @@ function projectOf(id, c) {
     } catch (e) { fail(e); ai.draw?.(); }
   });
   return sel;
+}
+
+function renameChat(id, c) {
+  const name = el("c-field", { label: "Name", maxlength: 120, value: c.meta.title ?? "" });
+  const keep = async () => {
+    save.disabled = true;
+    try {
+      c.meta = (await ask({ do: "rename", chat: id, title: name.value })).meta;
+      await loadChats();
+      pop.close();
+      ai.draw?.();
+    } catch (e) { fail(e); save.disabled = false; }
+  };
+  const save = el("c-button", { label: "Save", size: "small", onclick: keep });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!save.disabled) keep(); } });
+  const pop = popup({ title: "Rename chat", className: "small", body: name,
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => pop.close() }), save] });
+  name.focus();
 }
 
 function removeChat(id) {

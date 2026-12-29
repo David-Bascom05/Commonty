@@ -1,24 +1,14 @@
-/* Settings: a column of sections on the left, the picked one's rows on the
-   right; on a phone the column is a list that opens each section. Each change
-   on a page of its own */
+/* Settings: what lies in its sections (the page itself is kit/settings.js);
+   each change on a page of its own */
 
-.settings { flex: 1; display: flex; }
-.settings > .side { width: 248px; flex-shrink: 0; padding: 28px 12px; border-right: 1px solid var(--line); }
-.settings > .side c-sidenav { position: sticky; top: 28px; }
-.settings > .page { flex: 1; min-width: 0; padding: 40px 56px; display: flex; flex-direction: column; gap: 28px; }
-.settings .page-title { display: none; }
-/* the gap between sections: the tab's own, and the same between sections
-   grouped inside one of its parts */
-.settings { --sect-gap: 36px; }
-.settings .tab { display: flex; flex-direction: column; gap: var(--sect-gap); }
-.settings :not(.tab, .org-pair) > .sect + .sect { margin-top: var(--sect-gap); }
 .me-line { display: flex; align-items: center; gap: 16px; }
-.me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
-.me-line .names { display: flex; flex-direction: column; gap: 2px; }
+.me-line .avatar { width: 44px; height: 44px; font-size: 18px; flex-shrink: 0; }
+.me-line .names { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
 .me-line .names b { font-size: 20px; font-weight: 700; }
 .me-line .names span { font: 14px var(--mono); color: var(--ink-3); }
 .invite-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .invite-form c-field { flex: 1; min-width: 200px; }
+.fleet { display: grid; gap: 12px; }
 .open-invites > c-row { border-top: 1px solid var(--line-soft); }
 .card c-notice.problem { margin: 0 20px 16px; width: auto; }
 .storage { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
@@ -34,17 +24,15 @@
 .flow.wide > * { width: 620px; }
 .flow .card-in { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 32px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-card); }
 .flow h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.flow p { margin: 0; }
 .flow .hint { margin: 0; font-size: 14px; color: var(--ink-2); }
-.flow form { display: contents; }
+/* a form, and what takes its place step by step, stand in the card as its own parts do */
+.flow form, .flow .part { display: contents; }
 
 @media (max-width: 720px) {
-  .settings { flex-direction: column; }
-  .settings > .side { width: auto; padding: 16px; border-right: 0; }
-  .settings > .page { padding: 20px 16px; gap: 20px; }
-  .settings.open > .side, .settings:not(.open) > .page { display: none; }
-  .settings .page-title { display: block; font-size: 22px; font-weight: 700; color: var(--navy); }
-  .settings { --sect-gap: 28px; }
   .flow { padding: 20px 16px; }
+  /* the header has the arrow there */
+  .flow > div:has(> .back-link) { display: none; }
   .flow .card-in { padding: 24px 20px; }
 }
 /* Test my recovery: what the last one found */
@@ -55,8 +43,14 @@
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
 .developer c-row.program .meta { overflow-wrap: anywhere; }
-.developer .levels { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0 16px 12px 52px; }
+.developer .levels { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0 20px 14px 58px; }
 .developer .levels:empty { display: none; }
+@media (max-width: 720px) {
+  /* a level's words whole, one under the other */
+  .developer .levels { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 0 16px 16px; }
+  .developer .levels > .level { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+  .developer .level c-select.bare { width: 100%; }
+}
 .developer .level { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-3); }
 
 /* Monty: a note takes its row's width and wraps; its words stand twice, once
@@ -77,14 +71,21 @@
 @media (max-width: 720px) {
   .app-ask { padding: 4px 16px 16px; }
 }
-.licences { padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; }
-.licence-picks { display: flex; gap: 8px; flex-wrap: wrap; }
-.licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
+/* a licence's lines are 80 letters long */
+.flow.licences > * { width: 780px; }
+.licence-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
 
 /* Network: the networks side by side, a forward's fields on one line */
-.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-.network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
-.network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
+.network-tab .rows > .at { padding: 0 20px 12px 58px; border-top: 0; }
+.network-tab .address { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--ink-3); }
+.network-tab .address code { font: var(--t-sm)/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.network-tab c-row .meta { white-space: pre-line; }
+@media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 12px; } .network-tab c-row .body { flex-basis: 120px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }
+.net-kind { color: var(--ink-3); font-size: var(--t-sm); }
+.net-name { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
+.net-name:is(c-sections > .half > *) { min-height: 38px; }
+.forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
+.forward-form c-notice { grid-column: 1 / -1; }
 
 /* Add a device: the code for the new one, then who is asking */
 .flow .adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }

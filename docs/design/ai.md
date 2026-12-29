@@ -561,6 +561,11 @@ same instructions and files.
 - Deleting one takes its records from storage as a chat's are, and leaves its
   chats, which go on without it. One that cannot be read refuses the question
   before it is kept; one not here yet, its chat being quicker, is passed over.
+- An answer keeps which project it was given and whether its instructions, its
+  files or both, by the name it had then (`projects` of its record). Under the
+  answer stands "Used the instructions of Shelf", its name opening the project while
+  it is there, and the share window says it too. It is not among the apps that
+  decide where an answer may go: a project is for whoever answers its chats.
 - Monty is given none of it.
 
 ### Memory
@@ -1472,7 +1477,7 @@ The gaps, in the order they are built, a pull request each:
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; lines the person wrote or chose, shown before they first go | Built |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
-| 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
+| 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | With a family or organisation built: Sharing a chat, below. By link waits for the shared links |
 | 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Built: An answer beside the chat, below. Editing it there and running a program are not |
 
 After them, what Monty can do: open a place (built), start a search, make a
@@ -1500,6 +1505,41 @@ the button then opens what was kept. A name that is taken gets a number.
 What is shown is only ever text, drawn as in the chat: no program of a model's
 is run, and no page of its is shown as one. That needs a place of its own that
 can reach neither the app nor the network, and is not begun.
+
+### Sharing a chat
+
+A chat is shared as a copy: a text file at the top of the family's or
+organisation's Files (`app/ai/src/share.rs`, `core/ai/core/src/share.rs`),
+through what Files uses. Whoever can read the space's files reads it; the
+access records learn nothing new.
+
+- **Before the press** the person sees who can open it and who can change it,
+  how many messages are in it, the names of the files whose words go along,
+  how many pictures do not, the name its file will have, and from which of
+  their apps and projects answers in it were made. What was shown is what goes: when the chat, the name or the readers
+  have changed meanwhile, it is shown again.
+- **In it** is the branch on the screen: the questions, the answers, the words
+  of the files given. Not a project's instructions or files, not a remembered
+  line, not the names or passages of the person's own things. An answer may
+  still repeat some of them in its words, which is why its apps are said.
+- **Its title and its file's name** are the chat's when the person renamed it,
+  else the first question of the branch that is shared: a chat's own title
+  keeps the words of a first question that was edited since. An update keeps
+  the name the file has.
+- **Later messages** are not added. "Update the shared copy" writes a new
+  version of the same file. The chat keeps what it put there last: a copy
+  somebody changed, moved or deleted is left as it is, and a new one is made
+  beside it.
+- Nothing there is written over: a new copy is an item of its own, under a name
+  that is free, so a file somebody makes with that name at the same moment stands
+  beside it and the copy is renamed; a new version only on the file that was read and is
+  what was put there: one that can't be read, or is still being sent, is looked
+  at again, not taken for unchanged. The new version is read and written in one
+  step: what somebody saves between the look and the press stays, and the
+  person looks again.
+- Sharing asks the space each time who can read it, so it needs a connection.
+  One that cannot be written there is said, and nothing waits to be sent.
+- Taking it back is deleting the file in Files. Deleting the chat leaves it.
 
 ### What search needs of a box release
 

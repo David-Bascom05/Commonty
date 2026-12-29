@@ -236,6 +236,33 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", &remote, "main"])
     }
 
+    /// An earlier repository of the name `repo` has now, made by a second
+    /// device that has left since: its settings, where the present one's are
+    pub fn earlier(&self, repo: &str) -> Result<(), String> {
+        use commonty_storage::client::{finish_join, request_join};
+        let e = |e: commonty_storage::Error| e.to_string();
+        let mut c = Client::open(&self.storage()).map_err(e)?;
+        ordered(&c.owner());
+        c.sync().map_err(e)?;
+        let (_, now) = commonty_git::repo::locate(&mut c, repo).0.ok_or("no such repository")?;
+        let rec = c.cat.boxes[0].clone();
+        let store = c.store(rec.place).cloned().ok_or("no box")?;
+        let dir = self.root.join("second");
+        let code = request_join(&dir, "second", store.clone(), &rec).map_err(e)?;
+        c.approve(&code).map_err(e)?;
+        let (second, _) = finish_join(&dir, store).map_err(e)?;
+        let mut m = commonty_git::record::Meta::new(c.owner(), repo, &self.username);
+        (m.public, m.seq, m.time, m.rid) = (now.public, 1, 1, Some([7; 16]));
+        let bytes = m.sign(second.device_key().as_ref()).encode();
+        let name = format!("meta/{}", commonty_git::record::hex(&commonty_git::record::id_of(&bytes)));
+        let mut a = commonty_git::repo::area(&mut c, repo, now.public);
+        a.put_all(None, &[(name, bytes)])?;
+        a.done()?;
+        drop(a);
+        c.revoke("second").map_err(e)?;
+        c.sync().map(|_| ()).map_err(e)
+    }
+
     /// A branch off what `push_example` pushed, one commit ahead, for a pull
     /// request
     pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String> {
@@ -246,6 +273,13 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-m", "Where the beans go"])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+
+    /// What `push_example` pushed, tagged
+    pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["tag", tag, "main"])?;
+        self.stock_git(&work, &["push", "--quiet", &format!("commonty://{}/{repo}", self.username), tag])
     }
 
     /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
