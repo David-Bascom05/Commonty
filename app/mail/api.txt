@@ -78,9 +78,11 @@ crate::outside: impl OfSitting for Found
 crate::pictures: impl OfSitting for Shown
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::rules: impl Marks
 crate::rules: impl Mergeable for Rules
 crate::rules: impl Now
 crate::rules: impl OfSitting for Last
+crate::rules: impl OfSitting for Ran
 crate::rules: impl Ready
 crate::rules: pub const RULES: &str
 crate::send: impl Person

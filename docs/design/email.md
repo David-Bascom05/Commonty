@@ -135,8 +135,10 @@ appears. Replies to outside addresses are not built yet; the message says so.
   then. A deleted message's words go with it. The file lost, it is made again.
 - Several selected messages are labelled at once, and a label is a whole
   conversation's.
-- A search looks through the inbox, the archive and the sent mail at once, and
-  through spam from there. Each word typed has to be said somewhere in a
+- A search looks through the inbox, the archive, the folders and the sent mail
+  at once, and each message found says where it is when that is not the inbox.
+  Begun in a folder, a label or the like, it is a press away in that alone, and
+  ends there again. Spam and the Trash are searched from there. Each word typed has to be said somewhere in a
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
   `label:`, `has:attachment`, `is:unread`, `is:read` and `is:starred` mean what
@@ -249,7 +251,9 @@ whichever device takes it in; what the person does with the message afterwards
 stands. Where two name a folder, one of them does, the same on every device.
 "Never in Spam" is for mail whose sender is proved: a forged one stays there.
 Mail that is here already is left alone unless the person asks; then a message
-whose text is not on the device is counted and not fetched. An older app leaves
+whose text is not on the device is counted and not fetched. That run has Undo
+until the next one or the lock: what it changed goes back, but for what was
+changed again since, and the filter stays. An older app leaves
 the file alone and does nothing by it.
 
 **Old mail.** Brought in from another mailbox by IMAP, or on a computer from an
@@ -467,8 +471,11 @@ once more, and where they cannot be had it says so, and they can be left out.
 With no answer from the services, or none from the hold, the mail waits: the
 draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this
 device holds a hash of just what Send was pressed for (names, subject, text and
-files), and whether it is held back. It is written before the first try, so an
-app that ends meanwhile goes on. Only that goes: the draft is read again right
+files), the aliases the person confirmed (hashed with the account's key), and
+whether it is held back. It is written as Send is pressed (`SendSoon`), before
+its 6 seconds of Undo and the first try, so an app that ends meanwhile sends it
+when it is open again; Undo takes the file away. Where it cannot be written and
+nothing answers, the person is told that the mail was not sent. Only that goes: the draft is read again right
 before each copy, and one that says anything else, or is gone, stops there. A
 discard holds it back at once, before its Undo has passed; Undo lets it wait
 again. A draft changed while it goes stays, with its new words. The window tries again after an unlock,

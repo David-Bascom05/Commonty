@@ -231,7 +231,7 @@ WRITES = {
     "app/projects/src/together/pictures.rs": (0, 2, "no: a picture for the others in a team, from the writer's own, which stays"),
     "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
     "app/mail/src/mail.rs": (4, 1, "no: mail the boxes keep until it is in storage; the files: what the mail service was told and addresses heard again, a file the person saves, and a second copy of the members' mail keys seen"),
-    "app/mail/src/drafts.rs": (3, 1, "yes: that Send was pressed on a draft while nothing answered, on this device alone; it stays a draft, whose text is in core's saves; the rest: no, which draft is open, which was being sent, and a mail or file put straight into storage when much waits already, which is told if it fails"),
+    "app/mail/src/drafts.rs": (3, 1, "yes: that Send was pressed on a draft, on this device alone, as another could send what was taken back here: on its disk as it is pressed, and with no answer from the mail service told if it cannot be; the text is in core's saves; the rest: no, which draft is open, which was being sent, and a mail or file put straight into storage when much waits already, which is told if it fails"),
     "app/mail/src/send.rs": (0, 1, "no: a copy in Sent let go, once storage has the one that names more people"),
     "app/mail/src/old.rs": (0, 1, "no: old mail is still in the person's file or the other mailbox until storage has it"),
     "app/mail/src/opened.rs": (3, 0, "no: sealed copies of opened mail the boxes have; two are a test's"),
