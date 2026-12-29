@@ -628,6 +628,7 @@ Each was red before its mend.
 | 128 | C1 | A checkpoint shut out a log that held a play read back from the box and one written since. Both were made again as one amount, and going over the old log then wrote only the one from the box under the same name: the other play was gone, and nobody was asked. An amount made again no longer goes down |
 | 129 | C1 | A note was held by a later self of the folder and by the one put back, and counted in the later one's batch, so the new log did not make it again. With the new keys that batch turned out to lie past where its log was closed, and the note was passed over as written here and made again already. What was not made again then is made again now |
 | 130 | C1 | A later self of the folder had sent another batch under a number, which a checkpoint counted and the box let go. Put back, the folder sent a note under that number, and as the box showed only this one, it was taken for the one that counts: the note was gone. Where the log was closed on another batch, what the box holds proves nothing any more, and all from there is made again |
+| 131 | C3 | A log was closed unheard, and the others stood on the first checkpoint its writer had settled while that one had settled a second: a play the first counts was added to itself once more in the new log. What stands there as in the device's own checkpoint now counts already; where another amount stands there, the person is asked |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

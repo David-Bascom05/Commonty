@@ -1780,30 +1780,39 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         let under = &self.base.checkpoint;
-        // what of its own part of a counter counts already
+        let left_by = folded.then(|| checkpoint::cells_of(&under.root, &self.seal.list_keys(), &self.pages, &self.failed));
+        // what of its own part of a counter counts already, and whether that is
+        // sure. The others may stand on an earlier checkpoint than this device,
+        // past where the log was closed: what that counted is there still. One
+        // that is not in this device's own may be of before it, or another
+        // copy's: the person is asked
         let counts = |key: &Key| {
-            let held = now.get(key).and_then(|v| v.last().filter(|v| v.at.log == self.log && v.at.n < from).map(|v| v.bytes.clone()));
-            held.and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+            let there = now.get(key).and_then(|v| v.last().filter(|v| v.at.log == self.log).cloned());
+            let same = |v: &crate::state::Value| left_by.as_ref().and_then(|left| left.get(key)).is_some_and(|mine| mine.contains(v));
+            let sure = there.as_ref().is_none_or(|v| v.at.n < from || same(v));
+            (there.and_then(|v| v.bytes.try_into().ok()).map_or(0, u64::from_le_bytes), sure)
         };
-        if folded {
+        if let Some(left) = &left_by {
             // closed below what had settled here: those batches are gone, and
             // what they left is in the checkpoint
             let covers = |v: &crate::state::Value| if v.at.log == self.log { v.at.n < from } else { v.at.n < count(&under.frontier, &v.at.log) };
             let saw_floor = floor.iter().all(|(log, n)| *n <= count(&under.frontier, log));
-            let left = checkpoint::cells_of(&under.root, &self.seal.list_keys(), &self.pages, &self.failed);
             left.each(|key, values| {
                 let same = |v: &crate::state::Value| now.get(key).is_some_and(|there| there.contains(v));
                 for v in values.iter().filter(|v| v.at.log == self.log && v.at.n >= from && !same(v)) {
                     let mut value = v.bytes.clone();
+                    let mut sure = true;
                     if key.kind == Kind::Counter && key.member == self.log {
                         let total = value.as_slice().try_into().map_or(0, u64::from_le_bytes);
-                        value = total.saturating_sub(counts(key)).to_le_bytes().to_vec();
+                        let counted = counts(key);
+                        sure = counted.1;
+                        value = total.saturating_sub(counted.0).to_le_bytes().to_vec();
                     }
                     let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: v.time, creates: false, value: Some(value), replaces: Vec::new(), extra: v.extra.clone() };
                     let record = now.record(&op.table, &op.record);
                     let exists = !record.is_empty() || saw_floor;
                     let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !v.iter().all(covers));
-                    match exists && !deleted_unseen && now.get(key).is_none_or(|v| v.iter().all(covers)) {
+                    match sure && exists && !deleted_unseen && now.get(key).is_none_or(|v| v.iter().all(covers)) {
                         true => safe.push(op),
                         false => unsure.push(op),
                     }
@@ -1847,12 +1856,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                         doubtful.insert(key, op);
                         continue;
                     }
-                    let counted = match until {
-                        Some((_, counted)) => counted,
+                    let (counted, sure) = match until {
+                        Some((_, counted)) => (counted, true),
                         None if folded => counts(&key),
-                        None => self.own_total(&op, first, skip),
+                        None => (self.own_total(&op, first, skip), true),
                     };
                     op.value = Some(total.saturating_sub(counted).to_le_bytes().to_vec());
+                    if !sure {
+                        unsure.push(op);
+                        continue;
+                    }
                 }
                 let record = now.record(&op.table, &op.record);
                 let exists = !record.is_empty() || created.contains(&(op.table.clone(), op.record));
