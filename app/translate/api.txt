@@ -62,15 +62,29 @@ crate: pub trait Host: Send + Sync :: fn used(&self)
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
 crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt
-crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub meant: &'static str
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub meant: String
 crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub not: bool
 crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub phrase: Option<&'static str>
-crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub said: &'static str
+crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub said: String
 crate::careful: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Doubt :: pub thing: &'static str
 crate::careful: impl Sentence
 crate::careful: pub const THINGS: [&str; 15]
 crate::careful: pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt>
-crate::careful: pub fn shown(t: &Tongue) -> Vec<&'static str>
+crate::careful: pub fn shown(t: &Tongue) -> Vec<String>
+crate::careful: pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt>
+crate::holding: #[derive(Default)] pub struct Holding
+crate::holding: impl Holding
+crate::holding: impl Holding :: pub fn clear(&mut self)
+crate::holding: impl Holding :: pub fn drop_line(&mut self, line: u64) -> Option<Piece>
+crate::holding: impl Holding :: pub fn due(&self) -> Option<Instant>
+crate::holding: impl Holding :: pub fn ready(&mut self, now: Instant) -> Vec<Piece>
+crate::holding: impl Holding :: pub fn take(&mut self, piece: (u64, Lang, &str, u64), sure: bool, whole: bool, doubts: &[Doubt], now: Instant)
+crate::holding: pub const SEEN: Duration
+crate::holding: pub struct Piece
+crate::holding: pub struct Piece :: pub after_ms: u64
+crate::holding: pub struct Piece :: pub lang: Lang
+crate::holding: pub struct Piece :: pub line: u64
+crate::holding: pub struct Piece :: pub solid: Zeroizing<String>
 crate::mic: impl Host for Phone
 crate::mic: impl Told for Translate
 crate::mic: impl Voice for Phone
@@ -105,6 +119,9 @@ crate::models: pub struct Fetch<'a> :: pub dir: &'a Path
 crate::models: pub struct Fetch<'a> :: pub got: &'a AtomicU64
 crate::models: pub struct Fetch<'a> :: pub manifest: &'a Manifest
 crate::models: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
+crate::numbers: impl Reading
+crate::numbers: pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str, not: impl Fn(&str) -> bool, not_made: impl Fn(&str) -> bool) -> Vec<Doubt>
+crate::numbers: pub fn words(t: &Tongue) -> Vec<String>
 crate::selftest: pub fn run(dir: PathBuf)
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side :: Theirs
@@ -134,10 +151,13 @@ crate::talk: #[derive(Default)] pub struct Talk :: pub with: Option<&'static Ton
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
 crate::talk: impl Talk :: pub fn doubt(&mut self, number: u64)
+crate::talk: impl Talk :: pub fn doubted(&self, line: u64) -> &[Doubt]
 crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
+crate::talk: impl Talk :: pub fn heard_as(&self, number: u64) -> Option<u64>
 crate::talk: impl Talk :: pub fn mine(&self) -> Option<Lang>
 crate::talk: impl Talk :: pub fn open(&mut self, mine: Lang, with: &'static Tongue)
 crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
+crate::talk: impl Talk :: pub fn sure(&self, line: u64) -> bool
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
 crate::talk: impl Talk :: pub fn tell(&mut self, side: Side, text: &str) -> u64
 crate::talk: impl Talk :: pub fn telling(&mut self, number: u64, said: String, draft: String, back: Option<String>) -> bool

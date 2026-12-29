@@ -1,6 +1,6 @@
 //! The conversation as the screen shows it, kept in memory only: built from
 //! the engine's events, gone on Close or a lock
-use crate::careful::{doubts, Doubt};
+use crate::careful::{doubts, so_far, Doubt};
 use commonty_translate::{Event, Lang, Tongue};
 use serde::Serialize;
 use std::time::Instant;
@@ -93,10 +93,17 @@ impl Talk {
                 l.heard = solid;
                 l.hearing = open;
             }
-            Event::Translated { line, solid, open, .. } => {
+            Event::Translated { line, solid, open, whole, .. } => {
                 let l = self.line(self.base + line);
                 l.said = solid;
                 l.draft = open;
+                if whole {
+                    let found = self.doubts_so_far(line);
+                    let number = self.base + line;
+                    if self.doubted(line) != found {
+                        self.line(number).doubts = found;
+                    }
+                }
             }
             Event::Done { line } => self.doubt(self.base + line),
             Event::Behind { ms, lost_ms } => {
@@ -161,6 +168,33 @@ impl Talk {
         }
     }
 
+    // the same for a line still spoken, of all that is translated of it, also
+    // what may change
+    fn doubts_so_far(&self, line: u64) -> Vec<Doubt> {
+        let number = self.base + line;
+        let (Some(mine), Some(theirs)) = (self.mine, self.theirs()) else { return Vec::new() };
+        let Some(l) = self.lines.iter().find(|l| l.line == number) else { return Vec::new() };
+        let mine = mine.into();
+        let (from, to) = if l.side == Some(Side::Yours) { (mine, theirs) } else { (theirs, mine) };
+        let made = zeroize::Zeroizing::new(format!("{}{}", l.said, l.draft));
+        so_far(from, &l.heard, to, &made)
+    }
+
+    /// Nothing is doubted in line `line` of this sitting, as far as it is made
+    pub fn sure(&self, line: u64) -> bool {
+        self.doubts_so_far(line).is_empty()
+    }
+
+    /// The line of this sitting that `number` is
+    pub fn heard_as(&self, number: u64) -> Option<u64> {
+        number.checked_sub(self.base).filter(|_| number < TYPED)
+    }
+
+    /// The doubts shown on line `line` of this sitting
+    pub fn doubted(&self, line: u64) -> &[Doubt] {
+        self.lines.iter().find(|l| l.line == self.base + line).map_or(&[], |l| &l.doubts)
+    }
+
     /// The person's own language, as the talk has it
     pub fn mine(&self) -> Option<Lang> {
         self.mine
@@ -218,5 +252,9 @@ fn wipe(l: &mut Line) {
         s.zeroize();
     }
     l.back.zeroize();
+    for d in &mut l.doubts {
+        d.said.zeroize();
+        d.meant.zeroize();
+    }
     l.doubts.clear();
 }

@@ -1,7 +1,9 @@
-//! Words where a wrong one hurts somebody: allergens, medicine, left and right.
+//! Words where a wrong one hurts somebody: allergens, medicine, left and right,
+//! and numbers, times and weekdays (`numbers`).
 //! When what was said has one and its translation has no fixed word for it, or
 //! only one of the two says "not", the line says so. By fixed rules, without a
 //! model: where they cannot tell, they say so too rather than nothing
+use crate::numbers;
 use commonty_translate::Tongue;
 use serde::Serialize;
 
@@ -11,10 +13,11 @@ pub const THINGS: [&str; 15] = ["peanuts", "nuts", "eggs", "milk", "fish", "shel
 /// One to look at again
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Doubt {
+    /// one of `THINGS`, or "number", "day", "most", "least"
     pub thing: &'static str,
-    /// the fixed word of the one who said it, and of the one who reads it
-    pub said: &'static str,
-    pub meant: &'static str,
+    /// the word as the one who said it has it, and the one who reads it
+    pub said: String,
+    pub meant: String,
     /// the word is there, but one of the two says "not" and the other does not
     pub not: bool,
     /// the fixed phrase that says it surely: "allergic" to it, or "without" it
@@ -42,12 +45,21 @@ struct Words {
     out: &'static [&'static str],
 }
 
+/// `doubts` while somebody is still speaking: `made` is all of the translation,
+/// also what may change, of what was `said` so far
+pub fn so_far(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt> {
+    // a time that has only begun is not translated yet
+    let said = if matches!(from.code, "en" | "zh") { commonty_translate::times_told(said, false) } else { said.into() };
+    doubts(from, &said, to, made)
+}
+
 /// What to look at again in `made`, the translation of `said`
 pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt> {
     let (Some(a), Some(b)) = (words(from), words(to)) else { return Vec::new() };
     if made.trim().is_empty() || said.trim() == made.trim() {
         return Vec::new();
     }
+    let texts = (said, made);
     let (said, made) = (sentences(a, said), sentences(b, made));
     let mut out = Vec::new();
     let allergic = said.iter().any(|s| s.has(a, a.things[FOOD].1, true));
@@ -65,9 +77,11 @@ pub fn doubts(from: &Tongue, said: &str, to: &Tongue, made: &str) -> Vec<Doubt> 
                 (_, false) => Some("allergic"),
                 (false, true) => Some("without"),
             };
-            out.push(Doubt { thing, said: a.things[i].0, meant: b.things[i].0, not, phrase });
+            out.push(Doubt { thing, said: a.things[i].0.into(), meant: b.things[i].0.into(), not, phrase });
         }
     }
+    let not = |w: &'static Words| move |text: &str| sentences(w, text).iter().any(|s| s.not(w));
+    out.extend(numbers::doubts(from, texts.0, to, texts.1, not(a), not(b)));
     out
 }
 
@@ -464,8 +478,8 @@ fn words(t: &Tongue) -> Option<&'static Words> {
 }
 
 /// The fixed words of a language, as shown
-pub fn shown(t: &Tongue) -> Vec<&'static str> {
-    words(t).map(|w| w.things.iter().map(|t| t.0).collect()).unwrap_or_default()
+pub fn shown(t: &Tongue) -> Vec<String> {
+    words(t).map(|w| w.things.iter().map(|t| t.0.to_string()).chain(numbers::words(t)).collect()).unwrap_or_default()
 }
 
 /// One sentence, made plain for looking
@@ -494,7 +508,7 @@ fn split(s: &str) -> Vec<String> {
 }
 
 // lower case; Arabic without its vowel marks and with one form of each letter
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .filter(|c| !matches!(c, '\u{307}' | '\u{301}' | '\u{64b}'..='\u{652}' | '\u{640}'))
@@ -538,7 +552,11 @@ impl Sentence {
 }
 
 fn fits(w: &Words, word: &str, pattern: &str) -> bool {
-    if w.code == "ar" {
+    fits_in(w.code, word, pattern)
+}
+
+pub(crate) fn fits_in(code: &str, word: &str, pattern: &str) -> bool {
+    if code == "ar" {
         // "and", "with", "for", "the" are written on the word
         let mut word = word;
         loop {
@@ -602,7 +620,7 @@ mod tests {
 
     #[test]
     fn what_only_looks_like_one_is_left_alone() {
-        for said in ["You are right.", "Right now, please.", "The train has left.", "All right, we left on Sunday.", "This is a doughnut."] {
+        for said in ["You are right.", "Right now, please.", "The train has left.", "All right, we left early.", "This is a doughnut."] {
             assert_eq!(about("en", said, "es", "Nada."), [], "{said}");
         }
         assert_eq!(about("ru", "Мне нужна кровать.", "en", "I need a bed."), []);
