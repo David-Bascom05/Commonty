@@ -1,5 +1,6 @@
 # commonty-voice-typewin: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(windows)] pub use imp::*
+crate: #[cfg(windows)] pub use selected::selected
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Blocked
 crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Clipboard(String)
@@ -19,3 +20,4 @@ crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
 crate::imp: pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error>
 crate::imp: pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error>
 crate::imp: pub struct SystemClipboard
+crate::selected: pub fn selected() -> Result<String, Unread>

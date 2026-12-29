@@ -39,3 +39,5 @@ crate::hotkey: impl Hotkey :: pub fn next(&mut self, wait: Duration) -> Option<E
 crate::hotkey: pub fn parse(s: &str) -> Option<Chord>
 crate::hotkey: pub struct Hotkey
 crate::hotkey: unsafe impl Send for Hotkey
+crate::selected: impl Typer
+crate::selected: impl Typer :: pub fn selected(&self) -> Result<String, Unread>

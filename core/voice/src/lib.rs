@@ -3,6 +3,7 @@
 //! platform layers in the app capture audio and type the result; engines
 //! run through `commonty-ai`.
 
+pub mod amend;
 pub mod api;
 pub mod audio;
 pub mod claims;
@@ -21,6 +22,8 @@ pub mod pauses;
 pub mod pipeline;
 pub mod power;
 pub mod recording;
+pub mod rewrite;
+pub mod select;
 pub mod session;
 pub mod settings;
 pub mod spoken;

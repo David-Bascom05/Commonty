@@ -1,5 +1,5 @@
 // Dictation (docs/design/dictation.md, The app): an app of its own with a
-// left sidebar: Record, Meetings and Notes. Record is the main page (record
+// left sidebar: Record, Meetings, Notes and Selected text (rewrite.js). Record is the main page (record
 // first, then what was said); Meetings and Notes are the library, a small file
 // system of saved texts, sorted and searched at once. Its settings are its own
 // page (settings.js), opened from the person menu. Everything is text: no audio
@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { rewritePage } from "./rewrite.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -27,6 +28,7 @@ const SIDE = [
   ["dictation", "Record", "mic"],
   ["dictationMeetings", "Meetings", "film"],
   ["dictationNotes", "Notes", "note"],
+  ["dictationSelected", "Selected text", "pen"],
 ];
 const newId = () => crypto.randomUUID();
 
@@ -381,4 +383,12 @@ function library(here, title, kinds, empty) {
 export const dictationMeetings = library("dictationMeetings", "Meetings", ["meeting"], "Meetings you record show up here");
 export const dictationNotes = library("dictationNotes", "Notes", ["dictation", "transcript"], "Texts you save show up here");
 
-export const screens = { dictation, dictationMeetings, dictationNotes };
+export const dictationSelected = {
+  frame: "app",
+  service: "Dictation",
+  settings: "dictationSettings",
+  search: false,
+  render: () => el("div", { className: "dic-page" }, sidebar("dictationSelected"), el("main", { className: "dic-main" }, rewritePage())),
+};
+
+export const screens = { dictation, dictationMeetings, dictationNotes, dictationSelected };

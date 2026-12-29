@@ -176,3 +176,31 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
         _ => Err("not something Dictation does".into()),
     }
 }
+
+/// The real command (rewrite.rs), and a made-up model that knows one sentence: this device's, or a company's once `walk_company` says so
+pub fn rewrite(action: &Value) -> Result<Value, String> {
+    use commonty_monty::backend::{Generate, GenerateError, GenerateRequest, Generation};
+    static COMPANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if action["do"] == "walk_company" {
+        COMPANY.store(action["on"] == true, std::sync::atomic::Ordering::SeqCst);
+        return Ok(json!({}));
+    }
+    struct Made;
+    impl crate::monty::Answers for Made {
+        fn who(&self) -> commonty_app_ai::by::By {
+            use commonty_app_ai::by::By;
+            match COMPANY.load(std::sync::atomic::Ordering::SeqCst) {
+                true => By::Provider(serde_json::from_value(json!({ "provider": "k1", "model": "m" })).unwrap_or_default(), "Work key".into()),
+                false => By::Device(None),
+            }
+        }
+    }
+    impl Generate for Made {
+        fn generate(&self, r: &GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+            let text = if r.prompt.ends_with("<text>it are late.</text>") { "It is late." } else { "" };
+            Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })
+        }
+    }
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    crate::rewrite::command(&TURN, &Made, action)
+}
