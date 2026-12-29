@@ -79,7 +79,7 @@ function download(m) {
   if (!m.published) return [said("The translation files can't be downloaded yet."), problem, pick];
   const half = m.here > 0;
   return [
-    said(m.downloading ? `${size(m.here)} of ${size(m.size)}`
+    said(m.downloading ? `Downloading: ${size(m.here)} of ${size(m.size)}`
       : half ? `Translation files: ${size(m.size - m.here)} of ${size(m.size)} still to download.`
         : `Translation files: ${size(m.size)} to download.`),
     m.downloading ? el("progress", { max: 100, value: part }) : null,
@@ -119,7 +119,7 @@ function setup() {
     toggle("Listen only", c.listenOnly, (on) => act({ do: "set", listenOnly: on })),
     ...voice(c),
     ...stopped(),
-    c.told ? null : el("p", { className: "tr-said", text: "Tell the person you are talking to." }),
+    c.told ? null : el("p", { className: "tr-said", text: "Tell the other person that this phone listens and translates." }),
     start,
     button("Type text", () => { typing = typed(); drawn = ""; draw(); typing.box.focus(); }, { variant: "secondary", full: true, className: "tr-type" }),
   ];
