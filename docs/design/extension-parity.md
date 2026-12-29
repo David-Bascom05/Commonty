@@ -17,11 +17,10 @@ Today. Each is in the tables below.
 4. **An item seen and changed in the popup**: its notes, own fields, older
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
-5. **A code's QR picture** read from the page.
-6. **Warnings**: a saved password pasted on another site.
-7. **The browser's own password saving turned off.** Another permission.
-8. **Cards and addresses typed in a form, saved.**
-9. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
+5. **Warnings**: a saved password pasted on another site.
+6. **The browser's own password saving turned off.** Another permission.
+7. **Cards and addresses typed in a form, saved.**
+8. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
     on Linux, Mac and Windows, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -66,7 +65,7 @@ Today. Each is in the tables below.
 | Easy-to-say passwords from words, in several languages; PINs | **Built**, in English, in the app and the popup; no PINs | Lists in other languages | M | 2 |
 | History of made passwords | **Built**, in the app's generator; one filled by the extension is in it | – | S | 2 |
 | Asks while locked, and saves after the unlock | **Built**; held three minutes, by the extension | – | M | 2 |
-| Finds a code's QR picture on the page and keeps it in the login | Codes yes, pictures no | Reading QR pictures (a library: to ask) | M | 2 |
+| Finds a code's QR picture on the page and keeps it in the login | **Built**, from the popup, for a login without codes; a picture from another address is typed | – | M | 2 |
 | Keeps keys and tokens shown on developer sites | Note and custom fields | A finder for each site | M | 4 |
 
 ## Passkeys and other ways in

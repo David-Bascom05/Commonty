@@ -82,7 +82,7 @@ dependency, (t) target-specific.
 | p256 | feed, storage-net, ai-runtime | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
-| qrcode | app | the sign-in QR code | **Keep** |
+| qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |

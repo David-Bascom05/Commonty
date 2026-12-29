@@ -23,6 +23,7 @@ pub mod sends;
 pub mod sharing;
 pub mod keys;
 pub mod passkey;
+pub mod qr;
 pub mod recent;
 pub mod sso;
 pub mod tokens;

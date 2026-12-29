@@ -36,4 +36,6 @@
   ../core/passwords/pages
   # named by the storage crate's manifest, so cargo wants the file
   ../core/storage/store/tests/scale_pins.rs
+  # QR codes by other programs, read by Passwords' tests
+  ../core/passwords/tests/qr
 ]

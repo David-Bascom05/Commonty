@@ -346,6 +346,24 @@ pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value {
     crate::import::login(name, &page.address(), user.trim(), password, "", "")
 }
 
+/// A login with the codes that its site's own page has just set up. One that
+/// has codes already keeps them: without the old ones nobody may get in
+pub fn with_codes(r: &Value, page: &Site, keep: &str) -> Result<Value, String> {
+    may(r, page, true)?;
+    if page.open() {
+        return Err("this site is not encrypted: type the code's key in Commonty".into());
+    }
+    if asks(r) {
+        return Err("this login asks for the PIN each time: change it in Commonty".into());
+    }
+    if r["login"]["totp"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+        return Err("this login has one-time codes already: change them in Commonty".into());
+    }
+    let mut r = r.clone();
+    r["login"]["totp"] = keep.into();
+    Ok(r)
+}
+
 /// A login with its new password; the one before goes on top of its older
 /// ones, so a change made in a browser never loses one
 pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String> {
@@ -421,6 +439,22 @@ mod tests {
         for (r, page) in [(&r, "https://evil.example"), (&with("reprompt", 1.into()), "https://shop.example"), (&with("deletedDate", "2026-01-01T00:00:00.000Z".into()), "https://shop.example")] {
             let page = Site::origin(page).unwrap();
             assert!(more(r, &page).is_err() && own_field(r, &page, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn codes_are_added_where_there_are_none_and_by_the_logins_own_site() {
+        let at = |o: &str| Site::origin(o).unwrap();
+        let r = made("a", "ana", "one", json!({}));
+        assert_eq!(with_codes(&r, &at("https://shop.example"), "k").unwrap()["login"]["totp"], "k");
+        assert_eq!(with_codes(&r, &at("https://login.shop.example"), "k").unwrap()["login"]["password"], "one");
+        for o in ["https://evil.example", "http://shop.example"] {
+            assert!(with_codes(&r, &at(o), "k").is_err(), "{o}");
+        }
+        let mut has = r.clone();
+        has["login"]["totp"] = "GEZDGNBV".into();
+        for r in [has, made("a", "ana", "one", json!({ "reprompt": 1 })), made("a", "ana", "one", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" }))] {
+            assert!(with_codes(&r, &at("https://shop.example"), "k").is_err());
         }
     }
 
