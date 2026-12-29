@@ -762,6 +762,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_ends_what_is_fetched_behind_the_player_and_none_begins_while_locked() {
+        let _one = crate::music::tests::one_at_a_time();
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();

@@ -1606,6 +1606,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_radio_is_given_more_songs_behind_and_a_queue_chosen_since_is_left_alone() {
+        let _one = one_at_a_time();
         use crate::catalogue::mix::{near, Dice, Pick, Pool};
         let (tmp, src, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let d = commonty_app_device::testing::alone(tmp.path());
@@ -1767,6 +1768,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
+        let _one = one_at_a_time();
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
@@ -2052,6 +2054,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn killed_in_the_middle_of_a_song_the_queue_and_its_place_come_back() {
+        let _one = one_at_a_time();
         use crate::music_queue::{EVERY_MS, LOOK_MS};
         const _: () = assert!(EVERY_MS + LOOK_MS <= 15_000);
         const KILLED: &str = "MUSIC_TEST_KILLED_IN";
