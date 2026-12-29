@@ -2005,7 +2005,7 @@ function liveCard(b, mirror, src, to) {
   let begun = false;
   frame.addEventListener("load", () => { if (begun) away(); begun = true; });
   const row = el("div", { className: "blk pweb live", dataset: { id: b.id } },
-    el("div", { className: "pwhead" }, el("span", { className: "pwsite", text: siteOf(url) }),
+    el("div", { className: "pwhead" }, el("span", { className: "pwsite", text: siteOf(url), title: siteOf(url) }),
       el("c-button", { variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: () => ask({ do: "open_link", url }).catch(fail) }),
       el("c-iconbutton", { icon: "minus", size: "small", label: "Show as a card", onclick: away }),
       el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => { insets.delete(key); on.v.ed.takeOut(now, on); } })),
