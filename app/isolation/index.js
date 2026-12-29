@@ -56,8 +56,11 @@ const allowed = new Set([
   "files",
   "here",
 ]);
+// Tauri's own, no command of the app: on Android an answer of 8 KB or more is
+// left for the page that asked, which fetches it with this, once
+const ANSWER = "plugin:__TAURI_CHANNEL__|fetch";
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
-  if (!payload || !allowed.has(payload.cmd)) {
+  if (!payload || !(allowed.has(payload.cmd) || payload.cmd === ANSWER)) {
     throw new Error("not a command of this app");
   }
   return payload;
