@@ -154,6 +154,20 @@ const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
 const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
+// A press in the extension's own frame closes that frame, and on a busy machine the driver then
+// waits for good for the answer of a frame that is gone. The press counts as made once such a frame
+// went after it; what it did is for the test to look at, as after any other
+let unanswered = 0;
+const answered = (locator) => {
+  const { click } = locator;
+  locator.click = async function (...how) {
+    let went; const p = this.page(), gone = new Promise((r) => { went = (f) => { if (f.url().startsWith("chrome-extension:")) setTimeout(r, 1500, true); }; });
+    p.on("framedetached", went);
+    const made = click.apply(this, how);
+    made.catch(() => {}); // late, of the frame that is gone
+    try { if (await Promise.race([made, gone]) === true) unanswered++; } finally { p.off("framedetached", went); }
+  };
+};
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
@@ -2152,6 +2166,7 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
+  answered(Object.getPrototypeOf(ctx.pages()[0].locator("body")));
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   // each of the extension's own parts once: what a change to it breaks first
   const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
@@ -2165,7 +2180,7 @@ try {
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 40).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
-  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}`);
+  console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}${unanswered ? `; ${unanswered} presses closed their frame before the browser answered` : ""}`);
 } finally {
   await ctx?.close();
   child?.stdin.end("end\n");
