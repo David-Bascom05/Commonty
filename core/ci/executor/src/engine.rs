@@ -794,8 +794,10 @@ mod tests {
         let off = (true, NO_GITHUB_API.into(), NO_GITHUB_API.into());
         // nothing known of the repository is as good as private
         assert_eq!(run(&input, plain), off);
-        let mut context = commonty_ci_workflow::context::Context::default();
-        context.github = serde_json::json!({"api_url": "https://git.commonty.org/api/v1", "event": {"repository": {"private": true}}});
+        let mut context = commonty_ci_workflow::context::Context {
+            github: serde_json::json!({"api_url": "https://git.commonty.org/api/v1", "event": {"repository": {"private": true}}}),
+            ..Default::default()
+        };
         input.context = Some(context.clone());
         assert_eq!(run(&input, plain), off);
         let mut doc: yaml_serde::Value =
