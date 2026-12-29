@@ -536,9 +536,12 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const start = () => { if (want === "play" && !cast && playing?.video === video) video.play().catch(refused); };
   // a play the window refuses (not a pause that came first) leaves it paused
   const refused = (e) => { if (e?.name !== "AbortError" && video.paused) { want = "pause"; paint(); } };
+  let ranOut = false;
   const setWant = (w) => {
     want = w;
     if (cast) { cast.paused = w === "pause"; order(w === "pause" ? "pause" : "play"); paint(); return; }
+    // played from its end it begins again, also where the window did not say that it had ended
+    if (w === "play" && ranOut) seekTo(0);
     if (w === "play") video.play().catch(refused); else video.pause();
     paint();
   };
@@ -1067,7 +1070,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     paintSpin();
   }
   // the bar and the subtitles follow the picture, also while it waits
-  const ticker = setInterval(() => { if (video.isConnected) paint(); }, 250);
+  const ticker = setInterval(() => { if (video.isConnected) { paint(); atEnd(); } }, 250);
   video.addEventListener("timeupdate", () => {
     if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;
     paint();
@@ -1083,15 +1086,28 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     paint();
     save(true);
   });
-  video.addEventListener("ended", () => {
+  const ended = () => {
     if (want === "play" && comes()) { alone++; goOn(); return; }
     want = "pause";
     paint();
     save(true);
-  });
+  };
+  video.addEventListener("ended", ended);
+  // The window's player sometimes stands still a few pictures before the end
+  // after a jump near it, and never says it ended (WebKitGTK, an MP4 played as
+  // it is, 2026-12-29): a film that stands at its end has ended
+  let stoodAt = -1, stood = 0;
+  const atEnd = () => {
+    const at = video.currentTime, now = performance.now();
+    if (cast || want !== "play" || video.seeking || !(video.duration - at < 0.5) || at !== stoodAt) { stoodAt = at; stood = now; return; }
+    if (now - stood < 1500) return;
+    ranOut = !video.ended;
+    video.pause();
+    ended();
+  };
   for (const e of ["playing", "waiting", "progress", "seeked", "durationchange"]) video.addEventListener(e, paint);
   video.addEventListener("playing", () => { if (window.__movies.play < 0 || playing?.t0 === t0) window.__movies.play = performance.now() - t0; }, { once: true });
-  video.addEventListener("seeking", () => { if (playing) playing.seekAt = performance.now(); paint(); });
+  video.addEventListener("seeking", () => { ranOut = false; if (playing) playing.seekAt = performance.now(); paint(); });
   video.addEventListener("seeked", () => { if (playing?.seekAt) window.__movies.seek = performance.now() - playing.seekAt; });
   // a picture that stops for more data while playing, for the walk's note
   const stats = { waiting: 0, stalledMs: 0, since: 0 };
