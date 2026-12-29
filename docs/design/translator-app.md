@@ -21,7 +21,7 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
 - **Type text.** Text typed or pasted, up to 5,000 characters, in any
-  language, into the one picked from a list of 21 (Languages for typed text).
+  language, into the one picked from a list of 16 (Languages for typed text).
   It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
   translates again only the piece it is in. Copy takes the translation. The
@@ -68,7 +68,7 @@ so David first.
 | Conversation: two people, one phone, each reads their own side | Built: it tells who speaks by the language, and translates while they speak | none |
 | Text while someone speaks (Transcribe) | Built: Listen only | none |
 | Offline | Built: all of it, always, and nothing is sent anywhere; one pair, 1.2 GB, where Google has dozens of smaller ones | none |
-| Languages, for text | Built: 21, by the translator already on the phone; Google has over 200 | none: the model's other 13 did not measure well enough, or are too slow |
+| Languages, for text | Built: 16, by the translator already on the phone; Google has over 200 | none: the model's other 18 did not do well enough, or are too slow |
 | Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
 | Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
 | Text in a picture one has | Not built | large: the same reader; the screen after it is small |
@@ -84,7 +84,7 @@ so David first.
 
 ## Languages for typed text
 
-21: English, Chinese and the 19 below. What is typed may be in any language;
+16: English, Chinese and the 14 below. What is typed may be in any language;
 the one it goes into is picked from a list, and kept. Text that is in the
 picked language already, where that can be told (English and Chinese), goes into
 the person's own language, or the other one of the two.
@@ -105,25 +105,25 @@ then got 40 more, and Chinese with them.
 | Japanese | 90.5 | 87.6 | 1.3 | 24 |
 | Turkish | 89.3 | 87.6 | 1.5 | 24 |
 | Korean | 89.4 | 87.1 | 1.7 | 24 |
-| Italian | 87.3 | 87.1 | 1.6 | 24 |
 | Portuguese | 86.7 | 88.0 | 1.6 | 24 |
-| German | 86.6 | 88.8 | 1.6 | 24 |
 | Czech | 88.0 | 86.3 | 1.9 | 24 |
 | Arabic | 86.5 | 86.3 | 1.8 | 24 |
 | French | 86.3 | 88.4 | 1.5 | 24 |
-| Thai | 86.3 | 86.3 | 2.0 | 24 |
 | Dutch | 87.0 | 86.2 | 1.6 | 64 |
 | Spanish | 86.0 | 86.5 | 1.7 | 24 |
 | Vietnamese | 89.0 | 86.0 | 1.7 | 64 |
-| Hebrew | 86.6 | 85.9 | 2.2 | 64 |
 | Ukrainian | 89.2 | 85.8 | 2.0 | 64 |
 | Russian | 88.8 | 85.6 | 1.7 | 64 |
-| Persian | 86.6 | 85.4 | 2.3 | 64 |
 
 Not offered:
 
 | Language | From English | Into English | Time, Chinese = 1 | Sentences each way |
 | --- | --- | --- | --- | --- |
+| German | 86.6 | 88.8 | 1.6 | 24 |
+| Italian | 87.3 | 87.1 | 1.6 | 24 |
+| Hebrew | 86.6 | 85.9 | 2.2 | 64 |
+| Persian | 86.6 | 85.4 | 2.3 | 64 |
+| Thai | 86.3 | 86.3 | 2.0 | 24 |
 | Gujarati | 86.7 | 86.8 | 4.5 | 24 |
 | Burmese | 89.2 | 86.5 | 5.2 | 24 |
 | Tamil | 87.2 | 85.4 | 3.6 | 24 |
@@ -137,6 +137,23 @@ Not offered:
 | Marathi | 73.0 | 85.4 | 2.9 | 24 |
 | Mongolian | 57.3 | 49.3 | 5.5 | 24 |
 | Kazakh | 47.1 | 63.3 | 3.8 | 24 |
+
+Then 24 everyday sentences (a train ticket, the rent, a medicine, an allergy,
+an appointment moved) went from English into each language that had passed.
+More than 2 with a wrong thing, amount, time or "not", and it is not offered:
+
+| Language | Wrong |
+| --- | --- |
+| German | Wednesday became Tuesday; the bill became the change; the deposit became a down payment |
+| Italian | nuts became berries; a tablet became a table; Wednesday became no word at all |
+| Hebrew | nuts, a tablet, the soup and the rent became other things |
+| Persian | peanuts became insects; a tablet, the shirts and the parcel became other things |
+| Thai | "out of the reach of children" became its opposite; passport became postcard; a sore throat became a dry mouth |
+
+The others had at most 2, Chinese too: it said "the crucial point" for a door's
+key, and "nomination" for an appointment. So nothing here is fit for what a
+life or a contract hangs on without somebody who reads both. They were
+judged without native speakers.
 
 What the score cannot say: it is a program's, its numbers are not quite the
 same thing in each language, and no native speaker has read any of it. Some
