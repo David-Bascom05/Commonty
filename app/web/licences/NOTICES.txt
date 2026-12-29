@@ -27,6 +27,12 @@ The public suffix list (Mozilla Foundation and its contributors), under the
   extension, the names under which others get names of their own. Source:
   https://publicsuffix.org/list
 
+EFF's Long Wordlist (Electronic Frontier Foundation), under Creative Commons
+  Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/):
+  the words of passwords that are easy to say. Only the words are kept, not
+  the dice numbers beside them. Source:
+  https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+
 Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
   License 1.1 (OFL-1.1.txt): the stand-in for Times when a PDF names it and
   does not carry it, cut to the letters the standard encodings need. Version

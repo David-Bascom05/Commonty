@@ -17,12 +17,14 @@ const { env } = local(process.env);
 // FAKE_RELAY=1: mail to people outside goes to a relay in memory. POST
 // /test/relay answers with what it took; with ?down=1 or 0 it is away, or back
 const outward = relay();
-const ring = async () => {
+// one alarm at a time, as Cloudflare rings them; over when all before it are
+let rung = Promise.resolve();
+const ring = () => (rung = rung.catch(() => {}).then(async () => {
   if (process.env.FAKE_RELAY !== '1') return;
   const o = env.OUTSIDE.get('outside');
   const due = await o.alarm();
   if (due !== null && due <= Date.now()) await o.ring();
-};
+}));
 if (process.env.FAKE_RELAY === '1') env.OUTSIDE_CONNECT = outward.connect;
 
 // FAKE_CF=1: Cloudflare's Email Routing addresses API kept in memory, for
@@ -99,9 +101,12 @@ createServer(async (req, res) => {
       headers: Object.entries(req.headers).filter(([, v]) => typeof v === 'string'),
       body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
     }), env);
-    res.writeHead(answer.status, Object.fromEntries(answer.headers));
-    res.end(Buffer.from(await answer.arrayBuffer()));
+    const said = Buffer.from(await answer.arrayBuffer());
+    // what is due goes to the relay before the answer: a test that heard
+    // "taken" and looks at once finds it there
     await ring();
+    res.writeHead(answer.status, Object.fromEntries(answer.headers));
+    res.end(said);
   } catch (e) {
     res.writeHead(500);
     res.end(String(e?.stack ?? e));
