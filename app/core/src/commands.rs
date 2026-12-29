@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     "manage",
     "mail",
     "monty",
+    "rewrite",
     "set_setting",
     "my_boxes",
     "rename_box",

@@ -587,6 +587,10 @@ Built:
   instruction for the command, and the text as text. What was said is never part of it, and
   what is no command is asked of nobody. An answer that is empty, the same, or longer than the
   command can explain is not shown.
+  Tried with the smaller model a laptop gets (Qwen3.5-2B) on this repository's test sentences:
+  grammar in English and German, a list, an email and a shorter text in English and Chinese
+  come out right or nearly; it leaves small mistakes in an email. 4 to 12 s each on 4 virtual CPUs
+  without a graphics card.
 - Reading what is selected in another app, with no key pressed and the clipboard not touched.
   Not yet called by anything:
   - Linux (`core/voice/typex/src/selected.rs`): X keeps the selected text apart, for the middle
