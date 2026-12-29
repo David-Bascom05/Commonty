@@ -21,7 +21,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard } from "./ci.js";
-import { forgetLogs, grouped, runPage, runRow } from "./runs.js";
+import { forgetLogs, grouped, matching, runFilter, runPage, runRow } from "./runs.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
@@ -1458,7 +1458,8 @@ function actions(p, host, root) {
   repoPage(p, host, root, "actions", (main) => {
     const mine = ownRuns(p, host) && !host.readOnly;
     const list = el("div", { className: "card rrows" }, loading());
-    main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" })), list);
+    const filter = runFilter(p, () => draw());
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" }), el("span", { className: "grow" }), filter.box), list);
     if (mine) main.insertBefore(approvals(p, host), list);
     let runs = [];
     const row = (run) => {
@@ -1474,7 +1475,12 @@ function actions(p, host, root) {
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
           outs.length ? el("div", { className: "outs" }, ...outs) : null));
     };
-    const draw = () => list.replaceChildren(...(runs.length ? (ownRuns(p, host) ? grouped(runs).map((g) => runRow(p, g, { to, short, ago })) : runs.map(row)) : [nothing("No runs yet")]));
+    const draw = () => {
+      const all = ownRuns(p, host) ? grouped(runs) : runs;
+      filter.draw(all);
+      const shown = matching(all, filter.want);
+      list.replaceChildren(...(shown.length ? shown.map((g) => (ownRuns(p, host) ? runRow(p, g, { to, short, ago }) : row(g))) : [nothing(all.length ? "No run matches" : "No runs yet")]));
+    };
     const refresh = () => host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
     refresh();
     if (!mine) return;

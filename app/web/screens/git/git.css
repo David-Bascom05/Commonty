@@ -585,6 +585,8 @@ c-repohead .forked a { color: var(--link); }
 /* a run: its jobs as a graph, and one job's log */
 .git .rrow .run-name { font-weight: 600; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .rrow .run-name:hover { text-decoration: underline; }
+.git .run-filter { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.git .run-filter[hidden] { display: none; }
 .git .run-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .git .run-head .tools { margin: 0; flex-wrap: wrap; }
 .git .run-by { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }

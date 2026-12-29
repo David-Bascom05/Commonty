@@ -21,7 +21,7 @@ const steps = [{ name: "Set up", conclusion: "success", ms: 4200, text: "$ make 
   { name: "Test", conclusion: "failure", ms: 61000, text: `$ make test\n${Array.from({ length: 1200 }, (_, i) => `row ${i}`).join("\n")}\n::error file=src/beds.js,line=12,title=Beds::<img src=y onerror="window.pwned=2"> too few beds%0Aplant more\n::warning file=/tmp/x::dry\n<img src=x onerror="window.pwned=1"> Needle two\nExit code 2\n`, cut: true }];
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: false }),
-  runs: async () => [{ commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
+  runs: async () => [{ commit, workflow: ".commonty/workflows/docs.yml", job: "docs", conclusion: "success", started: t, finished: t + 5, run: "r9", outputs: [] }, { commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
   runPage: async () => structuredClone(page),
   runSteps: async (r, run) => { asked.push(["steps", run]); return steps; },
   runStop: async (r, c, w) => { asked.push(["stop", c, w]); page = { ...page, going: false, again: true, state: "failure" }; return { over: 2 }; },
@@ -45,6 +45,24 @@ try {
   work.append(render(to.actions("david", "garden"), host));
   await settle();
   is(work.querySelector(".run-name")?.getAttribute("href"), to.run("david", "garden", commit, workflow), "the list leads to the run");
+  const choose = async (label, value) => {
+    const s = all(".run-filter c-select").find((c) => c.querySelector("select").ariaLabel === label || c.textContent.includes(label)).querySelector("select");
+    s.value = value;
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  };
+  const listed = () => all(".rrow .run-name").map((n) => n.textContent).join();
+  is(listed(), "test.yml,docs.yml", "all runs");
+  await choose("All states", "passed");
+  is(listed(), "docs.yml", "those that passed");
+  await choose("All workflows", workflow);
+  is(work.querySelector(".rrows .empty")?.textContent, "No run matches", "nothing is both");
+  work.replaceChildren(render(to.actions("david", "garden"), host));
+  await settle();
+  is(all(".run-filter select").map((s) => s.value).join(), `${workflow},passed`, "as it was, on the way back");
+  await choose("All states", "");
+  is(listed(), "test.yml", "one workflow's");
+  await choose("All workflows", "");
   work.replaceChildren(render(to.run("david", "garden", commit, workflow), host));
   await settle();
   is(all(".run-graph .node").length, 5, "the jobs drawn");

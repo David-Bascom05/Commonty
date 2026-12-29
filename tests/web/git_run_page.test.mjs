@@ -9,7 +9,7 @@ globalThis.HTMLElement = class {};
 globalThis.CSSStyleSheet = class { replaceSync() {} };
 globalThis.customElements = { define() {} };
 globalThis.document = { adoptedStyleSheets: [] };
-const { grouped, inside, layout, matches, told, took } = await import("../../app/web/screens/git/runs.js");
+const { grouped, inside, layout, matches, matching, told, took } = await import("../../app/web/screens/git/runs.js");
 
 const job = (id, needs = [], legs = 1) => ({ id, needs, legs: Array.from({ length: legs }, (_, i) => ({ name: `${id} ${i}` })) });
 
@@ -40,6 +40,16 @@ test("a list row is a workflow on a commit, by its newest attempts", () => {
   const rows = grouped([run("test", "failure", 10), run("test", "success", 20), run("build", "success", 9), run("test", "failure", 5, { commit: "c0" }),
     { commit: "c2", workflow: "w.yml", live: true, conclusion: "failed, 2 still running" }, { commit: "c3", workflow: "w.yml", live: true, conclusion: "invalid", why: "line 3" }]);
   assert.deepEqual(rows.map((r) => [r.commit, r.state, r.jobs]), [["c2", "failing", 0], ["c3", "invalid", 0], ["c1", "success", 2], ["c0", "failure", 1]]);
+});
+
+test("the list by workflow and state, one's own runs and another's jobs", () => {
+  const own = ["success", "failure", "invalid", "failing", "running", "cancelled", "unknown"].map((state, i) => ({ workflow: i % 2 ? "a.yml" : "b.yml", state }));
+  const states = (want) => matching(own, { workflow: "", state: "", ...want }).map((r) => r.state).join();
+  assert.equal(states({}), own.map((r) => r.state).join());
+  assert.deepEqual(["going", "failed", "passed", "stopped"].map((state) => states({ state })), ["failing,running", "failure,invalid,failing", "success", "cancelled"]);
+  assert.equal(states({ workflow: "a.yml", state: "failed" }), "failure,failing");
+  const jobs = [{ workflow: "a.yml", conclusion: "success" }, { workflow: "a.yml", live: true, conclusion: "failed, 2 still running" }, { workflow: "a.yml", live: true, conclusion: "running" }];
+  assert.deepEqual(["going", "failed", "passed"].map((state) => matching(jobs, { workflow: "", state }).length), [2, 1, 1]);
 });
 
 test("a search finds every place, whatever its case, and stops at its most", () => {

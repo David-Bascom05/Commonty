@@ -58,6 +58,34 @@ export function grouped(runs) {
   }).sort((a, b) => Number(Boolean(b.state === "running" || b.state === "failing" || b.state === "invalid")) - Number(Boolean(a.state === "running" || a.state === "failing" || a.state === "invalid")) || b.started - a.started);
 }
 
+// The list's filter: a workflow, and how the run stands
+const STANDS = { going: ["Running", ["running", "failing"]], failed: ["Failed", ["failure", "failed", "failing", "invalid"]], passed: ["Passed", ["success"]], stopped: ["Stopped", ["cancelled", "stopped"]] };
+// what a row's state is, of one's own runs or of another's jobs
+const stateOf = (r) => r.state ?? (!r.live ? r.conclusion : r.conclusion === "invalid" ? "invalid" : r.conclusion.startsWith("failed") ? "failing" : "running");
+export const matching = (runs, want) => runs.filter((r) => (!want.workflow || r.workflow === want.workflow) && (!want.state || STANDS[want.state][1].includes(stateOf(r))));
+
+// kept while the app runs, so the way back from a run finds the list as it was
+const wanted = new Map();
+export function runFilter(p, changed) {
+  const at = `${p.owner}/${p.repo}`;
+  const want = wanted.get(at) ?? { workflow: "", state: "" };
+  wanted.set(at, want);
+  const choice = (key, label, options) => el("c-select", { label, bare: true, size: "small", value: want[key], options, onchange: (e) => { if (typeof e.detail !== "string") return; want[key] = e.detail; changed(); } });
+  const state = choice("state", "State", [{ value: "", label: "All states" }, ...Object.entries(STANDS).map(([value, [label]]) => ({ value, label }))]);
+  const box = el("div", { className: "run-filter", hidden: true });
+  let files = null;
+  const draw = (runs) => {
+    const now = [...new Set(runs.map((r) => r.workflow))].sort();
+    if (want.workflow && !now.includes(want.workflow)) want.workflow = "";
+    box.hidden = !runs.length;
+    if (JSON.stringify(now) === files) return;
+    files = JSON.stringify(now);
+    const names = now.map(fileName);
+    box.replaceChildren(choice("workflow", "Workflow", [{ value: "", label: "All workflows" }, ...now.map((w, i) => ({ value: w, label: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : w }))]), state);
+  };
+  return { box, draw, want };
+}
+
 const fileName = (workflow) => String(workflow ?? "").split("/").pop();
 
 export function runRow(p, g, { to, short, ago }) {
