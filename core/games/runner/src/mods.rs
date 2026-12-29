@@ -12,11 +12,13 @@ use std::io::{Read, Seek};
 
 const OFF: &str = ".commonty/mods-off";
 pub(crate) const NEW: &str = ".commonty/mods-new";
-const OLD: &str = ".commonty/mods-old";
+pub(crate) const OLD: &str = ".commonty/mods-old";
 // what was put in as files, in the order it loads
 const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
 pub(crate) const MAX_UNPACKED: u64 = 1 << 30;
+// what a mod says of itself, read whole
+const MAX_SAYS: u64 = 1 << 20;
 /// a mod file at most, as the app fetches them
 pub const MAX_FILE: u64 = 256 << 20;
 // Satisfactory's mods that say GameFeature go one folder deeper
@@ -90,6 +92,11 @@ struct Staged {
 /// The same from a file. With `replace` it takes the place of one of its name,
 /// on or off as that was, once all of it is there.
 pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put> {
+    install_over(server, m, name, file, replace, false)
+}
+
+/// And with `over` that of one a person laid in the server's folder themselves
+pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put> {
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
@@ -97,7 +104,7 @@ pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file:
         return Err(err("this game fetches its mods itself: add one by its id"));
     }
     if m.kind == Lies::Packs {
-        return packs::install(server, m, name, file, replace);
+        return packs::install(server, m, name, file, replace, over);
     }
     // a mod of one build can stop a server of another from starting: with the
     // build not known, nothing here is touched
@@ -418,7 +425,7 @@ fn plugin_of(server: &Folder, dir: &str) -> std::io::Result<Plugin> {
 }
 
 fn said(server: &Folder, path: &str) -> Option<serde_json::Value> {
-    let bytes = server.read(path).ok()?;
+    let bytes = server.read_small(path, MAX_SAYS).ok()?;
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
 }
 

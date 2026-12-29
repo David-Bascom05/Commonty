@@ -268,6 +268,10 @@ pub enum Lies {
     Packs,
 }
 
+/// Said of an add-on that would take the place of one a person laid in the
+/// server's folder themselves: the app asks them first
+pub const NOT_OURS: &str = "is on this server already, and was not added here";
+
 /// The file in which a game names its mods.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ModList {

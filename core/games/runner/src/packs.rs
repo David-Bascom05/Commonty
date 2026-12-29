@@ -4,8 +4,9 @@
 //! in the server's folder for its kind, under its own id; the world names the
 //! ones it uses, which is done at each start. One that is off is not named.
 use crate::confined::Folder;
-use crate::mods::{ends, err, unpack_from, Installed, Put, MAX_UNPACKED, NEW};
-use commonty_games_core::catalogue::{is_inside, Mods};
+use crate::mods::{ends, err, unpack_from, Installed, Put, MAX_UNPACKED, NEW, OLD};
+use crate::shipped;
+use commonty_games_core::catalogue::{is_inside, Mods, NOT_OURS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Seek};
@@ -14,6 +15,8 @@ pub const RECORD: &str = ".commonty/packs.json";
 const LOOKS: &str = "resource_packs";
 // files packed in the file that was put in
 const MOST_INNER: usize = 32;
+// a manifest or a list: read whole into this machine's memory
+const MOST_TEXT: u64 = 1 << 20;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Kept {
@@ -47,7 +50,7 @@ impl Pack {
 
 // the record names folders that are removed: an id in it is only ever an id
 fn kept(server: &Folder) -> std::io::Result<Kept> {
-    let bytes = server.read(RECORD)?;
+    let bytes = server.read_small(RECORD, MOST_TEXT)?;
     if bytes.is_empty() {
         return Ok(Kept::default());
     }
@@ -56,6 +59,17 @@ fn kept(server: &Folder) -> std::io::Result<Kept> {
         return Err(err("the list of add-ons can't be read"));
     }
     Ok(k)
+}
+
+// one that can't be read holds up nothing else: the packs it named are then
+// like any a person laid there
+fn kept_or_none(server: &Folder) -> Kept {
+    kept(server).unwrap_or_default()
+}
+
+/// Whether a backup can hold the add-ons
+pub fn readable(server: &Folder) -> bool {
+    kept(server).is_ok()
 }
 
 fn keep(server: &Folder, k: &Kept) -> std::io::Result<()> {
@@ -116,7 +130,7 @@ fn uncommented(text: &str) -> String {
 /// world to start from)
 fn pack(server: &Folder, manifest: &str) -> std::io::Result<Option<Pack>> {
     let odd = || err("a pack in it does not say what it is");
-    let bytes = server.read(manifest)?;
+    let bytes = server.read_small(manifest, MOST_TEXT)?;
     let text = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).map_err(|_| odd())?;
     let says: Value = serde_json::from_str(&uncommented(text)).map_err(|_| odd())?;
     let kinds: Vec<&str> = says["modules"].as_array().into_iter().flatten().filter_map(|x| x["type"].as_str()).collect();
@@ -173,10 +187,75 @@ fn stage<R: Read + Seek>(server: &Folder, name: &str, file: R) -> std::io::Resul
     Ok((packs, left_out))
 }
 
+/// Where a person laid a pack of one of these ids themselves; one that came
+/// with the game is refused
+fn laid(server: &Folder, m: &Mods, k: &Kept, packs: &[(String, Pack)]) -> std::io::Result<Vec<String>> {
+    let ours: Vec<String> = k.addons.iter().flat_map(|a| &a.packs).map(|p| p.at(m)).collect();
+    let mut found = vec![];
+    for top in [m.folder.as_str(), LOOKS, "worlds"] {
+        for (p, _) in server.files_under(top)? {
+            let Some(dir) = p.strip_suffix("/manifest.json") else { continue };
+            let holds = dir.rsplit_once('/').is_some_and(|(up, _)| [m.folder.as_str(), LOOKS].contains(&up.rsplit('/').next().unwrap_or(up)));
+            if !holds || ours.iter().any(|o| o == dir) {
+                continue;
+            }
+            // one that can't be read is none the game knows either
+            if pack(server, &p).ok().flatten().is_some_and(|x| packs.iter().any(|(_, n)| n.id == x.id)) {
+                found.push(dir.to_string());
+            }
+        }
+    }
+    for (_, n) in packs {
+        let at = n.at(m);
+        if !ours.contains(&at) && !found.contains(&at) && server.exists(&at) {
+            found.push(at);
+        }
+    }
+    if !found.is_empty() {
+        let own = shipped::own(server)?;
+        if let Some(f) = found.iter().find(|f| !own.iter().any(|(p, _)| p.starts_with(&format!("{f}/")))) {
+            return Err(err(&format!("{} is the game's own", f.rsplit('/').next().unwrap_or(f))));
+        }
+    }
+    Ok(found)
+}
+
+/// Every new pack in its place, the old ones kept aside until all are and the
+/// record says so; else everything is as it was
+fn swap(server: &Folder, m: &Mods, old: &[String], packs: &[(String, Pack)], k: &Kept) -> std::io::Result<()> {
+    server.remove(OLD)?;
+    let mut aside: Vec<(&String, String)> = vec![];
+    let mut placed: Vec<&(String, Pack)> = vec![];
+    let done = (|| {
+        for (i, at) in old.iter().enumerate().filter(|(_, at)| server.exists(at)) {
+            let to = format!("{OLD}/{i}");
+            server.rename(at, &to)?;
+            aside.push((at, to));
+        }
+        for x in packs {
+            server.rename(&x.0, &x.1.at(m))?;
+            placed.push(x);
+        }
+        keep(server, k)
+    })();
+    if done.is_err() {
+        for (from, p) in placed {
+            server.rename(&p.at(m), from)?;
+        }
+        for (at, to) in aside {
+            server.rename(&to, at)?;
+        }
+    } else {
+        // the new ones are in: what stays of the old is in nobody's way
+        let _ = server.remove(OLD);
+    }
+    done
+}
+
 /// An add-on in, switched on. A pack that is here already is replaced
 /// wherever it came from, so a newer file takes the older one's place, on or
-/// off as that was
-pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put> {
+/// off as that was; one a person laid there themselves only with `over`
+pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put> {
     server.remove(NEW)?;
     let made = (|| {
         let (packs, left_out) = stage(server, name, file)?;
@@ -184,19 +263,23 @@ pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, r
         if name.is_empty() {
             return Err(err("not a name a mod can have"));
         }
-        let mut k = kept(server)?;
+        let mut k = kept_or_none(server);
+        let theirs = laid(server, m, &k, &packs)?;
+        if let Some(t) = theirs.first().filter(|_| !over) {
+            return Err(err(&format!("{} {NOT_OURS}", t.rsplit('/').next().unwrap_or(t))));
+        }
         let ours = |p: &Pack| packs.iter().any(|(_, n)| n.id == p.id);
         let was: Vec<&Addon> = k.addons.iter().filter(|a| a.name == name || a.packs.iter().any(ours)).collect();
         if !was.is_empty() && !replace {
             return Err(err("a mod by that name is already in"));
         }
         let on = was.is_empty() || was.iter().any(|a| a.on);
-        let mut gone = vec![];
+        let mut old = theirs;
         for a in &mut k.addons {
             let all = a.name == name;
-            let (out, stay) = std::mem::take(&mut a.packs).into_iter().partition(|p| all || ours(p));
+            let (out, stay): (Vec<Pack>, _) = std::mem::take(&mut a.packs).into_iter().partition(|p| all || ours(p));
             a.packs = stay;
-            gone.extend::<Vec<Pack>>(out);
+            old.extend(out.iter().map(|p| p.at(m)));
         }
         let place = k.addons.iter().position(|a| a.packs.is_empty());
         let new = Addon { name: name.to_string(), on, packs: packs.iter().map(|(_, p)| p.clone()).collect() };
@@ -210,14 +293,7 @@ pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, r
                 k.known.push(p.id.clone());
             }
         }
-        for p in &gone {
-            server.remove(&p.at(m))?;
-        }
-        for (from, p) in &packs {
-            server.remove(&p.at(m))?;
-            server.rename(from, &p.at(m))?;
-        }
-        keep(server, &k)?;
+        swap(server, m, &old, &packs, &k)?;
         let installed = k.addons.iter().filter(|a| a.name == name).map(shown).collect();
         Ok(Put { installed, left_out })
     })();
@@ -231,7 +307,7 @@ fn shown(a: &Addon) -> Installed {
 }
 
 pub fn list(server: &Folder) -> std::io::Result<Vec<Installed>> {
-    Ok(kept(server)?.addons.iter().map(shown).collect())
+    Ok(kept_or_none(server).addons.iter().map(shown).collect())
 }
 
 pub fn switch(server: &Folder, name: &str, on: bool) -> std::io::Result<()> {
@@ -250,9 +326,13 @@ pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
     keep(server, &k)
 }
 
-/// What a backup takes of them
+/// What a backup takes of them: nothing where the record can't be read, and
+/// the backup is made without them (`world::left_out` says so)
 pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
     let mut all = vec![];
+    if !readable(server) {
+        return Ok(all);
+    }
     if server.exists(RECORD) {
         all.push(RECORD.to_string());
     }
@@ -264,23 +344,24 @@ pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
 
 /// The add-ons of a backup of which nothing is here any more
 pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()> {
-    let mut k = kept(server)?;
-    for a in kept(saved)?.addons {
+    let mut k = kept_or_none(server);
+    let was = kept_or_none(saved).addons;
+    if was.is_empty() {
+        return Ok(());
+    }
+    for a in was {
         if k.addons.iter().any(|x| x.name == a.name || x.packs.iter().any(|p| a.packs.iter().any(|q| q.id == p.id))) {
             continue;
         }
         for p in &a.packs {
             for (f, _) in saved.files_under(&p.at(m))? {
-                server.write(&f, &saved.read(&f)?)?;
+                saved.copy_to(&f, server, &f)?;
             }
             if !k.known.contains(&p.id) {
                 k.known.push(p.id.clone());
             }
         }
         k.addons.push(a);
-    }
-    if k.addons.is_empty() && !server.exists(RECORD) {
-        return Ok(());
     }
     keep(server, &k)
 }
@@ -289,11 +370,11 @@ pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()
 /// what else it names stays. Says what is in the way
 pub fn tell(server: &Folder) -> Vec<String> {
     let told = (|| {
-        let k = kept(server)?;
+        let k = kept(server).map_err(|_| err("the list of add-ons can't be read: the world keeps the ones it has, and backups leave them out until they are added again"))?;
         if k.known.is_empty() {
             return Ok(());
         }
-        let settings = String::from_utf8_lossy(&server.read("server.properties")?).into_owned();
+        let settings = String::from_utf8_lossy(&server.read_small("server.properties", MOST_TEXT)?).into_owned();
         let level = settings.lines().find_map(|l| l.strip_prefix("level-name=")).map(str::trim).unwrap_or_default();
         let world = format!("worlds/{level}");
         if level.contains('/') || !is_inside(&world) {
@@ -304,7 +385,7 @@ pub fn tell(server: &Folder) -> Vec<String> {
         }
         for (file, looks) in [("world_behavior_packs.json", false), ("world_resource_packs.json", true)] {
             let path = format!("{world}/{file}");
-            let old = server.read(&path)?;
+            let old = server.read_small(&path, MOST_TEXT)?;
             let named: Vec<Value> = if old.trim_ascii().is_empty() { vec![] } else { serde_json::from_slice(&old).map_err(|_| err(&format!("{file} of the world can't be read, so it was left as it is")))? };
             let on = k.addons.iter().filter(|a| a.on).flat_map(|a| &a.packs).filter(|p| p.looks == looks);
             let mut all: Vec<Value> = on.map(|p| json!({ "pack_id": p.id, "version": p.version })).collect();
@@ -426,6 +507,82 @@ mod tests {
         no("a.zip", &deep, "too many");
         assert!(mods::list(&s, &m).unwrap().is_empty() && !s.exists(NEW) && !s.exists(RECORD));
         assert_eq!(s.files_under("behavior_packs").unwrap().len(), 1);
+    }
+
+    // the machine this runs on has 1 GiB, and an archive of a few hundred KB
+    // can hold a file of one
+    #[test]
+    fn a_large_manifest_is_refused_unread() {
+        let (_t, s, m) = server();
+        let mut b = manifest(A, "[1,0,0]", "data");
+        b.resize(MOST_TEXT as usize + 1, b' ');
+        assert!(mods::install(&s, &m, "a.mcpack", &zip(&[("manifest.json", &b)])).unwrap_err().to_string().contains("too large"));
+        b.pop();
+        mods::install(&s, &m, "a.mcpack", &zip(&[("manifest.json", &b)])).unwrap();
+        s.write("worlds/Bedrock level/world_behavior_packs.json", &vec![b' '; MOST_TEXT as usize + 1]).unwrap();
+        assert!(tell(&s)[0].contains("too large"));
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_holds_up_no_backup() {
+        let (_t, s, m) = server();
+        let kept = tempfile::tempdir().unwrap();
+        let saves = Folder::open(kept.path()).unwrap();
+        let game = bundled().game("minecraft-bedrock").unwrap().clone();
+        mods::install(&s, &m, "Cows.mcaddon", &both("[1,0,0]")).unwrap();
+        assert!(crate::world::left_out(&game, &s).unwrap().is_empty());
+        crate::world::save(&game, &s, &saves, 1).unwrap();
+        for bad in [b"{".to_vec(), br#"{"addons":[{"name":"x","on":true,"packs":[{"id":"../../worlds","version":[1,0,0],"looks":false}]}]}"#.to_vec(), vec![b' '; MOST_TEXT as usize + 1]] {
+            s.write(RECORD, &bad).unwrap();
+            crate::world::save(&game, &s, &saves, 2).unwrap();
+            assert!(saves.exists("000000000002/worlds/Bedrock level/level.dat") && !saves.exists("000000000002/behavior_packs"));
+            assert_eq!(crate::world::left_out(&game, &s).unwrap(), ["behavior_packs", "resource_packs"]);
+            assert!(tell(&s)[0].contains("added again"));
+            crate::world::restore(&game, &s, &saves, 2).unwrap();
+            assert!(mods::list(&s, &m).unwrap().is_empty());
+        }
+        // an earlier backup brings them back, and so does adding them again
+        crate::world::restore(&game, &s, &saves, 1).unwrap();
+        assert_eq!(mods::list(&s, &m).unwrap().len(), 1);
+        s.write(RECORD, b"{").unwrap();
+        mods::install_over(&s, &m, "Cows.mcaddon", std::io::Cursor::new(both("[1,0,0]")), true, true).unwrap();
+        assert!(readable(&s) && mods::list(&s, &m).unwrap().len() == 1);
+    }
+
+    #[test]
+    fn one_laid_there_by_hand_is_asked_about() {
+        let (_t, s, m) = server();
+        let world = "worlds/Bedrock level/resource_packs/look";
+        s.write("behavior_packs/mine/manifest.json", &manifest(A, "[9,0,0]", "data")).unwrap();
+        s.write(&format!("{world}/manifest.json"), &manifest(B, "[9,0,0]", "resources")).unwrap();
+        let e = mods::install_from(&s, &m, "Cows.mcaddon", std::io::Cursor::new(both("[1,0,0]")), true).unwrap_err().to_string();
+        assert_eq!(e, format!("mine {NOT_OURS}"));
+        assert!(s.exists("behavior_packs/mine/manifest.json") && !s.exists(&format!("behavior_packs/{A}")) && !s.exists(RECORD));
+        mods::install_over(&s, &m, "Cows.mcaddon", std::io::Cursor::new(both("[1,0,0]")), true, true).unwrap();
+        assert!(!s.exists("behavior_packs/mine") && !s.exists(world) && s.exists(&format!("behavior_packs/{A}/manifest.json")));
+        // the game's own is never replaced
+        let (_t, s, m) = server();
+        crate::shipped::begin(&s).unwrap();
+        s.write("behavior_packs/vanilla_1/manifest.json", &manifest(A, "[1,0,0]", "data")).unwrap();
+        crate::shipped::end(&s).unwrap();
+        let e = mods::install_over(&s, &m, "Cows.mcaddon", std::io::Cursor::new(both("[1,0,0]")), true, true).unwrap_err().to_string();
+        assert_eq!(e, "vanilla_1 is the game's own");
+    }
+
+    // the second pack finds no place: the first is taken out again, and the
+    // old ones are back
+    #[test]
+    fn a_failed_change_leaves_the_old_one() {
+        let (t, s, m) = server();
+        mods::install(&s, &m, "Cows.mcaddon", &both("[1,0,0]")).unwrap();
+        let k = kept(&s).unwrap();
+        let packs: Vec<(String, Pack)> = k.addons[0].packs.iter().map(|p| (format!("{NEW}/{}", p.id), p.clone())).collect();
+        s.write(&format!("{}/new.json", packs[0].0), b"new").unwrap();
+        let old: Vec<String> = packs.iter().map(|(_, p)| p.at(&m)).collect();
+        assert!(swap(&s, &m, &old, &packs, &k).is_err(), "the second was never unpacked");
+        assert!(s.exists(&format!("behavior_packs/{A}/entities/x.json")) && !s.exists(&format!("behavior_packs/{A}/new.json")));
+        assert!(s.exists(&format!("resource_packs/{B}/t.png")));
+        drop(t);
     }
 
     #[test]

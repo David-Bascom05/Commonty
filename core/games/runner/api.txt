@@ -13,6 +13,7 @@ crate: pub mod serve
 crate: pub mod shipped
 crate: pub mod world
 crate::confined: impl Folder
+crate::confined: impl Folder :: pub fn copy_to(&self, rel: &str, to: &Folder, at: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File>
 crate::confined: impl Folder :: pub fn exists(&self, rel: &str) -> bool
 crate::confined: impl Folder :: pub fn files_under(&self, rel: &str) -> std::io::Result<Vec<(String, u64)>>
@@ -22,6 +23,7 @@ crate::confined: impl Folder :: pub fn mkdirs(&self, rel: &str) -> std::io::Resu
 crate::confined: impl Folder :: pub fn open(path: &Path) -> std::io::Result<Folder>
 crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool) -> std::io::Result<cap_std::fs::File>
 crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>>
+crate::confined: impl Folder :: pub fn read_small(&self, rel: &str, most: u64) -> std::io::Result<Vec<u8>>
 crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn sub(&self, rel: &str) -> std::io::Result<Folder>
@@ -51,7 +53,7 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModInstall { n
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModOrder { names: Vec<String> }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { name: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
-crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool, over: bool }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Restore { save: u64 }
@@ -146,6 +148,7 @@ crate::mods: pub fn build(server: &Folder, m: &Mods) -> Option<String>
 crate::mods: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Put>
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
+crate::mods: pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
 crate::mods: pub fn on(server: &Folder, m: &Mods) -> Vec<String>
@@ -156,9 +159,10 @@ crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> s
 crate::packs: impl Pack
 crate::packs: pub const RECORD: &str
 crate::packs: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
-crate::packs: pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
+crate::packs: pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put>
 crate::packs: pub fn list(server: &Folder) -> std::io::Result<Vec<Installed>>
 crate::packs: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
+crate::packs: pub fn readable(server: &Folder) -> bool
 crate::packs: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
 crate::packs: pub fn switch(server: &Folder, name: &str, on: bool) -> std::io::Result<()>
 crate::packs: pub fn tell(server: &Folder) -> Vec<String>

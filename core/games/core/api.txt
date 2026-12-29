@@ -174,6 +174,7 @@ crate::catalogue: impl Tell
 crate::catalogue: impl Tell :: pub fn file(&self) -> Option<&str>
 crate::catalogue: impl std::fmt::Display for Invalid
 crate::catalogue: pub const BUNDLED: &str
+crate::catalogue: pub const NOT_OURS: &str
 crate::catalogue: pub fn bundled() -> Catalogue
 crate::catalogue: pub fn check_game(g: &Game) -> Result<(), Invalid>
 crate::catalogue: pub fn is_id(s: &str) -> bool
