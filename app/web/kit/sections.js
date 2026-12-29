@@ -6,6 +6,8 @@
 // is used: a row that opens under the pointer never sends another away
 "use strict";
 
+import { watchSizes } from "./sizes.js";
+
 // the narrowest a column is, and the space between two (kit.css has it too)
 const COLUMN = 480, GAP = 32;
 
@@ -33,9 +35,7 @@ class Sections extends HTMLElement {
     this.used ??= false;
     if (!this.nodes) {
       this.nodes = new MutationObserver(() => { this.watch(); this.place(); });
-      // its size or a section's changed: placed in the next frame, never inside
-      // the observer, where a change of size would be told as an error
-      this.sizes = new ResizeObserver(() => { cancelAnimationFrame(this.next); this.next = requestAnimationFrame(() => this.place()); });
+      this.sizes = watchSizes(() => this.place());
       for (const did of ["pointerdown", "keydown"]) this.addEventListener(did, () => { this.used = true; }, true);
     }
     this.watch();
@@ -45,7 +45,6 @@ class Sections extends HTMLElement {
   disconnectedCallback() {
     this.nodes.disconnect();
     this.sizes.disconnect();
-    cancelAnimationFrame(this.next);
   }
   watch() {
     this.nodes.disconnect();

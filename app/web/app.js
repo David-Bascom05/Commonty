@@ -229,7 +229,7 @@ export function go(name, params = {}, sure = false) {
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
     confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
-      onyes: async () => go(name, params, true) });
+      onyes: async () => { current?.screen.discard?.(); go(name, params, true); } });
     return;
   }
   current?.screen.leave?.();
@@ -277,6 +277,8 @@ async function openNote() {
   if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
+// a text was taken from another app by Dictation's command shortcut
+window.addEventListener("commonty-selected", () => { if (status?.unlocked) go("dictationSelected"); });
 // a phone's list of them drawn over the app and one pressed there
 window.addEventListener("focus", openNote);
 
@@ -580,7 +582,7 @@ function renderBanner() {
   }
 }
 
-const unsaved = () => Boolean(current?.screen.unsaved?.());
+const unsaved = () => Boolean(current?.screen.unsaved?.(true));
 hold("screen", unsaved);
 
 // locking, closing or quitting while something is not saved. An entry or a Send in

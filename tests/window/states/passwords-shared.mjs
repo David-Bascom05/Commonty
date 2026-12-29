@@ -17,14 +17,14 @@ const APP = `(() => {
   const people = { me: "ann", canManage: true, members: [{ key: "k-ann", username: "ann", me: true, rung: "write", invited: false }, { key: "k-ravi", username: "ravi", rung: "read", invited: true, canRemove: true }], others: [{ key: "k-mia", username: "mia" }] };
   const answers = {
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => window.__data, sends: () => ({ available: false, sends: [] }),
-    draftRead: () => ({ drafts: window.__drafts ?? [] }), checks: () => ({ weak: window.__weak ?? [], reused: [] }), sharedPlaces: () => window.__places,
+    draftRead: () => { const said = window.__said; window.__said = undefined; return { drafts: window.__drafts ?? [], said }; }, checks: () => ({ weak: window.__weak ?? [], reused: [] }), sharedPlaces: () => window.__places,
     sharedNew: (a) => { window.__data.shared.push({ id: "f-new", name: a.name, account: a.org, accountName: "family", write: true, items: [] }); return { id: "f-new", name: a.name }; },
     sharedSave: (a) => { if (window.__beside) { const r = { ...a.item, id: "beside", name: a.item.name + " (changed at the same time)" }; window.__data.shared.find((x) => x.id === a.folder).items.push(r); return r; } const f = window.__data.shared.find((x) => x.id === a.folder); const r = { ...a.item, id: a.item.id ?? "n1" }; f.items.push(r); return r; },
     sharedMove: (a) => { const i = window.__data.items.findIndex((r) => r.id === a.id); window.__data.shared.find((x) => x.id === a.folder).items.push(...window.__data.items.splice(i, 1)); return {}; },
-    sharedPeople: () => people, sharedInvite: () => ({ ...people, members: [...people.members, { key: "k-mia", username: "mia", rung: "write", invited: true, canRemove: true }], others: [] }),
+    sharedPeople: () => people, sharedInvite: () => window.__unkept ? { unkept: "no answer in time" } : ({ ...people, members: [...people.members, { key: "k-mia", username: "mia", rung: "write", invited: true, canRemove: true }], others: [] }),
     sharedTrash: (a) => { const r = window.__data.shared.find((x) => x.id === a.folder).items.find((x) => x.id === a.id); r.deletedDate = a.on ? "2026-12-24T10:00:00.000Z" : null; return r; },
     sharedDelete: (a) => { const f = window.__data.shared.find((x) => x.id === a.folder); f.items = f.items.filter((x) => x.id !== a.id); return null; },
-    sharedUninvite: () => ({ ...people, members: people.members.slice(0, 1) }),
+    sharedUninvite: () => window.__unkept ? { unkept: "no answer in time" } : ({ ...people, members: people.members.slice(0, 1) }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, needsPin: window.__pin, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
@@ -107,6 +107,28 @@ await step("who sees it, somebody added with the PIN, somebody taken off", FAMIL
   // whoever was taken off may have kept what they saw: which, and what to do
   await until(`document.querySelector(".c-popup .pw-off")`, "what they could see");
   assert.match(await p.run(`document.querySelector(".c-popup .pw-off").textContent`), /ravi could see this entry.*Change the passwords where they are used.*Alarm/s);
+});
+await step("somebody added and taken off where the people cannot be read again: shown as made, why is under Recent errors alone", FAMILY, async (p, { section, press, until }) => {
+  await section("Aunt");
+  await press("People");
+  await until(`document.querySelectorAll(".c-popup c-row").length === 2`, "the people");
+  await p.run(`window.__unkept = true`);
+  await press("Add");
+  await until(`document.querySelectorAll(".c-popup c-row").length === 3`, "the third");
+  assert.match(await p.run(`document.querySelector(".c-popup").textContent`), /mia.*Can view · added to this folder/s);
+  await p.run(`[...document.querySelectorAll(".c-popup c-row")][1].querySelector("button").click()`);
+  await press("Remove ravi");
+  await until(`document.querySelector(".c-popup .pw-off") && document.querySelectorAll(".c-popup .pw-sharing > c-row").length === 2`, "taken off");
+  assert.equal(await p.run(`document.body.textContent.includes("no answer in time")`), false);
+  assert.deepEqual(await p.run(`import("./kit/failure.js").then((m) => m.recent().map((f) => f.raw ?? f.text))`), ["no answer in time"]);
+});
+await step("a change its folder refused: said once, and what was typed is there", FAMILY, async (p, { section, until }) => {
+  await p.run(`window.__drafts = [{ name: "refused-1", item: { type: 1, name: "Gate", login: { username: "ana", password: "typed here", uris: [] }, _shared: { folder: "f-ours" }, _why: "this folder is full" } }]; window.__said = ["this folder is full"]; window.dispatchEvent(new Event("commonty-passwords-shared"))`);
+  await until(`[...document.querySelectorAll(".pw c-listitem")].some((x) => x.textContent.includes("Gate") && x.textContent.includes("Unfinished"))`, "the unfinished entry");
+  assert.equal(await p.run(`document.body.textContent.includes("this folder is full")`), true);
+  await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Gate")).click()`);
+  await until(`document.querySelector(".pw-note")?.textContent === "Not saved: this folder is full"`, "why, in the form");
+  assert.equal(await p.run(`document.querySelector(".pw-name-input").value`), "Gate");
 });
 await step("what is left out is said, a change made on an older version is said to stand beside", FAMILY, async (p, { section, press, sent, until }) => {
   await section("Ours");

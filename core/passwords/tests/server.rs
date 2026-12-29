@@ -76,6 +76,9 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         f.items.push(record.clone());
         Ok(record)
     }
+    fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
+        self.put(folder, record, None)
+    }
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
         let mut m = self.0.lock().unwrap();
         let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;
@@ -885,6 +888,8 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     let folder = |name: &str| api.screen(&json!({ "do": "folder", "name": name })).unwrap()["id"].as_str().unwrap().to_string();
     let (work, home) = (folder("Work"), folder("home"));
     assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([{ "id": home, "name": "home" }, { "id": work, "name": "Work" }]));
+    assert_eq!(ask("folders", json!({})).unwrap(), json!({ "folders": [{ "id": home, "name": "home" }, { "id": work, "name": "Work" }] }), "for one typed in the popup too");
+    assert!(ask("folders", json!({ "origin": "null" })).is_err());
     let made = ask("keep", json!({ "name": "Shop", "folder": home })).unwrap();
     let id = made["id"].as_str().unwrap();
     assert_eq!(made, json!({ "id": id }), "nothing else is answered");

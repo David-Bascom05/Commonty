@@ -7,7 +7,7 @@
 //! An edit is on this device's disk before the window hears back, then an
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
-use crate::pages::{file_parts, parse_object, signed_now, Chain, Covered, Objects, Pages, ToCome, JOURNAL, PRIVATE, ROOT, STATE};
+use crate::pages::{file_parts, parse_object, signed_now, unhex, Chain, Covered, Objects, Pages, ToCome, JOURNAL, PRIVATE, ROOT, STATE};
 use crate::pages_boxes::{keep_file, own_devices, restored_in, set_aside, Boxes as Store, Disk, Fetched, APP};
 use crate::{close, now_ms, writes, Docs, Open, PagesExt, READ_MOST};
 use commonty_accounts::users::hex32;
@@ -59,6 +59,8 @@ struct Standing {
     people: usize,
     // the username of whoever shares it, where that is one person
     by: Option<String>,
+    // whose they are, where that is one person's account; None: not read since the start
+    owner: Option<String>,
 }
 
 // one shared content of pages, open while unlocked
@@ -317,6 +319,7 @@ fn open_place(d: &Device, ns: Namespace, has: Standing, key: &dyn DeviceKey) -> 
     let new = !dir.exists();
     let mut pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
     pages.owned_by(own_of(d)?);
+    match people_of(d) { Ok(all) => pages.whose_are(all, has.owner.clone()), Err(e) => eprintln!("pages: whose devices there are: {e}") }
     old_out(&dir, &device)?;
     keep_place(&dir, &seal, &ns, &has)?;
     let wanted = shared_files::wanted(&dir, key)?;
@@ -355,7 +358,7 @@ fn load(d: &Device, s: &Sitting) -> Result<(), String> {
             let ns = Namespace { record: record.into(), service: "files".into(), thing: thing.into() };
             let by = v["by"].as_str().map(str::to_string);
             let whose = if v["mine"] == true { Whose::Mine } else if by.is_some() { Whose::Theirs } else { Whose::Space };
-            let has = Standing { whose, may: v["may"] == true, people: v["people"].as_u64().unwrap_or(0) as usize, by };
+            let has = Standing { whose, may: v["may"] == true, people: v["people"].as_u64().unwrap_or(0) as usize, by, owner: None };
             match open_place(d, ns, has, key.as_ref()) {
                 Ok(p) => found.push(p),
                 Err(e) => eprintln!("pages: a space's pages kept here do not open: {e}"),
@@ -387,10 +390,11 @@ fn standing(d: &Device, ns: &Namespace, key: &dyn DeviceKey) -> Result<Standing,
     let (a, whose, account) = access_of(d, &ns.record, key)?;
     let at = Where::Thing(Service::Files, hex32(&ns.thing)?);
     let may = allows(&a, &account, &at, Rung::Write);
-    if a.kind != Kind::Personal { return Ok(Standing { whose: Whose::Space, may, people: 0, by: None }); }
+    if a.kind != Kind::Personal { return Ok(Standing { whose: Whose::Space, may, people: 0, by: None, owner: Some(String::new()) }); }
+    let owner = Some(hex::encode(whose));
     let (whose, by) = if whose == account { (Whose::Mine, None) } else { (Whose::Theirs, Some(called(&d.fresh_state()?, &whose))) };
     let people = if by.is_none() { asked_in(&a, &account, &at).len() } else { 0 };
-    Ok(Standing { whose, may, people, by })
+    Ok(Standing { whose, may, people, by, owner })
 }
 
 fn called(st: &commonty_accounts_worker::service::State, k: &Key) -> String { st.username(k).unwrap_or_else(|| hex::encode(&k[..4])) }
@@ -400,6 +404,7 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
     if let Err(e) = load(d, s) { return Some(Err(e)); }
     match a["do"].as_str() {
         Some("people") => return Some(people(d, s, a)),
+        Some("writers") => return Some(writers(d, a)),
         Some("share") => return Some(match not_whole(d, s, a) { Ok(Some(wait)) => Ok(wait), Ok(None) => share(d, s, a), Err(e) => Err(e) }),
         Some("unshare") => return Some(share(d, s, a)),
         // whether `share` would wait: asked until it would not
@@ -449,7 +454,7 @@ fn begin(d: &Device, s: &Sitting, record: &str) -> Result<String, String> {
     let chain = d.users()?.access_read(&hex32(record)?, &account, &Speak(key.as_ref()))?;
     if !allows(&chain.access, &account, &Where::Service(Service::Files), Rung::Write) { return Err("You can read in this space, not write".into()); }
     let ns = d.create_shared_namespace(record, "files")?;
-    let mut place = open_place(d, ns, Standing { whose: Whose::Space, may: true, people: 0, by: None }, key.as_ref())?;
+    let mut place = open_place(d, ns, Standing { whose: Whose::Space, may: true, people: 0, by: None, owner: None }, key.as_ref())?;
     place.names = Some(BTreeSet::new()); // new: nothing is there
     s.memory(|p: &mut Places| { let t = place.ns.thing.clone(); p.all.insert(t.clone(), place); t }).ok_or_else(|| "locked".into())
 }
@@ -467,6 +472,7 @@ fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
             let why = o.pages.why_behind();
             return if each { Ok((json!({ "wait": why }), false)) } else { Err(why) };
         }
+        o.pages.others = place.has.whose != Whose::Mine;
         let mut out = o.pages.handle(&a)?;
         if changes {
             let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
@@ -542,7 +548,9 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
 // `turns`, and what became of the words that wait here: the window says in their page that they
 // are only on this device while they cannot go out
 fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+    crate::tell::begin(d, now_ms());
     let done = turns(d, s, at);
+    if done == Ok(true) { named(d, s, at); }
     let news = s.memory(|p: &mut Places| {
         let Some(x) = p.all.get_mut(at) else { return false };
         match &done {
@@ -571,6 +579,7 @@ fn turns(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
     let (key, own) = (key_of(d)?, own_of(d)?);
     let (ns, dir, was) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone(), x.has.clone()))).flatten().ok_or("locked")?;
     let has = standing(d, &ns, key.as_ref())?;
+    let (all, owner) = (people_of(d)?, has.owner.clone());
     let may = has.may;
     if has != was {
         keep_place(&dir, &key.seal_public(), &ns, &has)?;
@@ -618,6 +627,7 @@ fn turns(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
             let first = x.names.is_none();
             x.open.pages.let_go(&names);
             x.open.pages.owned_by(own.clone());
+            x.open.pages.whose_are(all.clone(), owner.clone());
             x.open.pages.reads_only = !may;
             let taken = x.open.pages.pull(&Space { dir: &dir, key: key.as_ref(), names: &names, got: Some(got) })?;
             came |= taken > 0;
@@ -703,6 +713,32 @@ pub(crate) fn sync(s: &Sitting) {
 }
 
 // ---- a page with people of its own ----
+
+// Whose devices these are, by the checked names log: `devices` as a comment names them, `peers`
+// as a page's history does. Those of nobody are left out; a device taken off its account since
+// is still theirs
+fn writers(d: &Device, a: &Value) -> Result<Value, String> {
+    let page = a["page"].as_str().and_then(unhex).ok_or("not a page")?;
+    let devices: BTreeSet<&str> = a["devices"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let peers: BTreeSet<u64> = a["peers"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+    let (st, me) = (d.fresh_state()?, d.account_key()?);
+    let (mut by, mut at) = (serde_json::Map::new(), serde_json::Map::new());
+    for w in &st.signin.accounts {
+        for k in w.ways.iter().map(|w| &w.key).chain(&w.removed) {
+            let who = || json!({ "name": called(&st, &w.account), "me": w.account == me });
+            let short = hex::encode(&k[..8]);
+            if devices.contains(short.as_str()) { by.insert(short, who()); }
+            let peer = commonty_pages_core::update::peer_id(k, &page);
+            if peers.contains(&peer) { at.insert(peer.to_string(), who()); }
+        }
+    }
+    Ok(json!({ "devices": by, "peers": at }))
+}
+
+// every device by its account, those taken off since too
+fn people_of(d: &Device) -> Result<std::collections::HashMap<Key, String>, String> {
+    Ok(d.fresh_state()?.signin.accounts.iter().flat_map(|w| w.ways.iter().map(|x| x.key).chain(w.removed.iter().copied()).map(|k| (k, hex::encode(w.account)))).collect())
+}
 
 // Who has the page: whoever shares it, and those they asked in
 fn people(d: &Device, s: &Sitting, a: &Value) -> Result<Value, String> {
@@ -874,7 +910,7 @@ fn apart(d: &Device, s: &Sitting, page: &str) -> Result<Namespace, String> {
     let record = record_id(&users.owner(), &account);
     if users.access_read(&record, &account, &way).is_err() { users.access_create(&account, &way, &account, Kind::Personal)?; }
     let ns = d.create_shared_namespace(&hex::encode(record), "files")?;
-    let mut place = open_place(d, ns.clone(), Standing { whose: Whose::Mine, may: true, people: 0, by: None }, key.as_ref())?;
+    let mut place = open_place(d, ns.clone(), Standing { whose: Whose::Mine, may: true, people: 0, by: None, owner: None }, key.as_ref())?;
     place.names = Some(BTreeSet::new());
     let o = &mut place.open;
     o.pages.take_in(whole)?;
@@ -933,6 +969,13 @@ fn alike(d: &Device, s: &Sitting) {
         new
     });
     if new == Some(true) { tell(d); }
+}
+
+// what came in may name this person in a comment
+fn named(d: &Device, s: &Sitting, at: &str) {
+    let Ok(me) = d.account_key().map(hex::encode) else { return };
+    let all = s.memory(|p: &mut Places| p.all.get_mut(at).map(|x| x.open.pages.who_named(&me, 0))).flatten().unwrap_or_default();
+    crate::tell::named(d, all, |page, device| writers(d, &json!({ "page": page, "devices": [device] })).ok()?["devices"][device]["name"].as_str().map(str::to_string));
 }
 
 fn tell(d: &Device) { d.changed.lock().unwrap_or_else(|e| e.into_inner()).insert("pages"); }

@@ -29,6 +29,7 @@ pub mod files;
 pub mod files_open;
 pub mod given;
 pub mod guest_words;
+pub mod held;
 pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
@@ -41,6 +42,7 @@ pub mod notify;
 pub mod on_tv;
 pub mod online;
 pub mod openfiles;
+pub mod outside;
 pub mod ownership;
 pub mod plans;
 pub mod played;

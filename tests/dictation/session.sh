@@ -18,10 +18,13 @@ C
 gsettings set org.gnome.desktop.input-sources sources "${SOURCES:-[('xkb', 'us')]}"
 # the last used is the one in use
 gsettings set org.gnome.desktop.input-sources mru-sources "${IN_USE:-[]}"
-gnome-shell --headless --wayland --no-x11 --unsafe-mode --virtual-monitor 1280x800 > /tmp/out/shell.log 2>&1 &
+# with its X server, as a person's has: the selected text is read there
+mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; rm -f /tmp/.X11-unix/* /tmp/.X*-lock
+gnome-shell --headless --wayland --unsafe-mode --virtual-monitor 1280x800 > /tmp/out/shell.log 2>&1 &
 for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && gdbus call --session -d org.gnome.Mutter.RemoteDesktop -o / -m org.freedesktop.DBus.Peer.Ping > /dev/null 2>&1 && break; sleep 0.25; done
 sleep 2
 export WAYLAND_DISPLAY=wayland-0
+DISPLAY=$(sed -nE 's/.*public X11 display (:[0-9]+).*/\1/p' /tmp/out/shell.log | head -1) XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export DISPLAY XAUTHORITY; echo "X: $DISPLAY"
 dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR HOME
 # WirePlumber stops without this folder, and GNOME takes it for a logind
 mkdir -p /run/systemd/{seats,sessions,users,machines}

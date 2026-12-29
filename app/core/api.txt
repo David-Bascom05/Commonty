@@ -62,12 +62,14 @@ crate::apps: pub fn parse(bytes: &[u8], now: u64) -> Choices
 crate::apps: pub fn parse_order(bytes: &[u8], now: u64) -> Order
 crate::apps: pub type Choices = BTreeMap<String, Choice>
 crate::audit: pub const FRAME_SENDER: &str
+crate::audit: pub const LIVE: (&str, &str)
 crate::audit: pub const OWN_WORKER_CALLS: &[(&str, &str, usize)]
 crate::audit: pub const VENDORED: &[Vendored]
 crate::audit: pub fn audit(conf: &Value, capabilities: &[(String, Value)], fleet: &Value) -> Vec<String>
 crate::audit: pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String>
 crate::audit: pub fn expected_csp(fleet: &Value) -> Result<String, String>
 crate::audit: pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String>
+crate::audit: pub fn frame_src(isolation: &str, live: &str) -> String
 crate::audit: pub struct Vendored
 crate::audit: pub struct Vendored :: pub name: &'static str
 crate::audit: pub struct Vendored :: pub sha256: &'static str
@@ -883,6 +885,7 @@ crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Thing
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Add { id: String, username: String, role: Option<String>, rung: Option<String>, at: Option<At>, pin: Option<Zeroizing<String>>}
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: AddTeam { id: String, name: String, people: Vec<String>, rung: Option<String>, at: Option<At>, pin: Option<Zeroizing<String>>}
+crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Answer { id: String, shown: String, yes: bool }
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Configure { id: String, storage: String, leaving: String }
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: DropTeam { id: String, team: u64, pin: Option<Zeroizing<String>>}
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: EditTeam { id: String, team: u64, join: Vec<String>, part: Vec<String>, ungrant: Option<At>, rung: Option<String>, at: Option<At>, pin: Option<Zeroizing<String>>}
@@ -899,6 +902,7 @@ crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Remo
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: SetRole { id: String, person: String, role: String, pin: Option<Zeroizing<String>>}
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Spaces
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Ungrant { id: String, who: Who, at: At, pin: Option<Zeroizing<String>>}
+crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Org :: Withdraw { id: String, person: String }
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Who
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Who :: Person(String)
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Who :: Team(u64)
@@ -908,7 +912,7 @@ crate::org: impl Org :: pub fn asks_again(&self) -> bool
 crate::org: impl Org :: pub fn check(&self) -> Result<(), String>
 crate::org: impl Org :: pub fn pin(&self) -> Option<&Zeroizing<String>>
 crate::org: impl Who
-crate::org: pub const HIDEABLE: [&str; 7]
+crate::org: pub const HIDEABLE: [&str; 8]
 crate::org: pub const MOST_PEOPLE: usize
 crate::org: pub const PASSWORDS: &str
 crate::org: pub const TEAM_NAME: usize

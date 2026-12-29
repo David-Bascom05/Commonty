@@ -17,6 +17,33 @@ pub trait FileHandle: Send + Sync {
     /// `NotConnected`, here and at a read of what it opened: the network is
     /// away. The player waits for it and goes on where it was.
     fn open(&self) -> io::Result<Arc<dyn RangeSource>>;
+    /// Commonty locks: whether this goes on opening without it. A file kept
+    /// whole here with its own key does, and a public one of the web; what
+    /// is read through storage, or with a password of the person's, does not.
+    fn plays_on(&self) -> bool {
+        false
+    }
+    /// What the app knows of it, kept with the song and gone with it: in the
+    /// queue, and with the word that it was listened to.
+    fn of(&self) -> Of {
+        Of::default()
+    }
+}
+
+/// What whoever made a queue's song knows of it; the player only carries it.
+#[derive(Clone, Default)]
+pub struct Of(pub Option<Arc<dyn std::any::Any + Send + Sync>>);
+
+impl Of {
+    pub fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.0.clone()?.downcast().ok()
+    }
+}
+
+impl std::fmt::Debug for Of {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Of(..)" } else { "Of" })
+    }
 }
 
 /// A queued track: its entry and its files.
@@ -25,6 +52,12 @@ pub struct Item {
     pub track: Track,
     pub original: Arc<dyn FileHandle>,
     pub small: Option<Arc<dyn FileHandle>>,
+}
+
+impl Item {
+    pub(crate) fn plays_on(&self) -> bool {
+        self.original.plays_on() && self.small.as_ref().is_none_or(|s| s.plays_on())
+    }
 }
 
 /// The open library (the store with the space's key): the only maker of
@@ -39,6 +72,7 @@ pub struct LockedQueue {
     items: Vec<Queued>,
 }
 
+#[derive(Clone)]
 struct Queued {
     item: Arc<Item>,
     /// put in by the person after the queue was made: not of the list it plays from
@@ -68,6 +102,25 @@ impl LockedQueue {
     /// Where a track sits in the queue, if it is there.
     pub fn index_of(&self, r: &TrackRef) -> Option<usize> {
         self.items.iter().position(|i| &i.item.track_ref == r)
+    }
+
+    pub(crate) fn known(&self) -> Vec<(TrackRef, Of)> {
+        self.items.iter().map(|q| (q.item.track_ref.clone(), q.item.original.of())).filter(|(_, of)| of.0.is_some()).collect()
+    }
+
+    pub(crate) fn copy(&self) -> LockedQueue {
+        LockedQueue { items: self.items.clone() }
+    }
+
+    pub(crate) fn plays_on(&self) -> bool {
+        self.items.iter().all(|q| q.item.plays_on())
+    }
+
+    /// The same queue for a lock: what plays on as it is, any other song as
+    /// `library` has it. None if one can not.
+    pub(crate) fn locked(&self, library: &dyn Library) -> Option<LockedQueue> {
+        let one = |q: &Queued| if q.item.plays_on() { Some(q.clone()) } else { library.item(&q.item.track_ref).ok().map(|i| Queued { item: Arc::new(i), by_hand: q.by_hand }) };
+        Some(LockedQueue { items: self.items.iter().map(one).collect::<Option<_>>()? })
     }
 
     pub(crate) fn append(&mut self, more: LockedQueue) {

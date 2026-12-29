@@ -178,6 +178,7 @@ fn track(id: &str, tags: Tags, len: u64, added: i64) -> Track {
         small: None,
         art: Some(format!("art-{id}")),
         lyrics: false,
+        loud: None,
         added,
     }
 }

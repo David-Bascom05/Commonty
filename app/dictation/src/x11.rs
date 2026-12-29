@@ -3,13 +3,15 @@
 //! (`XGrabKey`) and hands its press and release to the dictator. The thread
 //! ends with the sitting, and the grab with it. Wayland sessions have no X11
 //! grab: the portal layer (wayland.rs) is theirs.
+use super::command::{self, Commands, There};
 use super::host::{Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
+use commonty_voice::select::Unread;
 use commonty_voice::typing;
-use commonty_voice_typex::hotkey::{Edge as XEdge, Hotkey};
+use commonty_voice_typex::hotkey::{next_of, Edge as XEdge, Hotkey};
 use commonty_voice_typex::since::Since;
 use commonty_voice_typex::{Error as XError, Typer};
 use std::time::Duration;
@@ -33,6 +35,45 @@ struct X<'a> {
     id: String,
     /// the text typed last, and what happened since
     last: Option<(String, Since)>,
+}
+
+impl There for X<'_> {
+    fn window(&mut self) -> Option<u64> {
+        self.typer.as_ref()?.window()
+    }
+
+    fn selected(&mut self) -> Result<String, Unread> {
+        self.typer.as_ref().ok_or(Unread::Silent)?.selected()
+    }
+
+    fn go_to(&mut self, window: u64) -> bool {
+        self.typer.as_mut().is_some_and(|t| t.go_to(window, Duration::from_millis(1500)))
+    }
+
+    // X does not say whether a place takes text: letters are never pressed there
+    fn put(&mut self, text: &str) -> Result<(), String> {
+        if !working(self.sitting) {
+            return Err("locked".into());
+        }
+        self.typer.as_mut().ok_or("There is no X display to write into")?.paste(None, text)
+    }
+
+    fn select_back(&mut self, n: usize) -> Result<(), TypeError> {
+        let t = self.typer.as_mut().ok_or(TypeError::Unsuitable)?;
+        t.select_back(n, &|| working(self.sitting)).map_err(|e| TypeError::Refused(e.to_string()))
+    }
+
+    fn let_go(&mut self) {
+        let _ = self.typer.as_mut().map(|t| t.to_the_end());
+    }
+}
+
+/// The app with the keyboard, on a display of its own; None in a Wayland session, where no window can be come back to
+pub(crate) fn there(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
+    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
+        return None;
+    }
+    Some(Box::new(X { sitting, typer: Some(Typer::open(None).ok()?), id: device_id(sitting.device()).ok()?, last: None }))
 }
 
 impl Platform for X<'_> {
@@ -72,10 +113,12 @@ impl Platform for X<'_> {
     }
 }
 
-fn run(sitting: &Sitting) {
+pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut held: Option<(String, Hotkey)> = None;
+    // the second one, for commands on selected text
+    let (mut second, mut commands): (Option<(String, Hotkey)>, _) = (None, Commands::default());
     let mut platform = X { sitting, typer: None, id: id.clone(), last: None };
     let typist = Typist::new(sitting, &id, {
         let id = id.clone();
@@ -101,20 +144,30 @@ fn run(sitting: &Sitting) {
             platform.typer = Typer::open(None).ok();
         }
         hotkey_state(device, if platform.typer.is_some() { "on" } else { "The shortcut is held, but this session does not let Dictation type (no XTEST)" });
+        let wanted = command::chord(&settings);
+        if second.as_ref().map(|h| h.0.as_str()) != wanted.as_ref().ok().and_then(|w| w.as_deref()) {
+            second = None;
+            if let Ok(Some(c)) = &wanted {
+                second = Hotkey::grab(None, c).ok().map(|h| (c.clone(), h));
+            }
+        }
+        command_state(device, Some(match (wanted, &second) {
+            (Err(why), _) => why,
+            (Ok(Some(c)), None) => format!("{c} could not be taken"),
+            _ => "on".into(),
+        }));
         let Some((_, hk)) = held.as_mut() else { continue };
-        let edge = match hk.next(Duration::from_millis(500)) {
-            Some(XEdge::Down) => Edge::Down,
-            Some(XEdge::Up) => Edge::Up,
-            None => continue,
+        let mut keys = vec![hk];
+        keys.extend(second.as_mut().map(|s| &mut s.1));
+        let Some((which, edge)) = next_of(&mut keys, Duration::from_millis(500)) else { continue };
+        let edge = match edge {
+            XEdge::Down => Edge::Down,
+            XEdge::Up => Edge::Up,
         };
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+        if which == 1 {
+            commands.edge(sitting, &id, &mut platform, there, edge);
+            continue;
+        }
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
     }
-    // locked or turned off: a recording in the air is thrown away with its audio
-    if let Some(rec) = sitting_recorder(device) {
-        rec.cancel();
-    }
-}
-
-fn sitting_recorder(device: &Device) -> Option<Arc<Recorder>> {
-    device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten()
 }

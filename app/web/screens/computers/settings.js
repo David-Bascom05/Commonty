@@ -142,7 +142,7 @@ export const computersSettings = {
   render(p) {
     return shell({ screen: "computersSettings", params: p, title: "Computers settings", up: () => go("computers"), upLabel: "Computers", tabs: [
       { key: "new", label: "New computers", icon: "plus", body: newTab },
-      { key: "access", label: "Access", icon: "key", body: accessTab },
+      { key: "access", label: "Access", icon: "recovery", body: accessTab },
       { key: "allowance", label: "Allowance", icon: "box", body: allowanceTab }] });
   },
   back() { go(document.querySelector(".cp-set.open") && matchMedia("(max-width: 720px)").matches ? "computersSettings" : "computers"); return true; },
@@ -213,7 +213,7 @@ export const computerSettings = {
       if (!c) { go("computers"); return; }
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
-        { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
+        { key: "access", label: "Access", icon: "recovery", body: () => oneAccessTab(c) }] }));
     };
     // its state and numbers as its box says them, while the page shows
     const now = () => {

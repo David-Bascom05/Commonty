@@ -15,6 +15,8 @@ export function whenOf(at, until = "") {
   if (!d) return null;
   return d.time || d.before !== null || until ? { date: msOf(at), at, ...(until ? { until } : {}) } : { date: msOf(at) };
 }
+// whether it has more than a day (a list has an `at` too, every array's own)
+export const isWhen = (v) => typeof v?.at === "string";
 export const atOf = (v) => v?.at ?? (v?.date == null ? "" : iso(v.date));
 // the last of its days, in ms
 export const lastOf = (v) => (v?.until ? msOf(v.until) : v?.date);

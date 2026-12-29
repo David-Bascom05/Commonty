@@ -50,7 +50,10 @@ fn a_chat_in_a_project_has_its_instructions_and_files_and_one_deleted_leaves_the
     let (m, r) = ask(json!({ "text": "How wide?", "project": p }));
     assert_eq!(m[0], json!({ "role": "system", "content": "Answer in centimetres" }));
     assert!(m[1].to_string().contains("SECRET-PLAN") && !m.to_string().contains("SECRET-OLD"), "{m}");
+    let used = |r: &Value| ok(json!({ "do": "open", "chat": r["chat"] }))["records"].as_array().unwrap().iter().find(|x| x["id"] == r["answer"]).unwrap()["projects"].clone();
+    assert_eq!(used(&r), json!([{ "id": p, "name": "Shelf", "told": true, "files": true }]));
     let alone = ask(json!({ "text": "How wide?" }));
+    assert_eq!(used(&alone.1), Value::Null);
     assert!(!alone.0.to_string().contains("SECRET") && alone.0[0]["role"] == "user");
     // changed: from the next question, also of a chat already begun, and after a lock
     ok(json!({ "do": "projectSet", "id": p, "told": "Answer in inches" }));
@@ -64,6 +67,13 @@ fn a_chat_in_a_project_has_its_instructions_and_files_and_one_deleted_leaves_the
     assert!(ask(json!({ "text": "And now?", "chat": alone.1["chat"], "parent": alone.1["answer"] })).0.to_string().contains("SECRET-PLAN"));
     ok(json!({ "do": "rename", "chat": alone.1["chat"], "project": "" }));
     assert!(!ask(json!({ "text": "And now?", "chat": alone.1["chat"], "parent": alone.1["answer"] })).0.to_string().contains("SECRET"));
+
+    // out of it, an answer made in it still says so; the ones after do not
+    ok(json!({ "do": "rename", "chat": r["chat"], "project": "" }));
+    assert_eq!(used(&r)[0]["name"], "Shelf");
+    let (_, after) = ask(json!({ "text": "And wide?", "chat": r["chat"], "parent": r["answer"] }));
+    assert_eq!(used(&after), Value::Null);
+    ok(json!({ "do": "rename", "chat": r["chat"], "project": p }));
 
     // deleted: its chat goes on without it, nothing of it is in storage, and none can be begun in it
     ok(json!({ "do": "projectDelete", "id": p }));

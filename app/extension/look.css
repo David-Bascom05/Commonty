@@ -14,8 +14,8 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 #find { display: block; width: calc(100% - 24px); margin: 12px 12px 4px; height: 40px; padding: 0 12px; font: inherit; color: inherit; background: #fff; border: 1px solid #C4CAD2; border-radius: 9px; }
 #find[hidden] { display: none; }
 #find:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
-#gen, #set { padding: 14px 12px; display: grid; gap: 12px; }
-#gen[hidden], #set[hidden], #foot[hidden], #put[hidden], .popup #list[hidden] { display: none; }
+#gen, #set, #add { padding: 14px 12px; display: grid; gap: 12px; }
+#gen[hidden], #set[hidden], #add[hidden], #login[hidden], #foot[hidden], #put[hidden], .popup #list[hidden] { display: none; }
 #pw { font-size: 16px; overflow-wrap: anywhere; min-height: 50px; padding: 12px; border: 1px solid #C4CAD2; border-radius: 9px; }
 #gen label, #set label { display: flex; align-items: center; gap: 10px; }
 #gen input, #set input { accent-color: #1D5C42; }
@@ -40,7 +40,7 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 #said { margin: 0; min-height: 21px; font-size: 14px; color: #4A524D; }
 .does-it { display: flex; justify-content: flex-end; gap: 8px; }
 #foot { border-top: 1px solid #E3E6E1; padding: 6px; display: flex; gap: 4px; }
-#foot button { flex: 1; padding: 9px 10px; border-radius: 9px; color: #1D4470; font-weight: 600; }
+#foot button { flex: 1 0 auto; padding: 9px 6px; white-space: nowrap; border-radius: 9px; color: #1D4470; font-weight: 600; }
 #foot button:hover { background: #E3ECF5; }
 .does { color: #1D4470; font-weight: 600; font-size: 13.5px; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 9px; }
@@ -66,10 +66,21 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .never { margin-right: auto; padding: 0 4px; }
 #kinds { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 #kinds legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 8px; }
+#add p { margin: 0; overflow-wrap: anywhere; }
+#add p:empty, #add label[hidden] { display: none; }
+#add label { display: grid; grid-template-columns: 84px 1fr; align-items: center; color: #4A524D; font-size: 14px; }
+#add input, #add select { font: inherit; font-size: 15px; color: #1A1F1C; background: #fff; border: 1px solid #C4CAD2; border-radius: 9px; height: 36px; padding: 0 10px; width: 100%; min-width: 0; }
+#add input:focus-visible, #add select:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
 .sites { display: grid; gap: 2px; }
 .sites h2 { font-size: 14px; margin: 4px 0; }
 .sites div { display: flex; align-items: center; gap: 8px; }
 .sites span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#kinds label:last-child { grid-column: 1 / -1; }
+#set input { flex: none; }
+#copying { border-top: 1px solid #E3E6E1; padding-top: 12px; }
+#copying h2 { font-size: 14px; margin: 0 0 8px; }
+#copying p { margin: 0 0 6px; font-size: 14px; color: #4A524D; }
+kbd { font: inherit; font-weight: 700; color: #1A1F1C; }
 .sites[hidden], #set label[hidden], #gen label[hidden] { display: none; }
 .quiet { height: 36px; padding: 0 14px; border-radius: 9px; font-weight: 600; color: #1D4470; }
 .quiet:hover { background: #E3ECF5; }

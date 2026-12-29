@@ -116,11 +116,13 @@ async function atWork(ev, act) {
   try { await act(); } finally { b.busy = false; }
 }
 
-function cmd(label, name, onclick, extra = {}) {
+function cmd(label, name, onclick, more = {}) {
+  const b = btn(label, onclick, { icon: name, disabled: true, ...more });
+  b.classList.add("cmd");
   // its words as its tip where the window has room for the icon alone (mail.css)
-  const tips = () => { if (!label) return; if (words.clientWidth > 1) delete b.dataset.tip; else b.dataset.tip = words.textContent; };
-  const words = label ? el("span", { text: label }) : null;
-  const b = el("button", { type: "button", className: "cmd", onclick, onpointerover: tips, onfocus: tips, ...extra }, icon(name), words);
+  const tips = () => { if (b.words.clientWidth > 1) delete b.dataset.tip; else b.dataset.tip = b.label; };
+  b.addEventListener("pointerover", tips);
+  b.addEventListener("focusin", tips);
   return b;
 }
 
@@ -151,24 +153,23 @@ export const mail = {
 
     // the command bar
     // until the person says, a small window has none (mail.css)
-    const toggle = cmd("", "menu", () => { view.pane = !screen.folders.checkVisibility(); drawFolders(); toggle.ariaExpanded = String(view.pane); },
-      { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane ?? innerWidth > 860) });
-    toggle.classList.add("square");
+    const toggle = el("c-iconbutton", { icon: "menu", label: "Show or hide folders", expanded: view.pane ?? innerWidth > 860,
+      onclick: () => { view.pane = !screen.folders.checkVisibility(); drawFolders(); toggle.expanded = view.pane; } });
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
-    screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
-    screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry), { disabled: true });
-    screen.moveTo = cmd("Move", "folder", () => own.moves(screen.moveTo, [screen.message.entry]), { disabled: true, ariaHasPopup: "dialog", ariaExpanded: "false" });
-    screen.snooze = withMenu(cmd("Snooze", "clock", null, { disabled: true }), () => sleeps(screen.message.entry), { label: "Snooze until" });
-    screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry), { disabled: true });
-    screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
+    screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry));
+    screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry));
+    screen.moveTo = Object.assign(cmd("Move", "folder", () => own.moves(screen.moveTo, [screen.message.entry])), { popup: "dialog", expanded: false });
+    screen.snooze = withMenu(cmd("Snooze", "clock"), () => sleeps(screen.message.entry), { label: "Snooze until" });
+    screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry));
+    screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }));
     screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
       onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") { e.stopPropagation(); askLabel(false); } } });
-    screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected), { disabled: true });
-    screen.reply = cmd("Reply", "reply", () => reply(), { disabled: true });
+    screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected));
+    screen.reply = cmd("Reply", "reply", () => reply());
     screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
-    screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
+    screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true, disabled: false });
     screen.replyAll.classList.add("brief");
-    screen.forward = cmd("Forward", "forward", forward, { disabled: true });
+    screen.forward = cmd("Forward", "forward", forward);
     screen.forward.classList.add("brief");
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
       toggle, write, el("span", { className: "rule" }), el("span", { className: "cmd-acts" }, screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label),
@@ -1097,10 +1098,10 @@ function drawMessage() {
     return;
   }
   const e = m.entry;
-  screen.archive.lastChild.textContent = archived(e) ? "Move to inbox" : "Archive";
-  screen.trash.lastChild.textContent = trashed(e) ? "Put back" : "Delete";
-  screen.spam.lastChild.textContent = e.spam ? "Not spam" : "Spam";
-  screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
+  screen.archive.label = archived(e) ? "Move to inbox" : "Archive";
+  screen.trash.label = trashed(e) ? "Put back" : "Delete";
+  screen.spam.label = e.spam ? "Not spam" : "Spam";
+  screen.read.label = e.read ? "Mark unread" : "Mark read";
   screen.reply.disabled = !canAnswer(m);
   if (!canAnswer(m) && m.noReply) screen.replyTip.dataset.tip = m.noReply;
 
@@ -1827,19 +1828,27 @@ const readSignature = async () => {
 window.addEventListener("commonty-opened", readSignature);
 window.addEventListener("commonty-locked", () => { signature = ""; });
 
+// a phone's keyboard came up over a reply: its words stay in sight
+window.addEventListener("resize", () => {
+  const at = document.activeElement;
+  if (at?.matches(".reply textarea, .reply input")) at.scrollIntoView({ block: "nearest" });
+});
+
 // What a mail is written in: a screen of its own, or a part below
 // `under`, the message it answers. `over`: what follows once it is sent, closed or
 // discarded
 function writer(p, over, under = null) {
     let id = p.draft ?? newId();
-    const to = el("input", { id: "compose-to", ariaLabel: "To (members)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
-    const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", autocomplete: "off", spellcheck: false, value: p.cc ?? "" }); // lines of the mail's head, as To is
-    const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", autocomplete: "off", spellcheck: false, value: p.bcc ?? "" }); // and this one
+    // what a phone's keyboard is told: no capital in a name, and the @ at hand
+    const NAMES = { autocomplete: "off", spellcheck: false, inputMode: "email", autocapitalize: "none", enterKeyHint: "next" };
+    const to = el("input", { id: "compose-to", ariaLabel: "To (members)", ...NAMES, value: p.to ?? "", autofocus: !p.to && !p.draft });
+    const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", ...NAMES, value: p.cc ?? "" }); // lines of the mail's head, as To is
+    const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", ...NAMES, value: p.bcc ?? "" }); // and this one
     const asked = () => mailDo({ do: "people" });
     const groups = () => mailDo({ do: "groups" });
     for (const f of [to, cc, bcc]) suggest(f, asked, groups);
-    const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
-    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
+    const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", autocapitalize: "sentences", enterKeyHint: "next", value: p.subject ?? "" });
+    const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autocapitalize: "sentences", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
     // the person's own emoji in the text, drawn: the text has their names
     const pictured = el("div", { className: "pictured", role: "group", ariaLabel: "Your emoji in this mail", hidden: true });

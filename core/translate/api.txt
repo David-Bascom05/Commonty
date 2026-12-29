@@ -6,16 +6,23 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: pub mod engine
 crate: pub mod pack
 crate: pub mod tongues
+crate: pub use clock::told as times_told
 crate: pub use engine::
 crate: pub use text::
 crate: pub use tongues::Tongue
 crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
+crate::audio: #[derive(Debug, Default)] pub struct Place
+crate::audio: #[derive(Debug, Default)] pub struct Place :: pub noisy: bool
 crate::audio: impl Default for Noise
 crate::audio: impl Noise
 crate::audio: impl Noise :: pub fn hear(&mut self, pcm: &[i16])
 crate::audio: impl Noise :: pub fn threshold(&self) -> f32
+crate::audio: impl Place
+crate::audio: impl Place :: pub fn hear(&mut self, pcm: &[i16])
+crate::audio: impl Place :: pub fn words(&mut self, new: usize)
 crate::audio: pub const RATE: usize
 crate::audio: pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize>
+crate::clock: pub fn told(text: &str, last: bool) -> Cow<'_, str>
 crate::commit: #[derive(Debug, Default)] pub struct Committer
 crate::commit: impl Committer
 crate::commit: impl Committer :: pub fn begin(&mut self, made: &str, last: bool)
@@ -38,7 +45,8 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Done { line: u64 }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Failed { error: Error, say: String }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Heard { line: u64, lang: Lang, solid: String, open: String }
-crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64}
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Noisy { on: bool }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64, whole: bool}
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
 crate::engine: impl Engine :: pub fn abandon(&self)
@@ -48,7 +56,7 @@ crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
-crate::engine: impl Engine :: pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: impl Engine :: pub fn write(&self, to: &'static Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
@@ -65,9 +73,10 @@ crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub last:
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub line: u64
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub text: String
 crate::listen: impl Follower
-crate::listen: impl Follower :: pub fn hear(&mut self, pcm: &mut[i16], end: bool) -> Result<Option<Phrase>, Error>
+crate::listen: impl Follower :: pub fn hear(&mut self, pcm: &mut[i16], end: bool) -> Result<Vec<Phrase>, Error>
 crate::listen: impl Follower :: pub fn into_recogniser(self) -> Box<dyn Recogniser>
 crate::listen: impl Follower :: pub fn new(asr: Box<dyn Recogniser>) -> Self
+crate::listen: impl Follower :: pub fn noisy(&self) -> bool
 crate::listen: pub struct Follower
 crate::listen: pub trait Recogniser: Send
 crate::listen: pub trait Recogniser: Send :: fn finish(&mut self) -> Result<String, Error>
@@ -115,17 +124,20 @@ crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub slow: Duration
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub wrong: bool
 crate::standin: impl Engine
 crate::standin: impl Engine :: pub fn stand_in(plan: Plan) -> Result<Engine, Error>
 crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
-crate::standin: pub const WRITTEN: [(&str, &str, &str); 2]
+crate::standin: pub const WRITTEN: [(&str, &str, &str); 7]
 crate::talk: impl Drop for Held
+crate::talk: impl Drop for Piece
 crate::talk: impl Halves
 crate::talk: impl Halves :: pub fn begin(self, begin: Begin) -> bool
 crate::talk: impl Running
 crate::talk: impl Running :: pub fn abandon(&self)
+crate::talk: impl Running :: pub fn ask(&self, to: &'static Tongue, text: &str) -> Option<(Arc<AtomicBool>, Receiver<Answer>)>
 crate::talk: impl Running :: pub fn new(models: Models, talk: Talk, shared: &Arc<Shared>) -> (Running, Halves, Receiver<Event>)
 crate::talk: impl Sound
 crate::talk: impl Sound :: pub fn close(&self)
@@ -133,6 +145,9 @@ crate::talk: impl Sound :: pub fn feed(&self, pcm: &[i16])
 crate::talk: impl Sound :: pub fn mute(&self, on: bool)
 crate::talk: impl<T> Drop for Lent<T>
 crate::talk: impl<T> Lent<T>
+crate::talk: pub enum Answer
+crate::talk: pub enum Answer :: Made(Zeroizing<String>)
+crate::talk: pub enum Answer :: Whole(Result<String, Error>)
 crate::talk: pub struct Halves
 crate::talk: pub struct Running
 crate::talk: pub struct Running :: pub sound: Arc<Sound>
