@@ -538,10 +538,8 @@ clear(slot)         drop a slot's cache before another session uses it
   to one before Send.
 - Each answer streams in and ends with its provenance line. Tapping it
   shows the full record.
-- Attach pictures and files from the device or from Files. Pictures go to
-  a vision model; PDFs and text files are read on the device (text
-  extracted there) and sent as text. A file over the route's context limit
-  is cut to its most relevant parts by the same picker as Your data.
+- Pictures are attached for a provider's model, and files for any (Files in a
+  chat).
 - Regenerate, edit a message and branch, copy, stop.
 - A chat can be pinned to a model, a route or a provider.
 
@@ -559,7 +557,63 @@ clear(slot)         drop a slot's cache before another session uses it
   as with anything deleted, and the page says so.
 - Nothing about a chat is kept on any box or helper that ran it.
 
+### Files in a chat
+
+The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
+code of any kind, up to 32 MB each and ten a message. Built
+(`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
+
+- **Read on this device.** Only the words of a file go on, never the file:
+  a PDF's by the shared PDF reader, page by page; a Word file's with its
+  headings, lists and tables; an Excel file's cells sheet by sheet, dates as
+  dates. The first 400,000 characters are kept, and the chip says so. A PDF
+  that is only pictures of pages, one with a password, and Office's old
+  formats are said, and not read.
+- **Hostile input**: each part of a Word or Excel file is unpacked up to 64
+  MB, no entity is looked up, no address in it is followed.
+- **Kept with the message**, sealed as the chat is, in a field beside its
+  words: an older app shows the message without them.
+- **To a provider or ChatGPT** all of it goes, with every later question of
+  that chat, as they keep nothing. They get the file's name too.
+- **A model on the member's own hardware** gets 4,000 tokens of files at most:
+  without a graphics card a page takes seconds to read. A longer one is cut
+  into parts of some 1,000 characters; those with the question's words go
+  first, then its start. What a message was given stays the same as the chat
+  goes on, so that it is not read again, and a later question brings the parts
+  that fit it. The chat says so under the file.
+- What goes whole is read by this device's model as soon as it is attached.
+- Files are framed as material and cannot end their frame.
+- Not yet: picking one from Files, PowerPoint, text in pictures of pages.
+
 ### Web search with citations
+
+**By the provider a chat asks, built** (`core/ai/core/src/search.rs`):
+Anthropic's `web_search` in its Messages and OpenAI's in its Responses, as
+its chat completions do not search. The globe in the composer turns it on,
+only where the chat's provider can; it is off until pressed, since each search
+is paid with the member's key, and is then kept with the chat. An answer makes
+at most five.
+
+- The provider searches and reads the pages: this device visits none, and no
+  page sees the member's address.
+- "Searching the web" shows while it does. What it cites stands in the words
+  as a link and under the answer as a row of numbered pages, by their domain.
+- **Only a page the provider's own search named can be pressed.** Any other
+  link in an answer stays plain text with its whole address, so words from a
+  page that was read cannot make one that carries something of the chat away.
+  The window gives the shell the address, and the shell opens it only if that
+  answer has it among its sources (`openSource`).
+- Anthropic may pause a long search: its blocks go back unchanged, and it goes
+  on, four times at most.
+- Not yet: Gemini, whose search has terms of its own (below), and OpenRouter
+  and the others. The ChatGPT plan is asked without tools.
+
+Google's terms for answers with its search ask for its own suggestions to be
+shown beside them, and an older version of them allowed the text in a chat's
+history for six months only. Commonty keeps chats until they are deleted, so
+this waits for David.
+
+**On boxes, not built:**
 
 - A tool the model may call: `web_search(query)`, then `web_fetch(url)`
   for the pages it chooses. Answers cite pages by number; each citation
@@ -1330,8 +1384,8 @@ The gaps, in the order they are built, a pull request each:
 
 | | Gap | ChatGPT | Open WebUI | What we have | State |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Next. First by the provider's own search (Claude, OpenAI, Gemini), a switch in the composer. This device's model waits for boxes, below |
-| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
+| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
+| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |

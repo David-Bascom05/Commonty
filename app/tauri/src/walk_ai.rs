@@ -11,6 +11,7 @@ use tauri::Manager;
 struct World {
     settings: Value,
     monty: Value,
+    visited: Value,
     keys: Vec<Value>,
     apps: Vec<Value>,
     chats: Vec<Value>,
@@ -53,6 +54,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         let prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 12, "output": 40 }, "units": 0, "used": [], "leftOut": [] });
         let c1 = hex(1);
         *w = Some(World {
+            visited: Value::Null,
             monty: json!({ "pin": null, "known": true }),
             settings: json!({ "on": false, "where": "anywhere", "services": { "mail": { "on": true, "devices": true, "boxes": true, "community": false, "providers": false } }, "at": 1 }),
             keys: vec![],
@@ -222,7 +224,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
             "settings": w.settings, "monty": w.monty, "keys": w.keys, "apps": w.apps,
-            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p) })).collect::<Vec<_>>(),
+            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p), "search": commonty_ai::search::has(p.id) })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
@@ -275,6 +277,12 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.chatgpt = "odd";
             Ok(json!({ "ok": true }))
         }
+        Some("openSource") => {
+            w.visited = action["url"].clone();
+            Ok(json!({ "ok": true }))
+        }
+        // (the walk's own)
+        Some("walkVisited") => Ok(w.visited.clone()),
         Some("chatgptSeen") => {
             w.chatgpt = "";
             Ok(json!({ "ok": true }))
@@ -331,12 +339,18 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.records.retain(|(c, _)| json!(c) != id);
             Ok(json!({ "ok": true }))
         }
+        // the app's own reader
+        Some("readFile") => {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD.decode(action["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
+            commonty_app_ai::files::view(action["name"].as_str().unwrap_or(""), &data)
+        }
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
             let chat = action["chat"].as_str().map(String::from).unwrap_or_else(next);
             let q = if action["regenerate"] == true { action["parent"].as_str().unwrap_or("").to_string() } else { next() };
             if action["regenerate"] != true {
-                w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": [{ "type": "text", "text": action["text"] }], "at": 1_797_300_000 })));
+                w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": [{ "type": "text", "text": action["text"] }], "files": action.get("files").cloned().unwrap_or(json!([])), "at": 1_797_300_000 })));
             }
             let pin = action.get("pin").filter(|p| !p.is_null()).cloned().unwrap_or(json!({}));
             let mut meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
@@ -348,6 +362,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 }
             };
             meta["thorough"] = action["thorough"].clone();
+            meta["search"] = action["search"].clone();
+            let search = action["search"] == true;
             let busy = action["text"] == "Is it busy?";
             w.drafts.remove(&draft);
             let a = next();
@@ -371,6 +387,14 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     return tell(json!({ "chat": chat2, "id": a2, "done": r }));
                 }
                 let text = "Measure the shelf twice, then mark the wall with a level. Drill into the studs, not the plaster between them: a stud sounds dull when you knock. Put the first screw in loosely, hang the shelf, and check the level again before you tighten both.";
+                // a search: a page it found is cited, and a link of the model's own is not one
+                let source = json!({ "url": "https://www.example.org/kettles", "title": "Kettles" });
+                let text = if search { "Use vinegar. [1](https://www.example.org/kettles) Not [this](https://evil.example/?q=kettle)." } else { text };
+                if search {
+                    tell(json!({ "chat": chat2, "id": a2, "searching": true }));
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    tell(json!({ "chat": chat2, "id": a2, "source": source }));
+                }
                 let mut said = String::new();
                 for word in text.split_inclusive(' ') {
                     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -395,7 +419,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 if provider {
                     prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 }
-                let r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "at": 1_797_300_001 });
+                let r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [{ "type": "text", "text": said }], "provenance": prov, "sources": if search { json!([source]) } else { json!([]) }, "at": 1_797_300_001 });
                 if let Some(w) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     w.writing.retain(|(_, r)| r["id"] != a2.as_str());
                     w.records.push((chat2.clone(), r.clone()));

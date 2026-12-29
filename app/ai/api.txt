@@ -21,6 +21,7 @@ crate: pub mod boxes
 crate: pub mod by
 crate: pub mod chatgpt
 crate: pub mod endpoint
+crate: pub mod files
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
 crate: pub struct AppRunner<'a> :: pub http: &'a dyn Http
@@ -78,6 +79,11 @@ crate::endpoint: pub fn go_on(device: &Device)
 crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
 crate::endpoint: pub struct Running
 crate::endpoint: pub struct Running :: pub port: u16
+crate::files: impl Words
+crate::files: pub const MOST_FILE: usize
+crate::files: pub const MOST_WORDS: usize
+crate::files: pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String>
+crate::files: pub fn words(bytes: &[u8]) -> Result<(String, bool), String>
 crate::keys: pub const SALTS: &str
 crate::keys: pub fn clear(d: &Device) -> Result<(), String>
 crate::keys: pub fn open(d: &Device, k: &Key) -> Option<Key>

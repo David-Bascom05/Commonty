@@ -16,11 +16,13 @@ pub mod chat;
 pub mod chatgpt;
 pub mod context;
 pub mod engine;
+pub mod files;
 pub mod keep;
 pub mod oai;
 pub mod openai;
 pub mod provenance;
 pub mod provider;
 pub mod route;
+pub mod search;
 
 pub use commonty_ai_runtime as runtime;

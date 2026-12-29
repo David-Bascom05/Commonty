@@ -5,7 +5,7 @@
 // their whole address, never followed from here
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el, icon } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
@@ -25,11 +25,25 @@ export function provenanceLine(p) {
   return bits.filter(Boolean).join(" · ");
 }
 
-// links shown as their words and whole address, never followed
-const plainLinks = (s) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, t, u) => `${t} (${u})`);
+// links shown as their words and whole address, never followed. Only a page the
+// answer's own search found is one to press: the model's words cannot add any
+const plainLinks = (s, sources = []) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (all, t, u) => (all[0] !== "!" && sources.some((x) => x.url === u) ? all : `${t} (${u})`));
+const site = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+const visit = (of, url) => ask({ do: "openSource", chat: of.chat, id: of.id, url }).catch(fail);
+const cite = (of, url, kids) => el("a", { className: "ai-cite", href: url, title: url, onclick: (e) => { e.preventDefault(); visit(of, url); } }, ...kids);
+// the pages an answer cites, by their numbers
+function sourcesOf(of) {
+  const all = of.sources ?? [], FEW = 5;
+  if (!all.length) return null;
+  const one = (s, i) => el("c-button", { label: `${i + 1} · ${site(s.url)}`, variant: "secondary", size: "tiny", title: `${s.title ? `${s.title}\n` : ""}${s.url}`, onclick: () => visit(of, s.url) });
+  const row = el("div", { className: "ai-sources", role: "group", ariaLabel: "Sources" }, ...all.slice(0, FEW).map(one));
+  if (all.length > FEW) row.append(el("c-button", { label: `${all.length - FEW} more`, variant: "quiet", size: "tiny", onclick: () => row.replaceChildren(...all.map(one)) }));
+  return row;
+}
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
-const body = (text) => {
-  const all = el("div", { className: "ai-text md" }, markdown(plainLinks(text), { link: () => null }));
+const body = (text, of = {}) => {
+  const link = (url) => ((of.sources ?? []).some((s) => s.url === url) ? { make: (kids) => cite(of, url, kids) } : null);
+  const all = el("div", { className: "ai-text md" }, markdown(plainLinks(text, of.sources), { link }));
   for (const pre of all.querySelectorAll("pre")) {
     const box = el("div", { className: "ai-code" });
     pre.replaceWith(box);
@@ -74,9 +88,9 @@ function waiting(live) {
   const tick = () => { secs.textContent = `${Math.max(0, Math.floor((Date.now() - live.since) / 1000))} s`; };
   tick();
   const timer = setInterval(() => (secs.isConnected ? tick() : clearInterval(timer)), 1000);
-  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
+  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.searching ? "Searching the web" : live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
 }
-const answered = (live) => live.text ? body(live.text) : live.far ? reading(live.far) : waiting(live);
+const answered = (live) => live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live);
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
@@ -106,20 +120,48 @@ function picker(meta, changed) {
   return { el: sel, pin, refresh };
 }
 
+// how much of files a model on the person's own hardware reads whole, in characters
+const HERE_READS = 16_000;
+const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("file", 16), el("span", { className: "ai-name", text: f.name, title: f.name }),
+  off ? el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }) : f.cut ? el("span", { className: "ai-cut", text: "only its start" }) : null);
+
 // The composer, made once for a page: an answer that comes meanwhile never
 // takes what is being typed
 function composer(chatId, meta) {
   const kept = draft(chatId);
-  let images = [];
+  let images = [], files = [];
   const box = el("textarea", { rows: 1, placeholder: "Message", ariaLabel: "Message", autofocus: true }); // grows with what is typed, in the composer's own frame
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 260)}px`; };
   const refused = el("div", { className: "ai-refused" });
   kept.said = () => refused.replaceChildren(...(kept.refused ? [el("c-notice", { tone: "warn", text: `Not saved: ${kept.refused}` })] : []));
   kept.read().then((text) => { if (!box.value && text) { box.value = text; grow(); canSend(); ahead(); } kept.said(); }).catch(fail);
   const attached = el("div", { className: "ai-attached" });
-  const fileIn = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", multiple: true, hidden: true }); // the system's file chooser, never shown
+  const fileIn = el("input", { type: "file", multiple: true, hidden: true }); // the system's file chooser, never shown
+  const PICTURES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+  // its words are read on this device; the file itself goes nowhere
+  const wait = new Set();
+  const readFile = async (f) => {
+    if (f.size > 32 * 1024 * 1024) { fail(`${f.name} is larger than 32 MB`); return; }
+    const mine = { name: f.name };
+    const chip = fileChip(mine, () => { wait.delete(mine); files = files.filter((x) => x !== mine); chip.remove(); canSend(); ahead(); });
+    chip.classList.add("busy");
+    attached.append(chip);
+    wait.add(mine);
+    canSend();
+    try {
+      const data = await new Promise((yes, no) => { const rd = new FileReader(); rd.onload = () => yes(String(rd.result).split(",")[1] ?? ""); rd.onerror = () => no(new Error(`${f.name} can't be opened`)); rd.readAsDataURL(f); });
+      Object.assign(mine, await ask({ do: "readFile", name: f.name, data }));
+      if (!wait.has(mine)) return;
+      files = [...files, mine];
+      read.refused = null;
+      if (mine.cut) chip.append(el("span", { className: "ai-cut", text: "only its start" }));
+    } catch (e) { chip.remove(); fail(e); } finally { wait.delete(mine); chip.classList.remove("busy"); canSend(); ahead(); }
+  };
   fileIn.onchange = () => {
     for (const f of fileIn.files) {
+      if (!PICTURES.includes(f.type)) { readFile(f); continue; }
+      const { provider } = where.pin();
+      if (!provider || provider === CHATGPT) { fail(provider ? "ChatGPT takes no pictures from apps" : "This model reads text only"); continue; }
       if (f.size > 8 * 1024 * 1024) { fail(`${f.name} is larger than 8 MB`); continue; }
       const rd = new FileReader();
       rd.onload = () => {
@@ -132,25 +174,29 @@ function composer(chatId, meta) {
     }
     fileIn.value = "";
   };
-  const attach = el("c-iconbutton", { icon: "plus", label: "Attach a picture", className: "ai-attach", onclick: () => fileIn.click() });
+  const attach = el("c-iconbutton", { icon: "plus", label: "Attach a file", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
   const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }));
-  // a device's and a box's model read text only, and ChatGPT takes no pictures from apps
   const pace = el("c-select", { className: "ai-pick ai-pace", label: "Thinking", bare: true, size: "small", hidden: true,
     options: [{ value: "quick", label: "Quick" }, { value: "thorough", label: "Thorough" }], value: meta?.thorough ? "thorough" : "quick" });
+  // each search is paid with the person's key: off until pressed, and then the chat's
+  const seek = el("c-iconbutton", { icon: "globe", label: "Search the web, paid with your key", className: "ai-seek", hidden: true, pressed: Boolean(meta?.search), onclick: () => { seek.pressed = !seek.pressed; } });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
-  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; ahead(); });
+  const bar = el("div", { className: "ai-bar" });
+  const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; bar.classList.toggle("seeks", !seek.hidden); ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
-  const read = { text: "", parent: null, refused: null, done: false, timer: 0 };
+  const read = { text: "", files: [], parent: null, refused: null, done: false, timer: 0 };
   const far = el("div", { className: "ai-reading", hidden: true });
   const showFar = (of) => {
     far.hidden = of === null;
     if (of !== null) far.replaceChildren(reading(of), el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: () => { read.refused = read.text; stopAhead(); } }));
   };
+  const same = () => read.files.length === files.length && files.every((f, i) => f === read.files[i]);
+  const reads = () => Boolean(read.text || read.files.length);
   const stopAhead = () => {
-    if (!read.text) return;
-    read.text = "";
+    if (!reads()) return;
+    Object.assign(read, { text: "", files: [] });
     showFar(null);
     ask({ do: "readStop" }).catch(fail);
   };
@@ -158,30 +204,33 @@ function composer(chatId, meta) {
   const ahead = () => {
     clearTimeout(read.timer);
     // changed while it is read: that ends at once, and what is there after a pause is read on from what stayed the same
-    if (read.text && !read.done && box.value !== read.text) stopAhead();
+    if (reads() && !read.done && (box.value !== read.text || !same())) stopAhead();
     read.timer = setTimeout(async () => {
-      const [text, parent] = [box.value, parentNow()];
+      const [text, parent, given] = [box.value, parentNow(), files];
+      const long = text.length + given.reduce((n, f) => n + f.text.length, 0);
       if (!box.isConnected || writing(chatId)) return;
       if (read.refused !== null && !text.startsWith(read.refused)) read.refused = null;
-      const goesOn = read.text && text.startsWith(read.text) && parent === read.parent;
-      if (text.length < LONG || elsewhere() || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
+      const goesOn = reads() && same() && text.startsWith(read.text) && parent === read.parent;
+      // of a file too long for it, the parts that fit the question are read: once it is sent
+      const whole = given.reduce((n, f) => n + f.text.length, 0) <= HERE_READS;
+      if (long < LONG || !whole || elsewhere() || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
       if (goesOn && text.length - read.text.length < LONG) return;
-      Object.assign(read, { text, parent, done: false });
+      Object.assign(read, { text, parent, files: given, done: false });
       try {
         await kept.read();
         // changed, sent or left meanwhile
-        if (read.text !== text || !box.isConnected) return;
-        await ask({ do: "read", chat: chatId ?? kept.chat, parent, text });
+        if (read.text !== text || read.files !== given || !box.isConnected) return;
+        await ask({ do: "read", chat: chatId ?? kept.chat, parent, text, files: given });
       } catch { showFar(null); } // sent, it is read all the same
     }, 500);
   };
-  const empty = () => !box.value.trim() && !images.length;
+  const empty = () => Boolean(wait.size) || (!box.value.trim() && !images.length && !files.length);
   const canSend = () => { if (!writing(chatId)) act.disabled = empty(); };
   // what was typed; an answer to be given again; or an earlier message with other words, and what was typed stays
   const send = async ({ again = null, edited = null } = {}) => {
     if (writing(chatId) || (!again && !edited && empty())) return;
     const text = again ? "" : edited ? edited.text : box.value;
-    const sent = again ? [] : edited ? edited.images : images;
+    const sent = again ? [] : edited ? edited.images : images, given = again ? [] : (edited ?? { files }).files;
     const parent = (again ?? edited)?.parent ?? (again || edited ? null : parentNow());
     const since = Date.now();
     const pin = where.pin();
@@ -189,13 +238,14 @@ function composer(chatId, meta) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), chat: chatId ?? kept.chat, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
-        Object.assign(read, { text: "", refused: null });
+        Object.assign(read, { text: "", files: [], refused: null });
         showFar(null);
         images = [];
+        files = [];
         attached.replaceChildren();
         grow();
       } else if (box.value) {
@@ -206,7 +256,7 @@ function composer(chatId, meta) {
       let oc = ai.opened.get(r.chat);
       if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
       oc.meta = r.meta;
-      if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], at: Date.now() / 1000 });
+      if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], files: given, at: Date.now() / 1000 });
       // a quick answer may be whole already
       if (!oc.records.has(r.answer)) {
         oc.leaf = r.question;
@@ -221,9 +271,8 @@ function composer(chatId, meta) {
   };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
-  const wrap = el("div", { className: "ai-composer" }, attached, box, far, el("div", { className: "ai-bar" },
-    attach, where.el, pace, el("span", { className: "grow" }),
-    act), fileIn);
+  const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
+  bar.append(attach, seek, where.el, pace, el("span", { className: "grow" }), act);
   const button = () => {
     where.refresh();
     ahead();
@@ -252,8 +301,8 @@ function composer(chatId, meta) {
 function editor(r, comp, close) {
   const box = el("textarea", { ariaLabel: "Edit message", rows: 1, value: words(r) }); // grows with its words, in the message's own frame
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 400)}px`; };
-  const images = (r.parts ?? []).filter((p) => p.type === "image").map(({ mime, data }) => ({ mime, data }));
-  const send = async () => { if (box.value.trim() && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images } })) close(); };
+  const images = (r.parts ?? []).filter((p) => p.type === "image").map(({ mime, data }) => ({ mime, data })), files = r.files ?? [];
+  const send = async () => { if ((box.value.trim() || files.length) && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images, files } })) close(); };
   box.addEventListener("input", grow);
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
@@ -264,11 +313,14 @@ function editor(r, comp, close) {
   return { id: r.id, node, focus() { grow(); box.focus(); } };
 }
 
-function message(c, r, comp, redraw, edit) {
+function message(chat, c, r, comp, redraw, edit) {
   if (r.role === "user") {
     if (edit.now?.id === r.id) return edit.now.node;
     const pics = (r.parts ?? []).filter((p) => p.type === "image").map((p) => el("img", { className: "ai-pic", alt: "Attached picture", src: `data:${p.mime};base64,${p.data}` }));
-    return el("div", { className: "ai-you" }, pics.length ? el("div", { className: "ai-pics" }, ...pics) : null, words(r),
+    const given = r.files ?? [];
+    // (as core/ai/core/src/files.rs has it)
+    const parts = !c.meta.pin?.provider && given.reduce((n, f) => n + f.text.length, 0) > HERE_READS;
+    return el("div", { className: "ai-you" }, given.length ? el("div", { className: "ai-files" }, ...given.map((f) => fileChip(f)), parts ? el("span", { className: "ai-cut", text: "Only the parts that fit your question are read" }) : null) : null, pics.length ? el("div", { className: "ai-pics" }, ...pics) : null, words(r),
       el("c-iconbutton", { className: "ai-edit", icon: "pen", label: "Edit", size: "small", onclick: () => {
         edit.now = editor(r, comp, () => { edit.now = null; redraw(); });
         redraw();
@@ -278,7 +330,8 @@ function message(c, r, comp, redraw, edit) {
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
-    words(r) ? body(words(r)) : null,
+    words(r) ? body(words(r), { ...r, chat }) : null,
+    sourcesOf({ ...r, chat }),
     r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("div", { className: "ai-failed" }, el("c-notice", { tone: "warn", text: r.error }),
       el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: () => comp.send({ again: r }) })) : null,
     el("div", { className: "ai-foot" },
@@ -387,7 +440,7 @@ const aiScreen = {
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
-          ...path(c).map((r) => message(c, r, comp, redraw, edit)),
+          ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
         if (typing) edit.now?.focus();
         if (end) requestAnimationFrame(toEnd);
