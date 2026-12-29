@@ -878,6 +878,18 @@ async function saveFile(m, a) {
 
 // a message's files are looked at over the mail, in the one viewer every app
 // opens a file in; the others with a viewer are a key away
+// files pasted into a mail, as the app takes them; more than a mail holds is
+// refused before it is read
+const MOST_FILES = 25 * 1024 * 1024; // message.rs, MOST
+async function pastedFiles(given) {
+  if (given.reduce((n, f) => n + f.size, 0) > MOST_FILES) throw "too large: a message is at most 25 MB, files included, once encoded";
+  return Promise.all(given.map((f) => new Promise((done, not) => {
+    const reads = new FileReader();
+    reads.onload = () => done({ name: f.name || "picture.png", base64: reads.result.slice(reads.result.indexOf(",") + 1) });
+    reads.onerror = () => not("what was pasted cannot be read");
+    reads.readAsDataURL(f);
+  })));
+}
 const viewed = (a) => !["other", "mail"].includes(kindOf(a.name)) && !/\.heic$/i.test(a.name); // (a HEIC is drawn by nothing here)
 function look(m, a) {
   if (over) return;
@@ -1906,7 +1918,7 @@ function writer(p, over, under = null) {
     };
     const adds = async (ask, had, from) => {
       try {
-        const all = await mailDo(ask);
+        const all = await mailDo(await ask);
         if (!Array.isArray(all)) return true;
         // brought in, or left out, meanwhile
         if (from && filesOf !== from) return true;
@@ -1922,8 +1934,9 @@ function writer(p, over, under = null) {
         return false;
       }
     };
-    const addFiles = (how, from) => {
-      const these = adding = Promise.all([adding, adds(from ? { do: how, id: from } : { do: how, files }, from ? 0 : files.length, from)]).then((all) => {
+    const addFiles = (how, from, pasted) => {
+      const has = files, ask = from ? { do: how, id: from } : pasted ? pasted.then((all) => ({ do: how, files: has, pasted: all })) : { do: how, files };
+      const these = adding = Promise.all([adding, adds(ask, from ? 0 : files.length, from)]).then((all) => {
         if (adding === these) adding = null;
         drawAttached();
         return !all.includes(false);
@@ -1932,6 +1945,13 @@ function writer(p, over, under = null) {
       return these;
     };
     const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
+    // a picture pasted, or files copied elsewhere; words beside them are what was meant
+    body.addEventListener("paste", (ev) => {
+      const given = [...(ev.clipboardData?.files ?? [])];
+      if (!given.length || ev.clipboardData.getData("text/plain")) return;
+      ev.preventDefault();
+      if (!attach.disabled) addFiles("attachPasted", null, pastedFiles(given));
+    });
     const put = (text) => {
       const at = body.selectionStart;
       // a name right behind a letter is none

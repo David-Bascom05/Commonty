@@ -685,6 +685,9 @@ pub enum Mail {
     /// the same with the files last dropped on the window, whose paths the
     /// app keeps to itself
     AttachDropped { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with files pasted into the text, a picture of the screen say:
+    /// the window has their bytes and no more
+    AttachPasted { #[serde(default)] files: Vec<DraftFile>, pasted: Vec<Pasted> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },
@@ -817,6 +820,20 @@ pub struct DraftFile {
     pub mime: String,
     pub size: u64,
     pub hash: String,
+}
+
+/// A file pasted into a draft
+#[derive(Clone, Deserialize, PartialEq)]
+pub struct Pasted {
+    pub name: String,
+    pub base64: String,
+}
+
+// (what was pasted stands in no log)
+impl std::fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pasted({} bytes)", self.base64.len())
+    }
 }
 
 /// A draft and what of it the window has seen

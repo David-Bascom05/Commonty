@@ -23,6 +23,7 @@ const APP = `(() => {
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      attachPasted: a.do === "attachPasted" && [...a.files, ...a.pasted.map((f) => ({ name: f.name, mime: "image/png", size: f.base64.length, hash: "" }))],
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -1201,6 +1202,18 @@ await look({
       await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
       // (of this letter: one discarded before it may be going just now, its ten seconds over)
       if (await p.run(`window.__mail.some((a) => a.do === "draftRemove" && window.__mail.some((b) => b.do === "draftSave" && b.id === a.draft.id && b.text.body === "a long letter"))`)) found.push("a draft discarded is removed before its Undo has passed");
+      await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
+      await pause();
+      // a picture pasted into the text goes with the mail; words are pasted as words
+      await p.run(`import("./app.js").then((m) => m.go("home")).then(() => import("./app.js")).then((m) => m.go("compose"))`);
+      await see(`document.querySelector("#compose-body")`, "writing does not open");
+      const pastes = (what) => p.run(`(() => { const d = new DataTransfer(); ${what}; const e = new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }); document.querySelector("#compose-body").dispatchEvent(e); return e.defaultPrevented; })()`);
+      const shot = `d.items.add(new File(["shot"], "image.png", { type: "image/png" }))`;
+      if (await pastes(`${shot}; d.setData("text/plain", "a table")`)) found.push("words pasted with a picture of them are not pasted as words");
+      if (!await pastes(shot)) found.push("a picture pasted is left to the text field");
+      await see(`document.querySelector(".compose .attached")?.textContent.includes("image.png") && window.__mail.filter((a) => a.do === "attachPasted").length === 1 && window.__mail.some((a) => a.do === "attachPasted" && a.pasted[0].base64 === btoa("shot"))`, "a picture pasted is not attached");
+      await pastes(`d.items.add(new File([new Uint8Array(26 * 1024 * 1024)], "film.mp4"))`);
+      await see(`document.querySelector(".compose").textContent.includes("at most 25 MB") && window.__mail.filter((a) => a.do === "attachPasted").length === 1`, "more than a mail holds is not refused at once");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
       await pause();
       // Sent says what became of a mail to people outside, and somebody outside is answered

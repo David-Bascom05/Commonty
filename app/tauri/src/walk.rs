@@ -1015,7 +1015,7 @@ fn mail(action: Value) -> Result<Value, String> {
         // m1's file with text
         "look" => Ok(json!({ "name": "backup.py", "size": 700, "text": crate::walk_files::text("backup.py") })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
-        "attach" | "attachDropped" | "forward" => Ok(json!([])),
+        "attach" | "attachDropped" | "attachPasted" | "forward" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1, "sends": text["sends"] })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();

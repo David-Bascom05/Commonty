@@ -20,6 +20,7 @@
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::trust;
+use base64::Engine as _;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_device::played::Played;
@@ -1046,6 +1047,10 @@ impl MailExt for Device {
             Mail::Look { id, index } => {
                 let (name, bytes) = self.attachment(id, *index)?;
                 json!(commonty_app_core::commands::view(&name, &bytes))
+            }
+            Mail::AttachPasted { files, pasted } => {
+                let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
+                self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?
             }
             Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
