@@ -194,12 +194,12 @@ mod tests {
             (("photo", added[0]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string()), name.to_string())
         };
         let photo = add("hinge.jpg", 90);
-        assert_eq!(offered("hinge"), [photo.clone()]);
+        assert_eq!(offered("hinge"), std::slice::from_ref(&photo));
         let photo = photo.0;
         // linked at once, also when a sync takes the storage just then
         let latch = add("latch.jpg", 200);
         let sync = hold_client(&d);
-        assert_eq!(offered("latch"), [latch.clone()]);
+        assert_eq!(offered("latch"), std::slice::from_ref(&latch));
         assert_eq!(Beside.titles(&d, &[latch.0.clone()].into()).unwrap(), [latch].into());
         drop(sync);
 
