@@ -9,6 +9,12 @@ rust-version = "1.92"
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+commonty-app-org = { path = "../org" }
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-keys = { path = "../../core/accounts/keys" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-shared-take = { path = "../shared/take" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-music-store = { path = "../../core/music/store" }
 commonty-music-play = { path = "../../core/music/play" }
@@ -25,9 +31,22 @@ zeroize = { version = "1", features = ["serde"] }
 # the window's state: covers and commands answer through its handle
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# NetworkManager: whether the network is metered; MPRIS: the media keys and the desktop's panel
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+# the connection's cost; the media keys and the system's panel
+windows = { version = "0.62", features = ["Foundation", "Media", "Media_Playback", "Networking_Connectivity", "Storage_Streams"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the media controls tried over a line of their own, without a bus
+zbus = { version = "5", default-features = false, features = ["p2p"] }
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
-commonty-accounts-core = { path = "../../core/accounts/core" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-app-authn = { path = "../authn" }
+commonty-app-keystore = { path = "../keystore" }
+ed25519-dalek = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
 tempfile = "3"

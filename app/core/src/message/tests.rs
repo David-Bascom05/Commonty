@@ -25,6 +25,10 @@ fn values<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
         .collect()
 }
 
+fn to(one: &str) -> People {
+    People { to: vec![one.into()], ..People::default() }
+}
+
 #[test]
 fn alternative_shows_html_and_text_with_encoded_headers() {
     let s = show(ALTERNATIVE);
@@ -260,7 +264,7 @@ fn composed_with_attachments_reads_back() {
         Attached { name: "../photo é.png".into(), mime: mime_for("photo.PNG").into(), bytes: PIXEL.to_vec() },
         Attached { name: "big.bin".into(), mime: mime_for("big.bin").into(), bytes: (0..1_000_000u32).map(|i| i as u8).collect() },
     ];
-    let raw = compose("ann@commonty.org", "bob@commonty.org", "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, "abc").unwrap();
+    let raw = compose("ann@commonty.org", &to("bob@commonty.org"), "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, &[], &called("abc")).unwrap();
     let text = String::from_utf8_lossy(&raw);
     assert!(text.contains("Message-ID: <abc@commonty>"), "{text}");
     assert!(!text.contains("Subject: Fotos für"), "the subject is encoded");
@@ -283,12 +287,12 @@ fn composed_with_attachments_reads_back() {
 fn oversized_attachments_refused() {
     let big = Attached { name: "big".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 19 << 20] };
     assert!(!fits(std::slice::from_ref(&big), ""));
-    let err = compose("a@commonty.org", "b@commonty.org", "x", 0, "", &[big], "i").unwrap_err();
+    let err = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "", &[big], &[], &called("i")).unwrap_err();
     assert!(err.contains("25 MB"), "{err}");
     let ok = Attached { name: "ok".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 18 << 20] };
     assert!(fits(std::slice::from_ref(&ok), "hello"));
-    assert!(compose("a@commonty.org", "b@commonty.org", "x", 0, "hello", &[ok], "i").unwrap().len() <= MOST);
-    assert!(compose("a@commonty.org", "b@commonty.org", "x\r\nBcc: c@d", 0, "", &[], "i").is_err());
+    assert!(compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "hello", &[ok], &[], &called("i")).unwrap().len() <= MOST);
+    assert!(compose("a@commonty.org", &to("b@commonty.org"), "x\r\nBcc: c@d", 0, "", &[], &[], &called("i")).is_err());
 }
 
 #[test]
@@ -466,4 +470,173 @@ fn a_message_never_brings_a_script() {
         assert!(names.iter().filter(|n| n.starts_with("data-")).all(|n| n == "data-link"), "{p}: {names:?}");
         assert!(s.links.iter().all(|l| l == "https://ok.example/"), "{p}: {:?}", s.links);
     }
+}
+
+fn cat() -> Picture {
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &128u32.to_be_bytes(), &128u32.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    Picture { name: "größe_cat".into(), png }
+}
+
+// the text stays words for programs that show text, the picture is in the
+// message itself, and it is no attachment
+#[test]
+fn a_persons_own_emoji_goes_inside_the_message() {
+    let body = "Hi  <you> :größe_cat:\nx:größe_cat: 10:30:45 http://a.example/:größe_cat:\n> :größe_cat:";
+    let file = Attached { name: "a.txt".into(), mime: "text/plain".into(), bytes: b"x".to_vec() };
+    for files in [vec![], vec![file]] {
+        let raw = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, body, &files, &[cat()], &called("i")).unwrap();
+        let m = parse(&raw).unwrap();
+        assert_eq!(m.body_text(0).unwrap().replace("\r\n", "\n").trim_end(), body);
+        let html = m.body_html(0).unwrap();
+        assert_eq!(html.matches("<img src=\"cid:").count(), 1, "{html}");
+        assert!(html.contains("Hi&nbsp; &lt;you&gt; ") && html.contains("alt=\":größe_cat:\""), "{html}");
+        // as another program reads it: the HTML asks for a part that is there
+        let elsewhere = String::from_utf8_lossy(&raw).replace("<i@commonty>", "<i@else.example>");
+        let other = show(elsewhere.as_bytes());
+        assert!(other.html.unwrap().contains("src=\"data:image/png;base64,") && other.blocked == 0 && other.attachments.len() == files.len() && other.emoji.is_empty());
+        // here: text, with the picture in its line
+        let shown = show(&raw);
+        assert!(shown.html.is_none() && shown.emoji.len() == 1 && shown.emoji[0].starts_with("data:image/png;base64,"));
+        assert_eq!(shown.parts.iter().filter(|p| p.emoji == Some(0)).map(|p| p.text.as_str()).collect::<Vec<_>>(), [":größe_cat:"]);
+        assert_eq!(shown.parts.iter().map(|p| p.text.as_str()).collect::<String>().replace("\r\n", "\n").trim_end(), body);
+        assert_eq!((shown.links.len(), shown.attachments.len(), count_attachments(&raw) as usize), (1, files.len(), files.len()));
+        if !files.is_empty() { assert_eq!(attachment(&raw, shown.attachments[0].index).unwrap().2, b"x"); }
+    }
+}
+
+#[test]
+fn a_mail_without_emoji_is_plain_text_as_before() {
+    let raw = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "at 10:30: :nobody:", &[], &[], &called("i")).unwrap();
+    let said = String::from_utf8(raw.clone()).unwrap();
+    assert!(!said.contains("multipart") && !said.contains("text/html"), "{said}");
+    let shown = show(&raw);
+    assert!(shown.emoji.is_empty() && shown.parts.iter().all(|p| p.emoji.is_none()));
+}
+
+#[test]
+fn names_between_colons_are_found_by_one_rule() {
+    let of = |t: &str| with_emoji(t, &["cat", "30"]).0.iter().map(|p| format!("{}{}", p.text, p.emoji.map_or(String::new(), |i| format!("={i}")))).collect::<Vec<_>>().join("|");
+    for (text, parts) in [("", ""), (":cat:", ":cat:=0"), (":cat::cat:!", ":cat:=0|:cat:=0|!"), ("a :dog:cat: b", "a :dog:cat: b"), (":x :cat:", ":x |:cat:=0"), ("at 10:30:45", "at 10:30:45"), ("(:30:)", "(|:30:=1|)"), (":cat", ":cat"), ("> :cat:\n:cat:", "> :cat:\n|:cat:=0"), ("::cat::", ":|:cat:=0|:"), ("> see http://a.example :cat:\nhttp://b.example/:cat: :cat:", "> see |http://a.example| :cat:\n|http://b.example/:cat|: |:cat:=0")] {
+        assert_eq!(of(text), parts, "{text}");
+    }
+}
+
+fn called(id: &str) -> Called {
+    Called { id: format!("{id}{WRITTEN_HERE}"), ..Called::default() }
+}
+
+#[test]
+fn an_answer_names_the_conversation_it_is_in() {
+    let theirs = b"From: Dan <dan@example.net>\r\nReply-To: Desk <desk@example.net>\r\nMessage-ID: <c@example.net>\r\nReferences: <a@commonty.org>\r\n <b@example.net>\r\nSubject: Re: Hi\r\n\r\nYes";
+    assert_eq!(after(theirs), ["a@commonty.org", "b@example.net", "c@example.net"]);
+    assert_eq!(answer_to(theirs), ["desk@example.net"]);
+    assert_eq!(answer_to(b"From: Dan <Dan@example.net>\r\n\r\nx"), ["dan@example.net"]);
+    let id = "0123456789abcdef0123456789abcdef".to_string();
+    let mine = Called { id: "d@commonty.org".into(), after: after(theirs), outside: vec![(id.clone(), "dan@example.net".into())] };
+    let raw = compose("ann@commonty.org", &to("dan@example.net"), "Re: Hi", 0, "Caf\u{e9}\n.\n", &[], &[], &mine).unwrap();
+    let text = String::from_utf8(raw.clone()).unwrap();
+    assert!(text.contains("Message-ID: <d@commonty.org>\r\n") && text.contains("In-Reply-To: <c@example.net>\r\n"), "{text}");
+    assert_eq!(after(&raw), ["a@commonty.org", "b@example.net", "c@example.net", "d@commonty.org"]);
+    assert_eq!(outside(&raw), [(id, "dan@example.net".to_string())]);
+    // as a relay takes it: plain lines, each ended by both signs
+    assert!(raw.is_ascii() && !text.replace("\r\n", "").contains(['\r', '\n']), "{text}");
+    // a long one keeps its first and its newest
+    let long = format!("Message-ID: <last@x>\r\nReferences: {}\r\n\r\n", (0..60).map(|i| format!("<{i}@x>")).collect::<Vec<_>>().join("\r\n "));
+    let kept = after(long.as_bytes());
+    assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "0@x", "last@x"));
+}
+
+#[test]
+fn a_mailing_says_where_it_is_left() {
+    let of = |header: &str, body: &str| {
+        let raw = format!("From: Shop <news@shop.example>\r\n{header}Content-Type: text/html\r\n\r\n{body}");
+        let s = show(raw.as_bytes());
+        // opened by its place, as every link of a message
+        s.unsubscribe.map(|i| link(raw.as_bytes(), i).unwrap())
+    };
+    let body = "<a href=\"https://shop.example/a\">Look</a>";
+    let left = |header: &str| of(header, body);
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example?subject=x>, <https://shop.example/off?u=1&t=2>\r\n").as_deref(), Some("https://shop.example/off?u=1&t=2"));
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example>,\r\n <https://shop.example/off/a-long\r\n -way>\r\n").as_deref(), Some("https://shop.example/off/a-long-way"));
+    // nothing but an address to write to, nothing at all, and what is no web address
+    for none in ["", "List-Unsubscribe: <mailto:off@shop.example>\r\n", "List-Unsubscribe: https://shop.example/off\r\n", "List-Unsubscribe: <javascript:alert(1)>, <file:///etc/passwd>\r\n", "List-Unsubscribe: <https://>\r\n", "List-Unsubscribe: <x https://shop.example/off>\r\n", "List-Unsubscribe: <https://shop.example/\"onclick=x>\r\n", "List-Unsubscribe:\r\n"] {
+        assert_eq!(left(none), None, "{none}");
+    }
+    assert_eq!(left(&format!("List-Unsubscribe: <https://shop.example/{}>\r\n", "a".repeat(3000))), None);
+    // the message's own links keep their places
+    let raw = format!("List-Unsubscribe: <https://shop.example/off>\r\nContent-Type: text/html\r\n\r\n{body}");
+    assert_eq!(show(raw.as_bytes()).links, ["https://shop.example/a", "https://shop.example/off"]);
+}
+
+fn html_mail(body: &str) -> Vec<u8> {
+    format!("From: Shop <news@shop.example>\r\nContent-Type: text/html\r\n\r\n{body}").into_bytes()
+}
+
+#[test]
+fn pictures_from_elsewhere_are_named_and_only_the_fetched_are_drawn() {
+    let raw = html_mail("<p>Hi</p><img src=\"http://a.example/one.png?u=1&amp;v=2#x\"><img src=\"HTTPS://a.example/two words.png\"><img src=\"//a.example/three\"><img src=\"http://a.example/one.png?u=1&amp;v=2\">\
+        <img src=\"cid:none\"><img src=\"four.png\"><img src=\"data:image/svg+xml,x\"><img src=\"ftp://a.example/x\"><img src=\"https://\"><a href=\"https://a.example/\">a</a>");
+    let s = show(&raw);
+    assert_eq!(s.remote, ["https://a.example/one.png?u=1&v=2", "https://a.example/two%20words.png", "https://a.example/three"]);
+    let bare = s.html.unwrap();
+    // (an address of another kind than these is dropped before it is counted)
+    assert!(!bare.contains("<img src"), "{bare}");
+    let none = s.blocked;
+    let dot = picture(b"GIF89a\x01\x00\x01\x00rest").unwrap();
+    let came = HashMap::from([("https://a.example/one.png?u=1&v=2".to_string(), dot.clone()), ("https://never.example/".to_string(), "data:text/html,x".to_string())]);
+    let s = show_with(&raw, &came);
+    let html = s.html.unwrap();
+    assert_eq!((s.blocked, html.matches(&format!("src=\"{dot}\"")).count(), html.matches("<img src=").count()), (none - 2, 2, 2), "{html}");
+    assert!(html.contains("data-link=\"0\"") && !html.contains("text/html,x") && !html.contains("#m"), "{html}");
+}
+
+// one picture shown any number of times: the page has an end all the same
+#[test]
+fn a_picture_shown_often_is_counted_each_time() {
+    let mut big = b"GIF89a\x01\x00\x01\x00".to_vec();
+    big.resize(1 << 20, 7);
+    let boundary = "Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n";
+    let raw = format!("{boundary}{}\r\n--b\r\nContent-Type: image/gif\r\nContent-ID: <p>\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--b--\r\n", "<img src=\"cid:p\">".repeat(5000), base64(&big));
+    let s = show(raw.as_bytes());
+    let html = s.html.expect("shown as it is");
+    let shown = html.matches("src=\"data:").count();
+    assert_eq!(shown, MOST_PLACED / picture(&big).unwrap().len());
+    assert_eq!(s.blocked, 5000 - shown);
+    assert!(html.len() < MOST_PLACED + (1 << 20));
+}
+
+#[test]
+fn a_fetched_picture_is_one_by_its_bytes_and_of_a_size_to_draw() {
+    let png = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), b"\x08\x06"].concat();
+    assert!(picture(&png(600, 400)).unwrap().starts_with("data:image/png;base64,"));
+    let jpeg = |w: u16, h: u16| [&b"\xff\xd8\xff\xe0\x00\x04ab\xff\xff\xc2\x00\x11\x08"[..], &h.to_be_bytes(), &w.to_be_bytes(), b"\x03"].concat();
+    assert_eq!(pixels("image/jpeg", &jpeg(300, 200)), Some((300, 200)));
+    assert!(picture(&jpeg(300, 200)).is_some());
+    let webp = |kind: &[u8], rest: &[u8]| [&b"RIFF\0\0\0\0WEBP"[..], kind, b"\0\0\0\0", rest].concat();
+    assert_eq!(pixels("image/webp", &webp(b"VP8X", b"\0\0\0\0\x2b\x01\0\xc7\0\0")), Some((300, 200)));
+    assert_eq!(pixels("image/webp", &webp(b"VP8L", &[0x2f, 0x2b, 0xc1, 0x31, 0])), Some((300, 200)));
+    assert_eq!(pixels("image/webp", &webp(b"VP8 ", b"\0\0\0\x9d\x01\x2a\x2c\x01\xc8\0")), Some((300, 200)));
+    for no in [png(100_000, 100_000), jpeg(65_000, 65_000), b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec(), b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(), b"\0\0\x01\0\x01\0\x10\x10".to_vec(), vec![]] {
+        assert_eq!(picture(&no), None, "{:?}", &no[..no.len().min(8)]);
+    }
+}
+
+#[test]
+fn a_printed_message_is_a_page_that_runs_and_loads_nothing() {
+    let html = "From: x@example.com\r\nSubject: s\r\nContent-Type: text/html\r\n\r\n<style>h1{display:none}</style><script>alert(1)</script><p style=\"position:fixed\" onclick=\"x()\">Dear <b>Ann</b></p><img src=\"https://t.example/a.png\"><a href=\"https://a.example/\">here</a><form action=\"https://b.example\"><input></form></main></body></html><h1>Not the subject</h1>";
+    let page = print_page("Bill <b>1</b>", &[("From", "Eve <eve@example.com>".into()), ("Attached", "a.pdf".into())], &show(html.as_bytes()));
+    assert!(page.contains("<h1>Bill &lt;b&gt;1&lt;/b&gt;</h1><dl><dt>From</dt><dd>Eve &lt;eve@example.com&gt;</dd><dt>Attached</dt><dd>a.pdf</dd></dl><main>"), "{page}");
+    assert!(page.contains("Dear <b>Ann</b>") && page.ends_with("</main></body></html>"));
+    // the message ends no part of the page, nor styles, runs or fetches
+    for (what, times) in [("<main", 1), ("</main>", 1), ("<body>", 1), ("<style>", 1), ("<meta", 2)] {
+        assert_eq!(page.matches(what).count(), times, "{what}: {page}");
+    }
+    for never in ["<script", "onclick", "position:fixed", "t.example", "<form", "<input", "<iframe", "display:none"] {
+        assert!(!page.contains(never), "{never}: {page}");
+    }
+    assert_eq!(PRINT_POLICY.split("; ").nth(2).unwrap(), format!("style-src 'sha256-{}'", base64(&sha256(PRINT_STYLE.as_bytes()))));
+    assert!(!PRINT_POLICY.contains("script-src") && !PRINT_POLICY.contains("http") && !PRINT_POLICY.contains("unsafe"));
+
+    let text = print_page("s", &[], &show(b"Subject: s\r\n\r\nOne <two>\r\n  three & https://a.example/\r\n"));
+    assert!(text.contains("<main class=\"text\">One &lt;two&gt;") && text.contains("  three &amp; https://a.example/"), "{text}");
 }

@@ -61,23 +61,24 @@ export function hub(music) {
       const own = all.get(id), q = queued[id];
       return (own || q) && row(`${n} ${id}`, own ? { title: own.title, by: own.artist, art: own.art } : { title: q.title, by: q.show, art: q.art }, () => music.jump(i));
     }).filter(Boolean);
-    return rows.length > 0 && part("next", "Next", rows);
+    return rows;
   }
   function lyrics() {
     const l = known.lyrics;
     const lines = l?.synced?.length ? l.synced : l?.plain ? [[null, l.plain]] : [];
     return lines.length > 0 && { ...part("lyrics", "Lyrics", lines.map(([ms, text], i) => ({ name: `${i}`, of: [text], draw: () => { const p = el("p", { text }); p.__ms = ms; return p; } })), "mu-hublyrics") };
   }
-  // the rest of the album the song is on
-  function album() {
+  // the rest of the album the song is on, without the songs that stand under Next
+  function album(after) {
+    const there = new Set(after.map((x) => x.of.slice(0, 2).join("\n"))), rests = (all) => all.filter((x) => !there.has(x.of.slice(0, 2).join("\n"))).slice(0, NEXT);
     const s = status(), r = s.podcast?.record;
     if (r) {
-      const rest = (known.tracks ?? []).filter((x) => x.id !== r.song).slice(0, NEXT);
-      return rest.length > 0 && part("album", { name: `More from ${known.found.title}`, to: now.of?.to }, rest.map((x) => row(x.id, { title: x.title, by: x.by || known.found.by, art: known.found.art }, () => music.playRecord(known.found, x))));
+      const rest = rests((known.tracks ?? []).filter((x) => x.id !== r.song).map((x) => row(x.id, { title: x.title, by: x.by || known.found.by, art: known.found.art }, () => music.playRecord(known.found, x))));
+      return rest.length > 0 && part("album", { name: `More from ${known.found.title}`, to: now.of?.to }, rest);
     }
     const a = now.of?.to.kind === "album" && library().albums.find((x) => x.id === now.of.to.id);
-    const all = songs(), rest = a ? a.tracks.filter((id) => id !== s.track && all.has(id)).slice(0, NEXT) : [];
-    return rest.length > 0 && part("album", { name: `More from ${a.title}`, to: now.of.to }, rest.map((id) => { const x = all.get(id); return row(id, { title: x.title, by: x.artist, art: x.art }, () => music.play(a.tracks, a.tracks.indexOf(id), now.of)); }));
+    const all = songs(), rest = a ? rests(a.tracks.filter((id) => id !== s.track && all.has(id)).map((id) => { const x = all.get(id); return row(id, { title: x.title, by: x.artist, art: x.art }, () => music.play(a.tracks, a.tracks.indexOf(id), now.of)); })) : [];
+    return rest.length > 0 && part("album", { name: `More from ${a.title}`, to: now.of.to }, rest);
   }
   // more by who made it: other albums of the library, other records of the catalogue
   function maker() {
@@ -92,14 +93,15 @@ export function hub(music) {
   function draw() {
     if (!box || box.hidden || !now || !status()) return;
     const { cur, by, of, from, at } = now, s = status();
-    const more = [next(), lyrics(), album(), maker()].filter(Boolean);
+    const named = (s.podcast?.feed ? by : of)?.name ?? cur?.title ?? ""; // the initials of a song without a picture, as in the bar
+    const after = next(), more = [after.length > 0 && part("next", "Next", after), lyrics(), album(after), maker()].filter(Boolean);
     fill(box, [
       { name: "top", draw: () => el("div", { className: "mu-hubtop" }, round("Close the player", "down", music.close, "mu-down"), el("span", { className: "mu-hubfrom" })),
         again: (n) => fill(n.lastChild, [from && { name: "from", of: from, draw: () => el("span", {}, "Playing from ", lead(from, "from")) }]) },
       { name: "all", draw: () => el("div", { className: "mu-hubin" }, el("div", { className: "mu-hubwhat" }), el("div", { className: "mu-hubmore" })), again: (n) => {
         n.classList.toggle("alone", !more.length);
         fill(n.firstChild, [
-          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : cur?.title, at], draw: () => { const pic = cover(cur?.title ?? "", cur?.art ?? null); return at
+          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : named, at], draw: () => { const pic = cover(named, cur?.art ?? null); return at
             ? el("button", { type: "button", className: "mu-hubcover", ariaLabel: `Open ${at.name}`, onclick: () => music.open(at.to) }, pic) // the picture itself, not a button's look
             : el("div", { className: "mu-hubcover" }, pic); } },
           { name: "names", of: [cur?.title, cur?.artist, by, of, at, s.track], draw: () => el("div", { className: "mu-hubnames" },

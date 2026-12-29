@@ -152,11 +152,12 @@ fn bad_choices_are_refused_and_good_ones_kept() {
         Prefs { volume: 101, ..Prefs::default() },
         Prefs { size: "huge".into(), ..Prefs::default() },
         Prefs { language: "en/../x".into(), ..Prefs::default() },
+        Prefs { sound: "en/../x".into(), ..Prefs::default() },
     ] {
         assert!(m.set_prefs(&Mine(&mine), bad).is_err());
     }
     assert!(mine.list("").unwrap().is_empty());
-    let good = Prefs { language: "fr".into(), size: "large".into(), volume: 40, ..Prefs::default() };
+    let good = Prefs { language: "fr".into(), size: "large".into(), volume: 40, sound: "ger".into(), ..Prefs::default() };
     m.set_prefs(&Mine(&mine), good.clone()).unwrap();
     drop(m);
     assert_eq!(Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap().prefs(), &good);

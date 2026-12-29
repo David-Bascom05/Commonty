@@ -1,4 +1,4 @@
-// The mail service (docs/design/email.md). Four jobs:
+// The mail service (docs/design/email.md). Five jobs:
 //
 // - Receiving: Cloudflare Email Routing hands every message for the domain
 //   to email(). The address is looked up in the directory; mail to an
@@ -18,6 +18,7 @@
 // - Notices to members' outside addresses: invites, new devices and address changes only,
 //   asked for by the users Worker (USERS_KEY), sent through Cloudflare to
 //   addresses Cloudflare has verified.
+// - Mail to people outside Commonty, given to a relay: outside.js.
 //
 // The address rules are commonty-mail-core's (core/mail/core), copied here
 // and checked against the Rust in worker.test.mjs with fixture.json.
@@ -39,6 +40,7 @@
 // device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
+import { Outside } from './outside.js';
 import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
 const SKEW = 120;
@@ -64,14 +66,28 @@ export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// What a box takes of a message, and no more (core/mail/box: MOST_HEAD,
+// MOST_BODY). One it refuses would wait here for good, so none is let in;
+// core/mail/box/tests/limits.json is tried on both.
+export const MOST_SEALED_HEAD = 72 + 64 * 1024;
+const MOST_BODY = MOST + MOST_PIECES * 16;
+function boxRefuses({ head, pieces }) {
+  if (head.length > MOST_SEALED_HEAD) return 'the head is too large';
+  if (!pieces.length) return 'no pieces';
+  return pieces.reduce((n, p) => n + p.length, 0) > MOST_BODY ? 'too large' : null;
+}
+// the most messages in one answer to `list`
+export const MOST_LISTED = 5000;
+// the most messages of one member that wait here
+export const MOST_FROM_ONE = 500;
 // how far into a message its header block is looked for
 const HEAD_MOST = 64 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const now = () => Math.floor(Date.now() / 1000);
-const text = (status, body = '') => new Response(body, { status });
-const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+export const text = (status, body = '') => new Response(body, { status });
+export const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
 
 export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -465,7 +481,7 @@ export async function openSealed(secret, bytes) {
 
 export const CONTEXT = 'commonty mail worker v1\n';
 
-async function checkSigned(storage, { key, message, sig }, allowed) {
+export async function checkSigned(storage, { key, message, sig }, allowed) {
   if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
     return [null, text(400, 'not a signed message')];
   }
@@ -656,7 +672,10 @@ export class Directory {
         const answer = await hold(this.env, account).fetch(new Request('https://mail/internal/policy', {
           method: 'POST', headers: { 'x-account': JSON.stringify({ id: account }) },
         }));
-        if (answer.ok) await this.storage.delete(key);
+        const queued = !this.env.OUTSIDE || (await outside(this.env).fetch(new Request('https://mail/internal/purge', {
+          method: 'POST', headers: { 'x-account': JSON.stringify({ id: account }) },
+        }))).ok;
+        if (answer.ok && queued) await this.storage.delete(key);
       } catch { /* persisted pending hint remains for the next alarm */ }
     }
     if ((await this.storage.list({ prefix: 'purge:', limit: 1 })).size) await this.storage.setAlarm(Date.now() + 60000);
@@ -977,7 +996,7 @@ export class Hold {
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
-    if (msg.op === 'list') return json(await this.list());
+    if (msg.op === 'list') return json(await this.list(msg.key));
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
@@ -1136,7 +1155,11 @@ export class Hold {
     if (!m) return;
     await this.storage.delete(`h:${id}`);
     for (let i = 0; i < m.pieces; i += 1) await this.storage.delete(`p:${id}:${i}`);
-    await this.storage.delete(`m:${id}`);
+    const others = m.by ? ((await this.storage.get(`from:${m.by}`)) ?? 1) - 1 : 0;
+    // together, as they came
+    const gone = [this.storage.delete(`m:${id}`)];
+    if (m.by) gone.push(others > 0 ? this.storage.put(`from:${m.by}`, others) : this.storage.delete(`from:${m.by}`));
+    await Promise.all(gone);
   }
 
   // A message streaming in from Email Routing, sealed piece by piece. It is
@@ -1188,7 +1211,8 @@ export class Hold {
         return f.length === 1 ? field(utf8(f[0][1].trim())) : null;
       };
       summary.from = from ? field(utf8(from.value)) : summary.from;
-      summary.from_address = from ? from.address : '';
+      // one longer than any address can be is none: a cut one would be another's
+      summary.from_address = from && from.address.length <= 320 ? from.address : '';
       summary.subject = one('subject') ?? summary.subject;
       summary.date = one('date') ?? summary.date;
       summary.checks = await senderChecks({
@@ -1211,7 +1235,7 @@ export class Hold {
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
     await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
-    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now())));
+    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now(), id, Boolean(this.env.OUTSIDE_LOGIN))));
     return json({ id });
   }
 
@@ -1226,6 +1250,10 @@ export class Hold {
     // who sent it and how long it is, before a byte of it is read
     const [msg, refused] = await checkSigned(this.storage, signed, async (key, m) => m.op === 'deliver' && account.sender === key);
     if (refused) return refused;
+    // counted before the bytes are read, and again when they are here
+    const waiting = async () => (await this.storage.get(`from:${account.member}`)) ?? 0;
+    const full = () => text(429, 'too many of your messages wait for this member: send it again later');
+    if ((await waiting()) >= MOST_FROM_ONE) return full();
     const length = request.headers.get('content-length');
     if (!/^(0|[1-9]\d{0,9})$/.test(length ?? '') || Number(length) > MOST_SEALED) return text(411, 'a length of at most 26 MB');
     let bytes;
@@ -1242,24 +1270,43 @@ export class Hold {
     } catch (e) {
       return text(400, `not a sealed message: ${e.message}`);
     }
+    const refuses = boxRefuses(s);
+    if (refuses) return text(413, refuses);
     const id = hex(s.id);
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
+    const others = await waiting();
+    if (others >= MOST_FROM_ONE) return full();
     await this.keep(`h:${id}`, s.head);
     for (let i = 0; i < s.pieces.length; i += 1) await this.keep(`p:${id}:${i}`, s.pieces[i]);
-    await this.keep(`m:${id}`, {
-      id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
-    });
+    const meta = {
+      id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member', by: account.member,
+    };
+    // together, with no await between: a message and its place in the count
+    await Promise.all([this.keep(`m:${id}`, meta), this.keep(`from:${account.member}`, others + 1)]);
     await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
     return json({ id });
   }
 
-  async list() {
-    const out = [];
-    for (const m of (await this.storage.list({ prefix: 'm:' })).values()) {
-      if (m.complete) out.push({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from });
+  // MOST_LISTED at most, the oldest first: a box takes no answer longer than
+  // 1 MiB. Those it has said it keeps come after the others, and one with no
+  // piece, which no box keeps, after them. When more are left than one answer
+  // holds, the next begins after the last of this one, and round again: so
+  // none hides another for good, whatever the box does with it.
+  async list(key) {
+    const order = (a, b) => a.at - b.at || (a.id < b.id ? -1 : Number(a.id > b.id));
+    const all = [...(await this.storage.list({ prefix: 'm:' })).values()].filter((m) => m.complete).sort(order);
+    const kept = (m) => m.acks.includes(key);
+    let left = all.filter((m) => m.pieces && !kept(m));
+    if (left.length > MOST_LISTED) {
+      const last = await this.storage.get(`listed:${key}`);
+      const from = last ? left.findIndex((m) => order(m, last) > 0) : 0;
+      if (from > 0) left = [...left.slice(from), ...left.slice(0, from)];
+      const { at, id } = left[MOST_LISTED - 1];
+      await this.keep(`listed:${key}`, { at, id });
     }
-    return out;
+    const rest = left.length < MOST_LISTED ? [...all.filter((m) => m.pieces && kept(m)), ...all.filter((m) => !m.pieces)] : [];
+    return [...left, ...rest].slice(0, MOST_LISTED).map((m) => ({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from }));
   }
 
   // part -1 is the head, 0.. the pieces
@@ -1343,9 +1390,10 @@ export class Hold {
 // ---- the front: Email Routing, and requests
 
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
+const outside = (env) => env.OUTSIDE.get(env.OUTSIDE.idFromName('outside'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
-const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
+const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD).toWellFormed();
 
 export async function receive(message, env) {
   const address = lower(String(message.to ?? ''));
@@ -1450,6 +1498,38 @@ async function accountOf(env, account) {
 const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
+const OUTSIDE_OPS = ['outside-send', 'outside-state', 'outside-drop'];
+
+export { Outside };
+
+// a device's request about mail to people outside: whose device it is, and
+// that the mail is from an address of theirs, before the queue hears of it
+async function toOutside(request, env, op) {
+  if (!env.OUTSIDE) return text(501, 'not switched on');
+  const send = op === 'outside-send';
+  const body = send ? request.body : await request.text();
+  let msg;
+  try {
+    msg = JSON.parse(JSON.parse(send ? request.headers.get('x-commonty-signed') ?? '' : body).message);
+  } catch {
+    return text(400, 'not a signed message');
+  }
+  if (!HEX64.test(String(msg?.account))) return text(400, 'account: hex');
+  const a = await accountOf(env, msg.account);
+  if (!a) return text(404, 'no such account');
+  if (!policyAllows(a.policy, op === 'outside-state' ? 'read' : 'write', now(), a.issued)) return text(403, 'mail operation refused');
+  if (send) {
+    const from = String(msg.from ?? '');
+    const at = from.lastIndexOf('@');
+    const mine = at > 0 && from === lower(from) && from.slice(at + 1) === String(env.DOMAIN).toLowerCase()
+      && await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(from.slice(0, at))}`)).json();
+    if (mine?.account !== msg.account) return text(403, 'not an address of yours');
+  }
+  const headers = new Headers(request.headers);
+  headers.set('x-account', JSON.stringify({ id: msg.account, devices: a.devices }));
+  return outside(env).fetch(new Request(request.url, { method: 'POST', headers, body, duplex: 'half' }));
+}
+
 export default {
   async email(message, env) {
     await receive(message, env);
@@ -1462,7 +1542,9 @@ export default {
     if (path === '/mail/watch') return await watchHold(request, env);
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);
+    if (path === '/outside/events') return env.OUTSIDE ? await outside(env).fetch(request) : text(404, 'no such path');
     const op = path.replace(/^\/mail\//, '');
+    if (OUTSIDE_OPS.includes(op)) return await toOutside(request, env, op);
     if (DIRECTORY_OPS.includes(op)) return await directory(env).fetch(request);
     if (op === 'deliver') {
       // a member's sealed mail to another member: the recipient by address,
@@ -1483,7 +1565,7 @@ export default {
       if (!policyAllows(sender?.policy, 'write', now(), sender?.issued)) return text(403, 'mail upload refused');
       if (!policyAllows(to.policy, 'write', now(), to.issued)) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
-      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
+      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey, member }));
       return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
     }
     if (HOLD_OPS.includes(op)) {
