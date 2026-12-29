@@ -502,7 +502,7 @@ fn version_of(server: &Folder, m: &Mods, at: &str, name: &str) -> Option<String>
 
 /// An archive's files into a new folder, each entry's name checked, links left
 /// out, the whole capped at `room`, which shrinks by it; a bad archive leaves
-/// nothing behind.
+/// nothing behind. It is all on the disk by the time this returns.
 pub(crate) fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R, room: &mut u64) -> std::io::Result<()> {
     let mut z = zip::ZipArchive::new(archive).map_err(|e| err(&e.to_string()))?;
     if z.len() > MAX_ENTRIES {
@@ -527,7 +527,11 @@ pub(crate) fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: 
             }
         }
         *room -= total;
-        if total == 0 { Err(err("an archive with nothing in it")) } else { Ok(()) }
+        if total == 0 {
+            return Err(err("an archive with nothing in it"));
+        }
+        // together, once all are written: far quicker than one by one
+        server.settle(into)
     })();
     if written.is_err() {
         let _ = server.remove(into);
@@ -663,6 +667,38 @@ mod tests {
             w.write_all(b).unwrap();
         }
         w.finish().unwrap().into_inner()
+    }
+
+    // a rename can be on the disk before the bytes it names: every file of a
+    // new version, and every folder, is there before the old one is moved
+    #[test]
+    fn a_mod_is_on_the_disk_before_the_old_one_goes() {
+        use crate::confined::DONE;
+        let manifest = br#"{"header":{"uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data"}]}"#;
+        let pack = [("manifest.json", &manifest[..]), ("scripts/main.js", b"js")];
+        let games = [
+            ("satisfactory", "SML.zip", zip_of(&[("SML.uplugin", br#"{"SemVersion":"3.12.1"}"#), ("Binaries/Linux/libSML.so", b"so")])),
+            ("minecraft-bedrock", "more.mcaddon", zip_of(&[("a/manifest.json", manifest), ("a/scripts/main.js", b"js")])),
+            ("minecraft-bedrock", "inner.mcaddon", zip_of(&[("a.mcpack", &zip_of(&pack))])),
+        ];
+        for (game, name, file) in games {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = Folder::open(tmp.path()).unwrap();
+            let m = commonty_games_core::catalogue::bundled().game(game).unwrap().mods.clone().unwrap();
+            if let Some(b) = &m.build {
+                s.write(b, b"{\"Changelist\":520140}").unwrap();
+            }
+            install(&s, &m, name, &file).unwrap();
+            DONE.with(|d| d.borrow_mut().clear());
+            install_from(&s, &m, name, std::io::Cursor::new(&file), true).unwrap();
+            let done = DONE.with(|d| d.borrow().clone());
+            let first = done.iter().position(|(what, _)| *what == "renamed").expect("the old one is moved aside");
+            let there: Vec<&str> = done[..first].iter().map(|(_, at)| at.as_str()).collect();
+            let from = done[first..].iter().find(|(what, from)| *what == "renamed" && from.starts_with(NEW)).map(|(_, f)| f.as_str()).expect("the new one is put in its place");
+            // its folder, the one in it, and both files
+            let its = there.iter().filter(|at| **at == from || at.starts_with(&format!("{from}/"))).count();
+            assert!(its >= 4, "{name}: {done:?}");
+        }
     }
 
     #[test]

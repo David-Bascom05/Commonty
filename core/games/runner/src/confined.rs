@@ -33,6 +33,16 @@ fn random_name() -> String {
     format!(".commonty-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
+// what reached the disk and what was renamed, in turn, for the tests of what
+// a power cut leaves
+#[cfg(test)]
+thread_local!(pub(crate) static DONE: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(vec![]) });
+
+#[cfg(test)]
+fn note(what: &'static str, rel: &str) {
+    DONE.with(|d| d.borrow_mut().push((what, rel.to_string())));
+}
+
 impl Folder {
     pub fn open(path: &Path) -> std::io::Result<Folder> {
         std::fs::create_dir_all(path)?;
@@ -143,7 +153,37 @@ impl Folder {
         out.sync_all()
     }
 
+    /// Everything under a folder forced to the disk: its files, and every
+    /// folder with the names in it. Only then may what it replaces go: a
+    /// rename can reach the disk before the bytes of what was renamed
+    pub fn settle(&self, rel: &str) -> std::io::Result<()> {
+        let sync = |at: &str| -> std::io::Result<()> {
+            self.dir.open_with(check(at)?, OpenOptions::new().read(true))?.sync_all()?;
+            #[cfg(test)]
+            note("settled", at);
+            Ok(())
+        };
+        let mut folders = vec![rel.to_string()];
+        let mut next = 0;
+        while let Some(d) = folders.get(next).cloned() {
+            next += 1;
+            for e in self.dir.read_dir(check(&d)?)? {
+                let e = e?;
+                let path = format!("{d}/{}", e.file_name().to_string_lossy());
+                let t = e.file_type()?;
+                if t.is_dir() {
+                    folders.push(path);
+                } else if t.is_file() {
+                    sync(&path)?;
+                }
+            }
+        }
+        folders.iter().rev().try_for_each(|d| sync(d))
+    }
+
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        #[cfg(test)]
+        note("renamed", from);
         let (f, t) = (check(from)?, check(to)?);
         if let Some(d) = t.parent().filter(|d| !d.as_os_str().is_empty()) {
             self.dir.create_dir_all(d)?;
