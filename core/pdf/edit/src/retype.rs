@@ -157,7 +157,7 @@ fn lettered(font: Font) -> Lettered {
 }
 
 // the page's content whole, or not at all: what cannot be read must not be lost
-fn content(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+pub(crate) fn content(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
     let Some(c) = page.dict.get(&key("Contents")) else { return Ok(vec![]) };
     let held = doc.resolve(c);
     let parts = match &*held {
@@ -415,7 +415,7 @@ fn like(font: &Font, doc: &Document, cancel: &Cancel) -> (&'static str, Lettered
     (name, lettered(Font::load(doc, &standard(name), cancel)))
 }
 
-fn standard(base: &str) -> Dict {
+pub(crate) fn standard(base: &str) -> Dict {
     Dict::from([(key("Type"), name("Font")), (key("Subtype"), name("Type1")), (key("BaseFont"), name(base)), (key("Encoding"), name("WinAnsiEncoding"))])
 }
 

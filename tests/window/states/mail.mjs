@@ -64,7 +64,7 @@ await look({
     ["list", "mail", {}, "", { full: [["About the boiler", true]], empty: [["Inbox is empty", true]], refused: [["Inbox is empty", false], [why, true], ["Try again", true]], waiting: [["Inbox is empty", false]] }],
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
-    ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
+    ["addresses", "mailSettings", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
   script: FRAME_SCRIPT_HASH,
@@ -401,20 +401,20 @@ await look({
       await slowly();
       await see(`document.querySelector(".reply .send button")?.disabled && document.querySelector(".reply .send").textContent === "Sending" && document.querySelector(".reply textarea").readOnly`, "a mail being sent does not say so");
       // left while it is sent: the person stays where they went, and hears of it
-      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
-      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      await see(`document.querySelector('c-settings[data-app=mail]')`, "Addresses does not open");
       await p.run("window.__held = null; window.__answer()");
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.trim().startsWith("Sent"))`, "a mail sent after its screen was left is not said to be");
       await pause();
-      if (!await p.run(`Boolean(document.querySelector(".addresses"))`)) found.push("a mail sent late takes the person off the screen they went to");
+      if (!await p.run(`Boolean(document.querySelector('c-settings[data-app=mail]'))`)) found.push("a mail sent late takes the person off the screen they went to");
       await mail();
       await open1();
       await answer();
       await writes("the whole answer");
       await slowly();
       await see(`document.querySelector(".reply textarea").readOnly`, "a mail being sent can be typed in");
-      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
-      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      await see(`document.querySelector('c-settings[data-app=mail]')`, "Addresses does not open");
       await p.run(`window.__held = null; window.__answer("the line is down")`);
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the line is down"))`, "a mail that was not sent, its screen left, is not said to be");
       await mail();

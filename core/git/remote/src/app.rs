@@ -278,6 +278,11 @@ pub enum Action {
         #[serde(default)]
         state: Option<String>,
     },
+    // for an app that links to them (records.rs), never the window's: every
+    // repository of the member's, and what those with these ids hold
+    Records { ids: Vec<String> },
+    // the opaque id of one, made if it has none yet
+    Identify { repo: String },
     Issue {
         #[serde(default)]
         owner: Option<String>,
@@ -1779,6 +1784,11 @@ impl Local {
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
             Action::PublicSave { .. } => Err("only the app's window saves this".into()),
+            Action::Records { ids } => crate::records::read(c, self, &ids),
+            Action::Identify { repo } => {
+                let h = crate::collabapp::held(c, self, &self.username, &repo, true)?.ok_or("no such repository")?;
+                Ok(json!({ "id": crate::record::hex(&h.rid) }))
+            }
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
@@ -2451,7 +2461,7 @@ impl Local {
             .build()
             .into();
         crate::may_reach(&url)?;
-        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = agent.get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
         if r.status().as_u16() != 200 {

@@ -2,6 +2,8 @@
 // Dependencies). Flat arguments only, so the Rust side never mirrors a
 // whisper struct and a library update cannot silently change a layout.
 #include "whisper.h"
+#include "shim_dev.h"
+#include "shim_log.h"
 #include <cstring>
 #include <cstdlib>
 #include <new>
@@ -14,8 +16,14 @@ struct ce_whisper {
 
 // Opens a model file. Returns null on any failure.
 ce_whisper * ce_whisper_open(const char * path, int use_gpu) {
+    ce_quiet();
     whisper_context_params p = whisper_context_default_params();
     p.use_gpu = use_gpu != 0;
+    if (p.use_gpu) {
+        // whisper counts the graphics devices in ggml's order: the strongest, not the first
+        int ordinal = -1;
+        if (ce_pick_gpu(&ordinal, nullptr)) p.gpu_device = ordinal; else p.use_gpu = false;
+    }
     whisper_context * c = whisper_init_from_file_with_params(path, p);
     if (!c) return nullptr;
     ce_whisper * w = new (std::nothrow) ce_whisper{c};
@@ -30,8 +38,9 @@ void ce_whisper_close(ce_whisper * w) {
 }
 
 // Recognises 16 kHz mono f32 samples. `lang` is a code or "auto" (null is
-// auto); never translates. Returns 0 on success.
-int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads, int narrow) {
+// auto); never translates. Returns 0 on success, and gives up when another
+// thread sets `hurry` (null: never).
+int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads, int narrow, const int * hurry) {
     if (!w || !pcm || n <= 0) return -1;
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.print_progress = false;
@@ -51,12 +60,20 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
         int want = (int) (seconds * 50.0) + 100;
         if (want < 500) want = 500;
         p.audio_ctx = want < ctx_max ? want : 0;
+        // unsure of a sentence, whisper.cpp says it again up to five times, a little wilder each time; the caller has a
+        // better second try, the whole window
+        p.temperature_inc = 0.0f;
     }
     // what a person can say in this time, in tokens, with room: a model that runs on is stopped there, not in
     // half a minute
     p.max_tokens = (int) (seconds * 10.0) + 32;
     p.language = (lang && std::strcmp(lang, "auto") != 0) ? lang : "auto";
-    p.detect_language = !(lang && std::strcmp(lang, "auto") != 0);
+    // whisper.cpp's detect_language means "say the language and stop, recognise nothing": the language "auto" is what asks it to guess and go on
+    p.detect_language = false;
+    if (hurry) {
+        p.abort_callback = [](void * h) { return *(const volatile int *) h != 0; };
+        p.abort_callback_user_data = const_cast<int *>(hurry);
+    }
     return whisper_full(w->ctx, p, pcm, n);
 }
 
@@ -78,6 +95,7 @@ struct ce_vad {
 };
 
 ce_vad * ce_vad_open(const char * path, int threads) {
+    ce_quiet();
     whisper_vad_context_params p = whisper_vad_default_context_params();
     p.use_gpu = false; // the VAD is tiny; the CPU is faster than a GPU round trip
     p.n_threads = threads > 0 ? threads : 2;
@@ -116,3 +134,5 @@ int ce_vad_segments(ce_vad * v, const float * pcm, int n, float threshold, int m
 }
 
 }
+
+extern "C" void ce_gpu_report_c(char * out, size_t cap) { ce_gpu_report(out, cap); }

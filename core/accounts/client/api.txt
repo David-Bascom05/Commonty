@@ -1,5 +1,6 @@
 # commonty-accounts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod away
 crate: pub mod budget
 crate: pub mod codes
 crate: pub mod content
@@ -27,6 +28,11 @@ crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &
 crate::access: impl Users :: pub fn everybody_knows(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> bool
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::away: pub const MARK: &str
+crate::away: pub fn asking(what: &str, e: &ureq::Error) -> String
+crate::away: pub fn is(e: &str) -> bool
+crate::away: pub fn no_answer(words: impl std::fmt::Display) -> String
+crate::away: pub fn words(e: &str) -> &str
 crate::budget: impl Drop for Before
 crate::budget: pub fn bounded() -> bool
 crate::budget: pub fn wait<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T>
@@ -78,6 +84,7 @@ crate::strength: impl Weak :: pub fn say(&self) -> &'static str
 crate::strength: pub const MIN_CHARS: usize
 crate::strength: pub const MIN_GUESSES: u64
 crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak>
+crate::strength: pub fn easy(password: &str, about: &[&str]) -> bool
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet

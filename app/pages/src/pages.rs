@@ -194,6 +194,7 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => { self.free_pages()?; Ok(self.open()) }
+            Some("titles") => Ok(self.titles()),
             Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
@@ -245,6 +246,12 @@ impl Pages {
     // why no edit is taken now, or null
     fn held(&self) -> Value {
         if self.behind() { json!(self.why_behind()) } else { Value::Null }
+    }
+
+    /// Every page there is by its title, for another app that links to them
+    fn titles(&mut self) -> Value {
+        let rows = self.row_names();
+        json!({ "pages": self.all_nodes().into_iter().map(|(_, n, _)| json!({ "id": n.page, "title": rows.get(&n.page).unwrap_or(&n.title) })).collect::<Vec<_>>() })
     }
 
     fn open(&mut self) -> Value {
