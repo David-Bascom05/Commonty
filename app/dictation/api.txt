@@ -1,4 +1,8 @@
 # commonty-app-dictation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn is_press() -> bool
+crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn layout_with(read: gnome::Layout)
+crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn press_main() -> i32
+crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub mod gnome
 crate: impl DictationExt for Device
 crate: impl Fetch for Source
 crate: impl Files for Own<'_>
@@ -17,6 +21,43 @@ crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32], sti
 crate: pub type Decode = fn(&str, u64, Read) -> Option<Vec<f32>>
 crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
 crate: pub use commonty_voice_run::MEETING_SECONDS
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub group: i32
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keycode: u32
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keysym: i32
+crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub level: i32
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came :: Again
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came :: Press
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Came :: Unsure
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Missing
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Missing :: Key(char)
+crate::gnome: #[derive(Debug, PartialEq, Eq)] pub enum Missing :: Map
+crate::gnome: impl Hold
+crate::gnome: impl Hold :: pub const NEXT: Duration
+crate::gnome: impl Hold :: pub fn came(&mut self, at: Instant) -> Came
+crate::gnome: impl Hold :: pub fn held(&self) -> bool
+crate::gnome: impl Hold :: pub fn let_go(&mut self, now: Instant) -> bool
+crate::gnome: impl Hold :: pub fn new(delay: Duration) -> Hold
+crate::gnome: impl Hold :: pub fn passed(&mut self, at: Instant)
+crate::gnome: impl Settings for Gsettings
+crate::gnome: pub const KEYS: &[&str]
+crate::gnome: pub const PRESS_FLAG: &str
+crate::gnome: pub fn alone(key: &str) -> bool
+crate::gnome: pub fn group(s: &dyn Settings) -> Result<Option<i32>, String>
+crate::gnome: pub fn here(s: &dyn Settings) -> bool
+crate::gnome: pub fn key(s: &dyn Settings) -> Option<String>
+crate::gnome: pub fn keysyms(text: &str, group: Option<i32>, layout: impl Fn(&[char]) -> Option<Vec<Vec<Sym>>>) -> Result<Vec<i32>, Missing>
+crate::gnome: pub fn refresh(s: &dyn Settings)
+crate::gnome: pub fn remove(s: &dyn Settings) -> Result<(), String>
+crate::gnome: pub fn repeats_after(s: &dyn Settings) -> Duration
+crate::gnome: pub fn set_up(s: &dyn Settings, key: &str) -> Result<(), String>
+crate::gnome: pub fn taken(s: &dyn Settings, key: &str) -> Option<String>
+crate::gnome: pub struct Gsettings
+crate::gnome: pub struct Hold
+crate::gnome: pub trait Settings
+crate::gnome: pub trait Settings :: fn run(&self, args: &[&str]) -> Result<String, String>
+crate::gnome: pub type Layout = fn(&[char]) -> Option<Vec<Vec<Sym>>>
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
 crate::mac: impl Platform for Mac
@@ -27,8 +68,11 @@ crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
 crate::mic: impl Source for Microphone
 crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
-crate::wayland: impl Platform for Portal
+crate::wayland: impl Platform for Alone<'_>
+crate::wayland: impl Platform for Portal<'_>
+crate::wayland: impl Stopped
 crate::wayland: pub const APP_ID: &str
+crate::wayland: pub const SILENCE: Duration
 crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String
 crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String

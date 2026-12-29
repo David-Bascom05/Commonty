@@ -21,6 +21,8 @@ mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod keymap;
 mod notes;
 mod livecheck;
 mod oslock;
