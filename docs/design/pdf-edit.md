@@ -264,6 +264,8 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   (sum, product, average, least, most), as is the one for how a number is written (`totals.rs`). The shell works those out while
   the person types and again at the save, in the form's own order; no one types over them. A form that works something out
   in any other way says so on the screen.
+- The letters of a field the PDF has are changed by `make` too: each of its places is drawn anew with the answer it has, in one of the four fonts,
+  and read back by page and place, as a file written anew has other numbers. An answer with a letter those fonts lack is refused.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
 - **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, round buttons, a list, and a total
@@ -311,6 +313,22 @@ Under More: Save a smaller copy, beside the original, for screen and paper (150 
   in black and white, drawings, text and fonts are left, and so is a photo that would not lose a fifth.
 - What was not packed is packed, small objects go together, and what nothing uses is left out.
 - A copy that would save less than a twentieth, or less than 10 KB, is not made, and the person is told.
+
+## A damaged PDF mended (`mended.rs`)
+
+Under More, only in a damaged PDF: Save a mended copy, beside the original ("lease (mended).pdf"). The original is never written to.
+
+- The reader (`core/pdf`) finds more than the file leads to. Without cross-reference data it scans for objects, and takes the later of
+  two with one number. Where a node of the page tree cannot be read, the pages that say they hung in it stand where it stood, in the
+  order of the file. A page whose node was read and no longer lists it was taken out, and does not come back. A lost catalog is made anew.
+- The copy has the objects these lead to, numbered from 1, as `rewrite` writes them. A stream that breaks off is written with what
+  could be unpacked of it. It is read back, object by object, before anyone gets it, and keeps its lock and password.
+- Told, never guessed: pages missing by the file's own count, pages on which something they draw with is not there or not whole, pages
+  whose place was not sure, and what of the contents list, the form and the attached files is lost. Where what leads to them is gone
+  too, the words are "If it had". A picture's own data is not looked through: one that is damaged inside is not told.
+- Not mended: a file with no page left, or with a lock that new parts could not have.
+- `tests/mended.rs` makes its damaged files from ours: cut off, bytes changed or taken out, each part of the tree lost. qpdf finds
+  no fault with the copies.
 
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
@@ -384,7 +402,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
-| Form fields made | yes | ? | same, but for the fonts and colours of a field |
+| Form fields made | yes | ? | same, in four fonts |
 | Form made part of the page | yes | yes | same, in a copy (`flat.rs`) |
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
@@ -421,10 +439,8 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Fonts and colours of a field the PDF has already | ? | not built: a new field has its font, size and colour | small |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
 | Distances and areas measured | Acrobat | not built | middle |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
