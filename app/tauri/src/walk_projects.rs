@@ -306,3 +306,37 @@ pub fn projects(action: &Value) -> Result<Value, String> {
         _ => w.handle(action, now()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_team_shared_with_a_family_is_the_second_persons_too() {
+        let _one = crate::walk_org::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let say = |v: Value| {
+            set(&v);
+            crate::walk_org::set(&v);
+        };
+        let ask = |a: Value| projects(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
+        let org = |a: Value| crate::walk_org::org(a.clone(), false).unwrap_or_else(|e| panic!("{a}: {e}"));
+        say(json!({ "projectsEmpty": true, "orgNone": true }));
+        assert_eq!(org(json!({ "do": "list" })), json!([]));
+        let own = ask(json!({ "do": "newTeam", "name": "House", "prefix": "HOU" }))["id"].clone();
+        ask(json!({ "do": "create", "team": own, "title": "Bleed the radiators" }));
+        let family = org(json!({ "do": "found", "name": "lakehouse", "kind": "family" }))["id"].clone();
+        org(json!({ "do": "add", "id": family, "username": "sam", "role": "member" }));
+        let team = ask(json!({ "do": "moveTeam", "team": own, "space": family }))["id"].clone();
+        let people = ask(json!({ "do": "team", "team": team }))["people"].clone();
+        assert_eq!(people.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "sam"]);
+        say(json!({ "projectsAs": "sam" }));
+        let rows = ask(json!({ "do": "list", "team": team }))["rows"].clone();
+        let (id, issue) = rows.as_object().unwrap().iter().next().unwrap();
+        assert_eq!(issue["title"], "Bleed the radiators");
+        ask(json!({ "do": "comment", "id": id, "text": "I have the key." }));
+        say(json!({ "projectsAs": "david" }));
+        assert!(ask(json!({ "do": "issue", "id": id })).to_string().contains("I have the key."));
+        assert!(ask(json!({ "do": "inbox" })).to_string().contains("I have the key."));
+        say(json!({ "projectsEmpty": false, "orgNone": false }));
+    }
+}

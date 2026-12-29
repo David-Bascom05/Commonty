@@ -147,6 +147,10 @@ pub(crate) fn set(value: &Value) {
 }
 static KEPT: Mutex<Option<World>> = Mutex::new(None);
 
+// its tests take turns: there is one of it
+#[cfg(test)]
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
+
 /// Who is in a space, by their account's key, with their name and role: what
 /// the walk's Projects shares a team by
 pub(crate) fn people_of(space: &str) -> Vec<(String, String, String)> {
@@ -309,6 +313,7 @@ mod tests {
 
     #[test]
     fn the_walks_organisations() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let l = org(json!({ "do": "list" }), false).unwrap();
         let titles: Vec<_> = l.as_array().unwrap().iter().map(|o| o["title"].as_str().unwrap().to_string()).collect();
         assert_eq!(titles, ["acme", "ourfamily", "studio"]);
