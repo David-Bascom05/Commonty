@@ -135,6 +135,9 @@ fn a_stream_that_breaks_off_keeps_what_there_is_of_it() {
     assert!(lost.pages == 1 && !lost.perhaps_more, "{lost:?}");
     let was = d.page_text(&d.pages(&c).unwrap()[0], &c).unwrap().lines().len();
     let p = new.pages(&c).unwrap();
+    // up to its last whole step, however much of the rest could be unpacked
+    let data = new.stream_data(&new.resolve(&p[0].dict[&commonty_pdf::Name::new("Contents")]), &c).unwrap();
+    assert!(data.ends_with(b"ET") || data.ends_with(b"Tj") || data.ends_with(b"Td") || data.ends_with(b"Tf") || data.ends_with(b"BT"));
     assert!(was > 50 && new.page_text(&p[0], &c).unwrap().lines().len() == was, "{was}");
 }
 
