@@ -1,3 +1,4 @@
+app/android/app/src/main/res/drawable-xhdpi/tv_banner.png
 app/android/app/src/main/res/drawable/ic_logo_foreground.xml
 app/android/app/src/main/res/drawable/ic_logo_monochrome.xml
 app/android/app/src/main/res/drawable/ic_stat_logo.xml
