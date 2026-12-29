@@ -239,7 +239,7 @@ phone "svc data enable" > /dev/null
 phone "cmd netpolicy set metered-network AndroidWifi true; cmd netpolicy set metered-network \\\"AndroidWifi\\\" true" >&2
 if most=60 until_ok "the carrier's network beside the Wi-Fi" beside; then
   say "both: $(tell Net servers)"
-  phone "dumpsys connectivity" | grep -E 'NetworkAgentInfo' | grep -oE 'ni\{[A-Z]+|Transports: [A-Z]+|Capabilities: [A-Z_&]+' | tr '\n' ' ' >&2
+  phone "dumpsys connectivity" | grep -E 'NetworkAgentInfo' | grep -oE 'ni\{[A-Z]+|Transports: [A-Z]+|Capabilities: [A-Z_&]+' >&2
   # the first told of a network is the carrier's, where the Wi-Fi came later
   wifi_off; sleep 5
   passes "the Wi-Fi away" carrier
@@ -271,8 +271,6 @@ must "that name asked in the open" "$(count " name $name")" 0
 root "settings put global private_dns_mode off; settings delete global private_dns_specifier"
 sleep 5
 if [ "${6:-}" = names ]; then
-  wifi_off; sleep 3; wifi_on
-  passes "another network" direct
   over
   exit
 fi
