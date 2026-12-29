@@ -90,6 +90,14 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     assert!(commonty_app_ai::share::over(&ann, &place, &last, "ann's newer words").is_err_and(|e| e.ends_with("Look at it again")));
     assert_eq!(read(&ben, copy).as_deref(), Some("ben's words"));
     until("ann never saw ben's", || see().is_ok_and(|s| s["state"] == "changed"));
+    // nor over a file ben makes under the name of a new copy after ann looked: both are there, under two names
+    ben.shared_save_file(&space, "Packing.md", b"ben's list").unwrap();
+    until("ben's list was not kept", || read(&ben, "Packing.md").as_deref() == Some("ben's list"));
+    let made = commonty_app_ai::share::beside(&ann, &space, "Packing.md", "ann's list").map(|(_, name)| name);
+    until("ben's list is gone", || read(&ben, "Packing.md").as_deref() == Some("ben's list"));
+    let made = made.unwrap();
+    assert_ne!(made, "Packing.md");
+    until("ann's list never came", || read(&ben, &made).as_deref() == Some("ann's list"));
     // named by hand: that name, whatever the first question is
     assert!(ai(&ann, json!({ "do": "rename", "chat": c, "title": " " })).is_err());
     ai(&ann, json!({ "do": "rename", "chat": c, "title": "Lisbon,  by hand" })).unwrap();

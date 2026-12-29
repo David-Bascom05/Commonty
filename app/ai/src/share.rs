@@ -45,7 +45,7 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
     let last = meta.shared.into_iter().find(|s| s.space == space);
     let (state, at) = match &last {
         None => ("new", None),
-        Some(l) => match there.iter().find(|t| t.name == l.name) {
+        Some(l) => match there.iter().find(|t| t.name == l.name && (l.thing.is_none() || t.namespace == l.thing)) {
             None => ("gone", None),
             // not known to be the one put there: never taken for it
             Some(t) => {
@@ -68,6 +68,33 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
         }
     };
     Ok(Now { text, holds, name, state, last, at })
+}
+
+/// A new copy, an item of its own: never over a file that somebody made under the same name since it was looked for.
+/// Where one did, it gets another name. Says where it is, and its name
+pub fn beside(d: &Device, space: &str, name: &str, text: &str) -> Result<(Namespace, String), String> {
+    let at = d.create_shared_namespace(space, "files")?;
+    d.with_shared(at.clone(), true, |c| {
+        c.put(name, text.as_bytes(), now())?;
+        c.commit().map(drop)
+    })?;
+    // it is there: what fails from here on does not make a second one
+    let had: Vec<_> = d.shared_things(space).unwrap_or_default().into_iter().filter(|t| t.namespace.as_ref() != Some(&at.thing)).map(|t| t.name.to_lowercase()).collect();
+    if !had.contains(&name.to_lowercase()) {
+        return Ok((at, name.into()));
+    }
+    let free = files::free(name, |n| had.contains(&n.to_lowercase()));
+    let moved = d.with_shared(at.clone(), true, |c| {
+        c.rename(name, &free)?;
+        c.commit().map(drop)
+    });
+    match moved {
+        Ok(()) => Ok((at, free)),
+        Err(e) => {
+            eprintln!("a shared chat's copy keeps a name that another file has: {e}");
+            Ok((at, name.into()))
+        }
+    }
 }
 
 /// The new words on the copy `last`, only while it is still what was put there: read and written in one step, so
@@ -111,15 +138,18 @@ pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String> {
     if n.state != "update" && d.shared_things(space)?.iter().any(|t| t.name.eq_ignore_ascii_case(&n.name)) {
         return Err(AGAIN.into());
     }
-    match (&n.at, &n.last) {
-        (Some(at), Some(last)) => over(d, at, last, &n.text)?,
-        _ => d.shared_save_file(space, &n.name, n.text.as_bytes())?,
-    }
-    let copy = Copy { space: space.into(), name: n.name.clone(), sum: hash(n.text.as_bytes()), size: n.text.len() as u64, at: now() };
+    let (at, name) = match (n.at, &n.last) {
+        (Some(at), Some(last)) => {
+            over(d, &at, last, &n.text)?;
+            (at, n.name)
+        }
+        _ => beside(d, space, &n.name, &n.text)?,
+    };
+    let copy = Copy { space: space.into(), thing: Some(at.thing), name: name.clone(), sum: hash(n.text.as_bytes()), size: n.text.len() as u64, at: now() };
     change(d, &meta_path(chat).ok_or("which chat")?, Meta::parse, |a, b| Meta::merge(&a, &b), serde_json::to_vec, |m| {
         m.shared.retain(|s| s.space != copy.space);
         m.shared.push(copy.clone());
         m.at = now().max(m.at);
     })?;
-    Ok(json!({ "name": n.name, "meta": d.ai_meta(chat) }))
+    Ok(json!({ "name": name, "meta": d.ai_meta(chat) }))
 }

@@ -496,4 +496,5 @@ crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub size: u64
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub space: String
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub sum: String
+crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub thing: Option<String>
 crate::share: pub fn text(title: &str, me: &str, path: &[&Record]) -> (String, Holds)

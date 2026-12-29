@@ -1530,15 +1530,15 @@ access records learn nothing new.
   version of the same file. The chat keeps what it put there last: a copy
   somebody changed, moved or deleted is left as it is, and a new one is made
   beside it.
-- Nothing there is written over: a new copy goes under a name that is free
-  there at that moment, a new version only on the file that was read and is
+- Nothing there is written over: a new copy is an item of its own, under a name
+  that is free, so a file somebody makes with that name at the same moment stands
+  beside it and the copy is renamed; a new version only on the file that was read and is
   what was put there: one that can't be read, or is still being sent, is looked
   at again, not taken for unchanged. The new version is read and written in one
   step: what somebody saves between the look and the press stays, and the
   person looks again.
 - Sharing asks the space each time who can read it, so it needs a connection.
-  A new copy that then cannot be sent waits on this device like every file of a
-  space; an update that cannot be written is said.
+  One that cannot be written there is said, and nothing waits to be sent.
 - Taking it back is deleting the file in Files. Deleting the chat leaves it.
 
 ### What search needs of a box release

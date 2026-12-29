@@ -128,6 +128,7 @@ crate::projects: pub fn handle(d: &Device, what: &str, action: &Value) -> Result
 crate::projects: pub fn list(d: &Device) -> Result<Vec<Value>, String>
 crate::projects: pub fn of(d: &Device, meta: &Meta) -> Result<Project, String>
 crate::projects: pub fn there(d: &Device, id: &str) -> Result<(), String>
+crate::share: pub fn beside(d: &Device, space: &str, name: &str, text: &str) -> Result<(Namespace, String), String>
 crate::share: pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String>
 crate::share: pub fn over(d: &Device, at: &Namespace, last: &Copy, text: &str) -> Result<(), String>
 crate::things: pub const APPS: &[&str]

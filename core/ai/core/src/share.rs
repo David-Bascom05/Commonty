@@ -15,6 +15,9 @@ pub struct Copy {
     pub sum: String,
     pub size: u64,
     pub at: u64,
+    /// the shared item it is: another's file may come to have its name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thing: Option<String>,
 }
 
 /// What a copy holds, said before it is shared
