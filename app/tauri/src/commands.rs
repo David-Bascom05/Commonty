@@ -490,16 +490,17 @@ pub fn opened_code() -> Option<String> {
 /// What a mail's notice was pressed for, once: the page opens the message,
 /// and archives or answers it. Refused while locked, and kept until then
 #[tauri::command(async)]
-pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+pub fn opened_note(device: State<'_, Device>) -> Result<Option<commonty_app_core::commands::Noted>, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
     #[cfg(target_os = "android")]
     {
-        commonty_app_device::android::opened_note()
+        Ok(commonty_app_device::android::opened_note())
     }
     #[cfg(not(target_os = "android"))]
     {
-        None
+        Ok(None)
     }
-}
+})}
 
 /// Settings, an organisation (docs/design/accounts.md, Organisations): the
 /// action is checked at the window's edge (core's org.rs), and who may do
