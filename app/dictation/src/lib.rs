@@ -14,7 +14,7 @@ use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks;
 use commonty_app_device::saves::Saves;
 use commonty_app_device::sitting::{OfSitting, Sitting};
-use commonty_voice::api::{Api, Files};
+use commonty_voice::api::{Api, Files, Listed};
 use commonty_voice::models::{self, Role};
 use commonty_voice_run::{Context, Finished, Kind, Recorder};
 pub use commonty_voice_run::MEETING_SECONDS;
@@ -160,21 +160,24 @@ impl Files for Own<'_> {
         }
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
-        let mut out: Vec<String> = self
+    fn list(&self, prefix: &str) -> Listed {
+        let stored = self
             .device
-            .with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with(prefix) && !l.conflict).map(|l| l.path.clone()).collect()))?;
+            .with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with(prefix) && !l.conflict).map(|l| l.path.clone()).collect::<Vec<_>>()));
+        let mut whole = stored.is_ok();
+        let mut names = stored.unwrap_or_default();
         // what the boxes do not have yet
         for w in self.saves.waiting() {
-            // one that does not open may be any of them
-            let name = w.name.ok_or("Something Dictation saved on this device can't be opened now")?;
-            if name.starts_with(prefix) {
-                out.push(name);
+            match w.name {
+                Some(n) if n.starts_with(prefix) => names.push(n),
+                Some(_) => {}
+                // one that does not open may be any of them
+                None => whole = false,
             }
         }
-        out.sort();
-        out.dedup();
-        Ok(out)
+        names.sort();
+        names.dedup();
+        Listed { names, whole }
     }
 }
 
@@ -461,7 +464,7 @@ fn live_notes(own: &Own, id: &str) -> Result<Option<Notes>, String> {
 fn left_over(device: &Device, own: &Own, me: &str) -> Vec<(String, Notes)> {
     let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.meeting.clone())).flatten();
     let mut out = Vec::new();
-    for path in own.list(LIVE).unwrap_or_default() {
+    for path in own.list(LIVE).names {
         let Some(id) = path.strip_prefix(LIVE).and_then(|n| n.strip_suffix(".json")) else { continue };
         if current.as_deref() == Some(id) {
             continue;
@@ -610,7 +613,10 @@ fn said(device: &Device) {
 fn expire(sitting: &Sitting) {
     if working(sitting) {
         let own = Own::new(sitting.device());
-        Api { files: &own, now: now(), device: "", mac: false }.expire();
+        if !(Api { files: &own, now: now(), device: "", mac: false }).expire() && working(sitting) {
+            // until the next look, or the next recording
+            notice_until(sitting.device(), now() + 86_400, format!("{}, past the time you keep them.", commonty_voice::api::LEFT));
+        }
     }
 }
 

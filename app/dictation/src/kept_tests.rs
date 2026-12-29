@@ -369,7 +369,7 @@ fn nothing_is_typed_once_the_sitting_is_over_while_the_keys_are_waited_for() {
         if !s.now() && d.this_sitting().is_none() {
             d.unlock(Some(PIN)).unwrap();
         }
-        assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().len(), 1, "{what}: it is in history");
+        assert_eq!(Own::new(&d).list(commonty_voice::api::HISTORY).names.len(), 1, "{what}: it is in history");
     }
 }
 
@@ -382,7 +382,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     let of = disk.clone();
     let d = hearing(tmp.path(), 1, Arc::new(Hears(move || {
         let d = of.lock().unwrap().clone().unwrap();
-        seen.store(!Own::new(&d).list(LIVE).unwrap().is_empty(), Ordering::SeqCst);
+        seen.store(!Own::new(&d).list(LIVE).names.is_empty(), Ordering::SeqCst);
     })));
     *disk.lock().unwrap() = Some(d.clone());
     begin_as(&d, Kind::Meeting);
@@ -398,7 +398,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     let list = meetings(&d);
     assert_eq!((list["entries"].as_array().unwrap().len(), &list["left"]), (1, &json!([])));
     let own = Own::new(&d);
-    assert!(own.list(LIVE).unwrap().iter().all(|p| own.get(p) == Ok(None)), "and gone after it");
+    assert!(own.list(LIVE).names.iter().all(|p| own.get(p) == Ok(None)), "and gone after it");
 
     // a lock in the middle of the next one, and then other recordings
     begin_as(&d, Kind::Meeting);
@@ -619,7 +619,7 @@ fn a_dictation_deleted_while_it_is_tidied_stays_deleted_and_so_when_history_is_t
             until("the tidied text", || texts() == ["So I think we should ship it on Monday."]);
         } else {
             std::thread::sleep(std::time::Duration::from_millis(700));
-            assert!(texts().is_empty() && Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().is_empty(), "{how}: {:?}", texts());
+            assert!(texts().is_empty() && Own::new(&d).list(commonty_voice::api::HISTORY).names.is_empty(), "{how}: {:?}", texts());
         }
         d.lock(commonty_app_core::lock::Why::Asked);
     }
@@ -633,7 +633,7 @@ fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
         let r = Record { id: id.into(), text: "old".into(), raw: "old".into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: "x".into(), at: now() - 40 * 86_400 };
         Own::new(&d).put(&r.path(), &serde_json::to_vec(&r).unwrap()).unwrap();
     };
-    let left = || Own::new(&d).list(commonty_voice::api::HISTORY).unwrap().len();
+    let left = || Own::new(&d).list(commonty_voice::api::HISTORY).names.len();
     old("o1");
     begin_as(&d, Kind::Dictation);
     ask(&d, json!({ "do": "stop" })).unwrap();

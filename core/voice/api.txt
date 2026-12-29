@@ -23,14 +23,18 @@ crate: pub mod text
 crate: pub mod transcript
 crate: pub mod typing
 crate: pub mod vocab
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed :: pub names: Vec<String>
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed :: pub whole: bool
 crate::api: impl Api<'_>
 crate::api: impl Api<'_> :: pub fn current(&self) -> Result<(Account, Device, Vocabulary), String>
-crate::api: impl Api<'_> :: pub fn expire(&self)
+crate::api: impl Api<'_> :: pub fn expire(&self) -> bool
 crate::api: impl Api<'_> :: pub fn keep_dictation(&self, r: &Record) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String>
 crate::api: impl Api<'_> :: pub fn keep_tidied(&self, was: &Record, text: String) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, String>
 crate::api: pub const HISTORY: &str
+crate::api: pub const LEFT: &str
 crate::api: pub const LIBRARY: &str
 crate::api: pub struct Api<'a>
 crate::api: pub struct Api<'a> :: pub device: &'a str
@@ -39,7 +43,7 @@ crate::api: pub struct Api<'a> :: pub mac: bool
 crate::api: pub struct Api<'a> :: pub now: u64
 crate::api: pub trait Files
 crate::api: pub trait Files :: fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>
-crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Result<Vec<String>, String>
+crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Listed
 crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
 crate::api: pub trait Files :: fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>
