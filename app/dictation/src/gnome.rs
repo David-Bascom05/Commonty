@@ -188,7 +188,7 @@ fn command(program: &str) -> String {
     format!("sh -c 'gdbus call --session -d {name} -o {path} -m {name}.Press >/dev/null 2>&1 || exec \"$0\" {PRESS_FLAG}' '{}'", program.replace('\'', "'\\''"))
 }
 
-fn program() -> Result<String, String> {
+pub(crate) fn program() -> Result<String, String> {
     // an AppImage's program stands in a folder that is gone when it ends: the AppImage itself is started
     match std::env::var("APPIMAGE") {
         Ok(a) if !a.is_empty() => Ok(a),

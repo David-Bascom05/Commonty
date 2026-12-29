@@ -83,9 +83,11 @@ def answers(*names):
     sys.exit(f"FAILED: KDE's question has no such button: {seen}")
 
 
-def main():
-    me = Keyboard()
-    d = Dictation()
+def layout(method, *n):
+    return bus.call_sync("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method, GLib.Variant("(u)", n) if n else None, None, 0, 5000, None).unpack()[0]
+
+
+def questions(d):
     # KDE's two questions: whether it may use the shortcut, whether it may type
     for asks, yes in (("may use Ctrl+Alt+Space", ("OK", "Allow")), ("may type for you", ("Approve",))):
         d.until("KDE's question", lambda s: asks in s["status"]["hotkey"])
@@ -93,10 +95,10 @@ def main():
         told = answers(*yes)
         check("Commonty" in told, f"KDE asked: {told!r}")
     d.until("the shortcut", lambda s: s["status"]["hotkey"] == "on")
-    subprocess.Popen(["python3", "/root/field.py"])
-    time.sleep(2)
 
-    def said(name, held):
+
+def sayer(me, d):
+    def said(name, held, wait=1.0):
         """Says it with the shortcut held or tapped. The keys of a second tap stay down until the text is there."""
         before = d.now["status"]["said"]
         me.shortcut(True)
@@ -108,11 +110,82 @@ def main():
             me.shortcut(True)
         me.shortcut(False) if held else me.key(SPACE, False)
         at = d.until("the text in the history", lambda s: s["status"]["said"] > before)
-        time.sleep(1)
+        time.sleep(wait)
         if not held:
             me.key(ALT, False)
             me.key(CTRL, False)
         return at - last
+    return said
+
+
+def button():
+    """No package installed the desktop file: the button in Settings makes it, and its opposite takes it away."""
+    d = Dictation()
+    at = os.path.expanduser("~/.local/share/applications/org.commonty.app.desktop")
+    d.until("why there is no shortcut", lambda s: "does not know Commonty" in s["status"]["hotkey"])
+    time.sleep(1)
+    own = d.now["status"]["own"]
+    check(own == {"file": "~/.local/share/applications/org.commonty.app.desktop", "set": False, "works": False} and not os.path.exists(at), "not known to KDE: nothing is written by itself, and Settings has its button")
+    os.makedirs(os.path.dirname(at))
+    open(at, "w").write("theirs")
+    d.tell({"do": "setShortcut"})
+    time.sleep(1)
+    d.tell({"do": "dropShortcut"})
+    time.sleep(1)
+    check(read(at) == "theirs", "a file there that is not ours is left alone")
+    os.remove(at)
+    d.tell({"do": "setShortcut"})
+    questions(d)
+    check('Exec="/root/My Apps/Commonty.AppImage"' in read(at), "the button made it, and KDE gives the shortcut")
+
+    me = Keyboard()
+    said = sayer(me, d)
+    subprocess.Popen(["python3", "/root/field.py"])
+    time.sleep(2)
+    # German is in use, and the text has characters that it has no key for
+    layout("setLayout", 1)
+    # KDE works on Russian letters long after it was told them
+    long = "zwei ещё yes " * 100
+    d.tell({"do": "setVocabulary", "vocabulary": {"words": [], "corrections": [{"heard": "matter", "written": "yz 会 é zy"}, {"heard": "voice", "written": long.strip()}]}})
+    time.sleep(0.5)
+    said("05-0", True)
+    text, kept = read("/tmp/field"), d.now["history"]["records"][0]["text"]
+    check(text == kept and "yz 会 é zy" in text, f"with German in use, and characters it lacks: {text!r}")
+    check(layout("getLayout") == 1, "and German is in use again")
+
+    before = len(text)
+    said("05-3", True, 0)
+    whole = d.now["history"]["records"][0]["text"]
+    end = time.monotonic() + 10
+    while len(read("/tmp/field")) < before + 60 and time.monotonic() < end:
+        time.sleep(0.01)
+    d.tell("lock")
+    time.sleep(2)
+    part = read("/tmp/field")[before:]
+    check(60 <= len(part) < len(whole) and whole.startswith(part), f"locked while it typed: it stopped after {len(part)} of {len(whole)} characters, all of them right")
+    time.sleep(1)
+    check(read("/tmp/field")[before:] == part and layout("getLayout") == 1, "nothing came after, and German is in use again")
+
+    d.now = {}
+    d.tell("unlock")
+    d.until("the shortcut", lambda s: s["status"]["hotkey"] == "on", 10)
+    d.tell({"do": "dropShortcut"})
+    d.until("KDE to know it no longer", lambda s: "does not know Commonty" in s["status"]["hotkey"], 15)
+    check(not os.path.exists(at), "removed: the file is gone, and so is the shortcut")
+
+
+def main():
+    if os.environ.get("BUTTON"):
+        button()
+        sys.exit(1 if failed else 0)
+    seen = [a for a in Gio.AppInfo.get_all() if a.get_name() == "Commonty"]
+    check(sum(a.should_show() for a in seen) <= 1 and any(a.get_id() == "org.commonty.app.desktop" for a in seen), f"in the menu once at most: {[(a.get_id(), a.should_show()) for a in seen]}")
+    me = Keyboard()
+    d = Dictation()
+    questions(d)
+    subprocess.Popen(["python3", "/root/field.py"])
+    time.sleep(2)
+    said = sayer(me, d)
 
     took = said("05-0", True)
     first = read("/tmp/field")
@@ -130,7 +203,6 @@ def main():
     check(near(read("/tmp/term"), "05-2"), f"it stood there until the person pressed Return: {read('/tmp/term')!r}")
 
     # the person's second layout is in use: German, whose y, z and signs are on other keys
-    layout = lambda method, *n: bus.call_sync("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method, GLib.Variant("(u)", n) if n else None, None, 0, 5000, None).unpack()[0]
     subprocess.run(["pkill", "konsole"])
     time.sleep(1)
     layout("setLayout", 1)
