@@ -826,6 +826,7 @@ impl AiDevice for Device {
                     "writing": held(&ai().writing).iter().filter(|w| w.chat == id).map(|w| held(&w.record).clone()).collect::<Vec<_>>() }))
             }
             Some("send") => self.ai_send(action),
+            Some("keep") => files::keep(self, action),
             Some("stop") => {
                 let id = action["id"].as_str().ok_or("which answer")?;
                 stop_answers(|w| held(&w.record).id == id);

@@ -1473,7 +1473,7 @@ The gaps, in the order they are built, a pull request each:
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; lines the person wrote or chose, shown before they first go | Built |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
-| 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Not begun |
+| 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Built: An answer beside the chat, below. Editing it there and running a program are not |
 
 After them, what Monty can do: open a place (built), start a search, make a
 page, an issue, an event. Each is shown first and done only after a yes.
@@ -1484,6 +1484,22 @@ connectors to other services.
 What holds for all of them: nobody is taken to have a graphics card; no large
 download is the way in; nothing uses a member's Claude sign-in before David
 decides it.
+
+### An answer beside the chat
+
+A long answer, or one with a heading, and a program of ten lines or more has
+"Open beside". It opens at the right of the chat, which goes on beside it; in a
+window with no room for two it lies over the chat. Escape or Close shuts it,
+and the focus goes back to the button.
+
+"Keep in Pages" makes a private page of it, "Keep in Files" a file at the top
+of the person's Files: an answer as `.md`, a program by its language's ending.
+Each is offered only when its app is on, nothing is kept before the press, and
+the button then opens what was kept. A name that is taken gets a number.
+
+What is shown is only ever text, drawn as in the chat: no program of a model's
+is run, and no page of its is shown as one. That needs a place of its own that
+can reach neither the app nor the network, and is not begun.
 
 ### What search needs of a box release
 

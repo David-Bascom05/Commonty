@@ -389,6 +389,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("readFile") => {
             commonty_app_ai::files::read(action)
         }
+        Some("keep") => Ok(json!({ "name": action["name"] })),
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
             let chat = action["chat"].as_str().map(String::from).unwrap_or_else(next);
@@ -415,6 +416,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let search = action["search"] == true;
             let busy = action["text"] == "Is it busy?";
             let pounds = action["text"] == "And in pounds?";
+            let packing = action["text"] == "What do I pack?";
             w.drafts.remove(&draft);
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
@@ -450,6 +452,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
                     tell(json!({ "chat": chat2, "id": a2, "looking": false }));
                 }
+                let text = if packing { "# Packing list\n\n- Passport\n- Raincoat\n\n```python\nbag = []\nbag.append(1)\nbag.append(2)\nbag.append(3)\nbag.append(4)\nbag.append(5)\nbag.append(6)\nbag.append(7)\nbag.append(8)\nprint(bag)\n```" } else { text };
                 let mut said = String::new();
                 for word in text.split_inclusive(' ') {
                     std::thread::sleep(std::time::Duration::from_millis(120));
