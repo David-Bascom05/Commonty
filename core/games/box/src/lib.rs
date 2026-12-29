@@ -609,6 +609,24 @@ fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
+/// How long whoever is on has, once told their server stops
+pub const WARN_TIME: Duration = Duration::from_secs(30);
+
+/// Whoever is on a server about to stop told so. True if they were: with
+/// nobody on, or a game that cannot list them or say a thing, there is nothing
+/// to wait for
+pub fn warn(c: &Config, r: &Record) -> bool {
+    // asked while the box's order waits to be answered: briefly
+    warn_through(|req, limit| ask(c, r, req, limit.min(WARN_ASK), LINE_MAX))
+}
+
+const WARN_ASK: Duration = Duration::from_secs(5);
+
+fn warn_through(mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> bool {
+    let on = fetch(&json!({"do": "players"}), STATUS_WAIT).is_ok_and(|p| p["players"].as_array().is_some_and(|l| !l.is_empty()) || p["on"].as_u64().is_some_and(|n| n > 0));
+    on && fetch(&json!({"do": "say", "text": "This server stops in 30 seconds. Get to a safe place."}), STATUS_WAIT).is_ok()
+}
+
 /// What a person's ask of the runner says of the game staying stopped over a
 /// boot: a stop holds it, a start or a roll back lets it go
 fn holds(verb: Option<&str>) -> Option<bool> {
@@ -1389,6 +1407,29 @@ mod tests {
         assert!(g.due("a", t + BACKOFF_MAX), "never longer than a minute");
         g.looked("a", true, t);
         assert!(g.due("a", t));
+    }
+
+    // whoever is on is told; with nobody on, no list, or no way to say it,
+    // the stop waits for nothing
+    #[test]
+    fn players_are_told_before_their_server_stops() {
+        for (players, says, told) in [(json!(["ana"]), true, true), (json!(["ana"]), false, false), (json!([]), true, false), (Value::Null, true, false)] {
+            let mut asked = vec![];
+            let waits = warn_through(|req, _| {
+                let verb = req["do"].as_str().unwrap().to_string();
+                asked.push(verb.clone());
+                match verb.as_str() {
+                    "say" if !says => Err("this game has no such command".into()),
+                    "say" => {
+                        assert!(!req["text"].as_str().unwrap().contains("saved"), "nothing is saved yet");
+                        Ok(json!({}))
+                    }
+                    _ => Ok(json!({"players": players})),
+                }
+            });
+            assert_eq!(waits, told, "{players} {says}");
+            assert_eq!(asked.contains(&"say".to_string()), players.as_array().is_some_and(|l| !l.is_empty()));
+        }
     }
 
     fn scratch_config(name: &str) -> Config {
