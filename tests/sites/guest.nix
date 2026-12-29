@@ -9,7 +9,11 @@
     boot.kernelModules = [ "vsock_loopback" ];
     # as it is without the test's own network
     networking.enableIPv6 = false;
-    environment.systemPackages = [ pkgs.python3Minimal ];
+    # for the test's own shell: the guest has no such tools on its path
+    environment.systemPackages = [
+      pkgs.coreutils
+      pkgs.python3Minimal
+    ];
     virtualisation.qemu.drives = [
       {
         name = "archive";

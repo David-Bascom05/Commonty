@@ -11,6 +11,28 @@
       modulesPath,
       ...
     }:
+    let
+      kernel = lib.getOutput "modules" config.boot.kernelPackages.kernel;
+      few = pkgs.makeModulesClosure {
+        inherit kernel;
+        firmware = pkgs.emptyDirectory;
+        rootModules =
+          config.boot.initrd.availableKernelModules
+          ++ config.boot.initrd.kernelModules
+          ++ config.boot.kernelModules
+          ++ [
+            "erofs"
+            "overlay"
+            "loop"
+          ];
+        allowMissing = true;
+      };
+      # with the lists that are read when the first system is made of these
+      modules = pkgs.runCommand "site-guest-modules" { } ''
+        cp -r --no-preserve=mode ${few} $out
+        cp ${kernel}/lib/modules/*/modules.{order,builtin,builtin.modinfo} $out/lib/modules/*/
+      '';
+    in
     {
       imports = [
         ./guest.nix
@@ -34,7 +56,13 @@
         options = [ "ro" ];
         neededForBoot = true;
       };
+      # of the kernel's modules only those such a VM has a use for
+      system.modulesTree = lib.mkForce [ modules ];
       image.repart = {
+        mkfsOptions.erofs = [
+          "-zlz4hc,12"
+          "-C65536"
+        ];
         name = "commonty-site-guest";
         # what the firmware reads
         sectorSize = 512;
