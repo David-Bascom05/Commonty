@@ -103,6 +103,8 @@ const APP = `(() => {
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
   })(answers.mail);
+  // a notice pressed on the phone, taken once
+  answers.opened_note = () => { const n = window.__note ?? null; window.__note = null; return n; };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "mail") {
       window.__mail.push(args.action);
@@ -991,6 +993,23 @@ await look({
         await choose("Label");
         await see(`document.activeElement?.closest(".label-field")?.checkVisibility()`, "a phone has no field for a label");
         await p.run(`document.querySelector("#view .label-field")?.remove()`);
+        // its notice pressed: from another folder, and for a message that is
+        // only now taken in
+        const notice = (act) => p.run(`window.__note = { id: "1", act: "${act}" }; document.dispatchEvent(new Event("visibilitychange"))`);
+        await mail();
+        await press("Sent");
+        await notice("reply");
+        await see(`${shows("About the boiler", "1")} && document.querySelector(".reader-in textarea, .reader-in [contenteditable]")?.checkVisibility()`, "Reply in a notice opens no answer");
+        await mail();
+        await press("Sent");
+        await notice("archive");
+        await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("Archived")) && !${there("1")}`, "Archive in a notice does not archive");
+        if (await p.run(`Boolean(document.querySelector(".mail.reading"))`)) found.push("Archive in a notice leaves the message open");
+        await p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
+        await see(there("1"), "Undo does not bring back what a notice archived");
+        await notice("open");
+        await see(shows("About the boiler", "1"), "a notice does not open its message");
+        await mail();
       }
       await row("2");
       await see(shows("A subject that", "2"), "the second message does not open");

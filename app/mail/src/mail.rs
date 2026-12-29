@@ -406,6 +406,7 @@ pub trait MailExt {
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>;
+    fn to_say(&self) -> Option<(u64, Value)>;
     #[cfg(not(target_os = "android"))]
     fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
@@ -1096,6 +1097,19 @@ impl MailExt for Device {
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
         listed(self, f).map(|(list, _)| (list.entries, list.unread))
+    }
+
+    /// The newest unread mail of the inbox, and when it came, as a phone's
+    /// notice says it: {id, who, subject, reply}. A member by name, mail from
+    /// outside by the address its checks passed for; none for any other
+    fn to_say(&self) -> Option<(u64, Value)> {
+        let e = self.list_mail(&MailFilter { unread: true, ..Default::default() }).ok()?.0.into_iter().max_by_key(|e| e.received)?;
+        let who = match e.label.as_str() {
+            "" if e.member => &e.from,
+            "verified" => &e.from_address,
+            _ => return None,
+        };
+        Some((e.received, json!({ "id": e.id, "who": who, "subject": e.subject, "reply": e.can_reply })))
     }
 
     /// A draft's files and those the person picked, each kept on this device

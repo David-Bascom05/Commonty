@@ -133,6 +133,7 @@ export const mail = {
   render(p) {
     // a place can open a folder (`folder`); anything else keeps the person's own
     if (["inbox", "sent", "spam"].includes(p.folder)) Object.assign(view, { folder: p.folder, to: null, label: null });
+    if (p.act) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null, show: "all" });
     screen = { open: null, message: null, picked: new Set(), entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
@@ -188,7 +189,7 @@ export const mail = {
     drawReader();
     document.addEventListener("keydown", onKey);
     $("header").addEventListener("input", onTyped);
-    load().then(() => { if (p.open) open(p.open); });
+    load().then(() => { if (p.act) fromNotice(p); else if (p.open) open(p.open); });
     if (!p.open && !p.query) resume(screen);
     return root;
   },
@@ -529,19 +530,31 @@ async function readDrafts(mine) {
 
 // new mail taken in behind the list already drawn, one at a time; drawn
 // again only if something came
-let taking = false;
-async function takeIn() {
-  if (taking) return;
-  taking = true;
+let taking = null;
+const takeIn = () => taking ??= takeInNow().finally(() => { taking = null; });
+async function takeInNow() {
   try {
     const t = await invoke("mail", { action: { do: "takeIn" } });
     if (!screen) return;
     if (t.changed) await read();
   } catch {
     // offline or away: the list stands, and the next look takes it in
-  } finally {
-    taking = false;
   }
+}
+
+// a phone's notice was pressed (app.js): its message, which may only now be
+// taken in, is opened, and answered; or archived, and the inbox stays
+async function fromNotice({ open: id, act }) {
+  const mine = screen;
+  if (!mine) return;
+  if (!entryFor(id)) await takeIn();
+  if (screen !== mine) return;
+  const e = entryFor(id);
+  if (act === "archive" && e) { if (!archived(e)) putAway(e); return; }
+  await open(id);
+  if (screen !== mine || mine.message?.entry.id !== id) return;
+  if (act === "reply") reply();
+  if (act === "archive" && !archived(mine.message.entry)) putAway(mine.message.entry);
 }
 
 // `from`: the rows from there on are added, those above stay as they are

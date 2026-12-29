@@ -612,7 +612,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
-        "opened_code" => Ok(Value::Null),
+        "opened_code" | "opened_note" => Ok(Value::Null),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {

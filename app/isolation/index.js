@@ -30,6 +30,7 @@ const allowed = new Set([
   "git",
   "scan_code",
   "opened_code",
+  "opened_note",
   "org",
   "agent",
   "photos",
