@@ -535,6 +535,7 @@ impl Movies {
             self.local.records.insert(title, merged);
             self.local.stamps.insert(name, stamp);
         }
+        self.follow();
         self.unread = unread;
         self.save()?;
         Ok(None)
@@ -578,6 +579,7 @@ impl Movies {
             self.local.records.insert(title, merged);
             self.local.stamps.insert(name, stamp);
         }
+        self.follow();
         self.unread = unread;
         self.save()
     }
@@ -660,7 +662,7 @@ impl Movies {
         // a slow box holds storage, and must not wait for it
         for ((_, name), text) in sent.subtitles.iter().zip(&sent.texts) { let _ = self.disk.put(name, text.as_bytes()); }
         let v = Video { id: sent.id.clone(), content: sent.content.clone(), name: a.name, size: sent.len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles: sent.subtitles, unread: a.unread, trashed: None, other: Default::default() };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), from: None, season, episode, added: now, copy: None, subtitles: sent.subtitles, unread: a.unread, trashed: None, other: Default::default() };
         self.put_new(b, &video_name(&sent.id), &v)?;
         self.local.lib.videos.insert(sent.id.clone(), v);
         self.local.prints.insert(sent.print, sent.content);
@@ -679,6 +681,58 @@ impl Movies {
         })?;
         self.local.lib.titles.insert(id.to_string(), t);
         self.save()
+    }
+
+    /// Episodes that came in as a show each, put together under `name`: in the
+    /// library's show of that name, else in the first of them, which takes it.
+    /// Their files stay as they are. The show they are in now.
+    pub fn together(&mut self, b: &dyn Blobs, videos: &[String], name: &str) -> Result<String, String> {
+        Self::writable(b)?;
+        let first = videos.first().and_then(|v| self.local.lib.videos.get(v)).ok_or("no such episode")?.title.clone();
+        let apart: Vec<&str> = self.local.lib.apart(&first).iter().map(|v| v.id.as_str()).collect();
+        if !videos.iter().all(|v| apart.contains(&v.as_str())) { return Err("these are of a show already".into()); }
+        let named = Parsed { title: name.to_string(), ..Default::default() };
+        let show = match self.local.lib.find_title(Kind::Show, &named) {
+            Some(t) => t.id.clone(),
+            None => {
+                self.change_title(b, &first, |t| {
+                    t.name = name.to_string();
+                    (t.year, t.tmdb, t.unmatched) = (None, None, false);
+                })?;
+                // looked up anew, by the name it has now
+                self.set_details(b, &first, Details { looked: 0, found: None })?;
+                first
+            }
+        };
+        for id in videos {
+            let was = self.local.lib.videos.get(id).ok_or("no such episode")?.clone();
+            let v = self.change_here(b, &video_name(id), &was, |v: &mut Video| {
+                if v.title != show { v.from = Some(std::mem::replace(&mut v.title, show.clone())); }
+                v.parsed.title = name.to_string();
+            })?;
+            self.local.lib.videos.insert(id.clone(), v);
+        }
+        self.follow();
+        self.save()?;
+        Ok(show)
+    }
+
+    // Where the person stopped goes with an episode to the show it is in now,
+    // whoever put it there: a place is found by its title, and only they can
+    // read theirs
+    fn follow(&mut self) {
+        let mut moved: Vec<(String, String, Place)> = Vec::new();
+        for (title, r) in &self.local.records {
+            for (video, p) in &r.places {
+                let Some(now) = self.local.lib.videos.get(video).map(|v| &v.title).filter(|t| *t != title) else { continue };
+                let there = self.local.records.get(now).and_then(|r| r.places.get(video));
+                if there.is_none_or(|t| progress::later(t, p) != t) { moved.push((now.clone(), video.clone(), p.clone())); }
+            }
+        }
+        for (title, video, p) in moved {
+            self.local.records.entry(title.clone()).or_default().places.insert(video, p);
+            self.local.unsent.insert(title);
+        }
     }
 
     // What a person changed of a record as this device has it (`was`), with no
@@ -1315,7 +1369,7 @@ impl Movies {
 
     /// The titles TMDB should be asked about now (movies.md, Metadata).
     pub fn due(&self, now: i64) -> Vec<&Title> {
-        self.local.lib.titles().filter(|t| !t.unmatched && meta::due(self.local.details.get(&t.id), now)).collect()
+        self.local.lib.titles().filter(|t| !t.unmatched && self.local.lib.videos_of(&t.id).next().is_some() && meta::due(self.local.details.get(&t.id), now)).collect()
     }
 }
 

@@ -19,6 +19,7 @@ static EMPTY: AtomicBool = AtomicBool::new(false);
 static OPEN_MS: AtomicU64 = AtomicU64::new(0);
 static OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 static TMDB_DOWN: AtomicBool = AtomicBool::new(false);
+static APART: AtomicBool = AtomicBool::new(false);
 // Add to Movies: two films picked, then going up over UPLOAD_MS, held short of
 // the end until a step lets them arrive, however long its pictures take
 static PICKED: AtomicBool = AtomicBool::new(false);
@@ -84,6 +85,7 @@ pub fn set(v: &Value) {
     if let Some(n) = v["moviesUnread"].as_u64() { UNREAD.store(n, Ordering::SeqCst); }
     if let Some(on) = v["moviesArrived"].as_bool() { ARRIVED.store(on, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["moviesApart"].as_bool() { APART.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
@@ -251,7 +253,10 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let t = l["titles"][action["id"].as_str().unwrap_or("")].clone();
             if t.is_null() { return Err("no such title".into()); }
             if t["kind"] == "show" {
-                Ok(json!({ "title": t, "seasons": [1, 2], "videos": episodes(), "next": id(124) }))
+                // episodes that came in as a show each, two of them of the same number
+                let apart = if APART.load(Ordering::SeqCst) { json!([(1, "S01E01 Good News.mkv"), (2, "S01E02 Half Loop.mkv"), (2, "S01E02 Another.mkv")]
+                    .iter().zip(301..).map(|((e, file), n)| json!({ "id": id(n), "season": 1, "episode": e, "file": file })).collect::<Vec<_>>()) } else { json!([]) };
+                Ok(json!({ "title": t, "seasons": [1, 2], "videos": episodes(), "next": id(124), "apart": apart }))
             } else {
                 let v = l["film"][t["id"].as_str().unwrap_or("")].clone();
                 Ok(json!({ "title": t, "seasons": [], "videos": [v.clone()], "next": v["id"] }))
@@ -341,6 +346,11 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             held();
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
+        }
+        "together" => {
+            APART.store(false, Ordering::SeqCst);
+            if action["name"] != "Severance" || action["videos"] != json!([id(301), id(302)]) { return Err(format!("not what was chosen: {action}")); }
+            Ok(json!({ "id": id(SHOW) }))
         }
         "trash" => {
             TRASHED.lock().unwrap_or_else(|e| e.into_inner()).push(action["id"].as_str().ok_or("which one")?.into());
