@@ -455,6 +455,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop", "voices", "say", "hush",
             "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile", "dropped", "keep", "shareSee", "share",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "wardrobe", "wardrobeOn", "wardrobeWear", "wardrobeDrop", "wardrobeMake", "wardrobeKeep",
             "memoryAdd", "memoryEdit", "memoryDelete", "memoryClear", "memoryTo",
             "project", "projectSet", "projectFile", "projectFileOff", "projectDelete",
             "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",

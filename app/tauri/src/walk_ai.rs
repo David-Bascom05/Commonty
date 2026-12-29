@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::Manager;
 
+/// What somebody wrote as Monty, in the walk
+const WROTE: &str = "const kind = 'scene', name = 'A snail', reason = 'The <b>post</b> is late today.', seconds = 6;\nfunction draw(t) { const x = -100 + 12 * t; front.fillStyle = '#c98a5a'; front.beginPath(); front.arc(x, 20, 9, 0, 7); front.fill(); front.fillStyle = '#e8c9a0'; front.fillRect(x - 6, 27, 24, 5); face({ lookX: -4, lookY: 3, look: t > 4 ? 'happy' : 'wonder' }); }";
+
 struct World {
     dropped: u8,
     stopped: u8,
@@ -22,6 +25,7 @@ struct World {
     /// each as its page has it: id, name, told, files
     projects: Vec<Value>,
     memory: Vec<Value>,
+    wardrobe: commonty_ai::wardrobe::Wardrobe,
     records: Vec<(String, Value)>,
     port: Option<u16>,
     drafts: std::collections::BTreeMap<String, (String, u64)>,
@@ -75,6 +79,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             ],
             projects: vec![],
             memory: vec![],
+            wardrobe: Default::default(),
             records: vec![
                 (c1.clone(), json!({ "id": hex(3), "parent": null, "role": "user", "parts": [{ "type": "text", "text": "How do I descale a kettle?" }], "at": 1_797_200_000 })),
                 (c1.clone(), json!({ "id": hex(4), "parent": hex(3), "role": "assistant", "parts": [{ "type": "text", "text": "Fill it halfway with equal parts water and white vinegar, boil, leave it an hour, then rinse twice." }], "provenance": prov, "at": 1_797_200_005 })),
@@ -359,6 +364,24 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.chats.retain(|c| c["id"] != id);
             w.records.retain(|(c, _)| json!(c) != id);
             Ok(json!({ "ok": true }))
+        }
+        // Monty's wardrobe (app/ai/src/wardrobe.rs), with somebody who writes: what is not taken at first, then a scene
+        Some(what) if what.starts_with("wardrobe") => {
+            let id = action["id"].as_str().unwrap_or("").to_string();
+            match what {
+                "wardrobeOn" => w.wardrobe.on = action["on"] == true,
+                "wardrobeWear" => w.wardrobe.wears = id,
+                "wardrobeDrop" => w.wardrobe.throw_away(&id, 1),
+                "wardrobeMake" => {
+                    let bad = action["why"].is_null();
+                    if bad { w.wardrobe.ask(next().as_str().unwrap_or("").into(), 1_797_300_000); }
+                    return Ok(json!({ "code": if bad { "function draw() { fetch(1) }" } else { WROTE }, "mends": true }));
+                }
+                "wardrobeKeep" => w.wardrobe.things.push(commonty_ai::wardrobe::Thing { id: "5".repeat(32), code: WROTE.into(), name: action["name"].as_str().unwrap_or("").into(), reason: action["reason"].as_str().unwrap_or("").into(), worn: action["worn"] == true, at: 1 }),
+                _ => {}
+            }
+            let v = &w.wardrobe;
+            Ok(json!({ "on": v.on, "wears": v.wears, "things": v.things, "gone": v.gone.keys().collect::<Vec<_>>(), "full": v.full(), "left": v.left(1_797_300_000), "writes": true, "who": { "id": "provider x claude", "name": "Claude Opus 5.5" } }))
         }
         Some(what) if what.starts_with("memory") => {
             match what {

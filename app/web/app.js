@@ -210,7 +210,7 @@ function syncMonty() {
         // who else can answer as him, asked for only when one did not
         others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
         use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
-      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }), talkButton);
+      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }), talkButton, isOpen);
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;

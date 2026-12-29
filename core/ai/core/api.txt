@@ -15,6 +15,7 @@ crate: pub mod provider
 crate: pub mod route
 crate: pub mod search
 crate: pub mod share
+crate: pub mod wardrobe
 crate: pub use commonty_ai_runtime as runtime
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof :: Attested
@@ -498,3 +499,35 @@ crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub sum: String
 crate::share: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Copy :: pub thing: Option<String>
 crate::share: pub fn text(title: &str, me: &str, path: &[&Record]) -> (String, Holds)
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub at: u64
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub code: String
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub id: String
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub name: String
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub reason: String
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Thing :: pub worn: bool
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub asked: BTreeMap<String, u64>
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub gone: BTreeMap<String, u64>
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub on: bool
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub on_at: u64
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub things: Vec<Thing>
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub wears: String
+crate::wardrobe: #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Wardrobe :: pub wears_at: u64
+crate::wardrobe: impl Wardrobe
+crate::wardrobe: impl Wardrobe :: pub fn ask(&mut self, id: String, now: u64)
+crate::wardrobe: impl Wardrobe :: pub fn full(&self) -> bool
+crate::wardrobe: impl Wardrobe :: pub fn left(&self, now: u64) -> usize
+crate::wardrobe: impl Wardrobe :: pub fn merge(a: Wardrobe, b: Wardrobe) -> Wardrobe
+crate::wardrobe: impl Wardrobe :: pub fn parse(bytes: &[u8]) -> Option<Wardrobe>
+crate::wardrobe: impl Wardrobe :: pub fn throw_away(&mut self, id: &str, now: u64)
+crate::wardrobe: pub const A_DAY: usize
+crate::wardrobe: pub const INSTRUCTIONS: &str
+crate::wardrobe: pub const MOST: usize
+crate::wardrobe: pub const MOST_CODE: usize
+crate::wardrobe: pub const PATH: &str
+crate::wardrobe: pub fn asks(w: &Wardrobe) -> String
+crate::wardrobe: pub fn asks_again(why: &str) -> String
+crate::wardrobe: pub fn id_ok(id: &str) -> bool
+crate::wardrobe: pub fn plain(s: &str, most: usize) -> String
+crate::wardrobe: pub fn program(text: &str) -> Option<String>

@@ -206,3 +206,28 @@
 @media (max-width: 480px) { #monty .m-panel { right: 16px; } }
 
 @media (prefers-reduced-motion: reduce) { #monty, #monty * { animation: none !important; transition: none !important; } }
+
+/* What he made himself (own.js): two pictures, one behind him and one in
+   front. Never pressed, and under every menu and dialog as he is. What he
+   wears is in the button and goes where he goes; a scene has his pose too */
+#monty .m-own { pointer-events: none; }
+#monty .m-own-at { position: fixed; right: 20px; bottom: var(--m-up); z-index: 1; width: 52px; height: 52px; pointer-events: none; }
+/* his round face is drawn between the two */
+#monty .m-btn.m-wears { background: none; box-shadow: none; }
+#monty .m-btn.m-wears::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 50%; background: var(--m-bar); box-shadow: 0 4px 14px rgba(15, 25, 40, .28); }
+#monty .m-btn.m-wears > .m-own { z-index: -2; }
+#monty .m-btn.m-wears > .m-own ~ .m-own { z-index: 1; }
+/* the day's own hat, or a button under it, comes before his */
+#monty .m-btn:is([data-hat], .m-bare) > .m-own { display: none; }
+#monty.m-playing .m-btn { transition: none; transform: translate(var(--own-x), var(--own-y)) rotate(var(--own-tilt)) scale(var(--own-wide), var(--own-high)); }
+#monty.m-playing .m-eyes { transition-duration: .1s; gap: calc(6px + 13px * max(0, var(--own-eyes) - 1)); }
+/* shut eyes are two small bows */
+#monty.m-playing :is(.m-shut-l .m-eye:first-child, .m-shut-r .m-eye:last-child) { background: none; height: 7px; margin-top: 6px; border: 2.5px solid #fff; border-top: 0; border-radius: 0 0 8px 8px; }
+#monty.m-playing :is(.m-shut-l .m-eye:first-child, .m-shut-r .m-eye:last-child) :is(.m-pupil, .m-lid) { display: none; }
+#monty.m-playing .m-eye { scale: var(--own-eyes); }
+#monty.m-playing .m-pupil { translate: var(--own-look-x) var(--own-look-y); }
+#monty.m-playing .m-mark { transition-duration: .1s; scale: var(--own-mouth); }
+#monty.m-playing .m-btn:is([data-face="look"], [data-face="wonder"], [data-face="surprised"]) .m-lid { left: -4px; right: -4px; top: -6px; height: calc(6px + 16px * var(--own-lid-l) + 5px * var(--own-low-l)); rotate: var(--own-brow-l); }
+#monty.m-playing .m-btn:is([data-face="look"], [data-face="wonder"], [data-face="surprised"]) .m-eye:last-child .m-lid { height: calc(6px + 16px * var(--own-lid-r) + 5px * var(--own-low-r)); rotate: var(--own-brow-r); }
+#monty.m-playing [data-face="grumpy"] .m-lid { left: -4px; right: -4px; top: -6px; height: 12px; transform: rotate(24deg); }
+#monty.m-playing [data-face="grumpy"] .m-eye:last-child .m-lid { transform: rotate(-24deg); }

@@ -4,7 +4,51 @@
 
 import { el } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import { invoke, fail } from "../../app.js";
+import { go, invoke, fail, toast } from "../../app.js";
+import { allOf } from "../../monty/own.js";
+
+// Mania mode (docs/design/monty.md): the switch, who writes, and his wardrobe
+function maniaPart() {
+  const part = el("section", { className: "sect" }), wardrobe = el("section", { className: "sect monty-wardrobe", hidden: true });
+  let w = null, busy = false, said = "";
+  const corner = (detail) => new Promise((done) => { document.dispatchEvent(new CustomEvent("monty-own", { detail: { ...detail, done } })); });
+  const call = async (action) => {
+    try { w = await invoke("ai", { action }); if (action.do !== "wardrobe") corner({}); } catch (e) { if (!w) { part.replaceChildren(el("h2", { text: "Mania mode" }), el("c-empty", { quiet: true, failure: e })); return; } fail(e); }
+    draw();
+  };
+  const play = async (t) => { const why = await corner({ play: t }); if (why && why !== "locked") toast(why, "error"); if (t.worn) call({ do: "wardrobe" }); };
+  const write = async () => { busy = true; said = ""; draw(); said = await corner({ write: true }); busy = false; await call({ do: "wardrobe" }); };
+
+  function writer() {
+    if (!w.writes) return el("c-row", { icon: "spark", title: "Who writes new ones", meta: "Nobody yet. It takes a provider or ChatGPT under “Monty answers with”; the models on this device and on a box are too small for it.",
+      end: el("c-button", { label: "Choose", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }) });
+    const paid = !w.who.id.startsWith("provider chatgpt ");
+    return el("c-row", { icon: "spark", title: `${w.who.name} writes new ones`, meta: `At most 3 a day, while you are away from the keyboard. It gets Commonty's instructions and his earlier things, and nothing of yours. ${paid ? "Your key pays for it." : "It counts towards your plan."}`,
+      end: w.on ? el("c-button", { label: busy ? "Writing…" : "Write one now", busy, disabled: busy || w.full || !w.left, variant: "secondary", size: "small", onclick: write }) : null });
+  }
+  function draw() {
+    const on = el("c-toggle", { label: "Mania mode", checked: w.on });
+    on.addEventListener("change", (e) => call({ do: "wardrobeOn", on: e.detail }));
+    const rows = [el("c-row", { icon: "smile", title: "Dress up and play scenes", meta: "Small programs he writes himself. They can't touch the app.", end: on }), writer()];
+    const all = allOf(w), worn = all.filter((t) => t.worn);
+    if (w.on) {
+      const sel = el("c-select", { label: "He wears", bare: true, size: "small", value: worn.some((t) => t.id === w.wears) || w.wears === "none" ? w.wears : "",
+        options: [{ value: "", label: "What he likes" }, { value: "none", label: "Nothing" }, ...worn.map((t) => ({ value: t.id, label: t.name }))] });
+      sel.addEventListener("change", () => call({ do: "wardrobeWear", id: sel.value }));
+      rows.push(el("c-row", { icon: "comment", title: "He wears", end: sel }));
+    }
+    const note = busy ? null : said ? el("c-notice", { tone: "warn", text: said }) : w.on && w.writes && w.full ? el("c-notice", { text: "The wardrobe is full. Throw something away and he goes on writing." }) : w.on && w.writes && !w.left ? el("c-notice", { text: "He has written enough for today." }) : null;
+    part.replaceChildren(...[el("h2", { text: "Mania mode" }), el("div", { className: "card rows" }, ...rows), note].filter(Boolean));
+    wardrobe.hidden = !w.on;
+    if (!w.on) { wardrobe.replaceChildren(); return; }
+    // his own words, as text and in quotes
+    wardrobe.replaceChildren(el("h2", { text: "Wardrobe" }), el("div", { className: "card rows" }, ...(all.length ? all.map((t) => el("c-row", { icon: t.worn ? "person" : "play", title: t.name, meta: t.reason ? `“${t.reason}”` : undefined,
+      end: el("span", { className: "end" }, el("c-button", { label: t.worn ? "Wear" : "Play", says: `${t.worn ? "Wear" : "Play"}: ${t.name}`, variant: "secondary", size: "small", disabled: t.worn && w.wears === t.id, onclick: () => play(t) }),
+        el("c-iconbutton", { icon: "trash", label: `Throw away: ${t.name}`, onclick: () => call({ do: "wardrobeDrop", id: t.id }) })) })) : [el("c-empty", { quiet: true, title: "Empty", line: "What he writes shows up here." })])));
+  }
+  call({ do: "wardrobe" });
+  return [part, wardrobe];
+}
 
 export function montyTab() {
   const list = el("div", { className: "card rows" });
@@ -54,5 +98,5 @@ export function montyTab() {
   call({ do: "memory_list" });
   return el("c-sections", { className: "tab" },
     el("section", { className: "sect" }, el("h2", { text: "Memory" }), switchRow),
-    notes);
+    notes, ...maniaPart());
 }

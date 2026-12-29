@@ -55,7 +55,7 @@
 /* Monty: a note takes its row's width and wraps; its words stand twice, once
    unseen, so the field is as high as they are */
 .monty-note-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; padding: 12px 20px; }
-.monty-note-row .end { display: flex; align-items: center; gap: 8px; }
+:is(.monty-note-row, .monty-wardrobe) .end { display: flex; align-items: center; gap: 8px; }
 .monty-note { flex: 1 1 260px; min-width: 0; display: grid; }
 .monty-note::after { content: attr(data-words) " "; visibility: hidden; }
 .monty-note > textarea, .monty-note::after { grid-area: 1 / 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: var(--t)/1.45 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }

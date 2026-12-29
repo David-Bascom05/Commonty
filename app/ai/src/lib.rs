@@ -49,6 +49,7 @@ pub mod memory;
 pub mod projects;
 pub mod share;
 pub mod things;
+mod wardrobe;
 pub use local::{engine_process, ENGINE_FLAG};
 
 const APP: &str = "ai";
@@ -850,6 +851,7 @@ impl AiDevice for Device {
                 stop_answers(|w| held(&w.record).id == id);
                 Ok(json!({ "ok": true }))
             }
+            Some(what) if what.starts_with("wardrobe") => wardrobe::handle(self, what, action),
             Some(what) if what.starts_with("memory") => memory::handle(self, what, action),
             Some(what) if what.starts_with("project") => projects::handle(self, what, action),
             Some("rename") | Some("pin") => {

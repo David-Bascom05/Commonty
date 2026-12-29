@@ -8,7 +8,7 @@ window.__box = async (code, first = true) => {
   Object.assign(him.style, { position: "absolute", inset: "0", borderRadius: "50%", background: "var(--navy-2)" });
   const now = { poses: 0, over: null, about: null, drawn: 0 };
   window.__boxed = now;
-  const it = play({ code, seed: 3, season: "winter", hour: 22, first, poses: (p) => { if (p) now.poses++; } });
+  const it = play({ code, open: () => true, seed: 3, season: "winter", hour: 22, first, poses: (p) => { if (p) now.poses++; } });
   at.append(it.behind, him, it.front);
   document.body.append(at);
   now.end = it.end;

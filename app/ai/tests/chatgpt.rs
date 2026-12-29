@@ -38,6 +38,9 @@ struct There {
     /// what a code is answered with instead of tokens
     code_status: u16,
     revoke_status: u16,
+    /// what the next questions are answered with, instead of "Hello"; and all that was asked
+    says: std::collections::VecDeque<String>,
+    questions: Vec<String>,
 }
 
 fn there() -> MutexGuard<'static, There> {
@@ -97,7 +100,11 @@ fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
         _ if auth != format!("Bearer {}", t.good.0) => (401, "{}".into()),
         "/models" => (200, json!({ "models": [{ "slug": "gpt-x", "display_name": "GPT X", "visibility": "list" }, { "slug": "inner", "visibility": "hide" }] }).to_string()),
         "/responses" if t.answer_status != 200 => (t.answer_status, json!({ "error": { "code": if t.answer_status == 429 { "subscription_sharing_usage_limit_exceeded" } else { "teapot" } } }).to_string()),
-        "/responses" => (200, ["Hel", "lo"].iter().map(|w| format!("data: {}\n\n", json!({ "type": "response.output_text.delta", "delta": w }))).collect::<String>() + "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n"),
+        "/responses" => {
+            t.questions.push(body.into());
+            let said = t.says.pop_front().map_or(vec!["Hel".into(), "lo".into()], |s| vec![s]);
+            (200, said.iter().map(|w| format!("data: {}\n\n", json!({ "type": "response.output_text.delta", "delta": w }))).collect::<String>() + "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n")
+        }
         _ => (404, String::new()),
     }
 }
@@ -634,5 +641,82 @@ fn who_answers_as_monty_outlives_an_older_apps_settings_and_is_asked_for_when_un
     assert_eq!(by(&d), By::Own { sure: true });
     ok(&d, json!({ "do": "set", "monty": null }));
     assert!(by(&d).away());
+    d.lock(Why::Asked);
+}
+
+/// Mania mode: nobody is asked before it is on; then only our own words and his
+/// own earlier things go there, three times a day, and what is kept is what was answered
+#[test]
+fn monty_writes_when_it_is_on_from_our_words_and_his_own_alone() {
+    let (_one, tmp, d) = here();
+    let ask = |a: Value| handle(&d, &a);
+    let first = ok(&d, json!({ "do": "wardrobe" }));
+    assert_eq!((&first["on"], &first["things"], &first["writes"], &first["left"]), (&json!(false), &json!([]), &json!(false), &json!(3)));
+    signed_in(&d);
+    ok(&d, json!({ "do": "send", "text": "SECRET-CHAT", "pin": { "provider": "chatgpt", "model": "gpt-x" } }));
+    ok(&d, json!({ "do": "memoryAdd", "text": "SECRET-LINE" }));
+    ok(&d, json!({ "do": "set", "monty": { "provider": "chatgpt", "model": "gpt-x" } }));
+    until("the chat's own question", || there().questions.len() == 1);
+    assert!(ask(json!({ "do": "wardrobeMake" })).is_err(), "off");
+    assert!(ask(json!({ "do": "wardrobeKeep", "name": "x" })).is_err(), "nothing was written");
+    assert_eq!(there().questions.len(), 1);
+
+    assert_eq!(ok(&d, json!({ "do": "wardrobeOn", "on": true }))["writes"], true);
+    let code = |n: u32| format!("const n = {n};\nfunction draw(t) {{}}");
+    there().says.extend([format!("```js\n{}\n```", code(1)), format!("Sure!\n```js\n{}\n```", code(2))]);
+    let r = ok(&d, json!({ "do": "wardrobeMake" }));
+    assert_eq!(r, json!({ "code": code(1), "mends": true }));
+    // not taken by the box: once more, with what it said
+    let r = ok(&d, json!({ "do": "wardrobeMake", "why": "line 2: \u{202e}nothing is drawn" }));
+    assert_eq!(r["code"], code(2));
+    // the page says what the box read in it, and never the program
+    let w = ok(&d, json!({ "do": "wardrobeKeep", "name": "A \u{202e}star", "reason": "It is\nnight", "worn": false, "code": "SECRET-OTHER" }));
+    assert_eq!((&w["things"][0]["code"], &w["things"][0]["name"], &w["things"][0]["reason"], &w["left"]), (&json!(code(2)), &json!("A star"), &json!("It is night"), &json!(2)));
+    assert!(ask(json!({ "do": "wardrobeKeep", "name": "again" })).is_err(), "kept once");
+
+    // the next is told of the first, and of nothing else that is here
+    there().says.push_back("I would rather not".into());
+    assert_eq!(ask(json!({ "do": "wardrobeMake" })).unwrap_err(), "Nothing came of it this time");
+    let asked = there().questions.split_off(1);
+    assert_eq!(asked.len(), 3);
+    assert!(asked[2].contains("A star. It is night") && asked[1].contains("line 2: nothing is drawn"));
+    assert!(asked.iter().all(|q| !q.contains("SECRET") && !q.contains("ann")), "{asked:?}");
+    // he is refused: said, nobody else is asked, and it counts
+    there().answer_status = 429;
+    assert_eq!(ask(json!({ "do": "wardrobeMake" })).unwrap_err(), "Your ChatGPT plan is used up for now");
+    there().answer_status = 200;
+    assert_eq!(ask(json!({ "do": "wardrobeMake" })).unwrap_err(), "That was enough for today");
+    assert!(there().questions.len() == 1);
+
+    let id = w["things"][0]["id"].clone();
+    assert_eq!(ok(&d, json!({ "do": "wardrobeWear", "id": "none" }))["wears"], "none");
+    let w = ok(&d, json!({ "do": "wardrobeDrop", "id": id }));
+    assert_eq!((&w["things"], &w["gone"]), (&json!([]), &json!([id])));
+    assert_eq!(ok(&d, json!({ "do": "wardrobeDrop", "id": "made-hat" }))["gone"].as_array().unwrap().len(), 2);
+    for no in ["", "../x", "A", &"a".repeat(41)] {
+        assert!(ask(json!({ "do": "wardrobeDrop", "id": no })).is_err(), "{no}");
+    }
+    // given this device's own model it is not asked: too small for it
+    ok(&d, json!({ "do": "set", "monty": { "routes": ["device"] } }));
+    assert_eq!(ok(&d, json!({ "do": "wardrobe" }))["writes"], false);
+    d.lock(Why::Asked);
+    assert!(ask(json!({ "do": "wardrobe" })).is_err());
+    nowhere(tmp.path(), "It is night");
+}
+
+/// A lock while it is written: nothing of it is kept, and nothing can be after it
+#[test]
+fn what_is_written_as_the_app_locks_is_gone() {
+    let (_one, _tmp, d) = here();
+    signed_in(&d);
+    ok(&d, json!({ "do": "set", "monty": { "provider": "chatgpt", "model": "gpt-x" } }));
+    ok(&d, json!({ "do": "wardrobeOn", "on": true }));
+    there().says.push_back("function draw() {}".into());
+    ok(&d, json!({ "do": "wardrobeMake" }));
+    d.lock(Why::Asked);
+    assert!(handle(&d, &json!({ "do": "wardrobeMake" })).is_err());
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(handle(&d, &json!({ "do": "wardrobeKeep", "name": "x" })).unwrap_err(), "there is nothing to keep");
+    assert_eq!(ok(&d, json!({ "do": "wardrobe" }))["things"], json!([]));
     d.lock(Why::Asked);
 }

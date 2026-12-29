@@ -15,6 +15,7 @@ import { unpack } from "../screens/docs/guide.js";
 import { able, asks, card, run } from "./does.js";
 import { runnable, stops, label, here as toursHere, offered, ring } from "./tours.js";
 import { findControl } from "../kit/monty.js";
+import { own } from "./own.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
@@ -43,7 +44,7 @@ const part = (className, ...children) => el("span", { className, ariaHidden: "tr
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
 // `speak` makes the button that speaks into a field (screens/dictation/talk.js)
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false }), speak = () => null) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false }), speak = () => null, isOpen = () => false) {
   if (document.getElementById("monty")) return null;
   asks(invoke);
   let st = empty();
@@ -260,7 +261,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   function toggle(want = !open) {
     open = want;
     panel.hidden = !open;
-    if (open) { still(); input.focus(); draw(); ready(); } else { btn.focus(); endTour(); st = applyAll(st, [{ t: "done" }]); call({ do: "close" }); }
+    if (open) { mania.end(); still(); input.focus(); draw(); ready(); } else { btn.focus(); endTour(); st = applyAll(st, [{ t: "done" }]); call({ do: "close" }); }
   }
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) toggle(false); });
 
@@ -293,6 +294,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const bar = barEnds(root, on, () => tucked);
   function put(t, ms = 6000) {
     tucked = t;
+    mania?.end();
     still();
     undress();
     root.classList.remove("m-peek");
@@ -353,8 +355,10 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   // He makes the page give way (corner.js): a button floats up at a flick of
   // his wand, a bar is shoved aside; the whole scene, or only its last bit
   let came = 0;
+  let mania = null;
   function pushes(kind, whole) {
     if (tucked || open) return;
+    mania?.end();
     if (looking) still();
     root.style.setProperty("--m-from", performance.now() - came > 200 ? "none" : "translateX(110px)");
     root.classList.add(`m-${kind}`);
@@ -373,7 +377,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       root.classList.add("m-peek");
       return false;
     }
-    if (tucked || open || looking || busy()) return false;
+    if (tucked || open || looking || mania.playing || busy()) return false;
     dress(e.t === "sleepy" ? "sleepy" : e.look || "look");
     root.classList.add("m-look");
     looking = setTimeout(still, e.ms || 5000);
@@ -385,7 +389,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     undress();
   });
   on(window, "pointermove", (e) => {
-    if (!looking) return;
+    if (!looking || mania.playing) return;
     const r = btn.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
     const dy = e.clientY - (r.top + r.height / 2 - 14);
@@ -403,13 +407,15 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const here = () => !document.hidden && document.hasFocus() && Date.now() - lastInput < 30000;
   // asked every five seconds while the window is used, at once when the member
   // comes back to it, and at the start
+  const today = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000); };
   async function tickFace(first) {
+    mania.tick(here());
     if (looking || (!first && !here())) return;
     const d = new Date();
     try {
       const r = await invoke("monty", { action: { do: "face", visible: !document.hidden, idle_s: Math.floor((Date.now() - lastInput) / 1000),
         panel_open: open, modal: busy(), other_app_front: !document.hasFocus(), form_focus: Date.now() - lastTyped < 5000, kept: counts.get(),
-        reduced_motion: reduced(), minute: d.getHours() * 60 + d.getMinutes(), month: d.getMonth() + 1, dom: d.getDate(), day: Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000) } });
+        reduced_motion: reduced(), minute: d.getHours() * 60 + d.getMinutes(), month: d.getMonth() + 1, dom: d.getDate(), day: today() } });
       if (r.kept) counts.set(r.kept);
       // the shell counts to his peeks from when he was tucked
       if (r.tucked !== undefined && tucked !== r.tucked) told(tucked);
@@ -417,6 +423,13 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       if (show(r.face)) counts.set((await invoke("monty", { action: { do: "shown" } })).kept);
     } catch { /* locked */ }
   }
+  // what he makes himself: a scene only where nothing of his own, a dialog or somebody typing is in its way
+  mania = own({ root, btn, invoke, isOpen, reduced, idle: () => Date.now() - lastInput, days: today,
+    can: (under) => (tucked ? "Monty is hidden. Bring him out first." : open ? "His panel is open." : (looking && !under) || root.classList.contains("m-scene") || busy() || (!under && Date.now() - lastTyped < 5000) ? "He is busy just now." : ""),
+    still: () => { root.classList.remove("m-look"); undress(); } });
+  // from Settings, Monty: { play: a thing } or { write: true }, with `done(why)`; or the wardrobe changed
+  on(document, "monty-own", ({ detail: d }) => { if (d?.play) mania.show(d.play).then(d.done, (e) => d.done(String(e?.message ?? e))); else if (d?.write) mania.write().then(d.done); else mania.load(); });
+  on(window, "commonty-changed", (e) => { if (e.detail?.services?.includes("ai")) mania.load(); });
   // at every start with him tucked, two seconds
   put(kept.get(), 2000);
   document.body.append(root);
@@ -424,5 +437,5 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   bar.look();
   const timer = setInterval(tickFace, 5000);
   tickFace(true);
-  return { unmount() { clearInterval(timer); for (const t of [fresh, looking]) clearTimeout(t); out(false); bar.stop(); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); mania.unmount(); for (const t of [fresh, looking]) clearTimeout(t); out(false); bar.stop(); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
 }

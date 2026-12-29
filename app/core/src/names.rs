@@ -91,6 +91,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
         &[
             "ai/settings",
             "ai/monty",
+            "ai/wardrobe",
             "ai/keys",
             "ai/apps",
             "ai/drafts/{made}",

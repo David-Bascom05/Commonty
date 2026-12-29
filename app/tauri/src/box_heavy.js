@@ -17,7 +17,7 @@
     const at = Object.assign(document.createElement("div"), { style: "position:fixed;left:50%;top:50%;width:52px;height:52px;z-index:9;pointer-events:none" });
     const tick = () => { const now = performance.now(); still = Math.max(still, now - last); last = now; if (on) setTimeout(tick, 5); };
     tick();
-    const it = play({ code, seed: 1, season: "winter", hour: 12, poses: (p) => { if (p) drawn++; } });
+    const it = play({ code, open: () => true, seed: 1, season: "winter", hour: 12, poses: (p) => { if (p) drawn++; } });
     at.append(it.behind, it.front);
     document.body.append(at);
     const why = await Promise.race([it.over, new Promise((r) => { setTimeout(() => r("played on"), 2500); })]);

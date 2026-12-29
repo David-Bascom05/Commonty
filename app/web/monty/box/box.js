@@ -17,15 +17,22 @@ function placed(c) {
   return c;
 }
 
-const words = (v, most) => (typeof v === "string" ? v.slice(0, most) : "");
+// his words, for a line of text: none of the letters that are not seen or that turn the direction of others
+const words = (v, most) => (typeof v === "string" ? v.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/ {2,}/g, " ").trim().slice(0, most) : "");
+// what he wears is seen round his head alone, where the page has made room for him: this far to each side, up and down
+const HEAD = { side: 36, up: 58, down: 34 };
+const ROUND = `inset(${-ROOM.top - HEAD.up}px ${ROOM.right - HEAD.side}px ${ROOM.bottom - HEAD.down}px ${-ROOM.left - HEAD.side}px)`;
 const reduced = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
-/** Plays `code`. `first`: it is tried unseen before anything shows. `poses(pose)`: how he holds himself, null as he was.
+/** Plays `code`, while the app is open: `open()` says so, and with a lock, or one that came before, nothing plays. `first`: it is tried unseen before anything shows. `poses(pose)`: how he holds himself, null as he was.
  * Gives { behind, front, about, over, end }: the layers to put beside him, what it says of itself once it is
- * ready, and why it ended ("" as it should). Something he wears stays in the layers until `end` */
-export function play({ code, seed = 1, season, hour, first = false, poses = () => {} }) {
+ * ready, and why it ended ("" as it should). Something he wears stays in the layers until `end`.
+ * `only`: it is tried and nothing more, whatever is pressed meanwhile */
+export function play({ code, open, seed = 1, season, hour, first = false, only = false, poses = () => {} }) {
+  const shut = () => open?.() !== true;
   const scale = Math.max(1, Math.min(3, globalThis.devicePixelRatio || 1));
   const behind = placed(layer(scale)), front = placed(layer(scale)), shows = [behind, front].map((c) => c.getContext("bitmaprenderer"));
+  if (shut()) return { behind, front, about: Promise.resolve(null), over: Promise.resolve("locked"), end: () => {} };
   const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   const gone = new AbortController();
   let late = 0, next = 0, began = 0, ended = false, made = null, told, ready;
@@ -52,10 +59,13 @@ export function play({ code, seed = 1, season, hour, first = false, poses = () =
 
   function heard({ data: d }) {
     if (ended) return;
+    if (shut()) { end("locked"); return; }
     if (d?.is === "ready" && !made) {
       const worn = d.about?.kind === "worn";
       made = { kind: worn ? "worn" : "scene", name: words(d.about?.name, 40), reason: words(d.about?.reason, 200) };
       ready(made);
+      if (only) { end(); return; }
+      if (worn) for (const c of [behind, front]) c.style.clipPath = ROUND;
       if (!worn && reduced()) { end(); return; }
       ask(0);
     } else if (d?.is === "drawn" && made && d.pictures?.length === 2 && d.pictures.every((p) => p instanceof ImageBitmap && p.width === behind.width && p.height === behind.height)) {
@@ -76,9 +86,9 @@ export function play({ code, seed = 1, season, hour, first = false, poses = () =
 
   const on = (target, kind, act) => target.addEventListener(kind, act, { capture: true, passive: true, signal: gone.signal });
   // what he wears is not in the way of a press
-  for (const kind of ["pointerdown", "keydown"]) on(window, kind, () => { if (made?.kind !== "worn") end(); });
+  for (const kind of ["pointerdown", "keydown"]) on(window, kind, () => { if (made?.kind !== "worn" && !only) end(); });
   for (const kind of ["commonty-ending", "commonty-locked"]) on(window, kind, () => end());
-  on(document, "visibilitychange", () => { if (document.hidden && made?.kind !== "worn") end(); });
+  on(document, "visibilitychange", () => { if (document.hidden && !only && made?.kind !== "worn") end(); });
 
   wait(first ? TRIED : READY);
   worker.postMessage({ code, seed, season, hour, scale, first });

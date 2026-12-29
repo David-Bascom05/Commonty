@@ -18,14 +18,14 @@ const shown = [];
 document.createElement = (tag) => Object.assign(make(tag), tag === "canvas" ? { style: {}, getContext: () => ({ transferFromImageBitmap: (p) => shown.push(p) }) } : {});
 const frames = [];
 Object.assign(globalThis, { Worker, ImageBitmap: Picture, devicePixelRatio: 2, requestAnimationFrame: (f) => frames.push(f), cancelAnimationFrame: () => { frames.length = 0; }, matchMedia: () => ({ matches: still }) });
-let still = false;
+let still = false, open = true;
 globalThis.window = new EventTarget();
 const { play } = await import("../../app/web/monty/box/box.js");
 
 const about = { kind: "scene", name: "A", reason: "b" }, two = () => [new Picture(), new Picture()];
 function begun(more = {}) {
   shown.length = frames.length = 0;
-  const poses = [], it = play({ code: "x", season: "winter", hour: 3, poses: (p) => poses.push(p), ...more }), w = workers.at(-1);
+  const poses = [], it = play({ code: "x", open: () => open, season: "winter", hour: 3, poses: (p) => poses.push(p), ...more }), w = workers.at(-1);
   document.body.append(it.behind, it.front);
   const got = { it, w, poses, why: null };
   it.over.then((why) => { got.why = why; });
@@ -111,6 +111,42 @@ test("what he wears stays through a press, with no worker, and goes at a lock", 
   assert.equal(left(), 2);
   window.dispatchEvent(new Event("commonty-ending"));
   assert.equal(left(), 0);
+});
+
+test("while the app is locked nothing plays, whenever it came", async () => {
+  open = false;
+  const n = workers.length, it = play({ code: "x", open: () => open });
+  assert.deepEqual([workers.length, await it.about, await it.over], [n, null, "locked"]);
+  it.end();
+  assert.equal(await play({ code: "x" }).over, "locked", "one that does not say it is open");
+  // locked while it was being tried, with no word of it to the page
+  open = true;
+  const g = begun();
+  open = false;
+  g.w.says({ is: "ready", about });
+  await gone(g, /^locked$/);
+  open = true;
+});
+
+test("one that is only tried is ended by no press, and shows nothing", async () => {
+  const g = begun({ only: true, first: true });
+  window.dispatchEvent(new Event("pointerdown"));
+  assert.equal(g.w.ended, undefined);
+  g.w.says({ is: "ready", about });
+  assert.equal((await g.it.about).name, "A");
+  assert.deepEqual([g.w.told.length, shown.length], [1, 0]);
+  await gone(g, /^$/);
+});
+
+test("what he wears is seen round his head alone, and his words turn nothing round", async () => {
+  const g = begun();
+  g.w.says({ is: "ready", about: { kind: "worn", name: "A\u202eB\u200b\n C", reason: "\u2067why\u0007" } });
+  assert.deepEqual(await g.it.about, { kind: "worn", name: "A B C", reason: "why" });
+  assert.equal(g.it.front.style.clipPath, "inset(72px 10px 12px 74px)");
+  g.it.end();
+  const e = begun();
+  e.w.says({ is: "bad", why: "line 1: \u202etxt" });
+  await gone(e, /^line 1: txt$/);
 });
 
 test("with reduced motion no scene plays", async () => {

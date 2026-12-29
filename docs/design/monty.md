@@ -1021,8 +1021,36 @@ party   31 Dec to 1 Jan
 ### Mania mode
 
 Off until the person turns it on. Monty then writes little programs of his
-own: something he wears, or a scene of a few seconds. Built so far: the sealed
-box they run in (`app/web/monty/box`), which nothing opens yet.
+own: something he wears, or a scene of a few seconds, with his own feelings in
+it. They can do nothing but draw.
+
+- **The wardrobe** (`ai/wardrobe`, one record all the person's devices share):
+  whether it is on, what he wears, and up to 40 things he made, each a program
+  with its name and his reason. Seven came with the app (`monty/made.js`), run
+  the same way. In Settings, Monty, each is worn, played or thrown away; full,
+  he writes no more until one is. A thing thrown away on one device doesn't
+  come back from another.
+- **He writes** through whoever "Monty answers with" is, and nobody in their
+  place: a provider or ChatGPT; this device's and a box's models are too small.
+  When nobody has touched the app for a minute, at most three times a day over
+  all devices, or when asked in Settings. Settings says who is asked and that a
+  key is paid for. What goes there is our fixed instructions
+  (`core/ai/core/src/wardrobe.md`) and his own earlier things, never a word of
+  the person's or the page's. Each program is first tried in the box, unseen;
+  one that isn't taken goes back with the box's reason, twice at most.
+- **What he wears** goes with him, in his button, and is cut to the
+  room round his head: 36 px to each side, 58 up, 34 down of his middle. The day's own
+  hat comes before it, and it is put away while a button lies under it.
+- **A scene** plays every 6 to 14 minutes, where nothing can be pressed in the
+  part of the window it needs, and with no panel, dialog, film or typing. It
+  lies under every menu and dialog; one that opens, or a button that comes
+  there, ends it, and a press on the picture ends it and goes no further.
+- **His words** (name, reason, what went wrong) are shown as text and in quotes,
+  without letters that aren't seen or that turn the direction.
+- **A lock** ends it all, and nothing plays before the app is open, also a
+  program that arrives after the lock.
+
+What they run in (`app/web/monty/box`):
 
 - **The language** looks like JavaScript, since a model writes that well, and
   is read (`read.js`) and carried out step by step (`run.js`) by our own code.
@@ -1051,7 +1079,7 @@ box they run in (`app/web/monty/box`), which nothing opens yet.
   than three times a second, on a white page or on a black one), draws nothing, or is worn and does not lie on his
   head is refused, with why. Flashing is watched for as it plays too. What a
   scene is about is his: a silly one is fine.
-- With reduced motion no scene plays.
+- With reduced motion no scene plays; what he wears stays.
 
 ### Tucking and peeking
 
