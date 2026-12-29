@@ -366,8 +366,16 @@ async function withStars(host, list) {
 // What a device taken off the account had signed and one home alone has: only
 // the person knows whether it is theirs (docs/design/storage.md)
 function leftBehind(host, section) {
-  host.data.left().then(({ asks }) => {
-    if (!asks?.length || !section.isConnected) return;
+  host.data.left().then(({ asks, earlier }) => {
+    if (!section.isConnected) return;
+    // its name went to another one since: stored, and not joined with it
+    if (earlier?.length) {
+      section.children[0].after(el("section", { className: "card left-behind" },
+        el("h2", { text: "From a device you removed" }),
+        el("p", { text: "An earlier repository with the same name is still stored. The one in your list was made later." }),
+        el("ul", {}, ...earlier.map((n) => el("li", { text: n })))));
+    }
+    if (!asks?.length) return;
     const keep = el("c-button", { variant: "secondary", label: "Keep" });
     const leave = el("c-button", { variant: "secondary", label: "Leave out" });
     const card = el("section", { className: "card left-behind" },

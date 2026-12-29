@@ -20,6 +20,8 @@ struct Look {
     last: Option<(Instant, Vec<[u8; 32]>)>,
     // those with something to ask about
     asks: Vec<Judged>,
+    // repositories whose name another one has now (left_out.rs)
+    earlier: BTreeSet<String>,
 }
 impl OfSitting for Look {
     const APP: &'static str = "git";
@@ -42,7 +44,7 @@ fn looked(device: &Device) -> Result<(), String> {
     let due = sitting.memory(|l: &mut Look| {
         let due = l.last.as_ref().is_none_or(|(at, of)| *of != who || at.elapsed() >= AGAIN);
         if due {
-            *l = Look { last: Some((Instant::now(), who)), asks: Vec::new() };
+            *l = Look { last: Some((Instant::now(), who)), ..Default::default() };
         }
         due
     });
@@ -52,9 +54,10 @@ fn looked(device: &Device) -> Result<(), String> {
     let had = kept(&device.dir.join("git").join("kept"))?;
     let judged = commonty_git::left_out::judge(&*c, &waiting, &|id| had.contains(&hex::encode(id)));
     device.with_client_mut(|c| commonty_git::left_out::write_down(c, &judged))?;
+    let earlier: BTreeSet<String> = judged.iter().flat_map(|j| j.earlier.iter().cloned()).collect();
     let asks: Vec<Judged> = judged.into_iter().filter(|j| !j.ask.is_empty()).collect();
-    let any = !asks.is_empty();
-    sitting.memory(|l: &mut Look| l.asks = asks);
+    let any = !asks.is_empty() || !earlier.is_empty();
+    sitting.memory(|l: &mut Look| (l.asks, l.earlier) = (asks, earlier));
     if any {
         device.tell_page("git");
     }
@@ -68,7 +71,8 @@ pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String> {
     let Some(keep) = keep else {
         let mut what = sitting.memory(|l: &mut Look| l.asks.iter().flat_map(|j| j.ask.values().cloned()).collect::<Vec<_>>()).ok_or("locked")?;
         what.sort();
-        return Ok(json!({ "asks": what }));
+        let earlier = sitting.memory(|l: &mut Look| l.earlier.clone()).ok_or("locked")?;
+        return Ok(json!({ "asks": what, "earlier": earlier }));
     };
     let asks = sitting.memory(|l: &mut Look| std::mem::take(&mut l.asks)).ok_or("locked")?;
     let done = device.with_client_mut(|c| {
@@ -76,7 +80,7 @@ pub fn answer(device: &Device, keep: Option<bool>) -> Result<Value, String> {
             if keep {
                 c.keep_left(j.waited.device, &j.ask.keys().copied().collect()).map_err(|e| e.to_string())?;
             }
-            if j.whole {
+            if j.whole && j.earlier.is_empty() {
                 c.left_done(&j.waited, "git").map_err(|e| e.to_string())?;
             }
         }

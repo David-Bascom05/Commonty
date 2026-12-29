@@ -741,3 +741,158 @@ fn a_public_repository_s_newest_records_are_signed_again() {
     let f = repo::Fresh::sync(&mut c, 0);
     assert_eq!(repo::say_again(&mut c, "garden", &f).unwrap(), 0, "once");
 }
+
+// A device that left with nothing written down about it yet, and names that
+// were made again since
+impl World {
+    fn leaves_unsaid(&self) {
+        self.leaves("phone", "laptop");
+        let _ = std::fs::remove_dir_all(self.p("laptop/left-waiting"));
+    }
+    fn goes(&self, device: &str, public: bool) {
+        let mut c = self.open(device);
+        let f = repo::Fresh::sync(&mut c, 0);
+        repo::move_to(&mut c, "garden", public, &f).unwrap();
+        c.sync().unwrap();
+    }
+    fn issue(&self, device: &str, title: &str) {
+        let mut c = self.open(device);
+        self.does(&mut c, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": title, "body": "" }));
+        c.sync().unwrap();
+    }
+    // what the laptop shows: how many repositories, whether public, the
+    // branches with their commits, the issues
+    fn shows(&self) -> (usize, bool, Vec<(String, String)>, Vec<String>) {
+        let mut c = self.open("laptop");
+        c.sync().unwrap();
+        let (meta, public) = repo::locate(&mut c, "garden");
+        if meta.is_none() {
+            return Default::default();
+        }
+        let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+        let branches = repo::Loaded::load(repo::area(&mut c, "garden", public).as_mut(), &owner, "garden", &signers).listing();
+        let issues = self.does(&mut c, serde_json::json!({ "do": "issues", "repo": "garden", "kind": "issue" }));
+        let issues = issues["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect();
+        (repo::list(&mut c).len(), public, branches, issues)
+    }
+    // every file stored of it, sealed or in the clear
+    fn stored(&self) -> Vec<String> {
+        let mut c = self.open("laptop");
+        c.sync().unwrap();
+        let sealed = c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with("git/garden/"));
+        sealed.chain(self.on_boxes().iter().map(|p| p.to_string_lossy().into_owned())).collect()
+    }
+    fn looks(&self) {
+        let mut c = self.open("laptop");
+        commonty_git::app::Local::new(&self.p("app-git"), "ann").tidy(&mut c, "garden").unwrap();
+        c.sync().unwrap();
+    }
+}
+
+/// All of it is there after the first look, whoever made it and whoever
+/// pushed last
+#[test]
+fn what_a_device_that_left_had_made_is_all_there() {
+    for public in [false, true] {
+        for (maker, pusher) in [("phone", "laptop"), ("laptop", "phone"), ("phone", "phone"), ("laptop", "laptop")] {
+            let w = World::new();
+            w.push(maker, "main", "one");
+            if public { w.goes(maker, true) }
+            w.issue(maker, "Which beans");
+            w.push(pusher, "main", "two");
+            w.push(pusher, "seeds", "three");
+            let before = w.shows();
+            assert_eq!((before.0, before.1, before.2.len(), before.3.len()), (1, public, 2, 1));
+            w.leaves_unsaid();
+            assert_eq!(w.writes_down("laptop"), Vec::<String>::new());
+            w.looks();
+            assert_eq!(w.shows(), before, "public {public}, made on the {maker}, pushed on the {pusher}");
+        }
+    }
+}
+
+/// Made again under the name meanwhile: neither covers the other or is joined
+/// with it, and nothing stored of either goes
+#[test]
+fn a_name_made_again_joins_and_clears_nothing() {
+    for (old, new) in [(false, false), (true, true), (true, false), (false, true)] {
+        let case = format!("before public {old}, now public {new}");
+        let w = World::new();
+        w.push("phone", "main", "one");
+        if old { w.goes("phone", true) }
+        w.issue("phone", "Which beans");
+        w.leaves_unsaid();
+        let had = w.stored();
+        let mut c = w.open("laptop");
+        let mut m = record::Meta::new(c.owner(), "garden", "ann");
+        (m.public, m.seq, m.time) = (new, 1, repo::now() + 1);
+        let b = m.sign(c.device_key().as_ref()).encode();
+        let mut a = repo::area(&mut c, "garden", new);
+        a.put_all(None, &[(format!("meta/{}", record::hex(&record::id_of(&b))), b)]).unwrap();
+        a.done().unwrap();
+        drop(a);
+        c.sync().unwrap();
+        drop(c);
+        std::fs::remove_dir_all(w.p("src")).unwrap();
+        w.git(&["init", "-q", "-b", "main"]);
+        w.push("laptop", "main", "another");
+        w.issue("laptop", "Which peas");
+        let shown = w.shows();
+        assert_eq!((shown.0, shown.1, shown.2.len(), &shown.3), (1, new, 1, &vec!["Which peas".to_string()]), "{case}");
+        for _ in 0..2 {
+            assert_eq!(w.writes_down("laptop"), Vec::<String>::new(), "{case}");
+            w.looks();
+            assert_eq!(w.shows(), shown, "{case}");
+            let now = w.stored();
+            let gone: Vec<_> = had.iter().filter(|p| !now.contains(p)).collect();
+            assert!(gone.is_empty(), "{case}: {gone:?}");
+        }
+        let c = w.open("laptop");
+        let judged = left_out::judge(&c, &c.left_waiting("git").unwrap(), &|_| false);
+        assert_eq!(judged[0].earlier.iter().collect::<Vec<_>>(), ["garden"], "{case}");
+    }
+}
+
+/// A release of a device that left goes along when the repository goes private,
+/// once it counts again; until then nothing of it moves
+#[test]
+fn a_release_goes_private_with_its_repository() {
+    let w = World::public();
+    w.makes("phone", "a", Some("release"));
+    w.leaves_unsaid();
+    let before = w.on_boxes();
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    assert!(repo::move_to(&mut c, "garden", false, &f).unwrap_err().contains("release a"));
+    drop(c);
+    assert_eq!(w.on_boxes(), before);
+    assert_eq!(w.writes_down("laptop"), Vec::<String>::new());
+    w.goes("laptop", false);
+    w.looks();
+    let mut c = w.open("laptop");
+    let r = releases::list(&mut c, "garden").unwrap();
+    assert_eq!((r.len(), repo::locate(&mut c, "garden").1), (1, false));
+    let at = w.p("back");
+    repo::area(&mut c, "garden", false).lfs_get(&r[0].assets[0].oid, r[0].assets[0].size, &at).unwrap();
+    assert_eq!(std::fs::read_to_string(at).unwrap(), "release a");
+}
+
+/// What was moved is cleared on a box that was away, also after the device
+/// that made it left
+#[test]
+fn a_public_copy_that_was_moved_is_cleared_when_its_maker_has_left() {
+    let w = World::public();
+    w.push("phone", "seeds", "two");
+    w.makes("phone", "a", None);
+    w.away("box2");
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    repo::move_to_with(&mut c, "garden", false, &f, true).unwrap();
+    drop(c);
+    w.leaves_unsaid();
+    w.back("box2");
+    let left = |w: &World| w.on_boxes().iter().filter(|p| ["tips", "packs", "lfs", "releases", "packages", "ci"].iter().any(|d| p.parent().unwrap().ends_with(d))).count();
+    assert!(left(&w) > 0);
+    w.looks();
+    assert_eq!(left(&w), 0);
+}

@@ -83,6 +83,10 @@ leave the boxes once the encrypted copy is safe.
   later.rs) and shown as made, a new name and going public as still to come;
   it is written once the record is there. What cannot be written then stays,
   with the reason.
+- The public copy of a private repository is cleared and purged only when it
+  holds nothing of a device that has left the account that the private side
+  lacks (`only_in_the_clear`, left_out.rs): a branch, a release, a package, a
+  run, or a repository of another id.
 - What the person takes back or says otherwise meanwhile is dropped before
   anything else is done, also before the request waits for the storage: what
   is taken back never happens, not even for a moment. Each part that waits

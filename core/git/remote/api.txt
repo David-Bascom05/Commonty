@@ -592,6 +592,7 @@ crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doin
 crate::left_out: pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String>
 crate::left_out: pub struct Judged
 crate::left_out: pub struct Judged :: pub ask: BTreeMap<Id, String>
+crate::left_out: pub struct Judged :: pub earlier: BTreeSet<String>
 crate::left_out: pub struct Judged :: pub stay: BTreeSet<Id>
 crate::left_out: pub struct Judged :: pub waited: Waiting
 crate::left_out: pub struct Judged :: pub whole: bool

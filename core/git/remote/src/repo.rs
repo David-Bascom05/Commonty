@@ -1393,6 +1393,17 @@ fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
     there(c)
 }
 
+// Whether the public copy stays: it holds what a device that has left the
+// account made and the private side has not
+fn kept_in_the_clear(c: &mut dyn Storage, repo: &str) -> bool {
+    match crate::left_out::only_in_the_clear(c, repo) {
+        Ok(only) if only.is_empty() => return false,
+        Ok(only) => eprintln!("git {repo}: the public copy stays, a device that left the account made what only it holds: {}", only.join(", ")),
+        Err(e) => eprintln!("git {repo}: the public copy stays, it cannot be told whether it is all in the private one: {e}"),
+    }
+    true
+}
+
 // A private repository's public copy a box kept while it was away goes
 // now, and every box purges it, retained versions too: a purge a box missed,
 // or one cut short, is done now. Going private again runs it; so does the
@@ -1410,6 +1421,11 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();
     if !leftover.is_empty() {
+        drop(p);
+        if kept_in_the_clear(c, repo) {
+            return Ok(());
+        }
+        p = Public::of(c, repo);
         p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
         for n in leftover {
             p.delete(&n)?;
@@ -1535,6 +1551,9 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
     }
     if !arrived(c, &m) {
         eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
+        return;
+    }
+    if kept_in_the_clear(c, &repo) {
         return;
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));

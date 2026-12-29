@@ -48,6 +48,12 @@ const TESTS = {
     await page({ mine, left, recent: { hits: [] } }, to.home());
     must(!box.querySelector(".left-behind"), "asked again");
   },
+  async "an earlier repository whose name was given again is said to be there"() {
+    const mine = () => [{ owner: "ann", name: "garden", public: false }];
+    await page({ mine, left: () => ({ asks: [], earlier: ["garden"] }), recent: { hits: [] } }, to.home());
+    const card = box.querySelector(".left-behind");
+    must(card?.textContent.includes("still stored") && card.textContent.includes("garden") && !card.querySelector("button"), card?.textContent);
+  },
   async "a job that failed and passed when run again says Passed"() {
     await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] });
     must(checks() === "Passed", `says ${checks()}`);
