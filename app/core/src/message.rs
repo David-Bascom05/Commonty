@@ -433,6 +433,40 @@ pub fn frame_document(body: &str) -> String {
     )
 }
 
+/// The one style of a printed message, the app's own
+const PRINT_STYLE: &str = "@page{margin:16mm}html{font:11pt/1.45 sans-serif;color:#000;background:#fff}body{margin:0}h1{font-size:15pt;line-height:1.25;margin:0 0 8pt;overflow-wrap:anywhere}dl{margin:0 0 14pt;padding:0 0 10pt;border-bottom:1pt solid #000;display:grid;grid-template-columns:auto 1fr;gap:2pt 10pt;font-size:9.5pt}dt{font-weight:700}dd{margin:0;overflow-wrap:anywhere}h1,dl{break-inside:avoid;break-after:avoid}p,li,blockquote,pre,main{orphans:3;widows:3}h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid}img{max-width:100%;break-inside:avoid}img:not([height]){height:auto}table{max-width:100%}tr:not(:has(p,div,table,h1,h2,h3,ul,ol)){break-inside:avoid}pre,.text{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.own{height:1.4em;vertical-align:-0.3em}";
+
+/// The policy of a printed message's page (`print_page`): the pictures written
+/// into it and that one style, and no script at all
+pub const PRINT_POLICY: &str =
+    "default-src 'none'; img-src data:; style-src 'sha256-4x9jOMUED8CQrCrreoU5+11SF72FlQyZ6SAV46QlcsA='; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+/// A message as a page of its own for paper: `heading` (what each line is
+/// called, and what it says) under the subject, then what `show` cleaned. No
+/// script, and nothing from elsewhere
+pub fn print_page(subject: &str, heading: &[(&str, String)], shown: &Shown) -> String {
+    let lines: String = heading.iter().map(|(name, said)| format!("<dt>{}</dt><dd>{}</dd>", escape(name), escape(said))).collect();
+    let cleaned = shown.html.as_deref().and_then(|h| h.split_once("<body>")).and_then(|(_, b)| b.strip_suffix("</body></html>"));
+    let body = match cleaned {
+        Some(b) => format!("<main>{b}</main>"),
+        None => {
+            let said = |p: &TextPart| match p.emoji.and_then(|i| shown.emoji.get(i)) {
+                Some(data) => format!("<img class=\"own\" alt=\"{}\" src=\"{}\">", escape(&p.text), escape(data)),
+                None => escape(&p.text),
+            };
+            let text = if shown.parts.is_empty() { escape(&shown.text) } else { shown.parts.iter().map(said).collect() };
+            format!("<main class=\"text\">{text}</main>")
+        }
+    };
+    let subject = escape(subject);
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\
+         <title>{subject}</title><style>{PRINT_STYLE}</style></head><body><h1>{subject}</h1><dl>{lines}</dl>{body}</body></html>",
+        // (a meta cannot say who may frame it)
+        PRINT_POLICY.trim_end_matches("; frame-ancestors 'none'")
+    )
+}
+
 /// The link a click in the frame names, as the app opens it: from the
 /// message parsed again, its `index`th link, a web address only
 pub fn link(raw: &[u8], index: usize) -> Result<String, String> {

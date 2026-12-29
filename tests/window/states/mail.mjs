@@ -226,6 +226,16 @@ await look({
       await row("2");
       await see(`document.querySelector(".sender .route")?.textContent.includes("somebody.with")`, "the unverified message is not open");
       if (await p.run(`Boolean(${leave})`)) found.push("a sender nobody vouches for is offered Unsubscribe");
+      // on paper, by the menu and by its key: the message that is open, and it alone
+      const printed = (n) => `((all) => all.length === ${n} && all.every((a) => a.id === "2" && /\\d/.test(a.when)))(window.__mail.filter((a) => a.do === "print"))`;
+      if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);
+      else await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`);
+      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Print")`, "a message cannot be printed");
+      await picksIn("Print");
+      await see(printed(1), "Print does not print the open message");
+      await see(`!document.querySelector(".c-menu")`, "the menu stays after Print");
+      if (await p.run(`(() => { const ev = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return !ev.defaultPrevented; })()`)) found.push("Ctrl + P prints the window");
+      await see(printed(2), "Ctrl + P does not print the open message");
       // exactly that address goes to the Trash from now on, and Undo or the same menu ends it
       const sender = async (item) => {
         if (await p.run(`document.querySelector(".sender .about")?.checkVisibility() ?? false`)) await p.run(`document.querySelector(".sender .about button").click()`);

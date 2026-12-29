@@ -753,6 +753,9 @@ pub enum Mail {
     Save { id: String, index: usize },
     /// one attachment's text, as `view` gives a file's
     Look { id: String, index: usize },
+    /// a message on paper, through the system's print dialog. `when`: the time
+    /// it came, as the page says it
+    Print { id: String, when: String },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },

@@ -340,6 +340,12 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             device.save_attachment(id, *index, &path)?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        #[cfg(desktop)]
+        Mail::Print { id, when } => {
+            let s = device.this_sitting().ok_or("the app is locked")?;
+            crate::print::start(&app, device.mail_page(id, when)?, Some(&s))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         Mail::OpenLink { id, index } => {
             let url = device.mail_link(id, *index)?;
             app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;

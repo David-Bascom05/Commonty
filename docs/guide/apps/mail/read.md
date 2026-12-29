@@ -10,6 +10,7 @@ description: Open messages, view and save attachments, follow links and search.
 - The list's filter shows **All**, **Unread** or **From members**.
 - Type in the search box at the top to search.
 - **Mark unread** or **Mark read** changes its mark.
+- On a computer, open the menu with three dots beside the message's time and pick **Print**, or press `Ctrl + P`.
 - Mail with one person under one subject is one row, with the number of messages beside the name. Open it to read them in order.
 - On a computer, press `?` to see the keys.
 - **Unsubscribe**, beside the sender of a mailing, opens the page where you leave it.

@@ -237,6 +237,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: OpenedSize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Outside
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: People
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Print { id: String, when: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleLook { rule: MailRule }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleRemove { id: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleRun { rule: MailRule }
@@ -805,6 +806,7 @@ crate::message: pub const FRAME_SCRIPT: &str
 crate::message: pub const FRAME_SCRIPT_HASH: &str
 crate::message: pub const MOST: usize
 crate::message: pub const MOST_PEOPLE: usize
+crate::message: pub const PRINT_POLICY: &str
 crate::message: pub const WRITTEN_HERE: &str
 crate::message: pub fn after(raw: &[u8]) -> Vec<String>
 crate::message: pub fn answer_to(raw: &[u8]) -> Vec<String>
@@ -822,6 +824,7 @@ crate::message: pub fn mime_for(name: &str) -> &'static str
 crate::message: pub fn outside(raw: &[u8]) -> Vec<(String, String)>
 crate::message: pub fn people(raw: &[u8]) -> People
 crate::message: pub fn plain(s: &str) -> String
+crate::message: pub fn print_page(subject: &str, heading: &[(&str, String)], shown: &Shown) -> String
 crate::message: pub fn safe_file_name(name: &str) -> String
 crate::message: pub fn show(raw: &[u8]) -> Shown
 crate::message: pub fn spoofed(name: &str, address: &str) -> bool
