@@ -109,6 +109,8 @@ pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file:
 /// versions under other names: they go in the one change that puts it in, and
 /// it is on if one of them was
 pub fn install_instead<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, (replace, over): (bool, bool), instead: &[String]) -> std::io::Result<Put> {
+    // what one cut off left half done is no measure of what is here
+    undo(server)?;
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
@@ -989,6 +991,13 @@ mod tests {
             assert!(undo(&s).unwrap());
             assert_eq!(names(&s, &mods()), ["A-Big-1.0.0", "A-Other-1.0.0"]);
         }
+        // and the next one asked for finds the old one where it was: refused, it leaves it so
+        let (_t, s) = made(true);
+        let (old, new) = ("BepInEx/plugins/A-Big-1.0.0", "BepInEx/plugins/A-Big-1.1.0");
+        s.write(BEFORE, &serde_json::to_vec(&Before { old: vec![old.into()], new: vec![new.into()], list: None }).unwrap()).unwrap();
+        s.rename(old, &aside(0)).unwrap();
+        assert!(install(&s, &mods(), "A-Big-1.0.0.zip", &pack("1")).unwrap_err().to_string().contains("already in"));
+        assert_eq!(names(&s, &mods()), ["A-Big-1.0.0", "A-Other-1.0.0"]);
         // a backup from before two updates; what was taken out since does come back
         let (_t, saved) = made(true);
         let (_t2, s) = made(true);
