@@ -198,7 +198,7 @@ await look({
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
       const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
-      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.querySelector(".words").textContent.trim() === "${name}")?.click()`);
       const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
       // a conversation: one row with its count; the others stand around the
       // message, unread ones open, and an archive takes all of it
@@ -474,6 +474,27 @@ await look({
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
       const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
       const undoes = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
+      // a part of the column is folded away and stays so; on a phone the menu has
+      // the Archive and the Trash before the folders, and what is unread in these
+      if (width > 720) {
+        const part = (name) => `[...document.querySelectorAll(".folders .fold")].find((b) => b.textContent.startsWith("${name}"))`;
+        const shown = `[...document.querySelectorAll(".folders .folder-line .folder[data-to]")].map((f) => f.dataset.to).join()`;
+        const all = await p.run(shown);
+        await p.run(`${part("Folders")}.click()`);
+        await see(`${shown} === "" && ${part("Folders")}.ariaExpanded === "false" && ${part("Folders")}.textContent === "Folders1,234" && document.activeElement === ${part("Folders")}`, "the folders are not folded away");
+        await p.run(`import("./app.js").then((m) => m.go("home"))`);
+        await mail();
+        await see(`${shown} === "" && localStorage.getItem("mail.folded") === '["Folders"]'`, "the folders do not stay folded away");
+        await p.run(`${part("Folders")}.click()`);
+        await see(`${shown} === ${JSON.stringify(all)} && ${JSON.stringify(all)} !== ""`, "the folders do not come back");
+      } else {
+        await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+        await see(`document.querySelector(".c-menu")`, "the menu over the list does not open");
+        await see(`(() => { const all = [...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()), at = (x) => all.indexOf(x); return at("Archive") >= 0 && at("Archive") < at("Trash") && at("Trash") < at("Trips") && at("Work1,234 unread") > at("Trips"); })()`, "the phone's menu has the folders first, or not what is unread in them");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/menu-${width}.png`, await p.shot());
+        await p.run(`document.querySelector(".c-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+        await see(`!document.querySelector(".c-menu")`, "Esc does not close the menu over the list");
+      }
       const inFolder = async (name) => {
         if (width > 720) await p.run(`document.querySelector('.folder[data-to="${name}"]').click()`);
         else { await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "the menu over the list does not open"); await picksIn(name.replaceAll("/", " / ")); }
@@ -634,7 +655,7 @@ await look({
         const named = async (name, yes) => { await see(`document.querySelector(".c-popup input")`, "no name is asked for"); await p.run(`(() => { const i = document.querySelector(".c-popup input"); i.value = "${name}"; i.dispatchEvent(new Event("input", { bubbles: true })); [...document.querySelectorAll(".c-popup button")].find((b) => b.textContent.trim() === "${yes}").click(); })()`); };
         const lines = `[...document.querySelectorAll(".folder-line .folder")].map((f) => f.dataset.to).join("|")`;
         const menuOf = async (name, what) => { await p.run(`document.querySelector('.folder[data-to="${name}"]').parentElement.querySelector("c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "a folder's menu does not open"); await picksIn(what); };
-        await p.run(`document.querySelector(".head-row button").click()`);
+        await p.run(`document.querySelector(".head-row c-iconbutton button").click()`);
         await named("Bills", "Create");
         await see(`${lines}.startsWith("Bills|") && document.querySelector(".list-head h1").textContent === "Bills"`, "a folder made does not open");
         await menuOf("Bills", "Rename");

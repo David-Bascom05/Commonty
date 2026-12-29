@@ -29,7 +29,7 @@
 .folders > * { flex: none; }
 .folders.closed { display: none; }
 .folder { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font: 500 15px var(--sans); color: var(--ink); cursor: pointer; text-align: left; width: 100%; }
-.folder:hover { background: #E9EDF2; }
+.folder:hover, .folders .fold:hover { background: #E9EDF2; }
 .folder.on { background: var(--picked); color: var(--navy); font-weight: 700; }
 .folder .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .folder .n { font-size: 13px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
@@ -40,7 +40,11 @@
 .folders .rule { height: 1px; background: var(--line); margin: 12px 4px; flex-shrink: 0; }
 .folders c-keep { margin: 0 2px; }
 .folders .head { padding: 0 12px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
-
+.folders .fold { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font-family: var(--sans); text-align: left; cursor: pointer; }
+.folders .fold .icon { color: var(--ink-3); }
+.folders .fold[aria-expanded="false"] .icon { rotate: -90deg; }
+.folders .fold .grow { flex: 1; }
+.folders .fold .n { color: var(--navy); }
 .folders .head-row { display: flex; align-items: center; }
 .folders .head-row .head { flex: 1; padding-bottom: 0; }
 .folder-line { display: flex; align-items: center; flex: none; }

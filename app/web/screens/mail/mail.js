@@ -255,11 +255,11 @@ function picks() {
   return [
     ...(view.folder === "drafts" ? [] : [{ heading: "Show" },
       ...SHOWS.map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
-    ...own.listed(),
-    ...tagged.picks(screen.choices),
     { heading: "Mail" }, { label: "Starred", icon: "star", onpick: () => pick({ folder: "starred" }) }, { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
     { label: "Snoozed", icon: "clock", onpick: () => pick({ folder: "snoozed" }) },
     { label: "Trash", icon: "trash", onpick: () => pick({ folder: "trash" }) },
+    ...own.listed(),
+    ...tagged.picks(screen.choices),
     { heading: "Addresses" },
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
     ...(plain ? [] : [{ label: "Whole inbox", onpick: () => pick({}) }]),
@@ -279,6 +279,7 @@ function pick(change) {
 const placeOf = (e) => (!archived(e) ? "" : view.folders.find((f) => e.labels.includes(f.name))?.name ?? ARCHIVED);
 const tagged = labels({
   view,
+  folded: (part) => folded(part),
   at: () => view.label,
   show: (label) => pick({ label }),
   opens: (...a) => own.opens(...a),
@@ -286,6 +287,7 @@ const tagged = labels({
   load: () => { if (screen) load(); },
 });
 const own = folders({
+  folded: (part) => folded(part),
   all: () => view.folders,
   at: () => view.filed,
   show: (name) => pick({ filed: name }),
@@ -328,6 +330,26 @@ function find(text, typing = false) {
   load();
 }
 
+// The parts of the column that are folded away, on this device: their
+// headings alone, as what the person called their folders is sealed. The one
+// shown stays in sight
+const FOLDED = "mail.folded";
+let folds = null;
+const folded = (part) => {
+  if (!folds) { try { folds = new Set(JSON.parse(localStorage.getItem(FOLDED)) ?? []); } catch { folds = new Set(); } }
+  return folds.has(part);
+};
+// `n`: the unread mail in it, said while it is folded
+function head(part, n = 0) {
+  const shut = folded(part);
+  return el("button", { type: "button", className: "head fold", ariaExpanded: String(!shut), onclick: () => {
+    if (shut) folds.delete(part); else folds.add(part);
+    try { localStorage.setItem(FOLDED, JSON.stringify([...folds])); } catch { /* this run only */ }
+    drawFolders();
+    [...screen.folders.querySelectorAll(".fold")].find((b) => b.firstChild.textContent === part)?.focus();
+  } }, el("span", { text: part }), icon("down", 14), el("span", { className: "grow" }), shut && n ? el("span", { className: "n", text: n.toLocaleString() }) : null);
+}
+
 function drawFolders() {
   const f = screen.folders;
   // one is being dragged: drawn once it is let go
@@ -348,11 +370,11 @@ function drawFolders() {
     drop(ARCHIVED, item("Archive", "box", plain && view.folder === "archive", () => pick({ folder: "archive" }))),
     drop(" spam", item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" }))),
     drop(TRASHED, item("Trash", "trash", plain && view.folder === "trash", () => pick({ folder: "trash" }))),
-    ...own.column(item),
-    ...tagged.column(item),
+    ...own.column(item, head),
+    ...tagged.column(item, head),
     el("div", { className: "rule" }),
-    el("span", { className: "head", text: "Addresses" }),
-    ...(screen.addresses ?? []).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
+    head("Addresses"),
+    ...(screen.addresses ?? []).filter((a) => !folded("Addresses") || view.to === a).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
     item("Manage addresses", "plus", false, () => go("mailSettings"), 0, "small manage"),
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "All mail" }),
