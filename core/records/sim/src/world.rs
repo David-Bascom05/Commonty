@@ -245,9 +245,9 @@ impl World {
         }
     }
 
-    /// The same, but for a record that was put back: a clean-up may have
-    /// forgotten what of it had been written without knowing it was back, each
-    /// time it was
+    /// The same, but for the counts of a record that was put back: a clean-up may
+    /// have forgotten what others had counted without knowing it was back, each
+    /// time it was. All else of it stays
     fn as_should(&self, i: usize, got: &model::View, want: &model::View) -> bool {
         let r = &self.people[i].replica;
         if self.restored.is_empty() {
@@ -262,7 +262,7 @@ impl World {
         let none = Vec::new();
         want.keys().chain(got.keys()).all(|k| {
             let (g, w) = (got.get(k).unwrap_or(&none), want.get(k).unwrap_or(&none));
-            g == w || self.restored.contains(&k.1) && {
+            g == w || k.4 == commonty_records::Kind::Counter && self.restored.contains(&k.1) && {
                 let refs = |v: &[model::Held]| v.iter().map(|h| (h.at, h.bytes.clone())).collect::<Vec<_>>();
                 let (g, w) = (refs(g), refs(w));
                 // what stands where a later one was forgotten: the latest of
