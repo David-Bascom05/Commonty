@@ -1501,7 +1501,8 @@ impl Syncing<'_> {
             // one that is not sound is no one's to wait for
             self.short |= self.replica.sound(&plain);
         }
-        let leaving = self.leaving();
+        // once its log is closed, what counts of it is settled, and all read
+        let leaving: BTreeMap<_, _> = self.leaving().into_iter().filter(|(log, _)| self.chain.access.cut(log).is_none()).collect();
         let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         // its own last, when what others did is in
         let mine = self.replica.log;
@@ -1668,7 +1669,8 @@ impl Syncing<'_> {
             there.heads.push(plain);
             break;
         }
-        let leaving = self.leaving();
+        // once its log is closed, what counts of it is settled, and all read
+        let leaving: BTreeMap<_, _> = self.leaving().into_iter().filter(|(log, _)| self.chain.access.cut(log).is_none()).collect();
         let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
         for log in logs {
             for name in {
