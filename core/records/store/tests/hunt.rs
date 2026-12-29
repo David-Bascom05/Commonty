@@ -5350,7 +5350,7 @@ fn a_play_under_a_checkpoint_not_yet_readable_is_not_asked_about_for_good() {
         std::fs::remove_dir_all(home("c")).unwrap();
         copy_dir(&home("copy"), &home("c"));
         if !on(4) {
-            let mut c = open_with_keys(&home("c"), 13, 0);
+            let c = open_with_keys(&home("c"), 13, 0);
             let _ = c.syncer().unwrap().sync_at(&boxes, days(2));
         }
         drop(b);
