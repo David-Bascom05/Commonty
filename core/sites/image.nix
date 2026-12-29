@@ -2,7 +2,8 @@
 # never written: the kernel with its command line, and the store. What the VM
 # writes is in its memory and gone with it.
 { pkgs, inputs }:
-(import (pkgs.path + "/nixos") {
+let
+  system = import (pkgs.path + "/nixos") {
   system = pkgs.stdenv.hostPlatform.system;
   configuration =
     {
@@ -89,4 +90,6 @@
         };
       };
     };
-}).config.system.build.image
+};
+in
+system.config.system.build.image.overrideAttrs (o: { passthru = (o.passthru or { }) // { inherit system; }; })
