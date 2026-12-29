@@ -13,6 +13,7 @@ import { go, fail, toast, status } from "../../app.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
+import { openBeside, titled, worth, worthCode } from "./beside.js";
 import { remembered, writeLine } from "./memory.js";
 import { nameOf, nameProject, projectPage } from "./project.js";
 
@@ -59,6 +60,7 @@ function thingsOf(of) {
   return el("div", { className: "ai-sources", role: "group", ariaLabel: "Used for this answer" }, ...of.things.filter((t) => APPS[t.service]).map((t) =>
     el("c-button", { label: short(t.title) || APPS[t.service].none, icon: APPS[t.service].icon, variant: "secondary", size: "tiny", title: `${APPS[t.service].name}: ${t.title || APPS[t.service].none}`, onclick: () => open(t).catch(fail) })));
 }
+const nameOfChat = (id) => ai.opened.get(id)?.meta?.title;
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
 const body = (text, of = {}) => {
   const link = (url) => ((of.sources ?? []).some((s) => s.url === url) ? { make: (kids) => cite(of, url, kids) } : null);
@@ -66,7 +68,9 @@ const body = (text, of = {}) => {
   for (const pre of all.querySelectorAll("pre")) {
     const box = el("div", { className: "ai-code" });
     pre.replaceWith(box);
-    box.append(pre, el("c-iconbutton", { icon: "copy", label: "Copy code", size: "small", onclick: () => copies(pre.textContent) }));
+    const code = pre.textContent;
+    const wide = of.role && worthCode(code) ? el("c-iconbutton", { icon: "full", label: "Open beside", size: "small", className: "ai-wide", onclick: () => openBeside(wide.closest(".ai-page"), { title: titled("", nameOfChat(of.chat)), text: code, lang: pre.dataset.lang ?? "", draw: () => el("pre", {}, el("code", { text: code })) }, wide) }) : null;
+    box.append(pre, ...(wide ? [wide] : []), el("c-iconbutton", { icon: "copy", label: "Copy code", size: "small", onclick: () => copies(code) }));
   }
   return all;
 };
@@ -358,6 +362,7 @@ function message(chat, c, r, comp, redraw, edit) {
   }
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
+  const wide = worth(words(r)) ? el("c-iconbutton", { icon: "full", label: "Open beside", size: "small", className: "ai-wide", onclick: () => openBeside(wide.closest(".ai-page"), { title: titled(words(r), c.meta.title), text: words(r), lang: null, draw: () => body(words(r), { sources: r.sources, chat }) }, wide) }) : null;
   return el("div", { className: "ai-answer" },
     withoutOf(r),
     words(r) ? body(words(r), { ...r, chat }) : null,
@@ -372,6 +377,7 @@ function message(chat, c, r, comp, redraw, edit) {
         el("c-iconbutton", { icon: "next", label: "Next answer", size: "small", disabled: at === sib.length - 1, onclick: () => { if (sib[at + 1]) { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } } })) : null,
       el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copies(words(r)) }),
       el("c-iconbutton", { icon: "again", label: "Answer again", size: "small", onclick: () => comp.send({ again: r }) }),
+      wide,
       r.provenance ? el("span", { className: "ai-where", text: provenanceLine(r.provenance) }) : null));
 }
 

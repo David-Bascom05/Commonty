@@ -57,7 +57,7 @@ function blocks(lines, ctx, depth) {
       i++;
       while (i < lines.length && !new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(lines[i])) body.push(lines[i++]);
       i++;
-      out.push(el("pre", {}, el("code", { text: body.join("\n") })));
+      out.push(el("pre", { dataset: { lang: m[2] ?? "" } }, el("code", { text: body.join("\n") })));
       continue;
     }
     if (/^( {4}|\t)/.test(line)) {

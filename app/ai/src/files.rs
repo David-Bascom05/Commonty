@@ -3,6 +3,7 @@
 //! this device. The file is another's, so nothing in it is trusted: no part
 //! is unpacked past a limit, no entity or address in it is followed, and only
 //! its words leave here.
+use commonty_app_device::device::Device;
 use commonty_pdf::{Cancel, Document, Error, Limits};
 use quick_xml::events::{BytesStart, Event};
 use serde_json::{json, Value};
@@ -73,6 +74,25 @@ pub fn read(action: &Value) -> Result<Value, String> {
     use base64::Engine;
     let data = action["data"].as_str().filter(|d| d.len() <= MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
     view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+}
+
+/// An answer the person keeps, a file at the top of their Files: `name` as it
+/// is given, with a number when there is one of that name. Says its name
+pub fn keep(d: &Device, action: &Value) -> Result<Value, String> {
+    let text = action["text"].as_str().filter(|t| t.len() <= MOST_FILE).ok_or("the text is too long")?;
+    let had: std::collections::HashSet<String> = commonty_app_device::files::shown(&*d.read_copy()?).into_iter().map(|f| f.name.to_lowercase()).collect();
+    let name = free(action["name"].as_str().unwrap_or(""), |n| had.contains(&n.to_lowercase()));
+    d.upload_bytes(vec![(name.clone(), text.as_bytes().to_vec())], "", None)?;
+    Ok(json!({ "name": name }))
+}
+
+// a name every system takes: a model or a person wrote it
+fn free(name: &str, had: impl Fn(&str) -> bool) -> String {
+    let (stem, end) = name.rsplit_once('.').unwrap_or((name, "txt"));
+    let stem: String = stem.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    let stem: String = stem.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    let stem = match stem.trim_matches(['.', ' ']) { "" => "Answer", s => s };
+    (1..).map(|n| if n == 1 { format!("{stem}.{end}") } else { format!("{stem} {n}.{end}") }).find(|n| !had(n)).unwrap_or_default()
 }
 
 pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String> {
@@ -377,6 +397,16 @@ fn excel(z: &mut Zip, book: &[u8], w: &mut Words) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_kept_answer_has_a_name_every_system_takes() {
+        let none = |_: &str| false;
+        assert_eq!(free("A plan: Tue/Wed?.md", none), "A plan Tue Wed.md");
+        assert_eq!(free("../../.bashrc.md", none), "bashrc.md");
+        assert_eq!(free(" . .md", none), "Answer.md");
+        assert_eq!(free(&format!("{}.py", "x".repeat(300)), none).len(), 83);
+        assert_eq!(free("Plan.md", |n| ["Plan.md", "Plan 2.md"].contains(&n)), "Plan 3.md");
+    }
 
     fn zipped(parts: &[(&str, &str)]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
