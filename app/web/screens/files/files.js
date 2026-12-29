@@ -322,10 +322,10 @@ export const files = {
     const choose = async (w) => {
       const { popup, confirmPopup } = await import("../../kit/popup.js");
       const place = (to) => store.upload({ do: "place", id: w.id, to });
-      const way = (label, to, first) => el("button", { type: "button", className: `c-btn ${first ? "primary" : "quiet"}`, text: label, onclick: () => { p.close(); place(to); } });
+      const way = (label, to, first) => el("c-button", { label, variant: first ? "primary" : "secondary", size: "small", full: true, onclick: () => { p.close(); place(to); } });
       const p = popup({ title: lost(w), className: "small", body: el("div", {}, el("p", { className: "c-popup-text", text: "Your change was not saved there. It is kept on this device until you choose." }),
         el("div", { className: "fs-ways" }, w.now ? way(`Save to ${base(w.now)}`, "now", true) : null, way(`Save in ${spaceOf(w)} as ${base(w.name)}`, "again", !w.now), way("Save in My files", "mine"),
-          el("button", { type: "button", className: "c-btn quiet", text: "Throw away", onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
+          el("c-button", { label: "Throw away", variant: "secondary", size: "small", full: true, onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
     };
     // the person's own files, by the names the device knows them by; a space's
     // by its item too, and a folder there by its name (shared/opened.rs, Pin)
