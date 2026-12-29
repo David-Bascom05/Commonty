@@ -114,7 +114,7 @@ fn let_go(d: &Device, chat: &str, space: &str) -> Result<Value, String> {
     if let Some(thing) = meta.shared.iter().find(|s| s.space == space).and_then(|s| s.thing.clone()) {
         // one that never got there is no copy; what is there stays the chat's
         let there = !d.space_item(space, &thing)?.files.is_empty();
-        d.space_item_drop(space, &thing)?;
+        d.space_item_drop("ai", space, &thing)?;
         if !there {
             shared(d, chat, |all| all.retain(|s| s.space != space))?;
         }

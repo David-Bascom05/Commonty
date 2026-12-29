@@ -1167,7 +1167,7 @@ crate::shared::items: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct
 crate::shared::items: impl Device
 crate::shared::items: impl Device :: pub fn space_item(&self, record: &str, thing: &str) -> Result<Item, String>
 crate::shared::items: impl Device :: pub fn space_item_again(&self, app: &'static str, record: &str, thing: &str, name: &str, over: Key, bytes: &[u8]) -> Result<u64, String>
-crate::shared::items: impl Device :: pub fn space_item_drop(&self, record: &str, thing: &str) -> Result<(), String>
+crate::shared::items: impl Device :: pub fn space_item_drop(&self, app: &str, record: &str, thing: &str) -> Result<(), String>
 crate::shared::items: impl Device :: pub fn space_item_new(&self, app: &'static str, record: &str, name: &str, bytes: &[u8]) -> Result<(String, u64), String>
 crate::shared::items: impl Device :: pub fn space_people(&self, app: &'static str, record: &str, thing: Option<&str>) -> Result<Vec<(String, bool)>, String>
 crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename
@@ -1346,6 +1346,7 @@ crate::testing: pub fn let_go(at: &Path) -> usize
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
+crate::testing: pub fn send_kept(d: &crate::device::Device)
 crate::testing: pub fn space_writing(device: &Device, on: bool)
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn sum(bytes: &[u8]) -> [u8; 32]

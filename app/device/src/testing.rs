@@ -849,3 +849,8 @@ impl commonty_storage::boxes::PieceStore for Slow {
     }
     commonty_storage::no_retention!();
 }
+
+/// What is kept for shared spaces is tried now, not with their next round
+pub fn send_kept(d: &crate::device::Device) {
+    d.shared_send();
+}
