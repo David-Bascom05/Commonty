@@ -33,6 +33,18 @@ jobs:
       # room for the Android SDK, its system image and two builds
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: ./.github/actions/vm-test
+      # the Maven files as main fetched them, by store path (kept.yml); only
+      # one that changed is downloaded
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kept
+          key: nix-maven-
+          restore-keys: nix-maven-
+      - run: |
+          [ -e "$RUNNER_TEMP/kept/nix-cache-info" ] || exit 0
+          mkdir -p ~/.config/nix
+          echo "extra-substituters = file://$RUNNER_TEMP/kept?trusted=true" >> ~/.config/nix/nix.conf
+          echo "$(find "$RUNNER_TEMP/kept" -name '*.narinfo' | wc -l) paths from main"
       - name: The app for the emulator, and the emulator
         timeout-minutes: 90
         shell: bash

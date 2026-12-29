@@ -40,6 +40,27 @@ let
   sdkRoot = "${sdk}/libexec/android-sdk";
   ndk = "${sdkRoot}/ndk/${ndkVersion}";
 
+  # Every Maven file by its hash. Maven Central turns a run away that asks for
+  # many (429); Google's copy of it is asked then
+  central = "https://repo.maven.apache.org/maven2/";
+  mavenFiles = gradle.fetchDeps.override {
+    mitm-cache = pkgs.mitm-cache // {
+      fetch = pkgs.mitm-cache.fetch.override {
+        fetchurl =
+          { url, hash }:
+          pkgs.fetchurl {
+            inherit hash;
+            urls = [
+              url
+            ]
+            ++ lib.optional (lib.hasPrefix central url) (
+              "https://maven-central.storage-download.googleapis.com/maven2/" + lib.removePrefix central url
+            );
+          };
+      };
+    };
+  };
+
   # Rust as the Rust project ships it, with the standard library for the
   # phones', the TVs' and the emulator's processors: nixpkgs' rustc has no
   # Android std
@@ -270,7 +291,7 @@ let
         gradle
         apkgs.jdk17
       ];
-      mitmCache = gradle.fetchDeps {
+      mitmCache = mavenFiles {
         pkg = apk { abis = [ ]; };
         data = ./android/deps.json;
       };

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-# The few parts of the VM tests' machines (tests/kept.nix) main keeps for
-# every run, as a folder Nix takes them from by store path (kept.yml).
-#   kept.py key          what it would hold, as the cache's key
-#   kept.py make <dir>   built, or taken where they are, and written there
+# What main keeps for every run (tests/kept.nix: `kept`, the few parts of the VM
+# tests' machines; `maven`, the Android app's Maven files), each as a folder Nix
+# takes them from by store path (kept.yml).
+#   kept.py key <which>          what it would hold, as the cache's key
+#   kept.py make <which> <dir>   built, or taken where they are, and written there
 # Tests: .github/tests/test_kept.py
 import hashlib
 import json
@@ -18,15 +19,15 @@ def out_of(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
-def parts():
+def parts(which):
     root = pathlib.Path(__file__).resolve().parent.parent
     rev = out_of("git", "-C", str(root), "rev-parse", "HEAD").strip()
-    ask = f'map (p: {{ drv = p.drvPath; out = p.outPath; }}) (import {root}/tests/kept.nix (builtins.getFlake "git+file://{root}?shallow=1&rev={rev}"))'
+    ask = f'map (p: {{ drv = p.drvPath; out = p.outPath; }}) (import {root}/tests/kept.nix (builtins.getFlake "git+file://{root}?shallow=1&rev={rev}")).{which}'
     return json.loads(out_of("nix", "eval", "--json", "--impure", "--expr", ask))
 
 
-def key(some):
-    return "nix-kept-" + hashlib.sha256("\n".join(sorted(p["out"] for p in some)).encode()).hexdigest()[:32]
+def key(which, some):
+    return f"nix-{which}-" + hashlib.sha256("\n".join(sorted(p["out"] for p in some)).encode()).hexdigest()[:32]
 
 
 def write(to, path, info):
@@ -54,6 +55,6 @@ def make(to, some):
 
 if __name__ == "__main__":
     if sys.argv[1] == "key":
-        print(key(parts()))
+        print(key(sys.argv[2], parts(sys.argv[2])))
     else:
-        make(sys.argv[2], parts())
+        make(sys.argv[3], parts(sys.argv[2]))
