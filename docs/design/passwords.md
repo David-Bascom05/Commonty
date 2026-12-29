@@ -820,7 +820,8 @@ would reach the account's other devices and the boxes, with the password in
 it. A draft here is sealed the way the entries are.
 
 The screen sends the entry as it stands at most once a second while it is
-typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+typed (`draftKeep`, with the draft's name: the entry's id, in a shared folder the
+folder's before it, for other people choose the ids there; or one of its own
 for each new entry). The draft is sealed as a whole: its JSON (the entry as
 typed, with its id, type, folder, dates and any field the code does not know,
 the draft's name and its time) is one value encrypted under a key made for

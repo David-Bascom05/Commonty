@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcile, toKeep, blank, newName, inOrder } from "./draft.js";
+import { reconcile, toKeep, blank, newName, inOrder, keyOf } from "./draft.js";
 
 const entry = { id: "a1", type: 1, name: "Mail", revisionDate: "2026-12-20T10:00:00Z", login: { username: "ana", password: "old" } };
 
@@ -53,6 +53,10 @@ test("a person's own entry is never taken for one of the same id in a shared fol
   assert.equal(d.base, entry);
   assert.equal(d.item._shared, undefined);
   assert.equal(reconcile([{ name: "a1", item: entry }], [theirs], [home])[0].gone, true);
+});
+
+test("an entry is told by its folder and its id", () => {
+  assert.deepEqual([keyOf({ id: "a" }), keyOf({ id: "a", _shared: { folder: "f" } }), keyOf({ _shared: { folder: "f" } }), keyOf(null)], ["a", "f-a", null, null]);
 });
 
 test("each new entry has a name of its own", () => {
