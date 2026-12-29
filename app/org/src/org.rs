@@ -17,7 +17,7 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
+use commonty_accounts_worker::orgs::{hidden_names, hide_json, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
@@ -563,7 +563,7 @@ pub fn change(
             })?;
         }
         Org::Hide { apps, .. } => {
-            one(json!({ "do": "hide", "apps": apps }))?;
+            one(hide_json(apps))?;
         }
         Org::Open { service, .. } => {
             one(json!({ "do": "open", "service": service }))?;

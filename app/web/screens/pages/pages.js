@@ -48,7 +48,7 @@ import { counted, countSaid } from "./words.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { address } from "../../shared/editor/marks.js";
-import { shapeOf, showing } from "./live.js";
+import { shapeOf, showing, showsHere } from "./live.js";
 import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
@@ -2086,7 +2086,8 @@ function previewCard(b, mirror, beside) {
   const row = el("div", { className: "blk pweb", dataset: { id: b.id }, onkeydown: beside },
     el("button", { type: "button", className: "pwcard", title: url, onclick: open }, // the whole card opens it
       el("span", { className: "pwsays" }, el("b", { text: b.text }), b.preview ? el("span", { className: "pwabout", text: b.preview }) : null, el("span", { className: "pwsite", text: siteOf(url) }))),
-    to ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", label: "Show here", title: `Loads ${siteOf(url)} in this page`, onclick: () => ask({ do: "live", url: to }).then(({ src }) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, src, to); mirror.v.ed.redraw(mirror); }).catch(fail) }) : null,
+    !showsHere() ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", icon: "globe", label: "Open in the browser", onclick: open })
+    : to ? el("c-button", { className: "pwshow", variant: "quiet", size: "small", label: "Show here", title: `Loads ${siteOf(url)} in this page`, onclick: () => ask({ do: "live", url: to }).then(({ src }) => { liveCard(mirror.blocks.find((x) => x.id === b.id) ?? b, mirror, src, to); mirror.v.ed.redraw(mirror); }).catch(fail) }) : null,
     el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   if (isOwn(b.name)) mirror.v.own.src(b.name).then((src) => { if (src) row.firstChild.append(el("img", { alt: "", decoding: "async", src })); });
   return row;
