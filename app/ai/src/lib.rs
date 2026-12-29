@@ -902,6 +902,7 @@ impl AiDevice for Device {
             Some("readFile") => {
                 files::read(action)
             }
+            Some("dropped") => files::take(self),
             Some("endpoint") => endpoint::set(self, action["on"].as_bool().unwrap_or(false)),
             // hearing and speaking on the device come with Dictation's runtime
             Some("voice") => Err("Voice comes with Dictation on this device".into()),

@@ -17,6 +17,7 @@ export const ai = {
   opened: new Map(),     // chat id -> { meta, records: Map, leaf }
   live: new Map(),       // answer id -> { chat, id, text } being written
   names: new Map(),      // key id -> its provider's models
+  drop: null,            // the composer's own for files dragged over the window, while a chat is shown
   draw: null,            // the page's redraw, while one of AI's is shown
   came: null,            // whose ChatGPT account came is shown, before it is used
   removed: null,         // a removed device had a ChatGPT sign-in: what is the person's to do

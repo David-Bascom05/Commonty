@@ -10,6 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
+import { LANGUAGES, languageOf, colour } from "../../shared/editor/code.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
@@ -67,6 +68,8 @@ const projectsOf = (of) => (of.projects ?? []).map((p) => (nameOf(p.id)
   : el("p", { className: "ai-none", text: `Used ${givenOf(p)}` })));
 const nameOfChat = (id) => ai.opened.get(id)?.meta?.title;
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
+// its colours lie over it once it is on the page
+const coloured = (pre, known) => { if (known) requestAnimationFrame(() => { if (pre.isConnected) colour(pre, known); }); return pre; };
 const body = (text, of = {}) => {
   const link = (url) => ((of.sources ?? []).some((s) => s.url === url) ? { make: (kids) => cite(of, url, kids) } : null);
   const langs = new Map();
@@ -74,9 +77,11 @@ const body = (text, of = {}) => {
   for (const pre of all.querySelectorAll("pre")) {
     const box = el("div", { className: "ai-code" });
     pre.replaceWith(box);
-    const code = pre.textContent;
-    const wide = of.role && worthCode(code) ? el("c-iconbutton", { icon: "full", label: "Open beside", size: "small", className: "ai-wide", onclick: () => openBeside(wide.closest(".ai-page"), { title: titled("", nameOfChat(of.chat)), text: code, lang: langs.get(pre) ?? "", draw: () => el("pre", {}, el("code", { text: code })) }, wide) }) : null;
-    box.append(pre, ...(wide ? [wide] : []), el("c-iconbutton", { icon: "copy", label: "Copy code", size: "small", onclick: () => copies(code) }));
+    const code = pre.textContent, known = languageOf(langs.get(pre));
+    // once it is all there: coloured, and named
+    if (of.role) coloured(pre, known);
+    const wide = of.role && worthCode(code) ? el("c-iconbutton", { icon: "full", label: "Open beside", size: "small", className: "ai-wide", onclick: () => openBeside(wide.closest(".ai-page"), { title: titled("", nameOfChat(of.chat)), text: code, lang: langs.get(pre) ?? "", draw: () => coloured(el("pre", {}, el("code", { text: code })), known) }, wide) }) : null;
+    box.append(el("div", { className: "ai-code-head" }, el("span", { text: LANGUAGES[known]?.label ?? langs.get(pre) ?? "" }), ...(wide ? [wide] : []), el("c-iconbutton", { icon: "copy", label: "Copy code", size: "small", onclick: () => copies(code) })), pre);
   }
   return all;
 };
@@ -195,6 +200,18 @@ function composer(chatId, meta, project = null) {
         node = thumb;
       } else if (pages || got.cut) node.append(el("span", { className: "ai-cut", text: !pages ? "only its start" : got.of > pages.length ? `its first ${pages.length} pages, as pictures` : "as pictures" }));
     } catch (e) { node.remove(); fail(e); } finally { wait.delete(mine); node.classList.remove("busy"); changed(); }
+  };
+  // files dropped on the window: the app has them and gives them one by one
+  const KIND = { png: "png", jpg: "jpeg", jpeg: "jpeg", webp: "webp", gif: "gif", bmp: "bmp", avif: "avif" };
+  const dropped = async () => {
+    try {
+      for (let f; (f = await ask({ do: "dropped" })) && wrap.isConnected;) {
+        if (f.error) { fail(`${f.name}: ${f.error}`); continue; }
+        const kind = KIND[f.name.split(".").at(-1).toLowerCase()];
+        await add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: kind ? `image/${kind}` : "" }));
+      }
+      if (wrap.isConnected) box.focus();
+    } catch (e) { fail(e); }
   };
   fileIn.onchange = () => { [...fileIn.files].forEach(add); fileIn.value = ""; };
   // a picture copied elsewhere, a screenshot say
@@ -321,10 +338,15 @@ function composer(chatId, meta, project = null) {
       return true;
     } catch (e) { fail(e); return false; } finally { act.disabled = false; canSend(); }
   };
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    // Escape ends the answer being written, as the button does
+    const w = e.key === "Escape" && !e.isComposing && writing(chatId);
+    if (w) { e.preventDefault(); ask({ do: "stop", id: w.id }).catch(fail); }
+  });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
-  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), talkButton(box, { leads: true }), act);
+  bar.append(attach, seek, things, where.el, pace, el("span", { className: "ai-break" }), el("span", { className: "grow" }), talkButton(box, { leads: true }), act);
   const button = () => {
     where.refresh();
     memory.draw();
@@ -340,7 +362,8 @@ function composer(chatId, meta, project = null) {
   button();
   return {
     el: el("div", { className: "ai-foot-bar" }, refused, plan, memory.el, to, wrap),
-    button, send,
+    button, send, dropped,
+    over(on) { wrap.classList.toggle("over", on); },
     far(of) {
       if (of.chat !== (chatId ?? kept.chat) || !read.text) return;
       read.done = of.far === null;
@@ -380,6 +403,7 @@ function message(chat, c, r, comp, redraw, edit) {
         redraw();
         edit.now.focus();
       } }),
+      words(r).trim() ? el("c-iconbutton", { className: "ai-edit ai-copy", icon: "copy", label: "Copy", size: "small", onclick: () => copies(words(r)) }) : null,
       mayGo("memory") !== "off" && words(r).trim() ? el("c-iconbutton", { className: "ai-edit ai-keep", icon: "star", label: "Remember this", size: "small", onclick: () => writeLine({ text: words(r) }) }) : null);
   }
   const sib = siblings(c, r);
@@ -397,7 +421,7 @@ function message(chat, c, r, comp, redraw, edit) {
       sib.length > 1 ? el("span", { className: "ai-branch" },
         el("c-iconbutton", { icon: "back", label: "Previous answer", size: "small", disabled: at === 0, onclick: () => { if (at > 0) { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } } }),
         `${at + 1}/${sib.length}`,
-        el("c-iconbutton", { icon: "next", label: "Next answer", size: "small", disabled: at === sib.length - 1, onclick: () => { if (sib[at + 1]) { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } } })) : null,
+        el("c-iconbutton", { className: "ai-next", icon: "back", label: "Next answer", size: "small", disabled: at === sib.length - 1, onclick: () => { if (sib[at + 1]) { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } } })) : null,
       el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copies(words(r)) }),
       el("c-iconbutton", { icon: "again", label: "Answer again", size: "small", onclick: () => comp.send({ again: r }) }),
       wide,
@@ -416,26 +440,50 @@ function byDay(chats) {
 
 const chatTabs = (chats) => chats.map((c) => ({ key: c.id, label: c.title || "New chat" }));
 
+// on a phone the list is put away, and opened over the page
+let open = false;
+// the chats are looked for by their titles: what is typed stays while the page is drawn again
+let find = null;
 // beside every page of AI's: New chat, the projects, the chats, Settings
 export function sidebar(here, current, project = null) {
   const nav = (tabs, active, label, to) => {
     const n = el("c-sidenav", { tabs, active, label });
-    n.addEventListener("change", (e) => to(e.detail));
+    n.addEventListener("change", (e) => { open = false; to(e.detail); });
     return n;
   };
   const chats = ai.chats ?? [];
-  return el("aside", { className: "ai-side" },
+  find ??= el("c-search", { className: "ai-find", label: "Search titles", size: "small" });
+  const recents = el("div", { className: "ai-recents" });
+  const list = () => {
+    const q = (find.value ?? "").trim().toLowerCase(), hit = chats.filter((c) => (c.title || "New chat").toLowerCase().includes(q));
+    recents.replaceChildren(...byDay(hit).flatMap((g) => [el("h2", { text: g.label }), nav(chatTabs(g.chats), current ?? "", `Chats, ${g.label}`, (id) => { find.value = ""; go("ai", { chat: id }); })]),
+      ...(q && !hit.length ? [el("p", { className: "ai-none", text: "No chat has this in its title" })] : []));
+  };
+  find.oninput = list;
+  if (!chats.length) find.value = "";
+  list();
+  const show = el("c-iconbutton", { icon: open ? "x" : "menu", label: open ? "Close" : "Chats", onclick: () => {
+    open = !open;
+    side.classList.toggle("open", open);
+    show.update({ icon: open ? "x" : "menu", label: open ? "Close" : "Chats" });
+  } });
+  const side = el("aside", { className: `ai-side${open ? " open" : ""}` },
+    el("div", { className: "ai-top" }, show, el("span", { className: "grow" }), el("c-iconbutton", { icon: "plus", label: "New chat", onclick: () => go("ai") })),
     nav([{ key: "new", label: "New chat", icon: "plus" }, ...(canAnswer() ? [{ key: "project", label: "New project", icon: "folder" }] : [])], here === "ai" && !current && !project ? "new" : "", "AI", (to) => { if (to === "new") { go("ai"); return; } ai.draw?.(); nameProject(); }),
     ai.projects.length ? el("div", { className: "ai-projects" }, el("h2", { text: "Projects" }), nav(ai.projects.map((p) => ({ key: p.id, label: p.name })), project ?? "", "Projects", (id) => go("ai", { project: id }))) : null,
-    el("div", { className: "ai-recents" }, ...byDay(chats).flatMap((g) => [el("h2", { text: g.label }), nav(chatTabs(g.chats), current ?? "", `Chats, ${g.label}`, (id) => go("ai", { chat: id }))])),
+    chats.length ? find : null, recents,
     nav([{ key: "settings", label: "Settings", icon: "gear" }], here === "settings" ? "settings" : "", "AI's settings", () => go("aiSettings")));
+  return side;
 }
+
+window.addEventListener("commonty-drop", (e) => ai.drop?.(e.detail));
 
 const aiScreen = {
   frame: "app",
   service: "AI",
   search: false,
   render(p) {
+    open = false;
     const chatId = p.chat ?? null;
     const projectId = chatId ? null : p.project ?? null;
     let inside = null;
@@ -491,9 +539,11 @@ const aiScreen = {
       }
       // the page is put together around the composer, which stays where it is: a
       // field taken out and put back loses its focus
+      const finding = find?.contains(document.activeElement);
       if (main.parentElement === page) page.querySelector(".ai-side")?.remove();
       else page.replaceChildren(main);
       page.prepend(sidebar("ai", chatId, projectId));
+      if (finding) find.focus();
       if (projectId) {
         if (inside) inside.refresh();
         else {
@@ -529,6 +579,7 @@ const aiScreen = {
     };
     ai.draw = redraw;
     ai.left = () => comp?.leave();
+    ai.drop = (what) => { if (what === "dropped") comp?.dropped(); comp?.over(what === true); };
     // the chat's own model is known before its composer is made
     const known = (!chatId || ai.opened.has(chatId)) && (!projectId || ai.project.has(projectId));
     if (known) redraw();
@@ -543,7 +594,7 @@ const aiScreen = {
     const shown = [...ai.project.keys()].at(-1);
     Promise.all([loadState(), loadChats().then(() => (shown && nameOf(shown) ? loadProject(shown) : null))]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
-  leave() { ai.told?.save(); ai.left?.(); ai.left = ai.draw = null; sendNow(); },
+  leave() { ai.told?.save(); ai.left?.(); ai.left = ai.draw = ai.drop = null; sendNow(); },
 };
 
 // the project a chat is in: from its next question on

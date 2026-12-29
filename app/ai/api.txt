@@ -84,8 +84,10 @@ crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
 crate::endpoint: pub struct Running
 crate::endpoint: pub struct Running :: pub port: u16
 crate::files: impl Words
+crate::files: impl commonty_app_device::sitting::OfSitting for Dropped
 crate::files: pub const MOST_FILE: usize
 crate::files: pub const MOST_WORDS: usize
+crate::files: pub fn dropped(d: &Device, paths: Vec<PathBuf>)
 crate::files: pub fn free(name: &str, had: impl Fn(&str) -> bool) -> String
 crate::files: pub fn keep(d: &Device, action: &Value) -> Result<Value, String>
 crate::files: pub fn read(action: &Value) -> Result<Value, String>
