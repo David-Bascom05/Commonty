@@ -54,7 +54,7 @@ const APP = `(() => {
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: window.__said ?? "On the way", by: "ann", name: "Ann", at: now - 9e4, edited: true, mine: true, reactions: [{ emoji: "🎉", names: ["Bo"], mine: false }], answers: [{ id: "a", reactions: [{ emoji: "👍", names: ["Ann"], mine: true }], text: window.__said ?? "From when on?", by: "bo", name: "Bo", at: now - 8e4, mine: false }, { id: "b", text: "Monday", by: "ann", name: "Ann", at: now - 7e4, mine: true }] }, { id: "v", health: "atRisk", text: "The van is late", by: "bo", name: "Bo", at: now - 3e5, answers: [] }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, started: 1, carried: 0, people: [["ann", 1, 3], ["bo", 1, 2], [null, 0, 1]] }]), today: day(0) }),
-      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
+      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, kind: "comments", what: "comment", teamName: "House", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false, status: { name: "Todo", kind: "unstarted" } }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
@@ -605,12 +605,21 @@ async function beside(p, width) {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
-    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false, status: { name: "In progress", kind: "started" } });
+    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", kind: what, teamName: "House", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false, status: { name: "In progress", kind: "started" } });
     window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
     m.go("projects", { place: { kind: "inbox" } }); await wait(300);
     no("an issue has a row for each thing said of it", document.querySelectorAll('.pj-note-row[title*="HM-9"]').length === 1 && $('.pj-note-row[data-note="a"] .more')?.textContent === "2");
     no("a row does not show how the issue stands", $('.pj-note-row[data-note="a"] .pj-dot.k-started') && $(".pj-due-row .pj-dot"));
     no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
+    { const mid = [...$(".pj-inbox > .pj-bar").children].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).map((r) => r.top + r.height / 2); no("the inbox's head takes two lines", Math.max(...mid) - Math.min(...mid) < 12); }
+    // filtered as a list is: by what was said, and what is done is done to that
+    const pick = async (t) => { const o = [...document.querySelectorAll(".c-picker [role=option]")].find((x) => x.textContent.trim() === t); o?.click(); await wait(350); return Boolean(o); };
+    await key("f"); no("the inbox has no filter", await pick("Type") && await pick("Mentions")); await key("Escape"); await wait(200);
+    const ids = () => [...document.querySelectorAll(".pj-note-row[data-note]")].map((r) => r.dataset.note).join();
+    no("the filter does not keep to mentions", ids() === "b" && !$(".pj-due-row") && $(".pj-by .v")?.textContent === "Mentions");
+    no("the inbox's filter is not kept", window.__sent.some((a) => a.do === "shape" && a.place === "inbox" && a.shape.filter === "type:mentioned"));
+    $(".pj-inbox .all-read button")?.click(); await wait(200); no("all read reads what the filter hides", sent("read", "b"));
+    $(".pj-chips-clear button")?.click(); await wait(300); no("Clear does not bring all back", ids() === "a,n" && $(".pj-due-row"));
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
     no("what is opened is not read", sent("read", "a,b"));

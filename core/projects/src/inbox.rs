@@ -446,7 +446,8 @@ impl Workspace {
                 if self.personal.settings.decide(NoteKind::Due, &e.team.id, i.project.as_deref(), Some(&i.id)) == Reach::Off {
                     continue;
                 }
-                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today, "status": self.standing(t, &i),
+                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today, "status": self.standing(t, &i), "teamName": e.team.settings().name,
+                                       "projectName": i.project.as_ref().and_then(|p| e.team.projects().into_iter().find(|x| &x.id == p)).map(|p| p.name),
                                        "popup": self.personal.settings.reach_of(NoteKind::Due) == Reach::Popup })));
             }
         }

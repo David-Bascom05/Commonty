@@ -6,7 +6,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { nearDay, statusMark } from "./symbols.js";
+import { markOfStatus, nearDay, projectIcon, statusMark } from "./symbols.js";
+import { has } from "./filters.js";
 import { invoke, refresh, settingsWrite, status, when } from "../../app.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
 import { act, addLine, choice, seg } from "./parts.js";
@@ -52,7 +53,8 @@ const SAID = ["comment", "mentioned", "update", "answered"];
 const shown = () => (showArchived ? archivedAns : inboxAns);
 // the issues the inbox leads to, each once, as they stand in it
 export function issues() {
-  return [...new Set([...(showArchived ? [] : alarmsAns?.alarms ?? []), ...(shown()?.notes ?? [])].map((x) => x.issue).filter(Boolean))];
+  const { alarms, notes } = listed();
+  return [...new Set([...alarms, ...notes].map((x) => x.issue).filter(Boolean))];
 }
 const notesOf = (issue) => (shown()?.notes ?? []).filter((n) => n.issue === issue);
 
@@ -93,7 +95,7 @@ export function seen(issue) {
 
 // a key, for all that is said of the open issue
 export function does(action) {
-  const notes = notesOf(ctx.open());
+  const notes = listed().notes.filter((n) => n.issue === ctx.open());
   if (!notes.length) return;
   if (action === "snooze") snooze(notes);
   else if (action === "archive" && showArchived) noteDo(notes, "unarchive");
@@ -112,6 +114,28 @@ function snooze(notes) {
 }
 
 const small = (cls, name, label, onclick) => el("c-iconbutton", { className: cls, icon: name, label, size: "small", onclick });
+
+// ---- the inbox's filter ----
+
+// what it is filtered by that a list of issues is not
+export const OWN = ["type", "team"];
+const TYPES = [["assigned", "Assigned", "person"], ["mentioned", "Mentions", "at"], ["comments", "Comments", "comment"], ["status", "Status changes", "status-started"], ["subIssues", "Sub-issues", "branch"],
+  ["dates", "Moved dates", "calendar"], ["blocker", "No longer blocked", "blocked"], ["updates", "Project updates", "repo"], ["triage", "Triage", "inbox"], ["due", "Due soon", "clock"]];
+export function fields() {
+  const ms = ctx.teams(), once = (all) => [...new Map(all.map((x) => [x[0].toLowerCase(), x])).values()];
+  return [
+    { key: "type", icon: "bell", name: "Type", values: TYPES },
+    { key: "status", icon: "status-started", name: "Status", values: [["open", "Any open", "status-todo"], ["closed", "Any closed", "status-done"], ...once(ms.flatMap((m) => m.statuses.map((x) => [x.name, x.name, () => markOfStatus(m, x)])))] },
+    { key: "project", icon: "repo", name: "Project", values: [["none", "No project", "minus"], ...once(ms.flatMap((m) => m.projects.map((p) => [p.name, p.name, projectIcon(p)])))] },
+    { key: "team", icon: "team", name: "Team", values: once(ms.map((m) => [m.name, m.name, "team"])) },
+  ];
+}
+function fits(n, list) {
+  const closed = ["completed", "cancelled"].includes(n.status?.kind);
+  const is = { type: [n.kind ?? "due"], team: [n.teamName], project: [n.projectName ?? "none"], status: n.status ? [n.status.name, closed ? "closed" : "open"] : [] };
+  return list.every((t) => !is[t.key] || is[t.key].some((v) => v && has(t, v)) !== t.not);
+}
+const listed = () => { const list = ctx.filter.terms(); return { list, notes: (shown()?.notes ?? []).filter((n) => fits(n, list)), alarms: showArchived ? [] : (alarmsAns?.alarms ?? []).filter((a) => fits(a, list)) }; };
 
 // how an issue stands, as its list shows it
 const stand = (s) => { if (!s) return null; const i = statusMark(s.kind, s.later); i.classList.add("stand"); return el("span", { className: "standing", title: s.name, role: "img", ariaLabel: s.name }, i); };
@@ -154,22 +178,28 @@ function drawInbox() {
   const bar = el("div", { className: "pj-bar" },
     el("h1", { className: "pj-title", text: "Inbox" }),
     seg("Which", [[false, "Inbox"], [true, "Archived"]], showArchived, (v) => { showArchived = v; ctx.moveTo({ kind: "inbox" }); }),
-    el("span", { className: "pj-grow" }),
+    el("span", { className: "pj-grow" }), ctx.filter.button(),
     showArchived ? null : small("all-read", "read", "Mark all read", async () => {
+      // those the filter shows, and no others
+      const { list, notes } = listed();
+      if (list.length) { const left = notes.filter((n) => !n.read); if (left.length) noteDo(left, "read"); return; }
       if (inboxAns) { inboxAns.notes.forEach((n) => { n.read = true; }); inboxAns.unread = 0; ctx.draw(); }
       try { inboxAns = await ctx.ask({ do: "readAll" }); } catch (e) { ctx.fail(e); }
       ctx.draw();
     }),
     small("set", "gear", "Notification settings", () => ctx.moveTo({ kind: "notify" })));
   const box = el("div", { className: "pj-listwrap pj-inbox" }, bar);
+  if (ctx.filter.terms().length) bar.append(ctx.filter.chips(ctx.filter.terms()));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
-  const rows = rowsOf(ans.notes);
-  const alarms = showArchived ? [] : alarmsAns?.alarms ?? [];
+  const { list: by, notes, alarms } = listed(), rows = rowsOf(notes);
   const list = el("div", { className: "pj-list", role: "grid", ariaLabel: "Notifications" });
   const head = (name, n) => el("div", { className: "pj-group", role: "rowgroup" }, el("span", { className: "name", text: name }), el("span", { className: "n", text: String(n) }));
-  if (alarms.length) list.append(head("Due soon", alarms.length), ...alarms.map(dueRow), head("Notifications", rows.length));
+  if (alarms.length) list.append(head("Due soon", alarms.length), ...alarms.map(dueRow), ...(rows.length || !by.length ? [head("Notifications", rows.length)] : []));
   list.append(...rows.map(noteRow));
-  if (!ans.notes.length) list.append(el("div", { className: "pj-none", text: showArchived ? "Nothing archived" : "Nothing new" }));
+  if (by.length && !rows.length && !alarms.length) {
+    import("../../kit/empty.js");
+    list.append(el("c-empty", { icon: "filter", title: "Nothing matches the filter", action: el("c-button", { label: "Clear filter", variant: "secondary", onclick: () => ctx.filter.clear() }) }));
+  } else if (!rows.length && !by.length) list.append(el("div", { className: "pj-none", text: showArchived ? "Nothing archived" : "Nothing new" }));
   box.append(list);
   return box;
 }

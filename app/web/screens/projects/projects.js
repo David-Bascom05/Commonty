@@ -76,6 +76,7 @@ function shape(p = place) {
     const v = p.view && home?.teams.find((t) => t.id === p.team)?.views.find((x) => x.id === p.view);
     shapes.set(k, v
       ? shapeOf(v)
+      : p.kind === "inbox" ? { layout: "list", group: "none", lanes: "", order: "newest", filter: "", hide: ["snoozed"] }
       : { layout: p.scope === "cycle" ? "board" : "list", group: p.scope === "deleted" ? "none" : "status", lanes: "", order: p.scope === "deleted" ? "updated" : "manual", filter: "", hide: [] });
   }
   return shapes.get(k);
@@ -84,12 +85,14 @@ function shape(p = place) {
 // How a list was last shown is remembered in the person's own file, wherever
 // it was chosen; a saved view is as it was saved. A choice made elsewhere is
 // taken when its page is next opened, never under the reader's eyes
+// (the inbox beside an issue opened from it is the inbox)
+const listAt = (p = place) => (p.kind === "issue" && p.from?.kind === "inbox" ? { kind: "inbox" } : p);
 const kept = new Map(); // place -> [the time of what is stored, as it is stored]
-const keptBy = (p) => (["list", "mine", "project", "projects"].includes(p.kind) && !p.view ? [p.kind, p.team, p.scope, p.project, p.cycle, p.by].filter(Boolean).join(" ") : null);
+const keptBy = (p) => (["list", "mine", "project", "projects", "inbox"].includes(p.kind) && !p.view ? [p.kind, p.team, p.scope, p.project, p.cycle, p.by].filter(Boolean).join(" ") : null);
 function keepShape() {
-  const by = keptBy(place);
+  const at = listAt(), by = keptBy(at);
   if (!by || !home) return;
-  const now = JSON.stringify({ ...shape(), folded: foldsOf(place) });
+  const now = JSON.stringify({ ...shape(at), folded: foldsOf(at) });
   if (!kept.has(by)) kept.set(by, [0, now]);
   if (kept.get(by)[1] === now) return;
   // until it is answered, no older one takes its place
@@ -98,7 +101,8 @@ function keepShape() {
   const s = JSON.parse(now);
   ask({ do: "shape", place: by, shape: s }).then((a) => { mine[0] = a.at; if (home?.shapes) home.shapes[by] = [a.at, s]; }, (e) => { mine[0] = 0; fail(e); });
 }
-function takeShape(p) {
+function takeShape(to) {
+  const p = listAt(to);
   const by = keptBy(p), [at, s] = home?.shapes?.[by] ?? [];
   if (!s || at <= (kept.get(by)?.[0] ?? 0)) return;
   const now = shape(p);
@@ -219,7 +223,8 @@ function sayBroken(main) {
 // ---- the screen ----
 
 const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, face: (name) => face(name), open: () => (besideInbox() ? place.id : null), has: () => home?.links ?? {} };
-inbox.init(kit);
+inbox.init({ ...kit, teams: () => (home?.teams ?? []).map((t) => meta(t.id)).filter(Boolean),
+  filter: { terms: () => filterTerms(shape(listAt())), button: () => filterButtonOf(shape(listAt())), chips: (list) => filterChips(shape(listAt()), list), clear: () => setFilter(shape(listAt()), []) } });
 links.init({ ...kit, go, openSite });
 // an issue named in a text by its key: one that is held, or asked for
 lendTexts({
@@ -598,7 +603,7 @@ const shownBy = (label, value, options, on) => el("div", { className: "pj-select
 const GROUPS = [["status", "Status", "status-started"], ["assignee", "Assignee", "person"], ["priority", "Priority", "priority-high"], ["label", "Label", "label"], ["project", "Project", "repo"], ["milestone", "Milestone", "milestone"], ["cycle", "Cycle", "cycle"], ["none", "None", "minus"]];
 const ORDERS = [["manual", "Manual", "grip"], ["priority", "Priority", "priority-high"], ["updated", "Updated", "clock"], ["created", "Created", "plus"], ["due", "Due date", "calendar"], ["number", "Number", "list"], ["title", "Title", "text"]];
 
-const filterTerms = (s) => filters.terms(s.filter, fieldsHere().map((f) => f.name));
+const filterTerms = (s) => filters.terms(s.filter, listAt().kind === "inbox" ? inbox.OWN : fieldsHere().map((f) => f.name));
 
 function setFilter(s, list) {
   s.filter = filters.text(list);
@@ -615,6 +620,7 @@ const fieldsHere = () => teamsHere().flatMap((m) => m.fields ?? []);
 // [text, words, mark], the mark an icon's name or what makes one. `one`: a value
 // takes the last one's place
 function filterFields() {
+  if (listAt().kind === "inbox") return inbox.fields().filter((f) => f.values.length > 1);
   const ms = teamsHere();
   // the same name in two teams is one value: the text names, not ids
   const names = (key, mark) => [...new Map(ms.flatMap((m) => m[key] ?? []).map((x) => [x.name.toLowerCase(), [x.name, x.name, typeof mark === "function" ? () => mark(x) : mark]])).values()];
@@ -641,6 +647,7 @@ function filterFields() {
 // the symbol the lists of a filter open beside, or the values pressed: found
 // again in the bar drawn anew behind them
 const filterButton = () => root.querySelector(".pj-filter-by");
+const filterButtonOf = (s) => el("c-iconbutton", { className: "pj-filter-by", icon: "filter", label: "Filter (F)", size: "small", variant: "edge", onclick: () => filterMenu(s) });
 function filterMenu(s) {
   const fields = filterFields();
   openList(filterButton, { label: "Filter by", items: fields.map((f, i) => ({ value: i, label: f.name, icon: f.icon })), onpick: (i) => filterValues(s, fields[i]) });
@@ -714,7 +721,7 @@ function toolbar(s, triage) {
       if (e.key === "Escape") find.blur();
     } });
   const bar = el("div", { className: "pj-bar" },
-    backTo(), el("h1", { className: "pj-title", text: title(), title: title() }), which(s), el("c-iconbutton", { className: "pj-filter-by", icon: "filter", label: "Filter (F)", size: "small", variant: "edge", onclick: () => filterMenu(s) }), find);
+    backTo(), el("h1", { className: "pj-title", text: title(), title: title() }), which(s), filterButtonOf(s), find);
   if (list.length > words.length) bar.append(filterChips(s, list));
   if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
     bar.append(seg("Layout", [["list", "List", "list"], ["board", "Board", "board"], ["calendar", "Calendar", "calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }, "pj-layout"));
@@ -1416,7 +1423,7 @@ function onKey(e) {
     a: () => setByKey("Assignee"), i: () => toMe(targets()), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
     m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])),
-    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
+    f: () => filterButton() && filterMenu(shape(listAt())), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
   if (!act) return;
@@ -2735,7 +2742,7 @@ function find(text, first) {
       { name: "Projects", typed: true, items: teams.flatMap((t) => (meta(t.id)?.projects ?? []).map((p) => foundProject(p, meta(t.id)))) },
       { name: "Views", typed: true, items: teams.flatMap((t) => t.views.map((v) => ({ label: v.name, sub: t.name, mark: () => icon("filter", 16), run: () => moveTo({ kind: "list", team: t.id, scope: "", view: v.id }) }))) },
       { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id), undefined, "trash")] : []), c("New issue", () => createIssue(), "C", "plus"),
-        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F", "filter"), c("Display", () => openDisplay(), "Shift V", "sliders")] : []), c("Undo", () => undoLast(), "Ctrl Z", "undo"), c("Do again", () => undoLast(true), "Ctrl Shift Z", "redo"),
+        ...(filterButton() ? [c("Filter", () => filterMenu(shape(listAt())), "F", "filter")] : []), ...(root.querySelector(".pj-filter") ? [c("Display", () => openDisplay(), "Shift V", "sliders")] : []), c("Undo", () => undoLast(), "Ctrl Z", "undo"), c("Do again", () => undoLast(true), "Ctrl Shift Z", "redo"),
         c("New team", () => newTeam(), undefined, "plus"), ...(place.team ? [c("New project", () => newProject(), undefined, "plus")] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }), undefined, "upload")), c("Keys", keyList, "?", "key")] },
       { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I", "inbox"), to("My issues", { kind: "mine" }, "G then M", "person"), to("Roadmap", { kind: "roadmap" }, "G then R", "calendar"), to("Initiatives", { kind: "initiatives" }, undefined, "globe"),
         ...teams.flatMap((t) => [["triage", "inbox", "list", "triage"], ["issues", "issue", "list", ""], ["projects", "repo", "projects"], ["cycles", "cycle", "cycles"], ["Gantt", "gantt", "gantt"], ["time and money", "clock", "time"], ["reports", "chart", "reports"], ["deleted issues", "trash", "list", "deleted"]]
