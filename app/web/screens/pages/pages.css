@@ -66,7 +66,7 @@
 .pages-screen .psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
 .pages-screen .phit { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
 .pages-screen .phow { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-.pages-screen .phit .when { flex: none; margin-left: auto; font-size: 13px; color: var(--ink-4); }
+.pages-screen .phit .when { flex: none; margin-left: auto; font-size: var(--t-sm); color: var(--ink-4); }
 .pages-screen .phit:hover { background: var(--panel); }
 .pages-screen .phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pages-screen .phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
