@@ -56,6 +56,7 @@ crate::book: impl Book :: pub fn said(&self, sheet: usize, row: u32, column: u32
 crate::book: impl Book :: pub fn set(&mut self, sheet: usize, cells: &[(u32, u32, String)], order: Order, now: f64) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn sheet(&self, name: &str) -> Option<usize>
 crate::book: impl Book :: pub fn sheet_name(&self, sheet: usize) -> &str
+crate::book: impl Book :: pub fn shown(&self) -> Changed
 crate::book: impl Book :: pub fn undo(&mut self) -> Changed
 crate::book: impl Book :: pub fn unsaved(&self) -> bool
 crate::book: impl Book :: pub fn value(&self, sheet: usize, row: u32, column: u32) -> Value

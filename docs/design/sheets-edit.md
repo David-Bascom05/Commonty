@@ -58,11 +58,38 @@ a file is shown is previews.md's.
 - Words are found on one sheet, or among the cells chosen, and others put in their
   place, one by one or all at once: **Find and replace** or Ctrl+F.
 - Undo and Redo, as far back as it was opened, over a save too.
-- Nothing is written before Save. Leaving with changes asks first.
+- The file is written by Save alone. Leaving it with changes asks first; a lock,
+  Close and Quit don't, since what is not saved comes back (below).
 - A cell that can't be changed says why: the sheet is protected, it belongs to
   a formula over several cells, a pivot table or the headings of a table.
 - A file that can't be changed opens to read as before: signed, with a
   password, damaged, more than 64 MB or two million cells.
+
+## Not saved yet
+
+What is done and not saved is on this device's disk, sealed, before the change is
+answered, and a cell half typed after 0.4 s or when the app ends (`app/files/src/kept.rs`,
+over core's `saves(app).keep_here`, layers.md). When the file is opened next it is
+there again, not saved, and Undo goes back over it.
+
+- Kept are the steps, as the window asked them, not the file: a file may be
+  64 MB, and is changed with every key. They are done again on the version they
+  were made on, so each comes to what it came to. What is in a line that is kept
+  stays readable by every later version: a new field has a default
+  (`what_the_first_version_kept_is_still_read`).
+- They stay on this device and are not sent as Pages' and Projects' texts are: a
+  file with changes nobody saved on two devices would be two files at once, and
+  Excel keeps them on the one computer too.
+- If the file was changed elsewhere meanwhile, Save keeps both versions. If the version they
+  were made on can't be had any more, those since the last save are done on the
+  file as it is, which is said.
+- Save, Discard and Undo back to what is saved let go of them; a file closed does not.
+- One that is damaged is put beside itself, not deleted, and it is said.
+- They are kept by the name and version the file was opened as, and found by
+  following it from there: a file renamed since brings them along, and another
+  file under its old name does not get them.
+- A disk that is full takes no change back: it is said that it can't be kept,
+  and the end of the app is asked about again.
 
 ## Results
 
@@ -267,6 +294,10 @@ as any other.
 | a formula fetches or tells something: `WEBSERVICE`, another file | no such function is known, or can be typed though the file has it; no other file is read | `a_formula_excel_would_not_take_is_refused_and_changes_nothing`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | a hostile file: endless tags, a package that swells, cells out of order, a formula in formulas without end | the package is read with limits, no outside names, no entities; two million cells; formulas nest 100 deep; safe Rust | `a_damaged_or_hostile_file_is_refused` |
 | another cell is changed than the one seen: the file was replaced since it was drawn, or two sheets have one name | the bytes changed must have the sum of the bytes shown; a sheet is named, and two of one name refuse the file | `what_another_device_saved_meanwhile_is_kept_beside_it` (app/files) |
+| what is typed is lost: the app is killed, the computer goes off, a lock, an update | it is on the disk before it is answered, each part written whole or not at all | `what_was_typed_outlives_an_app_that_is_killed`, `half_a_cell_every_step_and_undo_come_back`, `a_lock_keeps_it_and_letting_go_does_not` |
+| what was kept is done to another file than the one it was done to | the version is kept with it, and it is done on that one | `a_file_changed_meanwhile_is_kept_beside_it`, `saved_as_the_app_ended_it_is_not_saved_twice`, `undone_past_a_save_it_comes_back_so`, `a_renamed_file_brings_it_along_and_another_does_not_get_it` |
+| part of it is lost in silence | how much there is stands in the first part; what is missing is said | `many_changes_go_into_parts_and_a_damaged_one_is_said`, `a_damaged_one_is_put_aside_and_the_file_still_opens` |
+| what is not saved can be read on the disk | sealed to the account's key as every save is, its name too | `a_lock_keeps_it_and_letting_go_does_not` |
 | another device's change is overwritten | saved beside it, both kept and said | the same |
 | the window writes somewhere else | it names a file only to open it; a save goes to that one | `a_lock_a_refusal_and_a_file_closed_write_nothing` |
 | the file is held after a lock | it is in the sitting's memory, which a lock drops | the same |

@@ -126,14 +126,27 @@ pub fn files(action: &Value) -> Result<Value, String> {
         // changed by the same code as the person's own (app/files/src/sheets.rs); a save goes nowhere
         "sheet" => {
             use commonty_app_device::files::Sheet;
-            static BOOK: Mutex<Option<commonty_sheets::Book>> = Mutex::new(None);
-            let mut book = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            // the book, the session it is open in, and what is half typed in it: what is not saved stays, as Files keeps it
+            static BOOK: Mutex<(Option<commonty_sheets::Book>, u64, Value)> = Mutex::new((None, 0, Value::Null));
+            let mut held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
             let ask: Sheet = serde_json::from_value(action["ask"].clone()).map_err(|e| e.to_string())?;
             let (file, no) = (include_bytes!("walk_files/budget.xlsx"), "This spreadsheet is not open.");
+            let (book, session, typing) = &mut *held;
+            let kept = book.as_ref().is_some_and(|b| b.unsaved()) || !typing.is_null();
             match &ask {
-                Sheet::Open { sum, .. } if *sum == commonty_sheets::sum(file) => { *book = Some(commonty_sheets::Book::open(file.to_vec()).map_err(|e| e.0)?); Ok(json!({ "session": 1 })) }
+                Sheet::Kept { .. } => Ok(json!(kept)),
+                Sheet::Open { sum, .. } if *sum == commonty_sheets::sum(file) => {
+                    *session += 1;
+                    if !kept { *book = Some(commonty_sheets::Book::open(file.to_vec()).map_err(|e| e.0)?); }
+                    Ok(json!({ "session": *session, "back": if kept { commonty_app_files::back(book.as_ref().ok_or(no)?, typing.clone()) } else { Value::Null } }))
+                }
                 Sheet::Open { .. } => Err("another file".into()),
-                Sheet::Close { .. } => { *book = None; Ok(Value::Null) }
+                Sheet::Typing { sheet, row, column, text, .. } => {
+                    *typing = text.as_ref().map_or(Value::Null, |t| json!({ "sheet": sheet, "row": row, "column": column, "text": t }));
+                    Ok(json!({ "unkept": null }))
+                }
+                Sheet::Discard { .. } => { (*book, *typing) = (None, Value::Null); Ok(Value::Null) }
+                Sheet::Close { session: of } => { if !kept && of == session { *book = None; } Ok(Value::Null) }
                 Sheet::Save { .. } => { let b = book.as_mut().ok_or(no)?; b.save().map_err(|e| e.0)?; let at = b.mark(); b.kept(at); Ok(json!({ "beside": false })) }
                 _ => commonty_app_files::of_book(book.as_mut().ok_or(no)?, &ask),
             }

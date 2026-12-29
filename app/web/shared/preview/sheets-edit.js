@@ -1,6 +1,7 @@
 // Cells changed in a spreadsheet shown (sheets.js): one is chosen by a press or
 // the arrows, typed in where it stands or in the line above, and goes to the app,
-// which holds the file (docs/design/sheets-edit.md). Nothing is written before Save.
+// which holds the file (docs/design/sheets-edit.md). The file is written by Save alone;
+// what is not saved, a cell half typed too, the app keeps on this device till then.
 "use strict";
 
 import { el } from "../../kit/dom.js";
@@ -98,6 +99,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   // while rows or columns may come or go no cell is typed in: it could be another by then. `sent`: files given to the worker, `laid` the one drawn
   let shifts = 0, sent = 0, laid = 0, refused = 0;
   const moving = () => shifts > 0 || laid < sent;
+  // `written`: what the app has of the cell being typed in, null: nothing; `unkept`: why it can't keep what is
+  // not saved; `back`: what it kept when the file was open last; `drawn_now`: told when a sheet is laid out
+  let written = null, halfway = 0, unkept = null, back = null, asked_back = false, gone = false, drawn_now = null;
   let taken = null; // copied here: { text, rows, columns }; the app holds the cells themselves
 
   const icon = (label, sign, f) => el("c-iconbutton", { label, icon: sign, onclick: f, disabled: true });
@@ -291,6 +295,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     undoes.disabled = !state.undo || !!now;
     redoes.disabled = !state.redo || !!now;
     saves.disabled = !(state.unsaved || (now && typed() !== now.was)) || busy > 0;
+    if (now && !halfway && typed() !== (written ?? now.was)) halfway = setTimeout(keeps, 400);
   }
 
   // one after the other, as they were asked
@@ -298,16 +303,73 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   const turn = (f) => { busy++; buttons(); last = last.then(f).catch((e) => { if (!ended) tell(e); }).finally(() => { busy--; if (!ended) buttons(); }); return last; };
   const summing = () => new Promise((got) => { summed = got; ask({ sum: true }); });
   async function opened() {
-    session ??= (async () => (await of.edit({ do: "open", sum: await summing() })).session)();
+    session ??= (async () => { const out = await of.edit({ do: "open", sum: await summing() }); back = out.back; return out.session; })();
     const id = await session;
     if (ended) throw new Error("closed");
     return id;
   }
   async function asks(what) { const session = await opened(); return of.edit({ ...what, session }); }
 
+  // a cell half typed goes to the app too, which keeps it on this device
+  function keeps() {
+    clearTimeout(halfway);
+    halfway = 0;
+    if (!now) return;
+    const text = typed(), { r, c } = at, sheet = view.name(), mine = now;
+    last = last.then(async () => {
+      if (ended || now !== mine) return;
+      const out = await asks({ do: "typing", sheet, row: r, column: c, text });
+      if (now === mine) written = text;
+      lets(out);
+    }).catch((e) => { if (!ended) lets({ unkept: String(e.message ?? e) }); });
+  }
+  // it is in the cell by now, or let go
+  function kept_no_more() {
+    clearTimeout(halfway);
+    halfway = 0;
+    if (written === null) return;
+    written = null;
+    last = last.then(() => (ended ? null : asks({ do: "typing", sheet: view.name(), row: 0, column: 0, text: null }))).catch((e) => console.warn("sheets:", String(e)));
+  }
+  function lets(out) {
+    const was = unkept;
+    unkept = out.unkept ?? null;
+    if (Boolean(unkept) !== Boolean(was)) note_stale();
+  }
+  // what was not saved when the file was open last is here again
+  function restore() {
+    shifts++;
+    turn(async () => {
+      try {
+        if (!(await of.edit({ do: "kept" }))) return;
+        await opened();
+        if (!back) return;
+        const { typing, ...out } = back, sheets = view.names();
+        if (out.file) { const laid_out = new Promise((got) => { drawn_now = got; }); heard(out, false); await laid_out; } else { state = out; unkept = out.unkept ?? null; }
+        if (out.unsaved || typing || out.short) {
+          tells = out.short && !out.unsaved && !typing ? "What you did here last time could not be brought back." : out.short ? "Not all of what you did here last time could be brought back. What could is not saved yet." : out.moved ? "This file has changed since. What you did here last time is put into it as it is now, and not saved yet. Look it over first."
+            : out.beside ? "What you did here last time is back, and not saved yet. This file was changed elsewhere since: Save keeps both versions." : "What you did here last time is back, and not saved yet.";
+          note_stale();
+        }
+        if (!typing || ended || !sheets.includes(typing.sheet)) return;
+        if (view.name() !== typing.sheet) { const there = new Promise((got) => { drawn_now = got; }); view.go(typing.sheet); await there; }
+        const { sheet, row: r, column: c, text } = typing, got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, now: moment() });
+        if (ended || got.fixed || view.name() !== sheet) return;
+        choose(r, c);
+        asked++;
+        known = { key: `${sheet} ${r} ${c}`, text: got.text, fixed: null };
+        line.readOnly = false;
+        written = text;
+        shifts--;
+        try { begin(text, false); } finally { shifts++; }
+      } finally { shifts--; }
+    });
+  }
+  let tells = "";
   function heard(out, go, area) {
     if (ended) return;
     state = out;
+    unkept = out.unkept ?? null;
     // rows and columns came or went: the cells it was kept to may be others by now
     if (!finder.hidden) { if (out.file && within) unseek(false); else { clearTimeout(soon); soon = setTimeout(search, 250); } }
     if (out.file) {
@@ -328,7 +390,10 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   function note_stale() {
     const kept = state.kept ?? 0, none = state.stale - kept;
-    if (state.stale) note(`${none ? `${results(none)} not worked out here, shown as “?”. ` : ""}${kept ? `${results(kept)} not worked out here, shown in gray as last saved. ` : ""}Excel works ${state.stale === 1 ? "it" : "them"} out when it opens the file.`);
+    const says = [unkept ? `If the app closes now, what is not saved is lost: ${unkept.replace(/[.\s]*$/, ".")}` : "", tells,
+      none ? `${results(none)} not worked out here, shown as “?”.` : "", kept ? `${results(kept)} not worked out here, shown in gray as last saved.` : "",
+      state.stale ? `Excel works ${state.stale === 1 ? "it" : "them"} out when it opens the file.` : ""].filter(Boolean);
+    if (says.length) note(says.join(" "));
     else said.replaceChildren();
   }
 
@@ -429,6 +494,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     view.redraw();
     if (document.activeElement === back || document.activeElement === document.body) over.focus({ preventScroll: true });
     if (keep && text !== was) set([[at.r, at.c, closed(text)]]); else line.value = known.text;
+    kept_no_more();
     grows();
     buttons();
   }
@@ -440,6 +506,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     const sheet = view.name(), shifting = ["lines", "sort", "filter", "size"].includes(what.do), so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
+    tells = "";
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
     const long = shifting ? setTimeout(() => { if (!ended) note(what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
@@ -577,7 +644,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     view.redraw();
     if (e && to.join() !== from.join()) changes({ do: "series", area: from, to, other: e.ctrlKey || e.metaKey });
   }
-  function step(way) { end(true); tell(null); shifts++; turn(async () => { try { heard(await asks({ do: way }), true); } finally { shifts--; } }); }
+  function step(way) { end(true); tells = ""; tell(null); shifts++; turn(async () => { try { heard(await asks({ do: way }), true); } finally { shifts--; } }); }
   function save() {
     end(true);
     turn(async () => {
@@ -585,6 +652,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       let out;
       try { out = await asks({ do: "save" }); } catch (e) { throw new Error(`Not saved. ${e.message ?? e}`); }
       state = { ...state, unsaved: false };
+      unkept = null;
+      tells = "";
       if (ended) return;
       if (out.beside) note("Another device changed this file too. Both versions are kept in Files."); else note_stale();
     });
@@ -734,7 +803,10 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   line.addEventListener("input", () => { grows(); buttons(); if (now?.point) view.redraw(); });
   cell.addEventListener("input", () => { line.value = cell.value; place(); grows(); buttons(); if (now?.point) view.redraw(); });
   for (const t of [line, cell]) t.addEventListener("blur", () => { if (now && (now.bar ? line : cell) === t && document.hasFocus()) end(true); });
-  root.holds = () => state.unsaved || Boolean(now && typed() !== now.was);
+  // with the app at its end, only what it could not keep
+  root.holds = (ending) => (ending ? Boolean(unkept) || busy > 0 || Boolean(now && typed() !== (written ?? now.was)) : state.unsaved || Boolean(now && typed() !== now.was));
+  root.flush = () => { if (now && typed() !== (written ?? now.was)) keeps(); return last; };
+  root.discard = () => { gone = true; };
 
   return {
     looks, bar, said, finder, cell, guide, place,
@@ -760,6 +832,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     /// a sheet is laid out
     laid(files) {
       laid = files;
+      if (!asked_back) { asked_back = true; restore(); }
+      drawn_now?.();
+      drawn_now = null;
       if (!finder.hidden) search();
       if (moving() || !then) return;
       const [r, c, r2, c2] = then;
@@ -771,6 +846,6 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     left() { end(true); hits = within = null; sought++; counts(); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; has = { style: -1, look: {} }; downs(); },
     /// not saved: the page is not to be given up for one slow answer
     holds: () => root.holds?.() ?? false,
-    leave() { ended = true; clearInterval(rolls); clearTimeout(soon); session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },
+    leave() { ended = true; clearInterval(rolls); clearTimeout(soon); clearTimeout(halfway); session?.then(async (id) => { await last; if (gone) await of.edit({ do: "discard", session: id }); await of.edit({ do: "close", session: id }); }).catch((e) => console.warn("sheets:", String(e))); },
   };
 }

@@ -484,38 +484,41 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub across: Option<String>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub bold: Option<bool>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub colour: Option<String>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub ground: Option<String>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub italic: Option<bool>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub numbers: Option<String>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub under: Option<bool>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub blank: bool
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
-crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub texts: Vec<String>
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Close { session: u64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Find { session: u64, sheet: String, what: String, case: bool, whole: bool, order: String, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Open { name: String, sum: u32 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Redo { session: u64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Save { session: u64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 }
-crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Undo { session: u64 }
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub across: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub bold: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub colour: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub ground: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub italic: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub numbers: Option<String>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Dress :: pub under: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub blank: bool
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
+crate::files: #[derive(Clone, Debug, Default, Deserialize, Serialize)] pub struct Keep :: pub texts: Vec<String>
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Close { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Discard { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Find { session: u64, sheet: String, what: String, case: bool, whole: bool, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Kept { name: String }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Open { name: String, sum: u32 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Redo { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Replace { session: u64, sheet: String, cells: Vec<(u32, u32)>, what: String, with: String, case: bool, whole: bool, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Save { session: u64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Series { session: u64, sheet: String, area: [u32; 4], to: Option<[u32; 4]>, other: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Typing { session: u64, sheet: String, row: u32, column: u32, text: Option<String> }
+crate::files: #[derive(Clone, Debug, Deserialize, Serialize)] pub enum Sheet :: Undo { session: u64 }
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub content: [u8; 32]
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub name: String
@@ -996,6 +999,7 @@ crate::saves: impl Folder :: pub fn waiting_seen(&self, ring: Option<&Ring>) -> 
 crate::saves: impl Kept
 crate::saves: impl Saves
 crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved>
+crate::saves: impl Saves :: pub fn let_go_here(&self, name: &str) -> Result<bool, String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
@@ -1003,6 +1007,7 @@ crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Res
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self) -> (usize, Option<String>)
+crate::saves: impl Saves :: pub fn set_aside_here(&self, name: &str) -> Result<(), String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Saves :: pub fn waiting_seen(&self) -> (Vec<Waiting>, bool)
 crate::saves: impl Stamp

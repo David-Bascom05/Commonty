@@ -84,11 +84,17 @@ pub enum Action {
 /// the one that was opened. `sheet` is a name of the file's; `order` how the
 /// region writes a day ("mdy", "dmy", "ymd"), `now` this moment here, in days
 /// from 1900 as Excel counts them; `area` is top, left, bottom and right
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Sheet {
     /// `sum`: of the bytes the page shows, which must be the ones changed
     Open { name: String, sum: u32 },
+    /// whether something done to this file on this device is not saved
+    Kept { name: String },
+    /// what is being typed in a cell, not in it yet; None: nothing is
+    Typing { session: u64, sheet: String, row: u32, column: u32, text: Option<String> },
+    /// the person let go of what is not saved
+    Discard { session: u64 },
     /// what stands in a cell as it is typed
     Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 },
     Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 },
@@ -124,7 +130,7 @@ pub enum Sheet {
 
 /// The cells wanted of a column filtered: those that read so, those with
 /// nothing in them, and days: year, month, day
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keep {
     pub texts: Vec<String>,
@@ -134,7 +140,7 @@ pub struct Keep {
 
 /// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
 /// or "right", and "" takes either off
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Dress {
     pub bold: Option<bool>,

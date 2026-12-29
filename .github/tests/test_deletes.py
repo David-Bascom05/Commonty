@@ -83,6 +83,8 @@ MAY = {
         "the exact versions this save let go, or the save given to storage": "give_one",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
         "a copy of it was set aside": "set_aside_damaged",
+        # (steps of an Excel file: app/files/src/kept.rs)
+        "what was kept for a crash is saved, undone or let go by the person": "let_go_here",
     },
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},

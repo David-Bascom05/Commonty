@@ -812,6 +812,10 @@ impl Book {
         let was = std::mem::replace(self, new);
         self.earlier.push(was);
     }
+    /// All of it as it stands, for a page that shows none of it yet
+    pub fn shown(&self) -> Changed {
+        self.whole(None)
+    }
     /// The first book held goes, but the last one
     pub(crate) fn forget(&mut self) -> bool {
         let more = self.earlier.len() > 1;
