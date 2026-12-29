@@ -1212,8 +1212,13 @@ For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_sr
 - Who wrote a comment, and who made a change in the history, is said by name: the
   device it came from is looked up in the names log, only where it is another's, and
   nothing is stored. With no answer from the users service it says "Someone else". A
-  comment's device is what the comment itself says, so the name is worth what the
-  people who can edit the page are; the history's comes from the change's own number.
+  comment names its device itself, and the change that brought it says which device it
+  really was. A comment, an emoji under it, a mention, a change and a deletion count only
+  where both are one account's in the names log, or, for a deletion, where it was the
+  page's owner; what somebody else put over a person's own leaves that as it was
+  (`pages_whose.rs`). A device taken off its account since is still that person's there.
+  Where one of the two is in no account known here the comment stays in sight, and nobody
+  is told of it.
 - Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
   the owner of a page can delete any comment on it. In a space nobody but the
   writer can. A thread whose last comment is deleted is shown no more.
@@ -1231,7 +1236,7 @@ For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_sr
   count once, and take each other's away. At most 20 different ones stand under an
   answer. One's own emoji cannot be used there yet: they are files of the page, and
   its comments are not looked through when unused files go. An older app keeps the
-  entries and shows none. As with a comment, the device is what the entry itself says.
+  entries and shows none. Whose it is is judged as for a comment.
 - "@" in a comment offers the people who can open the page: those it is shared with,
   or the members of its space; for a page nobody else has, no one. An answer has
   `people` beside its words, each name with that person's account, and only names

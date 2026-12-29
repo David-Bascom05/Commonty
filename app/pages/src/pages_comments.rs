@@ -17,7 +17,7 @@ const MAX_THREADS: usize = 5_000;
 // of the words a comment is about, what is kept to show and to look for
 const MAX_WORDS: usize = 300;
 // the answers that stand by themselves
-const ALONE: &str = "entries";
+pub(super) const ALONE: &str = "entries";
 
 /// A page's comments document: named from the page, the same on every device
 pub fn comments_id(page: &DocId) -> DocId {
@@ -27,7 +27,7 @@ pub fn comments_id(page: &DocId) -> DocId {
 
 // what people put under an answer: `<thread>/<answer>/<device>/<sign>`, each by itself, so an
 // older app keeps them and shows none
-const SIGNS: &str = "reactions";
+pub(super) const SIGNS: &str = "reactions";
 // different ones under one answer
 const MAX_SIGNS: usize = 20;
 const MAX_PEOPLE: usize = 50;
@@ -62,12 +62,19 @@ pub(crate) struct Named {
     pub at: u64,
 }
 
+// The engine writes nothing where the same stands already. Put there by somebody else it does not
+// count (pages_whose.rs), so it is written as this device's own
+fn write(d: &mut Doc, map: &str, key: &str, v: &Value) -> Result<(), commonty_pages_engine::Error> {
+    if d.entries(map).get(key) == Some(v) { d.put_entry(map, key, &Value::Null)?; }
+    d.put_entry(map, key, v)
+}
+
 // an answer's name: who wrote it and when
-fn name(r: &Value) -> Option<String> { Some(format!("{}-{}", r["device"].as_str()?, r["at"].as_u64()?)) }
+pub(super) fn name(r: &Value) -> Option<String> { Some(format!("{}-{}", r["device"].as_str()?, r["at"].as_u64()?)) }
 
 // the answers as they are now. What stands by itself has the last word: an older app writes
 // the thread as it read it
-fn answers(id: &str, t: &Value, alone: &BTreeMap<String, Value>) -> Vec<Value> {
+pub(super) fn answers(id: &str, t: &Value, alone: &BTreeMap<String, Value>) -> Vec<Value> {
     let mut all: Vec<Value> = t["replies"].as_array().into_iter().flatten().filter(|r| r.is_object()).cloned().collect();
     let from = format!("{id}/");
     let mut own: Vec<(&str, &Value)> = alone.range(from.clone()..).take_while(|(k, _)| k.starts_with(&from)).map(|(k, v)| (&k[from.len()..], v))
@@ -126,9 +133,9 @@ impl Pages {
             _ => None,
         };
         let (mine, owns) = (self.my_devices(), self.owns(&page));
+        // (only what is from who it says)
+        let whose::Counted { mut threads, alone, signs: put, .. } = self.counted(&page)?;
         let d = self.comments_doc(&page)?;
-        let mut threads = d.entries("threads");
-        let alone = d.entries(ALONE);
         let text = |a: &Value| -> Result<String, String> {
             let t = a["text"].as_str().ok_or("no text")?.trim().to_string();
             if t.is_empty() || t.len() > MAX_COMMENT { return Err("a comment is 1 to 10,000 characters".into()); }
@@ -160,7 +167,7 @@ impl Pages {
                 let under = format!("{id}/{}/", name(&all[one(&all)?]).ok_or("no name")?);
                 let sign = a["sign"].as_str().filter(|s| a_sign(s)).ok_or("not an emoji")?;
                 let on = a["on"].as_bool().unwrap_or(true);
-                let there: Vec<(String, Value)> = d.entries(SIGNS).range(under.clone()..).take_while(|(k, _)| k.starts_with(&under)).map(|(k, v)| (k[under.len()..].to_string(), v.clone())).collect();
+                let there: Vec<(String, Value)> = put.range(under.clone()..).take_while(|(k, _)| k.starts_with(&under)).map(|(k, v)| (k[under.len()..].to_string(), v.clone())).collect();
                 let has = |mine_only: bool| there.iter().filter(|(_, v)| v["gone"] != true).filter_map(|(k, _)| k.split_once('/')).filter(|(who, _)| !mine_only || mine.contains(*who)).collect::<Vec<_>>();
                 let puts: Vec<(String, Value)> = if on {
                     if has(true).iter().any(|(_, s)| *s == sign) { return Ok(json!({ "ok": true })); }
@@ -171,7 +178,7 @@ impl Pages {
                     // from whichever of the person's devices it came
                     has(true).into_iter().filter(|(_, s)| *s == sign).map(|(who, s)| (format!("{under}{who}/{s}"), json!({ "gone": true }))).collect()
                 };
-                for (k, v) in &puts { d.put_entry(SIGNS, k, v).map_err(err)?; }
+                for (k, v) in &puts { write(d, SIGNS, k, v).map_err(err)?; }
                 self.touched.push(comments_id(&pid));
                 return Ok(json!({ "ok": true }));
             }
@@ -181,7 +188,7 @@ impl Pages {
                     // (two within a millisecond have two names)
                     let last = all.iter().filter(|r| r["device"] == device).filter_map(|r| r["at"].as_u64()).max();
                     let r = with_people(json!({ "device": device, "at": now_ms().max(last.map_or(0, |l| l + 1)), "text": text(a)? }));
-                    d.put_entry(ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &r).map_err(err)?;
+                    write(d, ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &r).map_err(err)?;
                     all.push(r);
                 }
                 Some("comment_edit") => {
@@ -193,13 +200,13 @@ impl Pages {
                     r["text"] = json!(text);
                     r["edited"] = json!(now_ms());
                     *r = with_people(r.take());
-                    d.put_entry(ALONE, &format!("{id}/{}", name(r).ok_or("no name")?), r).map_err(err)?;
+                    write(d, ALONE, &format!("{id}/{}", name(r).ok_or("no name")?), r).map_err(err)?;
                 }
                 Some("comment_delete") => {
                     let r = all.remove(one(&all)?);
                     if !owns && !is_mine(&r) { return Err("Only who wrote a comment, or whose page it is, can delete it".into()); }
                     let gone = json!({ "device": r["device"], "at": r["at"], "gone": true });
-                    d.put_entry(ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &gone).map_err(err)?;
+                    write(d, ALONE, &format!("{id}/{}", name(&r).ok_or("no name")?), &gone).map_err(err)?;
                 }
                 Some("comment_resolve") => t["resolved"] = json!(a["resolved"].as_bool().unwrap_or(true)),
                 _ => return Err("unknown comment action".into()),
@@ -251,9 +258,8 @@ impl Pages {
         // by the name the window knows the line by
         let pid = unhex(&page);
         let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| pid == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
-        let d = self.comments_doc(&page)?;
-        let (alone, put) = (d.entries(ALONE), d.entries(SIGNS));
-        let mut threads: Vec<Value> = d.entries("threads").into_iter().filter_map(|(id, mut t)| {
+        let whose::Counted { threads, alone, signs: put, .. } = self.counted(&page)?;
+        let mut threads: Vec<Value> = threads.into_iter().filter_map(|(id, mut t)| {
             let all = answers(&id, &t, &alone);
             let m = t.as_object_mut().filter(|_| !all.is_empty())?;
             m.insert("replies".into(), json!(all));
@@ -297,19 +303,21 @@ impl Pages {
     }
 
     /// The comments that name the account `me`, by other people, written or changed since
-    pub(crate) fn who_named(&self, me: &str, since: u64) -> Vec<Named> {
-        let mine = self.my_devices();
+    pub(crate) fn who_named(&mut self, me: &str, since: u64) -> Vec<Named> {
+        let (mine, among) = (self.my_devices(), self.judges());
         let mut out = vec![];
         for (_, node, _) in self.all_nodes() {
             let (page, title) = (node.page, node.title);
-            let Some(d) = unhex(&page).and_then(|id| self.pages.get(&comments_id(&id))) else { continue };
-            let alone = d.entries(ALONE);
-            for (thread, t) in d.entries("threads") {
+            if unhex(&page).is_none_or(|id| !self.pages.contains_key(&comments_id(&id))) { continue; }
+            let Ok(c) = self.counted(&page) else { continue };
+            let alone = c.alone;
+            for (thread, t) in c.threads {
                 for r in answers(&thread, &t, &alone) {
                     let (Some(n), Some(device), Some(text)) = (name(&r), r["device"].as_str(), r["text"].as_str()) else { continue };
                     let at = r["edited"].as_u64().or(r["at"].as_u64()).unwrap_or(0);
                     let is_named = r["people"].as_object().is_some_and(|p| p.iter().any(|(n, k)| k == me && names_in(text, n)));
-                    if !is_named || at < since || mine.contains(device) { continue; }
+                    // (told only of what is known to be from who it says)
+                    if !is_named || at < since || mine.contains(device) || (among && !c.sure.contains(&format!("{thread}/{n}"))) { continue; }
                     out.push(Named { id: format!("{page}/{thread}/{n}"), page: page.clone(), title: title.clone(), thread: thread.clone(), text: text.chars().take(200).collect(), device: device.to_string(), at });
                 }
             }
@@ -353,7 +361,7 @@ fn found(texts: &[(String, String)], block: &str, words: &str) -> Option<(String
     once(texts.iter().filter(|(id, _)| id == block).collect()).or_else(|| once(texts.iter().collect()))
 }
 
-fn hex_short(d: &DeviceKey) -> String {
+pub(super) fn hex_short(d: &DeviceKey) -> String {
     d.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
