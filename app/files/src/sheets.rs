@@ -148,5 +148,6 @@ fn save(d: &Device, one: &mut One) -> Result<Value, String> {
     Ok(json!({ "beside": beside }))
 }
 
-#[cfg(test)]
+// the device they run on is made on Unix alone, as for the other tests here
+#[cfg(all(test, unix))]
 mod tests;
