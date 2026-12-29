@@ -351,6 +351,52 @@ A model can put a broken character among good ones (once in 2,304
 translations, into Mongolian). It is left out, and the rest stands; before, that
 closed the translator.
 
+### Thirty sentences of a day out
+
+Days, times, food, a key, a wallet, left and right, one after the other into each language,
+with the times of day already mended (2026-12-29). A language with more than 6
+wrong comes off the list; none has: Japanese 1, Portuguese 1, Russian 1, Ukrainian 1, French 2, Malay 2, Spanish 2, Turkish 2, Arabic 3, Dutch 3, Indonesian 3, Korean 3, Vietnamese 3, Czech 4, Chinese 0. Judged by the
+one who built it, not by native speakers. What was counted:
+
+| Language | English | Translation | What it says |
+| --- | --- | --- | --- |
+| Japanese | Can we move it to Tuesday? | 火曜日に移動してもいいですか？ | may I move on Tuesday |
+| Portuguese | I take one tablet twice a day. | Eu tomo uma tablete duas vezes por dia. | a bar, not a pill |
+| Russian | Peanuts too. It is serious. | Ананасы тоже. Это серьезно. | pineapples |
+| Ukrainian | Peanuts too. It is serious. | Пауки також. Це серйозно. | spiders |
+| French | How much is the taxi to the airport on Thursday morning? | Quel est le prix du taxi pour l’aéroport le mercredi matin ? | Wednesday |
+| French | I take one tablet twice a day. | Je prends une tablette deux fois par jour. | a tablet of chocolate, or the device |
+| Malay | We leave on Friday evening. | Kami berangkat pada malam Jumaat. | the night before Friday |
+| Malay | Is the market open on Saturday? | Adakah pasaran terbuka pada hari Sabtu? | an open market, as in trade |
+| Spanish | How much is the taxi to the airport on Thursday morning? | ¿Cuánto cuesta el taxi hacia el aeropuerto el lunes por la mañana? | Monday |
+| Spanish | Peanuts too. It is serious. | Las manzanas también. Es algo serio. | apples |
+| Turkish | Is the market open on Saturday? | Pazar günü pazar açık mı? | Sunday |
+| Turkish | I am allergic to peanuts. | Peanoteye alerjim. | "Peanote" is no word |
+| Arabic | Two tickets, not three. | طريقتان تذكرة، لا ثلاثة. | two ways, not tickets |
+| Arabic | Do not turn left here. | لا تدير اليمين هنا. | do not turn right |
+| Arabic | The shower is broken. | الدشة معطلة. | "الدشة" is no usual word |
+| Dutch | Peanuts too. It is serious. | Peanuts ook. Het is ernstig. | the English word stayed |
+| Dutch | I am allergic to peanuts. | Ik ben allergisch voor aardpeper. | "aardpeper" is no word |
+| Dutch | No peanuts, please. | Geen aardpeper, alstublieft. | "aardpeper" is no word |
+| Indonesian | We leave on Friday evening. | Kami berangkat pada malam Jumat. | the night before Friday |
+| Indonesian | Peanuts too. It is serious. | Kacang polong juga. Ini serius. | peas |
+| Indonesian | My tooth hurts. | Gumuku sakit. | "gumuku" is no word |
+| Korean | No peanuts, please. | 땅콩은 괜찮아요. | peanuts are fine |
+| Korean | Is the tap water safe to drink? | 물은 마셔도 안전한가요? | any water |
+| Korean | Turn right after the bridge. | 다리에서 오른쪽으로 돌아가세요. | at the bridge |
+| Vietnamese | Is the market open on Saturday? | Thị trường có mở cửa vào thứ Bảy không? | the market of trade |
+| Vietnamese | Peanuts too. It is serious. | Cá ngựa cũng vậy. Điều này rất nghiêm trọng. | seahorses |
+| Vietnamese | Turn right after the bridge. | Rẽ trái sau cầu. | left |
+| Czech | Peanuts too. It is serious. | Hřebíčky také. Je to vážné. | cloves |
+| Czech | Turn right after the bridge. | Obratěte doprava po mostě. | along the bridge |
+| Czech | I need a receipt. | Potřebuju účet. | the bill, or an account |
+| Czech | The shower is broken. | Sprejový kohout je rozbitý. | a spray tap |
+
+"Peanuts too. It is serious." went wrong in seven of them, and "I am allergic to
+peanuts" in two: the words of an allergy are safer in Phrases, which no model
+translates. "Translated back" shows most of these, and also doubts right ones: it
+read the Portuguese Thursday as Friday.
+
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
