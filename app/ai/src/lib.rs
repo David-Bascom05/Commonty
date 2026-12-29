@@ -23,6 +23,7 @@ use commonty_ai::openai::{self, AppKey};
 use commonty_ai::provider::{self, Http, Key, Request};
 use commonty_ai::chatgpt as api;
 use commonty_ai::route::{Candidate, Limit, Route, Settings};
+use commonty_ai::search::{self, Source};
 use commonty_ai::attest::Proof;
 use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Level, Limits, Message, Part, Role};
 use serde_json::{json, Value};
@@ -675,7 +676,7 @@ impl AiDevice for Device {
                     "monty": by::choice_view(self),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
-                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": provider::has_levels(p) })).collect::<Vec<_>>(),
+                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": provider::has_levels(p), "search": search::has(p.id) })).collect::<Vec<_>>(),
                     "endpoint": { "offered": endpoint::OFFERED, "port": endpoint::port(self) },
                     "chatgpt": chatgpt::state(self),
                     "local": local::state(self),
@@ -757,6 +758,16 @@ impl AiDevice for Device {
             Some("chatgptCancel") => chatgpt::cancel(self),
             Some("chatgptAccept") => chatgpt::accept(self),
             Some("chatgptSignOut") => chatgpt::sign_out(self),
+            // a page an answer cites, pressed: the shell opens it, and only what the chat has
+            Some("openSource") => {
+                let (chat, id, url) = (str_of(action, "chat").ok_or("which chat")?, str_of(action, "id").ok_or("which answer")?, action["url"].as_str().ok_or("which page")?);
+                let ch = self.ai_chat(&chat)?;
+                let writing = held(&ai().writing).iter().any(|w| w.chat == chat && held(&w.record).id == id && held(&w.record).sources.iter().any(|s| s.url == url));
+                if !writing && !ch.records.get(&id).is_some_and(|r| r.sources.iter().any(|s| s.url == url)) {
+                    return Err("not a page this answer cites".into());
+                }
+                Ok(json!({ "open": url }))
+            }
             Some("chatgptSeen") => chatgpt::seen(self),
             Some("models") if action["key"] == api::ID => chatgpt::models(self),
             Some("models") => {
@@ -860,7 +871,7 @@ impl AiDevice for Device {
         }
         let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
         let mut ch = self.ai_chat(&chat_id)?;
-        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: false };
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
         local::read(self, ch.messages(&id), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
@@ -904,6 +915,9 @@ impl AiDevice for Device {
         if let Some(t) = action["thorough"].as_bool() {
             meta.thorough = t;
         }
+        if let Some(s) = action["search"].as_bool() {
+            meta.search = s;
+        }
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
@@ -929,7 +943,7 @@ impl AiDevice for Device {
             if parts.is_empty() {
                 return Err("an empty message".into());
             }
-            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: false };
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
             self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
             ch.add(q.clone());
             q.id
@@ -944,7 +958,7 @@ impl AiDevice for Device {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
-        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: true };
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: true };
         write(self, &chat_id, &ch, &meta, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
@@ -963,6 +977,7 @@ const KEPT_EVERY: Duration = Duration::from_secs(5);
 fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: Instant) -> Result<(), String> {
     let pin = meta.pin.clone();
     let level = if meta.thorough { Level::Thorough } else { Level::Quick };
+    let search = meta.search;
     let question = r.parent.clone().ok_or("which question")?;
     let mut messages: Vec<Message> = ch.messages(&question);
     let so_far = r.message().joined();
@@ -1006,7 +1021,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
             tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
         }
         let mut kept = Instant::now();
-        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { level: Some(level), ..limits() } };
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { level: Some(level), search, ..limits() } };
         let result = engine::answer(ask, &runner, &mut |e| {
             // once stopped, by the person or a lock, nothing more is added
             let stop = held(&w.stop);
@@ -1022,6 +1037,14 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
             if e == Event::Thinking && thinks.is_none() {
                 thinks = Some(pressed.elapsed());
                 tell(&json!({ "chat": w.chat, "id": id, "thinking": true }));
+            }
+            if e == Event::Searching {
+                tell(&json!({ "chat": w.chat, "id": id, "searching": true }));
+            }
+            if let Event::Source { url, title } = &e {
+                let source = Source { url: url.clone(), title: title.clone() };
+                tell(&json!({ "chat": w.chat, "id": id, "source": source }));
+                held(&w.record).sources.push(source);
             }
             if let Event::Reading { read, all } = e {
                 tell(&json!({ "chat": w.chat, "id": id, "far": f64::from(read) / f64::from(all.max(1)) }));

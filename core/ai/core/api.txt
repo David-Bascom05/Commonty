@@ -10,6 +10,7 @@ crate: pub mod openai
 crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
+crate: pub mod search
 crate: pub use commonty_ai_runtime as runtime
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof
 crate::attest: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Proof :: Attested
@@ -49,6 +50,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub search: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub thorough: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub title: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record
@@ -59,6 +61,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub stru
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub parts: Vec<Part>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub provenance: Option<Provenance>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub role: Role
+crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub sources: Vec<Source>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_call_id: Option<String>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub tool_calls: Vec<ToolCall>
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub unfinished: bool
@@ -376,3 +379,25 @@ crate::route: pub fn allowed(settings: &Settings, limit: &Limit, c: &Candidate) 
 crate::route: pub fn choose(settings: &Settings, limit: &Limit, candidates: &[Candidate], max_wait: f64) -> Result<Choice, NoRoute>
 crate::route: pub fn filter_passages(settings: &Settings, route: Route, passages: Vec<Passage>) -> (Vec<Passage>, Vec<String>)
 crate::route: pub fn ran_on_words(c: &Candidate) -> String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub title: String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub url: String
+crate::search: #[derive(Default)] pub struct Cited
+crate::search: #[derive(Default)] pub struct Responses
+crate::search: #[derive(Default)] pub struct Responses :: pub done: bool
+crate::search: #[derive(Default)] pub struct Responses :: pub finish: Option<Finish>
+crate::search: #[derive(Default)] pub struct Responses :: pub id: Option<String>
+crate::search: #[derive(Default)] pub struct Responses :: pub usage: Usage
+crate::search: #[derive(Default)] pub struct Whole
+crate::search: impl Cited
+crate::search: impl Cited :: pub fn add(&mut self, c: &Value) -> Option<Event>
+crate::search: impl Cited :: pub fn end(&mut self) -> Option<Event>
+crate::search: impl Responses
+crate::search: impl Responses :: pub fn line(&mut self, line: &str) -> Result<Vec<Event>, String>
+crate::search: impl Whole
+crate::search: impl Whole :: pub fn message(self) -> Value
+crate::search: impl Whole :: pub fn see(&mut self, v: &Value, line: usize) -> Result<(), String>
+crate::search: pub const MOST_SOURCES: usize
+crate::search: pub fn anthropic(body: &mut Value)
+crate::search: pub fn has(provider: &str) -> bool
+crate::search: pub fn responses_body(model: &str, messages: &[Message], limits: &Limits) -> Result<Value, String>

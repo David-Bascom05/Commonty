@@ -561,6 +561,34 @@ clear(slot)         drop a slot's cache before another session uses it
 
 ### Web search with citations
 
+**By the provider a chat asks, built** (`core/ai/core/src/search.rs`):
+Anthropic's `web_search` in its Messages and OpenAI's in its Responses, as
+its chat completions do not search. The globe in the composer turns it on,
+only where the chat's provider can; it is off until pressed, since each search
+is paid with the member's key, and is then kept with the chat. An answer makes
+at most five.
+
+- The provider searches and reads the pages: this device visits none, and no
+  page sees the member's address.
+- "Searching the web" shows while it does. What it cites stands in the words
+  as a link and under the answer as a row of numbered pages, by their domain.
+- **Only a page the provider's own search named can be pressed.** Any other
+  link in an answer stays plain text with its whole address, so words from a
+  page that was read cannot make one that carries something of the chat away.
+  The window gives the shell the address, and the shell opens it only if that
+  answer has it among its sources (`openSource`).
+- Anthropic may pause a long search: its blocks go back unchanged, and it goes
+  on, four times at most.
+- Not yet: Gemini, whose search has terms of its own (below), and OpenRouter
+  and the others. The ChatGPT plan is asked without tools.
+
+Google's terms for answers with its search ask for its own suggestions to be
+shown beside them, and an older version of them allowed the text in a chat's
+history for six months only. Commonty keeps chats until they are deleted, so
+this waits for David.
+
+**On boxes, not built:**
+
 - A tool the model may call: `web_search(query)`, then `web_fetch(url)`
   for the pages it chooses. Answers cite pages by number; each citation
   links to the page and shows its domain.
@@ -1330,7 +1358,7 @@ The gaps, in the order they are built, a pull request each:
 
 | | Gap | ChatGPT | Open WebUI | What we have | State |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Next. First by the provider's own search (Claude, OpenAI, Gemini), a switch in the composer. This device's model waits for boxes, below |
+| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
 | 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |

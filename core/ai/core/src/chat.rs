@@ -6,6 +6,7 @@
 //! regenerating an answer is a new record under the same parent.
 use crate::provenance::Provenance;
 use crate::route::Limit;
+use crate::search::Source;
 use commonty_ai_runtime::backend::{Message, Part, Role, ToolCall};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,6 +54,9 @@ pub struct Record {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
+    /// the pages its links go to, found by a web search
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
     /// an answer stopped or failed: why, shown in place of more text
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -92,6 +96,9 @@ pub struct Meta {
     /// its model thinks longer before it answers
     #[serde(default)]
     pub thorough: bool,
+    /// it may search the web
+    #[serde(default)]
+    pub search: bool,
     pub at: u64,
 }
 
@@ -177,7 +184,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at, unfinished: false }
     }
 
     #[test]

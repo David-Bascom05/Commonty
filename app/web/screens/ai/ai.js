@@ -25,11 +25,25 @@ export function provenanceLine(p) {
   return bits.filter(Boolean).join(" · ");
 }
 
-// links shown as their words and whole address, never followed
-const plainLinks = (s) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, t, u) => `${t} (${u})`);
+// links shown as their words and whole address, never followed. Only a page the
+// answer's own search found is one to press: the model's words cannot add any
+const plainLinks = (s, sources = []) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (all, t, u) => (all[0] !== "!" && sources.some((x) => x.url === u) ? all : `${t} (${u})`));
+const site = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+const visit = (of, url) => ask({ do: "openSource", chat: of.chat, id: of.id, url }).catch(fail);
+const cite = (of, url, kids) => el("a", { className: "ai-cite", href: url, title: url, onclick: (e) => { e.preventDefault(); visit(of, url); } }, ...kids);
+// the pages an answer cites, by their numbers
+function sourcesOf(of) {
+  const all = of.sources ?? [], FEW = 5;
+  if (!all.length) return null;
+  const one = (s, i) => el("c-button", { label: `${i + 1} · ${site(s.url)}`, variant: "secondary", size: "tiny", title: `${s.title ? `${s.title}\n` : ""}${s.url}`, onclick: () => visit(of, s.url) });
+  const row = el("div", { className: "ai-sources", role: "group", ariaLabel: "Sources" }, ...all.slice(0, FEW).map(one));
+  if (all.length > FEW) row.append(el("c-button", { label: `${all.length - FEW} more`, variant: "quiet", size: "tiny", onclick: () => row.replaceChildren(...all.map(one)) }));
+  return row;
+}
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
-const body = (text) => {
-  const all = el("div", { className: "ai-text md" }, markdown(plainLinks(text), { link: () => null }));
+const body = (text, of = {}) => {
+  const link = (url) => ((of.sources ?? []).some((s) => s.url === url) ? { make: (kids) => cite(of, url, kids) } : null);
+  const all = el("div", { className: "ai-text md" }, markdown(plainLinks(text, of.sources), { link }));
   for (const pre of all.querySelectorAll("pre")) {
     const box = el("div", { className: "ai-code" });
     pre.replaceWith(box);
@@ -74,9 +88,9 @@ function waiting(live) {
   const tick = () => { secs.textContent = `${Math.max(0, Math.floor((Date.now() - live.since) / 1000))} s`; };
   tick();
   const timer = setInterval(() => (secs.isConnected ? tick() : clearInterval(timer)), 1000);
-  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
+  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.searching ? "Searching the web" : live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
 }
-const answered = (live) => live.text ? body(live.text) : live.far ? reading(live.far) : waiting(live);
+const answered = (live) => live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live);
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
@@ -138,8 +152,11 @@ function composer(chatId, meta) {
   // a device's and a box's model read text only, and ChatGPT takes no pictures from apps
   const pace = el("c-select", { className: "ai-pick ai-pace", label: "Thinking", bare: true, size: "small", hidden: true,
     options: [{ value: "quick", label: "Quick" }, { value: "thorough", label: "Thorough" }], value: meta?.thorough ? "thorough" : "quick" });
+  // each search is paid with the person's key: off until pressed, and then the chat's
+  const seek = el("c-iconbutton", { icon: "globe", label: "Search the web, paid with your key", className: "ai-seek", hidden: true, pressed: Boolean(meta?.search), onclick: () => { seek.pressed = !seek.pressed; } });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
-  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; ahead(); });
+  const bar = el("div", { className: "ai-bar" });
+  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; bar.classList.toggle("seeks", !seek.hidden); ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
   const read = { text: "", parent: null, refused: null, done: false, timer: 0 };
@@ -189,7 +206,7 @@ function composer(chatId, meta) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -221,9 +238,8 @@ function composer(chatId, meta) {
   };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
-  const wrap = el("div", { className: "ai-composer" }, attached, box, far, el("div", { className: "ai-bar" },
-    attach, where.el, pace, el("span", { className: "grow" }),
-    act), fileIn);
+  const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
+  bar.append(attach, seek, where.el, pace, el("span", { className: "grow" }), act);
   const button = () => {
     where.refresh();
     ahead();
@@ -264,7 +280,7 @@ function editor(r, comp, close) {
   return { id: r.id, node, focus() { grow(); box.focus(); } };
 }
 
-function message(c, r, comp, redraw, edit) {
+function message(chat, c, r, comp, redraw, edit) {
   if (r.role === "user") {
     if (edit.now?.id === r.id) return edit.now.node;
     const pics = (r.parts ?? []).filter((p) => p.type === "image").map((p) => el("img", { className: "ai-pic", alt: "Attached picture", src: `data:${p.mime};base64,${p.data}` }));
@@ -278,7 +294,8 @@ function message(c, r, comp, redraw, edit) {
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
-    words(r) ? body(words(r)) : null,
+    words(r) ? body(words(r), { ...r, chat }) : null,
+    sourcesOf({ ...r, chat }),
     r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("div", { className: "ai-failed" }, el("c-notice", { tone: "warn", text: r.error }),
       el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: () => comp.send({ again: r }) })) : null,
     el("div", { className: "ai-foot" },
@@ -387,7 +404,7 @@ const aiScreen = {
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
-          ...path(c).map((r) => message(c, r, comp, redraw, edit)),
+          ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
         if (typing) edit.now?.focus();
         if (end) requestAnimationFrame(toEnd);
