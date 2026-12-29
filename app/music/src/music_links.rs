@@ -1,7 +1,7 @@
 //! What a link to a playlist shows to people without Commonty (links.md,
 //! Music): the list of its songs in words, and nothing of the library: no
 //! sound, no cover, no id of anything stored.
-use crate::music::{as_said, library_now};
+use crate::music::{as_said, library_now, of_others};
 use commonty_app_device::device::Device;
 use commonty_app_device::links::{From, Want, WHOLE};
 use serde::Serialize;
@@ -38,6 +38,17 @@ pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Wa
     let size = text.len() as u64;
     let made = move |_: &Device| Ok(vec![(WHOLE.to_string(), text.clone().into_bytes()), (SONGS.to_string(), drawn.clone())]);
     Ok((list.name.clone(), vec![Want { name, version, thing: None, size, about: serde_json::json!({ "songs": songs.len() }), from: From::Made(Box::new(made)) }]))
+}
+
+/// The songs of a list that are in a library others share are not one person's
+/// to tell of: how many a link leaves out, for the person alone.
+pub(crate) fn leaves(device: &Device, from: &[String]) -> Option<String> {
+    let [one] = from else { return None };
+    match of_others(device, one.strip_prefix("playlist/")?).ok()? {
+        0 => None,
+        1 => Some("1 song is from a shared library, so the link leaves it out".into()),
+        n => Some(format!("{n} songs are from a shared library, so the link leaves them out")),
+    }
 }
 
 /// `Artist - Title`, a line for each: what other players and Commonty's own

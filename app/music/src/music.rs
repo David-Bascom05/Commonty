@@ -961,6 +961,17 @@ fn words_of(device: &Device, r: &TrackRef) -> Option<Value> {
     lib.track(&r.id).map(song)
 }
 
+/// How many songs of a playlist, as the window shows it, are in a library others share.
+pub(crate) fn of_others(device: &Device, playlist: &str) -> Result<usize, String> {
+    let lib = library_now(device)?;
+    let there: Vec<TrackRef> = {
+        let lib = lib.read().unwrap_or_else(|e| e.into_inner());
+        let list = lib.playlist(playlist).filter(|p| !p.deleted).ok_or("this playlist is not here")?;
+        list.tracks.iter().filter(|r| r.space != FREE && r.space != lib.space()).cloned().collect()
+    };
+    Ok(there.iter().filter(|r| words_of(device, r).is_some()).count())
+}
+
 /// Which of these songs are a family's: those not in the person's own library, looked for in the
 /// one shown and in those opened since the unlock.
 fn shared_of(device: &Device, own: &RwLock<Music>, ids: &[&str]) -> Families {

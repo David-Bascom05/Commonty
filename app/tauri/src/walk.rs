@@ -2369,7 +2369,7 @@ fn desktop() -> Vec<Step> {
         s("MusicNewList", "document.querySelector('.mu-folder c-iconbutton').click(); window.__pick('New playlist here'); window.__name('Late trains')", "=document.querySelector('.mu-hero h1')?.textContent === 'Late trains' && window.__side() === 'Quiet,Late trains,Sunday morning' && document.querySelector('.mu-item.in.on b')"),
         s("MusicMoveList", "[...document.querySelectorAll('.mu-item')].find((b) => b.textContent.includes('Sunday morning')).click(); document.querySelector('.mu-actions c-iconbutton:has([aria-label^=More])').click(); window.__pick('Move to a folder…'); window.__pick('Quiet')", "=document.querySelectorAll('.mu-item.in').length === 2"),
         // a link to the list, for people without Commonty (links.md)
-        s("MusicListLink", "document.querySelector('.mu-actions c-iconbutton:has([aria-label^=More])').click(); window.__pick('Copy a link to the list')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.')"),
+        s("MusicListLink", "document.querySelector('.mu-actions c-iconbutton:has([aria-label^=More])').click(); window.__pick('Copy a link to the list')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && document.querySelector('.lk-leaves')?.checkVisibility() && document.querySelector('.lk-leaves').textContent === '2 songs are from a shared library, so the link leaves them out.'"),
         s("MusicListLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && document.querySelector('.mu-actions c-iconbutton:has([aria-label^=More])')"),
         // a song's own menu, on an album and in a playlist
         s("MusicSongAdd", "document.querySelectorAll('.mu-more')[1].click(); window.__pick('Add to a playlist…'); window.__pick('Late trains')", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Added to Late trains')) && [...document.querySelectorAll('.mu-item.in small')].map((b) => b.textContent)[0] === 'Playlist · 1 song'"),
@@ -2657,7 +2657,7 @@ fn desktop() -> Vec<Step> {
         // kept on this device from its ribbon, listed under Downloads, and let go of there
         s("MoviesKeep", "document.querySelector('.mv-title c-keep button').click()", "=document.querySelector('.mv-title c-keep.kept')?.textContent.startsWith('Downloaded')"),
         // a link to the film, for people without Commonty (links.md)
-        s("MoviesLink", "__w.click('.mv-title button', 'Copy link')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.')"),
+        s("MoviesLink", "__w.click('.mv-title button', 'Copy link')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && !document.querySelector('.lk-leaves')?.checkVisibility()"),
         s("MoviesLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade'"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
         // and Movies' settings count it, for one who is in an organisation too

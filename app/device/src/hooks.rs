@@ -93,6 +93,11 @@ pub trait Service: Sync + Send {
     fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String> {
         Ok(false)
     }
+    /// What of `from` a link leaves out, said to the person whose link it is and
+    /// to nobody who opens it. None: nothing
+    fn link_leaves(&self, _device: &Device, _from: &[String]) -> Option<String> {
+        None
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -483,6 +488,11 @@ pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, V
 /// Whether the links of the app `name` are each made for so many openings
 pub fn links_open_so_often(name: &str) -> bool {
     services().into_iter().any(|(n, s)| n == name && s.links_open_so_often())
+}
+
+/// What a link of the app `name` to `from` leaves out, for its owner alone
+pub fn link_leaves(device: &Device, name: &str, from: &[String]) -> Option<String> {
+    services().into_iter().find(|(n, _)| *n == name).and_then(|(_, s)| s.link_leaves(device, from))
 }
 
 /// Whether the app `name` wants the device PIN for a link to `from`

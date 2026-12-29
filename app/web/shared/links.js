@@ -34,7 +34,7 @@ const files = (n) => (n === 1 ? "1 file" : `${n} files`);
 export function stateOf(l) {
   if (l.state === "ending") return "Ending: it stops as soon as this device is online";
   if (l.state === "opened") return `Opened ${when(l.openedAt, false)}. It opens no more`;
-  if (l.state === "gone") return "What it showed is deleted";
+  if (l.state === "gone") return l.leaves ? "Nothing in it can be shown" : "What it showed is deleted";
   if (l.opens && !l.holds) return `Changing: until then it opens as it did${l.failed ? `. Waiting: ${l.failed}` : ""}`;
   if (l.state === "ready") return "Ready";
   const so = l.of ? `Sending ${size(l.sent)} of ${size(l.of)}` : "Sending";
@@ -53,7 +53,7 @@ const howAdded = (l) => {
 };
 
 const holds = (l) => (l.times ? (l.times === 1 ? "opens once" : `opens ${l.times} times`) : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : l.app === "movies" ? (l.from?.[0]?.startsWith("show/") ? "season" : "film") : files(l.files));
-export const about = (l) => (l.state === "opened" ? stateOf(l) : [holds(l), l.times ? null : size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · "));
+export const about = (l) => (l.state === "opened" ? stateOf(l) : [holds(l), l.times ? null : size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l), l.leaves].filter(Boolean).join(" · "));
 
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,
@@ -91,6 +91,11 @@ export function options(link, changed) {
   // one its app looks after goes on the day chosen there
   ends.row.hidden = Boolean(l.own);
 
+  // what of it others do not see, for whoever made the link
+  const leaves = el("p", { className: "lk-said lk-leaves", role: "status" });
+  const sayLeaves = () => { leaves.hidden = !l.leaves; leaves.textContent = l.leaves ? `${l.leaves}.` : ""; };
+  sayLeaves();
+
   // said where it is made and where it is changed: the Passwords lock does not hold it (links.md, Passwords)
   const outside = l.app === "passwords" ? el("p", { className: "lk-said", text: "Until this link is opened or has ended, it can also be opened from Files on your devices while Passwords is locked." }) : null;
 
@@ -117,13 +122,14 @@ export function options(link, changed) {
     } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
-  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, outside, ends.row, locks.row, adds.row), foot: [end, save] });
+  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, leaves, outside, ends.row, locks.row, adds.row), foot: [end, save] });
   const again = setInterval(async () => {
     if (!p.el.isConnected) { clearInterval(again); return; }
     try {
       l = (await ask({ do: "list" })).links.find((x) => x.id === l.id) ?? l;
       said.textContent = stateOf(l);
       into.textContent = addsSaid(l);
+      sayLeaves();
       open.hidden = !l.added?.count || !go;
     } catch { /* locked: the screen goes */ }
   }, 2000);
