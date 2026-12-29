@@ -375,10 +375,10 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMe
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub parts: Vec<crate::message::TextPart>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub people: People
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub text: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub token: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub copies: Vec<SignatureCopy>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailSignature :: pub text: String
-crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub token: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub entry: MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub start: String
