@@ -373,6 +373,8 @@ The Import screen (M4):
   episode, Next episode (also in the row while it plays). They stand low at the
   left; nothing stands in the middle of the picture, and the captions move over
   the words, however many lines these take.
+- An episode's player lists the show's episodes, a season at a time, as its title
+  does, with the one that plays marked; a press plays another in its place.
 - An episode's last 15 seconds show the next one in the corner: its picture, its
   name and the seconds left, with Play now and Stay here. It begins by itself at
   the end; after four in a row with nobody touching anything it waits. The whole
