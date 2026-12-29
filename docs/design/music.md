@@ -1397,8 +1397,9 @@ pull request), **in main**.
        sync, joined with what the others changed meanwhile. Taken off the
        library, or allowed only to read, the person is told once which songs
        were not changed, and sees the library as the others have it. With no room on
-       the boxes it is said once, and the change waits. Adding a song still
-       needs the boxes there (`music_family.rs`, `change` and `send`).
+       the boxes it is said once, and the change waits. A song added is the same:
+       its files are kept with `KeptFiles` until the boxes have them, and play
+       from there (`music_family.rs`, `change`, `add` and `send`).
      - A song is in a queue or a playlist with the library it is in, so those
        of both libraries play in one queue. The playlist stays the person's.
      - Where a writer stood is folded from the access record at the position

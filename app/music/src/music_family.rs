@@ -15,6 +15,7 @@ use commonty_accounts_worker::wire::Record as Name;
 use commonty_app_core::apps::{declared, own_file};
 use commonty_app_device::away;
 use commonty_app_device::device::{now, Device};
+use commonty_app_device::kept::KeptFiles;
 use commonty_app_device::shared::MUSIC;
 use commonty_app_device::sitting::OfSitting;
 use commonty_music_core::access::Rung;
@@ -47,6 +48,7 @@ struct Mem {
     rights: HashMap<String, Value>,
     // the list of what waits is changed by one at a time, and sent to a family by one at a time
     turn: Arc<Mutex<()>>,
+    queued: BTreeSet<String>,
     sends: HashMap<String, Arc<Mutex<()>>>,
 }
 impl OfSitting for Mem {
@@ -203,6 +205,7 @@ impl Blobs for Lazy<'_> {
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.d.with_shared(family(self.space)?, false, |c| Ok(listed(c.entries(), prefix))) }
     fn age(&self) -> Option<i64> { Some(0) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        if let Some(here) = from_kept(self.d, self.space, name, offset, len)? { return Ok(here); }
         let s = self.d.this_sitting().ok_or("Commonty is locked")?;
         let k = (self.space.to_string(), name.to_string());
         let held = s.memory(|m: &mut Mem| m.files.get(&k).cloned()).ok_or("Commonty is locked")?;
@@ -249,7 +252,16 @@ const LATE: &str = ".commonty/music/families";
 
 /// A change that waits: the object as it is to be, and the song as it stood before the first of them
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Wait { n: u64, text: String, was: Option<String> }
+struct Wait {
+    n: u64,
+    text: String,
+    was: Option<String>,
+    // of a song added here: what goes with its entry, and its files, which are `kept` on this device
+    #[serde(default)]
+    also: BTreeMap<String, String>,
+    #[serde(default)]
+    files: Vec<String>,
+}
 /// One that will not go out, until the person has seen it
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Refused { song: String, what: String }
@@ -311,8 +323,8 @@ pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: im
             let new = new.0.into_inner().unwrap_or_else(|e| e.into_inner());
             late_changed(device, space, |l| for (name, text) in new {
                 l.n += 1;
-                let was = l.waits.remove(&name).map_or_else(|| before.of(&name), |w| w.was);
-                l.waits.insert(name, Wait { n: l.n, text, was });
+                let old = l.waits.remove(&name).unwrap_or_else(|| Wait { was: before.of(&name), ..Default::default() });
+                l.waits.insert(name, Wait { n: l.n, text, ..old });
             }).map(|()| v)
         });
         let made = match made { Ok(v) => { if let Err(e) = m.release_saves() { eprintln!("music: a change of a family's library is in the list, its own file later: {e}"); } Ok(v) } Err(e) => { m.put_back(before)?; m.release_saves()?; Err(e) } };
@@ -326,7 +338,9 @@ pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: im
 pub(crate) fn waiting_in(device: &Device, space: &str, m: &mut Music) {
     match late(device) {
         Ok(mut all) => for (name, w) in all.remove(space).unwrap_or_default().waits {
-            if let Err(e) = m.take_late(&name, &w.text) { eprintln!("music: a change that waits is not shown: {e}"); }
+            for (name, text) in std::iter::once((&name, &w.text)).chain(&w.also) {
+                if let Err(e) = m.take_late(name, text) { eprintln!("music: a change that waits is not shown: {e}"); }
+            }
         },
         Err(e) => eprintln!("music: what waits to go to a family is not read: {e}"),
     }
@@ -334,6 +348,9 @@ pub(crate) fn waiting_in(device: &Device, space: &str, m: &mut Music) {
 
 fn send_soon(device: &Device, space: &str) {
     let space = space.to_string();
+    // one waits its turn already, and takes this along
+    let new = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.queued.insert(space.clone())));
+    if new != Some(true) { return; }
     device.behind("music", move |s| if let Err(e) = send(s.device(), &space) { eprintln!("music: a family's change goes out later: {e}"); });
 }
 /// After an unlock and after each sync: what waits goes out.
@@ -347,29 +364,48 @@ pub(crate) fn send(device: &Device, space: &str) -> Result<(), String> {
     // one at a time; another that comes meanwhile finds its own change still in the list
     let one = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.sends.entry(space.into()).or_default().clone())).ok_or("Commonty is locked")?;
     let _one = one.lock().unwrap_or_else(|e| e.into_inner());
-    let waits = late(device)?.remove(space).unwrap_or_default().waits;
+    device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.queued.remove(space)));
+    let mut waits: Vec<(String, Wait)> = late(device)?.remove(space).unwrap_or_default().waits.into_iter().collect();
     if waits.is_empty() { return Ok(()); }
+    waits.sort_by_key(|(_, w)| w.n);
     let lib = crate::music::opened_in(device, space)?.lib;
+    // a song with its files goes by itself, so that a large one does not hold up what came after; changes go together
+    for part in waits.chunk_by(|a, b| a.1.files.is_empty() && b.1.files.is_empty()) {
+        send_part(device, space, &lib, &part.iter().cloned().collect())?;
+    }
+    Ok(())
+}
+
+fn send_part(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap<String, Wait>) -> Result<(), String> {
+    let key = device.read_copy()?.device_key();
     let run = |b: &InShared, record: &Record| {
         // what others changed first, so that none of it is undone
-        take_in(&lib, b, record)?;
+        take_in(lib, b, record)?;
+        for f in waits.values().flat_map(|w| &w.files) {
+            if b.with(|c| c.entries().iter().any(|e| e.name == *f)) { continue; }
+            b.put_reader(f, &mut kept(device, space, f)?.open(f, key.clone())?.ok_or("a song that was added is no longer on this device")?)?;
+        }
         {
             let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
-            for (name, w) in &waits { if m.take_late(name, &w.text)? { m.send_late(b, name, &w.text)?; } }
+            for (name, w) in waits {
+                if !m.take_late(name, &w.text)? { continue; }
+                for (name, text) in &w.also { m.take_late(name, text)?; m.send_late(b, name, text)?; }
+                m.send_late(b, name, &w.text)?;
+            }
         }
         b.commit()
     };
     #[cfg(test)]
-    if let Some(e) = tests::FAILS.with(|f| f.borrow_mut().take()) { return answered(device, space, &lib, &waits, Err(e)); }
+    if let Some(e) = tests::FAILS.with(|f| f.borrow_mut().take()) { return answered(device, space, lib, waits, Err(e)); }
     // it may have arrived with only the answer lost: made again it is the same
-    let mut done = session(device, space, &lib, true, run);
+    let mut done = session(device, space, lib, true, run);
     for tries in 1..TRIES {
         // somebody else's turn at the library in between: read again, and once more
         if done.as_ref().err().is_none_or(|e| away::for_now(e)) { break; }
         std::thread::sleep(std::time::Duration::from_millis(200 * tries));
-        done = session(device, space, &lib, true, run);
+        done = session(device, space, lib, true, run);
     }
-    answered(device, space, &lib, &waits, done)
+    answered(device, space, lib, waits, done)
 }
 
 /// What became of `waits`
@@ -377,6 +413,7 @@ fn answered(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap<
     let gone = |l: &mut Late| for (name, w) in waits { if l.waits.get(name).is_some_and(|now| now.n == w.n) { l.waits.remove(name); } };
     let Err(e) = done else {
         late_changed(device, space, |l| { gone(l); l.full = None; })?;
+        waits.values().for_each(|w| let_go(device, space, &w.files));
         device.tell_page("music");
         return Ok(());
     };
@@ -394,7 +431,11 @@ fn answered(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap<
             l.full = None;
             all
         })?;
-        for (name, w) in &all { m.undo_late(name, w.was.as_deref())?; }
+        for (name, w) in &all {
+            for name in w.also.keys() { m.undo_late(name, None)?; }
+            m.undo_late(name, w.was.as_deref())?;
+            let_go(device, space, &w.files);
+        }
         drop(m);
         device.tell_page("music");
         return Ok(());
@@ -412,6 +453,7 @@ fn said(name: &str, w: &Wait) -> Refused {
     let (new, was) = (read(&w.text), w.was.as_deref().and_then(read));
     let what = match (&new, was.as_ref().is_some_and(|e| e.trashed.is_some())) {
         _ if name.starts_with("music/gone/") => "empty",
+        _ if w.was.is_none() => "add",
         (Some(e), false) if e.trashed.is_some() => "trash",
         (Some(e), true) if e.trashed.is_none() => "restore",
         _ => "edit",
@@ -441,13 +483,74 @@ fn may_write(device: &Device, space: &str) -> Result<bool, String> {
     Ok(allows(&a, &account, &Where::Thing(MUSIC, hex32(&family_thing(&id))?), There::Write))
 }
 
-/// One file into it, none where it is a song of it already, its bytes stored with the library free for the screens.
+// the files of songs added here, until the family's boxes have them: a folder for each kind, as a song and its
+// small copy have one name (docs/design/music.md, Names)
+fn kept(device: &Device, space: &str, name: &str) -> Result<KeptFiles, String> {
+    let kind = ["o", "c", "art"].into_iter().find(|k| name.strip_prefix("music/").and_then(|n| n.strip_prefix(k)).is_some_and(|n| n.starts_with('/'))).ok_or("not a file of a song")?;
+    Ok(KeptFiles { app: "music", dir: device.dir.join("music").join("out").join(space).join(kind), id: |n| n.rsplit_once('/').map(|p| p.1) })
+}
+fn let_go(device: &Device, space: &str, files: &[String]) {
+    for f in files { if let Some(at) = kept(device, space, f).ok().and_then(|k| k.at(f)) { if let Err(e) = std::fs::remove_file(at) { eprintln!("music: a song's file is still on this device: {e}"); } } }
+}
+/// Part of a file that is kept here still; None: it is not
+fn from_kept(device: &Device, space: &str, name: &str, offset: u64, len: u64) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let Ok(k) = kept(device, space, name) else { return Ok(None) };
+    if k.at(name).is_none() { return Ok(None); }
+    let Some(mut f) = k.open(name, device.read_copy()?.device_key())? else { return Ok(None) };
+    let mut out = Vec::new();
+    std::io::copy(&mut (&mut f).take(offset), &mut std::io::sink()).and_then(|_| f.take(len).read_to_end(&mut out)).map_err(|e| e.to_string())?;
+    Ok(Some(out))
+}
+
+/// What an add writes: its files kept on this device, its texts held for the list.
+struct Adding<'d> { d: &'d Device, space: &'d str, texts: Written, files: Mutex<Vec<String>> }
+impl Blobs for Adding<'_> {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("not read here".into()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if kept(self.d, self.space, name).is_ok() { self.put_reader(name, &mut &*bytes) } else { self.texts.put(name, bytes) }
+    }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("not deleted from here".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("not read here".into()) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        declared("music", name)?;
+        kept(self.d, self.space, name)?.keep(&self.d.read_copy()?.device_key().seal_public(), name, r)?;
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).push(name.into());
+        Ok(())
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        from_kept(self.d, self.space, name, offset, len)?.ok_or_else(|| "not here".into())
+    }
+}
+
+/// One file into it, none where it is a song of it already: on this device, whole and shown, when it returns, with
+/// the library free for the screens meanwhile. It goes to the family's boxes behind that, as a change does.
 pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &commonty_shared_take::picked::Picked, now: i64) -> Result<Option<String>, String> {
-    session(device, space, lib, true, |b, _| {
-        let Some(added) = crate::music::store_one(lib, b, song, now)? else { return Ok(None) };
-        b.commit()?;
-        lib.write().unwrap_or_else(|e| e.into_inner()).added(added).map(Some)
-    })
+    let (record, account) = (Record::held(device, space)?, device.account_key()?);
+    lib.write().unwrap_or_else(|e| e.into_inner()).set_standing(record.position(), record.me(&account), now);
+    let b = Adding { d: device, space, texts: Default::default(), files: Default::default() };
+    let added = crate::music::store_one(lib, &b, song, now);
+    let files = b.files.into_inner().unwrap_or_else(|e| e.into_inner());
+    let kept = added.and_then(|a| {
+        let Some(a) = a else { return Ok(None) };
+        let (name, mut also) = (a.name()?, b.texts.0.into_inner().unwrap_or_else(|e| e.into_inner()));
+        let text = also.remove(&name).ok_or("a song with no entry")?;
+        late_changed(device, space, |l| {
+            l.n += 1;
+            l.waits.insert(name, Wait { n: l.n, text, was: None, also, files: files.clone() });
+        })?;
+        // it waits in the list from here on: shown from there at the latest after the next unlock
+        let id = a.id().to_string();
+        if let Err(e) = lib.write().unwrap_or_else(|e| e.into_inner()).added(a) { eprintln!("music: a song added is in the list, the library's own file later: {e}"); }
+        Ok(Some(id))
+    });
+    match &kept {
+        Ok(Some(_)) => send_soon(device, space),
+        Ok(None) => {}
+        Err(_) => let_go(device, space, &files),
+    }
+    kept
 }
 
 fn take_in(lib: &RwLock<Music>, b: &InShared, record: &Record) -> Result<(), String> {

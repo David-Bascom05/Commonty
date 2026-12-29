@@ -457,6 +457,11 @@ pub struct Added {
     entry: Entry,
     lyrics: Option<Signed<StoredLyrics>>,
 }
+impl Added {
+    pub fn id(&self) -> &str { &self.entry.track.id }
+    /// The object its entry is
+    pub fn name(&self) -> Result<String, String> { name(Library::track(&self.entry.track.id)) }
+}
 
 impl Adder {
     /// These bytes' fingerprint, for `Music::holds`
@@ -1297,6 +1302,12 @@ impl Music {
                 if self.local.tracks.get(id).is_some_and(|t| t.entry == joined) { return Ok(true); }
                 self.local.tracks.insert(id.into(), Taken { entry: joined, ingested: self.position });
             }
+            // those that came with a song that waits
+            Some((Kind::Lyrics, id, false)) => {
+                if self.local.lyrics.contains_key(id) || self.track(id).is_none() { return Ok(true); }
+                let l = self.held(serde_json::from_str(text).map_err(|e| e.to_string())?);
+                self.local.lyrics.insert(id.into(), l);
+            }
             Some((Kind::Gone, id, false)) => {
                 let (at, trashed, _) = mark_of(text.as_bytes()).ok_or("not a mark")?;
                 // put back by somebody since: it stays
@@ -1320,6 +1331,14 @@ impl Music {
                 Self::put_json(b, name, &held.entry)?;
                 self.save()
             }
+            Some((Kind::Lyrics, id, false)) => {
+                self.may(Action::Edit)?;
+                let mut held = self.local.lyrics.get(id).cloned().ok_or("no such lyrics")?;
+                (held.signed.writer, held.signed.position, held.ingested) = (self.me.clone(), self.position, self.position);
+                Self::put_json(b, name, &held.signed)?;
+                self.local.lyrics.insert(id.into(), held);
+                self.save()
+            }
             Some((Kind::Gone, ..)) if !self.may_free() => Err("only an owner empties Trash".into()),
             Some((Kind::Gone, ..)) => Self::put_json_text(b, name, text),
             _ => Err("not a change that is kept".into()),
@@ -1336,6 +1355,7 @@ impl Music {
                     None => { self.local.tracks.remove(id); }
                 }
             }
+            Some((Kind::Lyrics, id, false)) => { self.local.lyrics.remove(id); }
             Some((Kind::Gone, id, false)) => { self.local.emptied.remove(id); self.local.seen_marks.remove(id); }
             _ => return Err("not a change that is kept".into()),
         }

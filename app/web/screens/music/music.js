@@ -511,7 +511,7 @@ function drawNote() {
 }
 
 // what the family's library will not take, or has no room for: said until it is seen
-const LATE = { edit: "what you changed in", trash: "moving to Trash", restore: "putting back", empty: "deleting for good" };
+const LATE = { add: "adding", edit: "what you changed in", trash: "moving to Trash", restore: "putting back", empty: "deleting for good" };
 function drawLate() {
   const at = page.querySelector(".mu-late");
   if (!at) return;

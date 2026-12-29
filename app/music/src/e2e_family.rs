@@ -153,21 +153,23 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     };
     let (a, r) = (lib(ann), lib(ravi));
     let t = now() as i64;
+    // what is added or changed goes out behind the one who makes it: here it is waited for
+    let sent = |d: &Device| send(d, &home).unwrap();
     add(ann, &home, &a, &at("Harbour Lights.wav", 0.1), t).unwrap();
+    sent(ann);
     // ravi's first look: from it on he can be given the keys, by the next who has them
     assert!(refresh(ravi, &home, &r).is_err());
     refresh(ann, &home, &a).unwrap();
     refresh(ravi, &home, &r).unwrap();
     assert_eq!(titles(&r), ["Harbour Lights"]);
     let rope = add(ravi, &home, &r, &at("Rope.wav", 0.2), t).unwrap().unwrap();
+    sent(ravi);
     refresh(ann, &home, &a).unwrap();
     assert_eq!(titles(&a), ["Harbour Lights", "Rope"]);
     // the other's song read from the boxes, whole
     let (got, size) = a.read().unwrap().track_range(&Lazy { d: ann, space: &home }, &rope, Quality::Original, 0, 1 << 20).unwrap();
     assert!(got == wav(8_000, 1, 0.2) && size == got.len() as u64);
 
-    // a change goes out behind the one who makes it: here it is waited for
-    let sent = |d: &Device| send(d, &home).unwrap();
     // ravi moves ann's song to Trash and cannot empty it; ann can
     let lights = r.read().unwrap().tracks().find(|x| x.id != rope).unwrap().id.clone();
     change(ravi, &home, &r, |m, b| m.remove(b, &lights, t)).unwrap();
@@ -207,7 +209,11 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     // who only reads adds nothing; who left takes nothing along, also for a device that never saw it
     let person = hex::encode(ravi.account_key().unwrap());
     w.org(json!({ "do": "remove", "id": home, "person": person, "pin": PIN }));
-    assert!(add(ravi, &home, &r, &at("Late.wav", 0.3), t).is_err());
+    // (his device may not know yet: then the song is taken back, and he is told)
+    if add(ravi, &home, &r, &at("Late.wav", 0.3), t).is_ok() {
+        sent(ravi);
+        assert_eq!(not_sent(ravi)["refused"], json!([{ "song": "Late", "what": "add" }]));
+    }
     assert_eq!(titles(&r), ["Rope, again"]);
     let tablet = w.device("tablet", &w.boxes);
     tablet.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(w.recovery.clone()), pin: pin() }).unwrap();
@@ -238,6 +244,7 @@ fn a_change_in_a_familys_library_waits_for_nobody_and_goes_out_by_itself() {
         std::fs::write(&p, wav(8_000, 1, 0.1 + i as f64 / 10.0)).unwrap();
         ids.push(add(&w.ann, &home, &lib(&w.ann), &Picked::at(p), t).unwrap().unwrap());
     }
+    send(&w.ann, &home).unwrap();
     let (rope, harbour, lantern) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
     assert!(refresh(&w.ravi, &home, &lib(&w.ravi)).is_err());
     refresh(&w.ann, &home, &lib(&w.ann)).unwrap();
@@ -261,6 +268,13 @@ fn a_change_in_a_familys_library_waits_for_nobody_and_goes_out_by_itself() {
     assert!(send(&w.ravi, &home).is_err());
     let made = |d: &Device| (title(d, &rope).unwrap().0, title(d, &harbour).unwrap().1);
     assert_eq!((made(&w.ravi), not_sent(&w.ravi)), (("Rope, mine".into(), true), nothing.clone()));
+    // a song added is there whole, and plays
+    let p = w.tmp.path().join("Tide.wav");
+    let bytes = wav(8_000, 3, 0.7);
+    std::fs::write(&p, &bytes).unwrap();
+    let tide = add(&w.ravi, &home, &lib(&w.ravi), &Picked::at(p), t).unwrap().unwrap();
+    let plays = |d: &Device| crate::music::read_free(&lib(d), &Lazy { d, space: &home }, |m, b| m.track_range(b, &tide, Quality::Original, 0, 1 << 20)).is_ok_and(|(got, _)| got == bytes);
+    assert!(plays(&w.ravi) && send(&w.ravi, &home).is_err() && plays(&w.ravi));
     // ann changes the other half of the same song meanwhile, and another
     trashed(&w.ann, &rope);
     named(&w.ann, &lantern, "Lantern, ann's");
@@ -276,6 +290,7 @@ fn a_change_in_a_familys_library_waits_for_nobody_and_goes_out_by_itself() {
     w.ravi = again;
     w.ravi.unlock(Some(PIN)).unwrap();
     assert_eq!(made(&w.ravi), ("Rope, mine".into(), true));
+    assert!(plays(&w.ravi), "a song added is still there");
 
     // it arrived, and the answer was lost: sent again it is the same, and ann's part stays
     const LIST: &str = ".commonty/music/families";
@@ -287,6 +302,11 @@ fn a_change_in_a_familys_library_waits_for_nobody_and_goes_out_by_itself() {
         refresh(&w.ann, &home, &lib(&w.ann)).unwrap();
         assert_eq!((title(&w.ann, &rope), title(&w.ann, &harbour).unwrap().1), (Some(("Rope, mine".into(), true)), true));
     }
+
+    // the song came whole, and no second copy of it stays on his device
+    assert!(plays(&w.ann) && plays(&w.ravi));
+    let left = |k: &str| std::fs::read_dir(w.ravi.dir.join("music/out").join(&home).join(k).join("files")).map_or(0, |d| d.count());
+    assert_eq!((left("o"), left("c"), left("art")), (0, 0, 0));
 
     // a slow service: the next change waits for it no more than the first
     w.way.to(1_500);
