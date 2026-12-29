@@ -31,6 +31,19 @@ test("a new label keeps the button and its focus", () => {
   assert.equal(c.textContent, "Three");
 });
 
+test("a button with a menu says so, before it is on the page and after, on the same button", () => {
+  const b = el("c-button", { label: "Move" });
+  b.popup = "menu"; b.expanded = false;
+  document.body.append(b);
+  const was = b.button;
+  assert.equal(was.ariaHasPopup, "menu");
+  assert.equal(was.ariaExpanded, "false");
+  b.expanded = true;
+  assert.equal(b.button, was);
+  assert.equal(was.ariaExpanded, "true");
+  assert.equal(el("c-button", { label: "x" }).button?.ariaExpanded ?? null, null);
+});
+
 test("a button says whether what it shows is open", () => {
   const b = el("c-iconbutton", { icon: "menu", label: "Folders", expanded: false });
   document.body.append(b);
