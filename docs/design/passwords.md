@@ -502,7 +502,9 @@ Commonty decides; Bitwarden displays.
   after each sync, after an unlock or a restart, with Passwords closed or turned
   off too. Nobody waits for it, and nothing is said while it is on its way. What a
   folder refuses (the person may no longer change it, or there is no room) comes
-  back once as an unfinished entry that says why. Only moving an entry of one's
+  back once as an unfinished entry that says why, and so does what it did not take
+  in a day for another reason than that nobody answered or it is not ready
+  (`away::for_now`). Only moving an entry of one's
   own into a folder waits for the folder: the own one goes when it is there.
 - A change says which version it was made on (`revisionDate`, as with one's own
   entries). Where somebody else changed the entry since, theirs stays and this

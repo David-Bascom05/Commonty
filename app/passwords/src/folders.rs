@@ -16,6 +16,7 @@ use commonty_accounts_keys::content::Content;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::{service_name, PASSWORDS};
 use commonty_app_core::org::Org;
+use commonty_app_device::away;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::OfSitting;
 use commonty_app_org::prelude::*;
@@ -45,7 +46,7 @@ type Kept = Value;
 /// A change on its way into its folder: `folder` and the entry's `id`, the
 /// `record` (null: deleted for good), `seen` (the dates of the versions it was
 /// made on: the folder's, then this device's own still on their way), `beside` (the
-/// id it takes next to what somebody else wrote), and `why` once it was refused
+/// id it takes next to what somebody else wrote), `since` when, and `why` once it was refused
 type Waiting = Value;
 
 // the folders, and what waits; None: not read from this device yet in this sitting
@@ -448,7 +449,7 @@ fn wait_for(d: &Device, folder: &str, id: &str, record: Value, opened: Option<&V
         }
         None => opened.into_iter().cloned().collect(),
     };
-    list.push(json!({ "folder": folder, "id": id, "record": record, "seen": seen, "beside": commonty_passwords::keys::uuid(), "why": null }));
+    list.push(json!({ "folder": folder, "id": id, "record": record, "seen": seen, "beside": commonty_passwords::keys::uuid(), "since": now(), "why": null }));
     keep_waiting(d, list)
 }
 
@@ -520,6 +521,13 @@ fn taken_off(d: &Device, ns: &Namespace) -> bool {
         None => orgs.is_array(),
         Some(o) => o["error"].is_null() && d.shared_namespaces(&ns.record, PASSWORDS).is_ok_and(|l| !l.contains(ns)),
     }
+}
+
+// An error that is not known to pass by itself, and has not passed in a day: the
+// change is given back, so that nothing is shown as made for good that is not
+const TRIED: u64 = 86_400;
+fn stays(e: &str, since: u64, now: u64) -> bool {
+    !away::for_now(e) && now.saturating_sub(since) > TRIED
 }
 
 // one folder's changes in one write: which of them were refused, and which wait on
@@ -598,23 +606,27 @@ pub fn carry(d: &Device) -> Result<bool, String> {
         });
         let (refused, later) = match went {
             Ok(x) => x,
-            Err(_) if taken_off(d, &ns) => (its.iter().map(|w| ((*w).clone(), "You can no longer change the shared folder this was typed in.".to_string())).collect(), vec![]),
+            Err(e) if !away::for_now(&e) && taken_off(d, &ns) => (its.iter().map(|w| ((*w).clone(), "You can no longer change the shared folder this was typed in.".to_string())).collect(), vec![]),
             Err(e) => {
+                let given_up = its.iter().filter(|w| stays(&e, w["since"].as_u64().unwrap_or(0), now())).map(|w| ((*w).clone(), format!("The shared folder did not take it: {}", away::words(&e)))).collect();
                 out = Err(e);
-                continue;
+                (given_up, its.iter().map(|w| (*w).clone()).collect())
             }
         };
         came |= !refused.is_empty();
         let _one = turn(&WAITS);
-        let mut now = waiting(d)?;
+        let mut left = waiting(d)?;
         // one changed again meanwhile waits on, made on what just went
-        now.retain(|w| !its.contains(&w) || later.contains(w) || refused.iter().any(|(r, _)| r == w));
-        for w in &mut now {
+        left.retain(|w| !its.contains(&w) || later.contains(w) || refused.iter().any(|(r, _)| r == w));
+        if refused.is_empty() && later.len() == its.len() {
+            continue;
+        }
+        for w in &mut left {
             if let Some((_, why)) = refused.iter().find(|(r, _)| r == w) {
                 w["why"] = why.clone().into();
             }
         }
-        keep_waiting(d, now)?;
+        keep_waiting(d, left)?;
     }
     out.map(|()| came)
 }
@@ -711,5 +723,20 @@ impl Shared for Folders {
     }
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
         self.with(|d| take_out(d, folder, item, opened).inspect(|()| crate::passwords::carry_shared(d))).unwrap_or(Err("locked".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // what passes by itself waits as long as it takes; the rest a day, then it is given back
+    #[test]
+    fn a_change_waits_for_what_passes_by_itself() {
+        let later = TRIED + 2;
+        for e in [away::no_answer("the service did not answer"), away::not_yet("the keys are on their way")] {
+            assert!(!stays(&e, 1, 100 * later) && !stays(&format!("not written: {e}"), 1, 100 * later), "{e}");
+        }
+        assert!(stays("a fault nobody knows", 1, later) && !stays("a fault nobody knows", 1, 100) && !stays("a fault nobody knows", 100, 1));
     }
 }

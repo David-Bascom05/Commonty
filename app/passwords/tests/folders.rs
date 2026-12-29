@@ -41,7 +41,7 @@ struct Way(Http, String, Arc<Mutex<Option<(&'static str, &'static str)>>>, Arc<M
 impl commonty_accounts::transport::Transport for Way {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
         if self.2.lock().unwrap().is_some_and(|(who, p)| who == self.1 && path == p) {
-            return Err("made to fail".into());
+            return Err(commonty_app_device::away::no_answer("made to fail"));
         }
         let slow = *self.3.lock().unwrap();
         std::thread::sleep(slow);
