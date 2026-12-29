@@ -3,7 +3,7 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::objects::{JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use commonty_shared_take::picked::Picked;
