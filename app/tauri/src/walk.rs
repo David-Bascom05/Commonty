@@ -128,6 +128,8 @@ struct World {
     // a status read whose answer comes this much later, read as the call
     // began: a settings write can land between the two
     status_slow_ms: u64,
+    // the status cannot be read
+    status_down: bool,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -160,6 +162,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
+    status_down: false,
     space: None,
     uploads: (0, None),
 });
@@ -525,6 +528,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         return Err("the boxes did not answer".into());
     }
     match command {
+        "status" if world().status_down => Err("the status did not answer".into()),
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
@@ -1407,6 +1411,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(l) = value["opened"].as_str() {
             w.opened = commonty_app_core::commands::opened(l);
         }
+        w.status_down = value["statusDown"].as_bool().unwrap_or(w.status_down);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1871,6 +1876,9 @@ const ADD_LINK_PHONE: Step = s("AddLinkPhone", "__w.world({ opened: 'https://com
 const ADD_LINK_CONTINUE: Step = s("AddLinkContinue", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'");
 // a guest's invite: filled in, and nothing goes on before a press
 const JOIN_BY_LINK: Step = s("JoinByLink", "document.querySelector('.gate .out .link')?.click(); __w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' && !document.querySelector('c-field#new-name')");
+// a link that comes while the status cannot be read is kept, and opens once it can
+const LINK_KEPT: Step = s("LinkKept", "document.querySelector('#invite input').value = ''; __w.world({ statusDown: true, opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#invite input')?.value === ''");
+const LINK_OPENED: Step = s("LinkOpened", "__w.world({ statusDown: false })", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0'");
 // a friend link is for one signed in, and says so
 const FRIEND_LINK_SIGNED_OUT: Step = s("FriendLinkSignedOut", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('Sign in first')) && !!document.querySelector('c-field#device-code')");
 // a phone without a screen lock: the link waits for one
@@ -2002,6 +2010,8 @@ fn desktop() -> Vec<Step> {
         s("Join", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('login'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300); }))", "c-field#invite"),
         // an invite's link opens the app with it filled in; nothing goes on before a press
         JOIN_BY_LINK,
+        LINK_KEPT,
+        LINK_OPENED,
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
         s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
@@ -5300,6 +5310,8 @@ fn android() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
         JOIN_BY_LINK,
+        LINK_KEPT,
+        LINK_OPENED,
     ];
     // from the invite to Home the screens and their steps are the computer's,
     // but for the guides': a phone shows the list or the guide, each over the
