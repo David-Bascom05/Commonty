@@ -356,7 +356,8 @@ COMING = {
         "the controller, asked just now, has the domain on the site no more": "name",
     },
     # a server's VM: its folder, and the copy of the archive it started from
-    "core/sites/box/src/vm.rs": {OWN: "drop one place"},
+    "core/sites/box/src/channel.rs": {OWN: "make"},
+    "core/sites/box/src/vm.rs": {OWN: "drop gone one place"},
     "core/storage/net/src/people.rs": {SPENT: "ask by_link check_with inside"},
 }
 

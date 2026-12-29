@@ -13,7 +13,7 @@ use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{chown, DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
@@ -68,16 +68,27 @@ impl Channels {
         if id { Ok(self.within.join(deployment)) } else { Err(refused("not a deployment's id")) }
     }
 
-    /// Makes the folder: the VM's `user` makes its socket there, `group` (the
-    /// sites program's) may connect to it, nobody else may even look. Whoever
-    /// starts the VM calls this, and starts it with umask 007.
-    pub fn make(&self, deployment: &str, user: u32, group: u32) -> io::Result<PathBuf> {
+    /// Makes the folder: whoever calls this starts the VM, which makes its
+    /// socket there; the sites program's group may connect to it once it is
+    /// `lent`, nobody else may even look. The caller must not be of that group,
+    /// or it could connect to other sites' servers: the folder gets it from the
+    /// one all are in, and gives it to what is made inside. Which group that is
+    /// the caller cannot tell: it may be in a user namespace without it.
+    pub fn make(&self, deployment: &str) -> io::Result<PathBuf> {
         let folder = self.folder(deployment)?;
-        fs::DirBuilder::new().mode(0o700).create(&folder)?;
-        chown(&folder, Some(user), Some(group))?;
-        // what is made in it gets its group
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o2750))?;
+        fs::DirBuilder::new().mode(0o750).create(&folder)?;
+        if fs::symlink_metadata(&folder)?.mode() & 0o7777 != 0o2750 {
+            let _ = fs::remove_dir(&folder);
+            return Err(refused("the VM's folder is not the sites program's to reach"));
+        }
         Ok(folder)
+    }
+
+    /// Lets the folder's group connect: the hypervisor makes its socket for its
+    /// own user alone, whatever umask it is started with.
+    pub fn lend(&self, deployment: &str) -> io::Result<()> {
+        let socket = found(&self.folder(deployment)?)?;
+        fs::set_permissions(format!("/proc/self/fd/{}", socket.as_raw_fd()), fs::Permissions::from_mode(0o660))
     }
 
     /// A new connection to the server of `deployment`, held to the limits.

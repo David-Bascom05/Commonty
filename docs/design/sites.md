@@ -80,8 +80,8 @@ Rules that follow:
 
 ## A site with a server
 
-Off, and not whole: a server is found, built, packed and signed, and no box
-starts one yet. Setting up such a site is still refused with what would make it
+Off, and not whole: a server is found, built, packed and signed, and a box can
+start one, but its sites program does not ask for it yet. Setting up such a site is still refused with what would make it
 static.
 
 - **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
@@ -134,22 +134,33 @@ say so. The others need nothing.
 - **Reached** (`core/sites/box/src/channel.rs`; the box's program does not use it
   yet) over the VM's own vsock, whose host side is a Unix socket (decided by
   David 2026-12-28): the box opens no port. Each deployment's VM has a folder of
-  its own for it. The VM's user makes the socket there, the sites program's
-  group may connect, and nobody else can look inside. The box only ever
-  connects: the hypervisor hands a guest that connects outwards to a file beside
+  its own for it. The VM's user makes the socket there and lets the sites
+  program's group connect once the server answers; nobody else can look inside,
+  the users of other servers neither. The box only ever connects: the hypervisor hands a guest that connects outwards to a file beside
   the socket, none is ever made, and the sites program could not make one. What
   is in the folder is taken for a stranger's, so a link there is not followed. A
   VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
   carries 100 MB in and 1 GB out.
 
-- **Started** (`core/sites/box/src/vm.rs`; no box has the unit yet) by a program of its own for each server, `commonty-site-server`.
-  The sites program, which strangers talk to, starts no VM: it asks on a local
+- **Started** (`core/sites/box/src/vm.rs`) by a program of its own for each
+  server, `commonty-site-server`. The sites program, which strangers talk to, starts no VM: it asks on a local
   socket and hands over the archive. The starter needs no root, and the VM lasts
   as long as that connection, so nothing runs on when either program is gone.
   The VM has the guest's system and its archive, both read-only, and no network
   at all yet: it answers, and reaches nothing. The archive's space on the box is
   free again once the VM has it open. A server has 60 seconds to answer; one
   that does not is stopped, and why is said to the sites program.
+
+- **On a box** (`os/services/sites/servers.nix`, off): systemd starts that
+  program when the sites program, and nobody else, connects to a free place's
+  socket. There are 32 places, for 16 servers and those that are ending, and
+  each runs as a user of its own, made while it runs, without a
+  capability, a network or a device but `/dev/kvm`. A server has one processor
+  and 512 MB; the program that holds its VM is stopped past 256 MB more. All
+  together get a quarter of the box's memory at most, and none is started where
+  less than 1 GB beside its own would stay free. Of the box's `/run` it sees its
+  VMs' folder alone. What
+  one leaves behind, also one that was killed, goes with its unit.
 
 - **Inside** (`core/sites/guest.nix`; its disk is `image.nix`): one system for
   all servers, read-only and booted anew each time, with Node 24 as the workflow

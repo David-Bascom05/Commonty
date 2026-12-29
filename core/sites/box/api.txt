@@ -39,7 +39,8 @@ crate::channel: impl AsyncWrite for Held
 crate::channel: impl Channels
 crate::channel: impl Channels :: pub async fn connect(&self, deployment: &str) -> io::Result<Box<dyn Stream>>
 crate::channel: impl Channels :: pub fn folder(&self, deployment: &str) -> io::Result<PathBuf>
-crate::channel: impl Channels :: pub fn make(&self, deployment: &str, user: u32, group: u32) -> io::Result<PathBuf>
+crate::channel: impl Channels :: pub fn lend(&self, deployment: &str) -> io::Result<()>
+crate::channel: impl Channels :: pub fn make(&self, deployment: &str) -> io::Result<PathBuf>
 crate::channel: impl Channels :: pub fn new(within: PathBuf, limits: Limits) -> Channels
 crate::channel: impl Default for Limits
 crate::channel: impl Held
@@ -112,10 +113,10 @@ crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boots_m
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cpus: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub disks: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub firmware: PathBuf
-crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub group: u32
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub hypervisor: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub image: PathBuf
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub memory_mib: u64
+crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub spare_mib: u64
 crate::vm: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub within: PathBuf
 crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask
 crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ask :: pub deployment: String
@@ -126,7 +127,7 @@ crate::vm: impl Default for Waits
 crate::vm: impl Drop for Left
 crate::vm: impl Machine for Vms
 crate::vm: impl Vms
-crate::vm: impl Vms :: pub fn new(starter: PathBuf, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms
+crate::vm: impl Vms :: pub fn new(places: Vec<PathBuf>, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms
 crate::vm: pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()>
 crate::vm: pub const HEAD: usize
 crate::vm: pub const SERIAL: &str

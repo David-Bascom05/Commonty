@@ -48,6 +48,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let at = |n: &str| dir.path().join(n);
         fs::create_dir(at("vms")).unwrap();
+        fs::set_permissions(at("vms"), fs::Permissions::from_mode(0o2755)).unwrap();
         fs::create_dir(at("disks")).unwrap();
         let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/told\necho $$ > {0}/number\n{then}\n", dir.path().display());
         fs::write(at("hypervisor"), script).unwrap();
@@ -57,10 +58,10 @@ impl World {
             firmware: at("firmware"),
             image: at("image"),
             within: at("vms"),
-            group: fs::metadata(dir.path()).unwrap().gid(),
             disks: at("disks"),
             cpus: 1,
             memory_mib: 512,
+            spare_mib: 0,
             arrives_ms: 5_000,
             boots_ms: 5_000,
         };
@@ -89,6 +90,11 @@ impl World {
 
     /// The starter as systemd runs it, once for each connection.
     fn vms(&self) -> Vms {
+        // the first place is taken: it says nothing
+        let taken = self.dir.path().join("taken.sock");
+        let _ = fs::remove_file(&taken);
+        let l = UnixListener::bind(&taken).unwrap();
+        tokio::spawn(async move { while l.accept().await.is_ok() {} });
         let socket = self.dir.path().join("starter.sock");
         let l = UnixListener::bind(&socket).unwrap();
         let config = self.config.clone();
@@ -101,7 +107,7 @@ impl World {
         let find = |_: &str| -> commonty_sites_box::awake::Doing<io::Result<Archive>> {
             Box::pin(async { Ok(Archive { start: Start { folder: "app".into(), command: "node server.js".into() }, size: ARCHIVE.len() as u64, bytes: Box::new(ARCHIVE) }) })
         };
-        Vms::new(socket, Channels::new(self.config.within.clone(), Default::default()), Arc::new(find), Waits { starts: Duration::from_secs(20), stops: Duration::from_secs(10) })
+        Vms::new(vec![taken, socket], Channels::new(self.config.within.clone(), Default::default()), Arc::new(find), Waits { starts: Duration::from_secs(20), stops: Duration::from_secs(10) })
     }
 
     /// The guest, once the hypervisor runs: it takes connections and says hello.
@@ -110,6 +116,8 @@ impl World {
         tokio::spawn(async move {
             until("started", || number.exists()).await;
             let l = UnixListener::bind(folder.join(SOCKET)).unwrap();
+            // as Cloud Hypervisor makes it
+            fs::set_permissions(folder.join(SOCKET), fs::Permissions::from_mode(0o700)).unwrap();
             while let Ok((s, _)) = l.accept().await {
                 let mut s = BufReader::new(s);
                 let mut line = String::new();
@@ -143,15 +151,28 @@ async fn a_server_runs_from_its_first_word_to_its_last_and_leaves_nothing() {
     let mut hello = String::new();
     vms.connect(&id(1)).await.unwrap().read_to_string(&mut hello).await.unwrap();
     assert_eq!(hello, "hello");
+    assert_eq!(fs::metadata(w.folder(1).join(SOCKET)).unwrap().mode() & 0o777, 0o660, "the sites program may connect, by its group");
     // no way out of it, nothing it may write, and its archive takes no room
     let told = fs::read_to_string(w.dir.path().join("told")).unwrap();
     assert!(!told.contains("--net") && !told.contains("--api-socket") && told.contains("--landlock"), "{told}");
     assert!(told.lines().filter(|l| l.starts_with("path=")).all(|l| l.contains("readonly=on")), "{told}");
-    assert!(fs::read_dir(&w.config.disks).unwrap().next().is_none());
+    let left: Vec<_> = fs::read_dir(&w.config.disks).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(fs::read_link(&left[0]).unwrap(), w.folder(1), "which folder to clear if this one is killed");
     assert!(w.runs());
     vms.stop(&id(1)).await;
     assert!(!w.runs() && w.nothing_left());
     guest.abort();
+}
+
+#[tokio::test]
+async fn none_starts_where_the_box_has_no_memory_free() {
+    let mut w = World::lasting();
+    w.config.spare_mib = 1 << 40;
+    let vms = w.vms();
+    assert!(vms.start(&id(1)).await.unwrap_err().to_string().contains("no memory free"));
+    vms.stop(&id(1)).await;
+    assert!(w.number().is_none() && w.nothing_left());
 }
 
 #[tokio::test]
@@ -224,7 +245,7 @@ async fn what_is_no_server_starts_nothing() {
         // (what it left unread ends the connection with an error, after this)
         let mut said = [0; 200];
         let n = to.read(&mut said).await.unwrap();
-        assert!(said[..n].starts_with(b"no "), "{}", String::from_utf8_lossy(&said[..n]));
+        assert!(said[..n].starts_with(b"here\nno "), "{}", String::from_utf8_lossy(&said[..n]));
         assert!(w.number().is_none() && w.nothing_left());
     }
 }

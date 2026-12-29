@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,6 +30,8 @@ use tokio::time::{sleep, timeout};
 pub const HEAD: usize = 8 << 10;
 /// What the guest finds that disk by.
 pub const SERIAL: &str = "commonty-site";
+/// Said by a starter as soon as it is there: a place that is taken says nothing.
+const HERE: &[u8] = b"here\n";
 /// The most said of why one did not start.
 const MOST_WHY: u64 = 300;
 
@@ -71,13 +73,18 @@ pub struct Config {
     pub firmware: PathBuf,
     /// The guest's system, the same for all and never written.
     pub image: PathBuf,
-    /// Where the VMs' folders are, for the sites program's `group` to reach.
+    /// Where the VMs' folders are, for the sites program's group to reach: a
+    /// folder that gives its group to what is made in it.
     pub within: PathBuf,
-    pub group: u32,
-    /// Where the archives wait until the VM has them open.
+    /// Where the archive waits until the VM has it open, and a link says which
+    /// folder is this server's: whoever clears up after one that was killed
+    /// goes by it.
     pub disks: PathBuf,
     pub cpus: u64,
     pub memory_mib: u64,
+    /// Free on the box beside that, or it is not started: a site's visitors take
+    /// nothing from what the box is there for.
+    pub spare_mib: u64,
     /// How long the archive may take to arrive, and then the server to answer.
     pub arrives_ms: u64,
     pub boots_ms: u64,
@@ -87,6 +94,7 @@ pub struct Config {
 struct Left {
     folder: PathBuf,
     disk: PathBuf,
+    mark: PathBuf,
     _held: File,
 }
 
@@ -94,6 +102,7 @@ impl Drop for Left {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.disk);
         let _ = fs::remove_dir_all(&self.folder);
+        let _ = fs::remove_file(&self.mark);
     }
 }
 
@@ -103,6 +112,13 @@ fn hold(folder: &File) -> io::Result<()> {
     match unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
         0 => Ok(()),
         _ => Err(io::Error::new(io::ErrorKind::AlreadyExists, "it runs already")),
+    }
+}
+
+fn gone(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -119,15 +135,21 @@ fn place(config: &Config, channels: &Channels, id: &str) -> io::Result<Left> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    // SAFETY: asks who runs this, and cannot fail
-    channels.make(id, unsafe { libc::getuid() }, config.group)?;
+    let mark = config.disks.join(format!("{id}.folder"));
+    gone(&mark)?;
+    symlink(&folder, &mark)?;
+    channels.make(id)?;
     let held = File::open(&folder)?;
     hold(&held)?;
-    match fs::remove_file(&disk) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    Ok(Left { folder, disk, _held: held })
+    gone(&disk)?;
+    Ok(Left { folder, disk, mark, _held: held })
+}
+
+/// Whether the box has `mib` to give, by the kernel's own estimate.
+fn free(mib: u64) -> io::Result<()> {
+    let all = fs::read_to_string("/proc/meminfo")?;
+    let kib = all.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+    if kib.is_some_and(|k| k >> 10 >= mib) { Ok(()) } else { Err(io::Error::new(io::ErrorKind::OutOfMemory, "the box has no memory free for it")) }
 }
 
 async fn take(asked: &mut UnixStream, head: &[u8], size: u64, disk: &Path) -> io::Result<()> {
@@ -168,9 +190,9 @@ fn machine(config: &Config, left: &Left) -> io::Result<Command> {
 }
 
 /// Starts what `asked` asks for and keeps it until that connection ends or it
-/// does. To be called with umask 007, so that the sites program's group may
-/// connect to what the VM makes.
+/// does.
 pub async fn run(config: &Config, mut asked: UnixStream) -> io::Result<()> {
+    asked.write_all(HERE).await?;
     let done = one(config, &mut asked).await;
     if let Err(e) = &done {
         let _ = asked.write_all(format!("no {e}\n").as_bytes()).await;
@@ -185,6 +207,7 @@ async fn one(config: &Config, asked: &mut UnixStream) -> io::Result<()> {
         let mut head = vec![0; HEAD];
         asked.read_exact(&mut head).await?;
         let ask = Ask::read(&head)?;
+        free(config.memory_mib + config.spare_mib)?;
         let left = place(config, &channels, &ask.deployment)?;
         take(asked, &head, ask.size, &left.disk).await?;
         let vm = machine(config, &left)?.spawn()?;
@@ -204,6 +227,7 @@ async fn one(config: &Config, asked: &mut UnixStream) -> io::Result<()> {
         _ = vm.wait() => Err(io::Error::other("it ended before it answered")),
         _ = asked.read(&mut more) => Err(io::Error::other("nobody waits for it")),
     };
+    let started = started.and_then(|()| channels.lend(&id));
     if started.is_ok() {
         // the VM has it open: the space goes when the VM does
         let _ = fs::remove_file(&left.disk);
@@ -243,7 +267,9 @@ impl Default for Waits {
 
 /// The servers' VMs, as the sites program has them: a connection for each.
 pub struct Vms {
-    starter: PathBuf,
+    /// Where to ask, a socket for each place: each place's starter is a user of
+    /// its own.
+    places: Vec<PathBuf>,
     channels: Channels,
     find: Arc<Find>,
     waits: Waits,
@@ -251,9 +277,32 @@ pub struct Vms {
 }
 
 impl Vms {
-    pub fn new(starter: PathBuf, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms {
-        Vms { starter, channels, find, waits, held: Arc::default() }
+    pub fn new(places: Vec<PathBuf>, channels: Channels, find: Arc<Find>, waits: Waits) -> Vms {
+        Vms { places, channels, find, waits, held: Arc::default() }
     }
+}
+
+async fn line(from: &mut UnixStream) -> Vec<u8> {
+    let mut line = vec![];
+    while line.last() != Some(&b'\n') && (line.len() as u64) < MOST_WHY {
+        match from.read_u8().await {
+            Ok(b) => line.push(b),
+            Err(_) => break,
+        }
+    }
+    line
+}
+
+/// The first place that is free. One where a server still runs, or is just
+/// ending, closes the connection without a word.
+async fn free_place(places: &[PathBuf]) -> io::Result<UnixStream> {
+    for at in places {
+        let mut to = UnixStream::connect(at).await?;
+        if line(&mut to).await == HERE {
+            return Ok(to);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::ResourceBusy, "every place for a server is taken"))
 }
 
 async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::Result<()> {
@@ -264,13 +313,7 @@ async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::R
     };
     // one that refused says why, so what it says is read either way
     let sent = sends.await;
-    let mut line = vec![];
-    while line.last() != Some(&b'\n') && (line.len() as u64) < MOST_WHY {
-        match to.read_u8().await {
-            Ok(b) => line.push(b),
-            Err(_) => break,
-        }
-    }
+    let line = line(to).await;
     if line == b"up\n" {
         return Ok(());
     }
@@ -283,10 +326,10 @@ async fn ask(to: &mut UnixStream, deployment: String, archive: Archive) -> io::R
 
 impl Machine for Vms {
     fn start(&self, deployment: &str) -> Doing<io::Result<()>> {
-        let (id, find, held, starter, waits) = (deployment.to_string(), self.find.clone(), self.held.clone(), self.starter.clone(), self.waits);
+        let (id, find, held, places, waits) = (deployment.to_string(), self.find.clone(), self.held.clone(), self.places.clone(), self.waits);
         Box::pin(async move {
             let archive = find(&id).await?;
-            let mut to = UnixStream::connect(starter).await?;
+            let mut to = timeout(waits.stops, free_place(&places)).await??;
             let done = timeout(waits.starts, ask(&mut to, id.clone(), archive)).await;
             // kept also when it failed: `stop` waits for its end
             held.lock().unwrap_or_else(PoisonError::into_inner).insert(id, to);
