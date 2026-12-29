@@ -621,6 +621,7 @@ Each was red before its mend.
 | 121 | B1 | The mend for 114 had a device refuse a checkpoint that counts more of a log than the list does, even one that went on from its own. All others stood on it, and that device showed less for good |
 | 122 | E1 | Only the second box answered as a tag was sent, its log was closed unheard, and its folder was put back from before the tag. All of that log was noted as made again before the device had read what that box had: the tag was gone everywhere |
 | 123 | E1 | A folder was put back twice. What it wrote in between went out under a log that the others' checkpoint then shut out. That log was still open, and only closed ones were looked at: the note showed nowhere, at least until the log would be closed for silence |
+| 124 | C1 | A folder was put back from before a password it had sent. It counted a play, then set another password: a play of its own stood at the place of the first password, which was taken for one it had seen. Only the second was left |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

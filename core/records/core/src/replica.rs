@@ -1767,7 +1767,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
-            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
+            // its own there is the same cell: another copy may have written another
+            // thing at that place
+            let seen = |k: &Key, v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| in_cell(o, k) && (o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes)))))))));
             for mut op in left(n, h) {
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
                 // another part of the counter is written whole each time
@@ -1788,10 +1790,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
                 let record = now.record(&op.table, &op.record);
                 let exists = !record.is_empty() || created.contains(&(op.table.clone(), op.record));
-                let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(v));
+                let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(k, v));
                 // its own count, where what of it counts is known, adds to any
                 let adds = along.known && op.kind == Kind::Counter && op.member == self.log;
-                if exists && !deleted_unseen && (adds || now.get(&key).is_none_or(|v| seen(&v))) {
+                if exists && !deleted_unseen && (adds || now.get(&key).is_none_or(|v| seen(&key, &v))) {
                     safe.push(op);
                 } else if !(exists && !deleted_unseen && op.kind != Kind::Counter && now.get(&key).is_some_and(|v| v.last().is_some_and(|v| Some(&v.bytes) == op.value.as_ref()))) {
                     // what is shown there already is no question
@@ -1811,6 +1813,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         (!self.failed.load(Ordering::Relaxed)).then_some((safe, unsure))
     }
+}
+
+/// Whether a change is one to this cell
+fn in_cell(o: &Op, k: &Key) -> bool {
+    o.kind == k.kind && o.table == *k.table && o.record == k.record && o.field == *k.field && o.member == k.member
 }
 
 /// How far what counts of a log goes along with what its writer holds of it
