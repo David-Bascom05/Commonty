@@ -174,17 +174,24 @@ with subtest("a new game server comes up, and its runner answers"):
     order(dict(do="delete", id=B))
     order(dict(do="purge", id=B))
     order(dict(do="create", settings=settings(B, "b", "replica.blog.alice", os="games"), user="dana", ssh_keys=[key]))
-    # the guest's console, which QEMU keeps nowhere: read from its first line
-    box.succeed(f"systemd-run --unit guest-console --setenv=PATH=/run/current-system/sw/bin -- sh -c 'until socat -u UNIX-CONNECT:/run/commonty-compute/{B}/vm/console.sock STDOUT 2>/dev/null; do sleep 0.1; done'")
     retry(lambda _: started(B), timeout_seconds=120)
-    ask = shlex.quote(json.dumps(dict(node="replica.blog.alice", req=dict(do="status"))))
-    end = time.monotonic() + 300
-    # no settings were given: once it answers, it waits for them
-    while (a := json.loads(box.succeed(f"echo {ask} | commonty-compute-box game {CONF}"))).get("ok", {}).get("waiting") != "no settings yet":
+
+    def game(**req):
+        ask = shlex.quote(json.dumps(dict(node="replica.blog.alice", req=req)))
+        return json.loads(box.succeed(f"echo {ask} | commonty-compute-box game {CONF}"))
+
+    # until it answers: for how long nothing was heard, and what its system
+    # printed; no settings were given, so then it waits for them
+    end, silent, boot = time.monotonic() + 300, [], []
+    while (a := game(do="status")).get("ok", {}).get("waiting") != "no settings yet":
+        if "silent" in a.get("ok", {}):
+            silent.append(a["ok"]["silent"])
+            c = game(do="console", after=0).get("ok", {})
+            boot = c["lines"] if c.get("boot") else boot
         if time.monotonic() > end:
-            box.execute("journalctl --no-pager -o cat -u guest-console | tail -n 300 >&2")
-            raise Exception(f"its runner does not answer: {a}")
+            raise Exception(f"its runner does not answer: {a}\n" + "\n".join(str(line) for _, line in boot))
         time.sleep(1)
+    assert silent and silent == sorted(silent) and boot, (silent, boot)
     assert a["ok"]["vm"] is True and a["ok"]["spec"] is False, a
     # its files are on the home disk, made at this first start, and its own
     box.succeed(inside(62501, B, "findmnt -n -o SOURCE,FSTYPE /home") + " | grep -Eq '^/dev/vdb +ext4'")

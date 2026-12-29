@@ -10,5 +10,8 @@
   },
   "size": {
     "app/web/screens/games/games.css": 19
+  },
+  "worked": {
+    "app/web/screens/games/games.js": 1
   }
 }

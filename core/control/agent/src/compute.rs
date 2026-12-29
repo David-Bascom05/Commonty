@@ -95,13 +95,17 @@ pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
     let Some(list) = status["computers"].as_array() else { return Judged::Unknown("the status does not read".into()) };
     let held = list.iter().find(|c| c["id"] == id);
     let ok = match (o["do"].as_str().unwrap_or(""), held) {
-        ("purge", h) => h.is_none(),
-        ("create" | "start" | "stop" | "delete" | "restore", None) => false,
+        ("purge" | "discard", h) => h.is_none(),
+        ("create" | "start" | "stop" | "delete" | "restore" | "leave" | "stay" | "arrive", None) => false,
         ("create", Some(_)) => true,
         ("start", Some(c)) => c["running"] == true,
         ("stop", Some(c)) => c["running"] == false,
         ("delete", Some(c)) => !c["trashed"].is_null(),
         ("restore", Some(c)) => c["trashed"].is_null(),
+        // a game server between two boxes: one of before this never says so
+        ("leave", Some(c)) => c["moving"] == "leaving" && c["busy"] == false,
+        ("stay", Some(c)) => c["trashed"].is_null() && c["moving"] != "leaving" && c["busy"] == false,
+        ("arrive", Some(c)) => c["moving"] == "arrived" && c["busy"] == false,
         // what the status cannot show (a save, a resize, a rebuild) or a
         // verb this agent does not know: never taken as done
         (other, _) => return Judged::Unknown(format!("the status cannot show a {other:?}")),
@@ -129,6 +133,21 @@ mod tests {
         assert_eq!(j(serde_json::json!({"do": "purge", "id": "2123456789abcdef"})), Judged::Held, "a purge of one the box never had");
         assert_eq!(j(serde_json::json!({"do": "purge", "id": "1123456789abcdef"})), Judged::NotHeld, "still there");
         assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "2123456789abcdef"}})), Judged::NotHeld, "never made");
+        // a game server between two boxes
+        let between = serde_json::json!({"computers": [
+            {"id": "0123456789abcdef", "trashed": null, "moving": "leaving", "busy": false},
+            {"id": "1123456789abcdef", "trashed": null, "moving": "arriving", "busy": false},
+            {"id": "2123456789abcdef", "trashed": null, "moving": "arrived", "busy": false},
+            {"id": "3123456789abcdef", "trashed": null, "moving": null, "busy": true},
+        ]});
+        let m = |what: &str, n: u8| judged(&serde_json::json!({"do": what, "id": format!("{n}123456789abcdef")}).to_string(), &between);
+        for (what, held) in [("leave", [true, false, false, false]), ("stay", [false, true, true, false]), ("arrive", [false, false, true, false]), ("discard", [false; 4])] {
+            for (n, held) in held.into_iter().enumerate() {
+                assert_eq!(m(what, n as u8), if held { Judged::Held } else { Judged::NotHeld }, "{what} {n}");
+            }
+        }
+        assert_eq!(m("discard", 4), Judged::Held, "one the box never had");
+        assert_eq!(m("leave", 4), Judged::NotHeld);
         // nothing known is never done
         assert!(matches!(j(serde_json::json!({"do": "save-now", "id": "0123456789abcdef"})), Judged::Unknown(_)));
         assert!(matches!(j(serde_json::json!({"do": "teleport", "id": "0123456789abcdef"})), Judged::Unknown(_)));
