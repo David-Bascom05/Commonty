@@ -81,8 +81,9 @@ crate::music: pub trait MusicExt
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::music: pub trait MusicExt :: fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
-crate::music: pub trait MusicExt :: fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
+crate::music: pub trait MusicExt :: fn music_library(&self, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
 crate::music_cast: impl Cast
 crate::music_cast: impl Cast :: pub fn lock(slot: &mut Option<Cast>)
@@ -107,8 +108,11 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
+crate::music_here: pub fn read_again(device: &Device)
 crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
+crate::music_named: pub fn named<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<(String, &'a Track)>
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
 crate::music_podcast: impl Readied

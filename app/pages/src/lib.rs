@@ -16,6 +16,7 @@
 pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
+mod pages_here;
 pub mod pages_md;
 pub mod pages_pdf;
 mod pages_pictures;
@@ -251,11 +252,14 @@ impl commonty_app_device::hooks::Service for PagesService {
             eprintln!("pages: left for the next sync: the client is out");
         }
         device.behind("pages", shared::sync);
+        // with the pages it brought
+        device.here_soon();
     }
     // somebody wrote in a space's pages (a feed signal)
     fn shared_changed(&self, device: &Device, ns: &commonty_accounts_worker::content::Namespace) -> Option<Result<(), String>> {
         shared::changed(device, ns)
     }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> { pages_here::kept_files(device, id) }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
     fn records_changed(&self, device: &Device) {
@@ -284,6 +288,8 @@ mod e2e_hold;
 mod e2e_files;
 #[cfg(all(test, unix))]
 mod e2e_shared;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_here;
 #[cfg(test)]
 mod e2e_open_page;
 
