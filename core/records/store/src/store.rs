@@ -149,6 +149,9 @@ pub struct Store {
     withheld: Option<Withheld>,
     /// a settled checkpoint came without all its pages
     short: bool,
+    /// a box has a settled checkpoint under keys that are yet to come: what of an
+    /// earlier log counts is not known
+    pub(crate) ahead: bool,
     /// changes of who may write that another box than the first told of, and
     /// the list here lacks
     lacking: Vec<Change>,
@@ -279,7 +282,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         if anew.is_err() {
@@ -917,6 +920,7 @@ impl Syncing<'_> {
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
+        self.ahead = false;
         self.sync_with(boxes, now)?;
         // the list may have told only now that this log was closed: what it
         // sent past that counts for nobody until it is made again
@@ -1084,7 +1088,7 @@ impl Syncing<'_> {
             self.close_left(first)?;
             self.drop_departed(first, &able, now)?;
         }
-        if listed {
+        if listed && !self.ahead {
             self.shut_since()?;
         }
         self.answered()?;
@@ -1457,7 +1461,9 @@ impl Syncing<'_> {
             if total <= have && self.replica.settled().is_some() {
                 break;
             }
-            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            let Some(bytes) = self.away(|| get(b, &name))? else { continue };
+            self.ahead |= self.keys.sealed_ahead(&name, &bytes).is_some_and(|signer| self.chain.signers.get(&log) == Some(&signer));
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { continue };
             if self.chain.signers.get(&log) == Some(&signer) {
                 heads.push(plain);
             }
