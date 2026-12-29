@@ -244,8 +244,8 @@ fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
 
 /// An xterm that has `text` selected, as a mouse would: it takes the selection when it is told so by what runs in it.
 fn selects(name: &str, at: &str, text: &str) -> Kill {
-    let say = format!("printf '\\033]52;p;%s\\007' \"$(printf %s \"$0\" | base64 -w0)\"; sleep 60");
-    Kill(Command::new("xterm").args(["-display", name, "-geometry", at, "-xrm", "XTerm*allowWindowOps: true", "-xrm", "XTerm*disallowedWindowOps:", "-e", "sh", "-c", &say, text]).env("LC_ALL", "C.UTF-8").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xterm on the path"))
+    let say = "printf '\\033]52;p;%s\\007' \"$(printf %s \"$0\" | base64 -w0)\"; sleep 60";
+    Kill(Command::new("xterm").args(["-display", name, "-geometry", at, "-xrm", "XTerm*allowWindowOps: true", "-xrm", "XTerm*disallowedWindowOps:", "-e", "sh", "-c", say, text]).env("LC_ALL", "C.UTF-8").stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xterm on the path"))
 }
 
 #[test]

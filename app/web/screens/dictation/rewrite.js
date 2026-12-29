@@ -13,7 +13,7 @@ const COMMANDS = [["shorter", "Shorter"], ["grammar", "Fix the grammar"], ["list
 export function rewritePage() {
   // `was`: the words asked about; `going`: the microphone; `turn`: whose answer is waited for
   let was = null, going = null, turn = 0, back = null;
-  const text = el("textarea", { className: "dic-edit dic-try", ariaLabel: "Text", placeholder: "Write or paste a text here and select a part of it", spellcheck: true });
+  const text = el("textarea", { className: "dic-edit dic-try", ariaLabel: "Text", placeholder: "Write or paste a text here and select a part of it", spellcheck: true }); // a page to write on, its spelling checked: c-field's is not
   const small = (label, onclick, variant = "secondary") => el("c-button", { label, size: "small", variant, onclick });
   const buttons = COMMANDS.map(([say, label]) => small(label, () => change(say)));
   const mic = el("c-iconbutton", { icon: "mic", label: "Say what to do", size: "small", className: "talk", hidden: true, onclick: () => speak() });
