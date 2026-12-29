@@ -501,6 +501,7 @@ impl MoviesExt for Device {
                     Kind::Film => (lib.videos_of(id).collect(), lib.film_file(id)),
                 };
                 Ok(json!({ "title": title_json(&m, t, now), "seasons": lib.seasons(id),
+                    "apart": lib.apart(id).iter().map(|v| json!({ "id": v.id, "season": v.season, "episode": v.episode, "file": v.name })).collect::<Vec<_>>(),
                     "videos": videos.iter().map(|v| video_json(&m, v, now)).collect::<Vec<_>>(), "next": next.map(|v| &v.id) }))
             }
             "subtitle" => {
@@ -618,6 +619,13 @@ impl MoviesExt for Device {
                 })?;
                 Ok(json!({ "ok": true }))
             }
+            // episodes that came in as a show each, put under the one name
+            "together" => {
+                let name = action["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.len() < 200).ok_or("say the name")?.to_string();
+                let videos: Vec<String> = action["videos"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                let show = self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).together(b, &videos, &name))?;
+                Ok(json!({ "id": show }))
+            }
             "still" => {
                 // a frame the window took from the film, for a title TMDB does not know
                 let id = id_of(action, "id")?.to_string();
@@ -725,8 +733,7 @@ impl MoviesExt for Device {
         self.movies_unlocked()?;
         let mut files = Vec::new();
         for p in picked {
-            let base = p.parent().map(PathBuf::from).unwrap_or_default();
-            walk(&base, &p, 0, &mut files);
+            walk(&above(&p, std::env::home_dir().as_deref()), &p, 0, &mut files);
         }
         let incoming: Vec<Incoming> = files.iter().map(|(_, i)| i.clone()).collect();
         let plan = library::plan(&incoming, show);
@@ -1332,7 +1339,7 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "recent": lib.recent(RECENT).iter().map(|t| &t.id).collect::<Vec<_>>(),
         "shows": lib.shows().iter().map(|t| &t.id).collect::<Vec<_>>(),
         "films": lib.films().iter().map(|t| &t.id).collect::<Vec<_>>(),
-        "listed": commonty_movies_core::progress::listed(m.records()),
+        "listed": commonty_movies_core::progress::listed(m.records()).into_iter().filter(|t| lib.videos_of(t).next().is_some()).collect::<Vec<_>>(),
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
         "converts": converts,
@@ -1351,8 +1358,17 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
 
 
 
+// Where the folders a picked path lies in are counted from: a few up, as a
+// season's folder or an episode picked alone is of the show those name, and
+// not the person's home or what holds it
+#[cfg(not(target_os = "android"))]
+fn above(p: &std::path::Path, home: Option<&std::path::Path>) -> PathBuf {
+    let up = p.ancestors().skip(1).take(4).last().unwrap_or(p);
+    match home { Some(h) if h.starts_with(up) && p.starts_with(h) => h.into(), _ => up.into() }
+}
+
 // files under a picked path, at most a few folders deep, with the folders
-// between the picked path's parent and each file
+// between `base` and each file
 #[cfg(not(target_os = "android"))]
 fn walk(base: &std::path::Path, p: &std::path::Path, depth: usize, files: &mut Vec<(PathBuf, Incoming)>) {
     if depth > 4 || files.len() > 5000 { return; }
@@ -1679,5 +1695,23 @@ mod whose {
         }
         let names: Vec<String> = Store(&d).list("movies/").unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, [own]);
+    }
+
+    #[test]
+    fn a_season_or_an_episode_picked_alone_is_of_its_show_and_never_of_the_home() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("me");
+        let named = |lies: &str, picked: &str| {
+            let f = home.join(lies);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, b"x").unwrap();
+            let (p, mut files) = (home.join(picked), vec![]);
+            walk(&above(&p, Some(&home)), &p, 0, &mut files);
+            let files: Vec<Incoming> = files.into_iter().map(|f| f.1).collect();
+            library::plan(&files, false)[0].name.clone()
+        };
+        assert_eq!(named("Films/Bonanza/Season 1/S01E01.mkv", "Films/Bonanza/Season 1"), "Bonanza");
+        assert_eq!(named("Films/Maverick/S01E01.mkv", "Films/Maverick/S01E01.mkv"), "Maverick");
+        assert_eq!(named("S01E01.mkv", "S01E01.mkv"), "S01E01");
     }
 }

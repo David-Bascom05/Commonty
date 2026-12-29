@@ -312,6 +312,7 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 
 
 /* the downloads */
+.mv-apart { margin-top: var(--s3); }
 .mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
