@@ -895,6 +895,7 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/away.js} mail/away.js
         cp ${../workers/mail/outside.js} mail/outside.js
         cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs

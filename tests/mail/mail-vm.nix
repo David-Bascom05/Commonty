@@ -9,6 +9,7 @@ let
     mkdir -p $out
     cp ${../../workers/mail/worker.js} $out/worker.js
     cp ${../../workers/mail/push.js} $out/push.js
+    cp ${../../workers/mail/away.js} $out/away.js
     cp ${../../workers/mail/outside.js} $out/outside.js
     cp ${../../workers/mail/arc.js} $out/arc.js
     cp ${../../workers/mail/local.mjs} $out/local.mjs
