@@ -3,6 +3,7 @@ crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
+crate: #[cfg(target_os = "linux")] pub mod desktop_env
 crate: pub mod account
 crate: pub mod accountkey
 crate: pub mod allowance
@@ -272,6 +273,7 @@ crate::crash::native: pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
+crate::desktop_env: pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl Asked
 crate::device: impl By<'_>
