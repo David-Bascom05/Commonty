@@ -191,7 +191,7 @@ impl Clip {
         // one that does not say what it has may have anything
         let forms = self.read(self.targets)?.filter(|i| i.format == 32).ok_or(UNREAD)?;
         let not = NOT_KEPT.iter().map(|n| self.atom(n)).collect::<Vec<_>>();
-        let forms = forms.data.chunks_exact(size_of::<c_long>()).filter_map(|b| Some(c_ulong::from_ne_bytes(b.try_into().ok()?)));
+        let forms = forms.data.as_chunks().0.iter().map(|b| c_ulong::from_ne_bytes(*b));
         let mut all: Vec<Item> = vec![];
         for f in forms.filter(|f| *f != 0 && !not.contains(f)).take(64) {
             if !all.iter().any(|i| i.form == f) {
