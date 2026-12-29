@@ -60,3 +60,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^app/extension/manifest\.json$''']
 regexes = ['''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu9GATsWE4ZrSiJuqpLnxigq5yNoJiMCebo[+]YeZGVcsdqg71FMmicNbZNcG4GgeHTJA9MjGVpYA2Qtq6pnj7wKY3RWZ6qLsm/tRRtAdjmBm[+]eyf7/83Ss4sR2O1s1KfPlsdF3x[+]rrDqZDFIReLZRNE98GJJ[+]Gaz2qh99Hpyn7pAFLsf81adua1PCIvZKVS8cawUf9ItpxHV9E5AuVjh/IrKKtPwYsKJsc05rDEF226e8cPhyPuewPfFcoSIwnG70HVMU8[+]pHUA61hpjV60qMsOO/ODypqtaaPhtBvV3F6CKRoBmJA3hEznusrOY51S7aLO2hiKMV/gkBqnPjdSFsmHQIDAQAB''']
+
+[[allowlists]]
+description = "the one-time-code tests' secret: 1234567890 in base32, alone or repeated, the public test value of RFC 6238 (core/passwords/tests); any other secret there is still found"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^core/passwords/tests/''']
+regexes = ['''^(GEZDGNBVGY3TQOJQ)+=*$''']

@@ -12,8 +12,8 @@ import * as gantt from "./gantt.js";
 import * as time from "./time.js";
 import * as reports from "./reports.js";
 import * as importer from "./import.js";
-import { act, field, note } from "./parts.js";
-import { SYMBOLS, itemsOf, symbol } from "./symbols.js";
+import { act, choice, field, note } from "./parts.js";
+import { SYMBOLS, itemsOf, statusMark, symbol } from "./symbols.js";
 
 export const ask = (action) => invoke("projects", { action });
 export const { startTimer } = time;
@@ -43,6 +43,9 @@ export async function again(p) {
   try { await load(p); } catch (e) { fail(e); }
   x.redraw(p);
 }
+
+// one of these issues, by its status, key and title
+export const issueChoice = (label, rows, value) => choice(label, value, rows.length ? rows.map((r) => [r.id, `${r.key} ${r.title}`, () => statusMark(r.kind)]) : [["", "Issue", "issue"]]);
 
 export const csvButton = (onclick) => el("c-iconbutton", { icon: "download", label: "Export CSV", size: "small", onclick });
 
