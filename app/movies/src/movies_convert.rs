@@ -80,6 +80,14 @@ pub enum Stop {
     Box(tokio::task::AbortHandle),
 }
 
+/// Which of a film's tracks a conversion shows: its soundtrack, and a
+/// picture subtitle drawn into the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tracks {
+    pub sound: u32,
+    pub burn: Option<u32>,
+}
+
 /// A conversion under way: stopped when it is dropped
 pub struct Running {
     pieces: Shared,
@@ -144,8 +152,8 @@ pub trait MoviesConvertExt {
     fn my_box_places(&self) -> Option<Vec<u64>>;
     fn fresh_box_places(&self) -> Result<Vec<u64>, String>;
     fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
-    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>;
-    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>;
+    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>;
+    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>;
     fn movie_convert_stop(&self, action: &Value);
     fn movie_piece(&self, path: &str) -> Result<Vec<u8>, String>;
 }
@@ -202,8 +210,11 @@ impl MoviesConvertExt for Device {
         // rewrapped, not encoded again, when the window plays what it holds
         // a picture subtitle burned in: converted whole
         let burn = action["burn"].as_u64().filter(|n| *n < 32).map(|n| n as u32);
-        let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str()) };
+        // which of its soundtracks, the first unless another was chosen
+        let sound = action["sound"].as_u64().filter(|n| *n < u64::from(plan::MOST_SOUNDS)).map_or(0, |n| n as u32);
+        let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str(), sound) };
         let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
+        let of = Tracks { sound, burn };
         let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
         // a family library's films are in its namespace: they convert here
         let places = if self.movies_space() == "me" { self.my_box_places().unwrap_or_default() } else { Vec::new() };
@@ -221,18 +232,18 @@ impl MoviesConvertExt for Device {
                 Placement::Box(id) => {
                     tried.push(id.clone());
                     let place: u64 = id.parse().map_err(|_| "a box's place")?;
-                    let boxed = match self.movie_convert_on_box(place, &video, from, target, copy, burn) {
+                    let boxed = match self.movie_convert_on_box(place, &video, from, target, copy, of) {
                         Ok(b) => b,
                         Err(e) => { eprintln!("movies: box {place} did not convert: {e}"); continue; }
                     };
-                    let here = || self.movie_convert_here(app, &video, from, target, copy, burn);
+                    let here = || self.movie_convert_here(app, &video, from, target, copy, of);
                     match race(boxed, viewer.device_converts.then_some(here)) {
                         Ok((p, s, on)) => break (p, s, on),
                         Err(e) => eprintln!("movies: box {place} did not convert: {e}"),
                     }
                 }
                 Placement::Device => {
-                    let (p, s) = self.movie_convert_here(app, &video, from, target, copy, burn)?;
+                    let (p, s) = self.movie_convert_here(app, &video, from, target, copy, of)?;
                     break (p, s, "here");
                 }
                 // ffmpeg here, but nothing to contain it: never run bare
@@ -250,7 +261,7 @@ impl MoviesConvertExt for Device {
     // pieces read from the stream as they come (race() waits for the first).
     // The box is dialled while the storage Worker says it is still the
     // account's; the order (the chunk keys) goes only once it has said so
-    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String> {
         let (name, skip, total, container) = self.movie_stored(video)?;
         let (wire, addr, t, rt) = self.with_client(|c| {
             let (addr, box_key, t, rt) = self.net.box_dial(c, place).ok_or("that box is not on the network")?;
@@ -260,7 +271,7 @@ impl MoviesConvertExt for Device {
             let o = Order {
                 to: box_key, owner, device: key.public(), at: commonty_app_device::device::now(),
                 nonce: commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?,
-                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: copy.byte(), burn: burn.map_or(order::NO_BURN, |b| b as u8), skip, total, file,
+                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: plan::order_byte(copy, of.sound), burn: of.burn.map_or(order::NO_BURN, |b| b as u8), skip, total, file,
             };
             let sig = key.sign(&o.signed_bytes());
             Ok((o.encode(&sig), addr, t, rt))
@@ -303,12 +314,12 @@ impl MoviesConvertExt for Device {
         Ok((pieces, Stop::Box(task.abort_handle())))
     }
 
-    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String> {
         let (total, container) = self.movie_file(video)?;
         let handle = app.clone();
         let v2 = video.to_string();
         let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
-        convert_here(total, &container, read, target, from, copy, burn)
+        convert_here(total, &container, read, target, from, copy, of)
     }
 
     fn movie_convert_stop(&self, action: &Value) {
@@ -449,11 +460,11 @@ fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), he
     }
 }
 
-pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String> {
     let pid = Arc::new(OnceLock::new());
     let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
-    let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, None, burn, copy)?;
-    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session, plan::retimes(from, burn, copy))
+    let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, Some(of.sound), of.burn, copy)?;
+    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session, plan::retimes(from, of.burn, copy))
 }
 
 /// Lines of ffmpeg's errors kept, the last ones, for when it stops early.

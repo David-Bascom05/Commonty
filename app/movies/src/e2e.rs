@@ -192,6 +192,17 @@ fn movies_place_not_saved_goes_with_the_next_save() {
     laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
     place(&titles[1]).unwrap();
     assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+    // so a rating and My list: never refused, and kept by core's saves
+    full.crash_after(0);
+    laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    movies(serde_json::json!({ "do": "rate", "id": titles[0], "stars": 4 })).unwrap();
+    movies(serde_json::json!({ "do": "list", "id": titles[1], "on": true })).unwrap();
+    assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+    full.disarm();
+    laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+    crate::movies::close_libraries(&laptop);
+    let then = movies(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!((&then["titles"][&titles[0]]["rating"], &then["titles"][&titles[1]]["listed"]), (&4.into(), &true.into()), "{then}");
     // every change a person makes, with a sync holding the storage: kept at
     // once, refused nowhere, waiting for nothing
     with_a_sync_out(&laptop, || {

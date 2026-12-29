@@ -11,6 +11,7 @@ crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
 crate::movies: #[cfg(not(target_os = "android"))] pub fn dropped(device: &Device, paths: Vec<PathBuf>)
+crate::movies: #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)] pub struct Job
 crate::movies: #[derive(Default)] pub struct Importing
 crate::movies: impl Blobs for InShared<'_, '_>
 crate::movies: impl Blobs for Lazy<'_>
@@ -25,12 +26,13 @@ crate::movies: impl OfSitting for Mem
 crate::movies: impl Store<'_>
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
-crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)>
+crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str, nth: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
 crate::movies: pub fn forget()
 crate::movies: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
 crate::movies: pub fn recap(device: &Device)
 crate::movies: pub fn recent_held(device: &Device) -> u64
+crate::movies: pub fn sounds_of(tracks: &[library::Track]) -> Vec<&str>
 crate::movies: pub struct LocalFile(std::fs::File, u64)
 crate::movies: pub trait MoviesExt
 crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_import_dropped(&self) -> Result<Value, String>
@@ -39,22 +41,25 @@ crate::movies: pub trait MoviesExt :: fn forget_tmdb_token(&self)
 crate::movies: pub trait MoviesExt :: fn movie_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_bytes(&self, path: &str, start: u64, len: u64) -> Result<commonty_app_device::played::Played, String>
 crate::movies: pub trait MoviesExt :: fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>
-crate::movies: pub trait MoviesExt :: fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)>
+crate::movies: pub trait MoviesExt :: fn movie_copy(&self, video: &str, how: Option<&str>, sound: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub trait MoviesExt :: fn movie_file(&self, video: &str) -> Result<(u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movies_download(&self, action: &Value)
+crate::movies: pub trait MoviesExt :: fn movies_import_jobs(&self, fresh: Vec<Job>) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_import_run(&self, action: &Value) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_import_state(&self) -> Value
 crate::movies: pub trait MoviesExt :: fn movies_lookup(&self, action: &Value)
 crate::movies: pub trait MoviesExt :: fn movies_reader(&self, space: &str) -> Box<dyn Blobs + '_>
+crate::movies: pub trait MoviesExt :: fn movies_resume(&self)
 crate::movies: pub trait MoviesExt :: fn movies_rights(&self, space: &str) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movies_rights_held(&self, space: &str) -> Value
 crate::movies: pub trait MoviesExt :: fn movies_space(&self) -> String
 crate::movies: pub trait MoviesExt :: fn movies_token(&self) -> Result<String, String>
 crate::movies: pub trait MoviesExt :: fn movies_unlocked(&self) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_warm(&self, action: &Value)
+crate::movies: pub trait MoviesExt :: fn movies_words(&self, space: &str)
 crate::movies: pub trait MoviesExt :: fn tmdb_token(&self) -> Option<String>
 crate::movies: pub trait MoviesExt :: fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>
 crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired
@@ -162,6 +167,9 @@ crate::movies_cast_auth: pub fn check(reply: &[u8], nonce: &[u8; 16], tls_cert: 
 crate::movies_cast_auth: pub fn field_bytes(out: &mut Vec<u8>, n: u8, b: &[u8])
 crate::movies_cast_auth: pub fn fields(m: &[u8]) -> Option<Vec<(u64, Pb<'_>)>>
 crate::movies_cast_auth: pub fn varint(out: &mut Vec<u8>, mut v: u64)
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub burn: Option<u32>
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub sound: u32
 crate::movies_convert: #[derive(Default)] pub struct Pieces
 crate::movies_convert: #[derive(Default)] pub struct Sessions(HashMap<String, Running>)
 crate::movies_convert: impl Drop for Running
@@ -178,7 +186,7 @@ crate::movies_convert: pub enum Stop
 crate::movies_convert: pub enum Stop :: Box(tokio::task::AbortHandle)
 crate::movies_convert: pub enum Stop :: Here { child: Arc<Mutex<Option<std::process::Child>>>, _serve: serve::Session }
 crate::movies_convert: pub fn boxes_changed()
-crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub fn forget()
 crate::movies_convert: pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String>
 crate::movies_convert: pub fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>>
@@ -186,8 +194,8 @@ crate::movies_convert: pub struct Running
 crate::movies_convert: pub trait MoviesConvertExt
 crate::movies_convert: pub trait MoviesConvertExt :: fn fresh_box_places(&self) -> Result<Vec<u64>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
-crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>
-crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_stop(&self, action: &Value)
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_piece(&self, path: &str) -> Result<Vec<u8>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts(&self, ask: bool) -> bool

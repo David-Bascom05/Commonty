@@ -234,14 +234,17 @@ pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>
 }
 
 /// `update` with no box asked: of what is there if it is all on this device,
-/// else as if there were nothing, and saved beside it
+/// else of what this device itself last saved beside it, or as if there were
+/// nothing, and saved beside it: one copy, however often it is changed
 pub fn update_here(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
     if here(c, path) {
         return update(c, path, join, change);
     }
-    let made = change(None)?;
-    if let Some(bytes) = &made {
-        c.put_beside(path, bytes, None).map_err(|e| e.to_string())?;
+    let own = c.heads_of(path).into_iter().find(|v| v.id.device == c.cat.device && c.version_here(v));
+    let was = own.as_ref().map(|v| c.read_version(v)).transpose().map_err(|e| e.to_string())?;
+    let made = change(was.as_deref())?;
+    if let Some(bytes) = made.as_ref().filter(|b| was.as_ref() != Some(*b)) {
+        c.put_beside(path, bytes, own.map(|v| v.id)).map_err(|e| e.to_string())?;
     }
     Ok(made)
 }

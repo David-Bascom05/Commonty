@@ -333,6 +333,7 @@ crate::walk_here: pub fn here(action: &Value) -> Result<Value, String>
 crate::walk_monty: impl Answers for Made
 crate::walk_monty: impl Generate for Made
 crate::walk_monty: pub fn monty(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn direct(path: &str) -> Option<&'static std::path::Path>
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>
