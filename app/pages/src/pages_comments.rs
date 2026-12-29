@@ -305,7 +305,7 @@ impl Pages {
     }
 }
 
-// what stands under one answer, the first put there first: by which devices, and whether by this person
+// what stands under one answer, the first put there first: by which devices of others, and whether by this person
 fn signs(all: &BTreeMap<String, Value>, under: &str, mine: &HashSet<String>) -> Vec<Value> {
     let mut by: BTreeMap<&str, (u64, Vec<&str>)> = BTreeMap::new();
     for (k, v) in all.range(under.to_string()..).take_while(|(k, _)| k.starts_with(under)) {
@@ -317,7 +317,7 @@ fn signs(all: &BTreeMap<String, Value>, under: &str, mine: &HashSet<String>) -> 
     }
     let mut l: Vec<_> = by.into_iter().collect();
     l.sort_by_key(|(s, (at, _))| (*at, *s));
-    l.into_iter().take(2 * MAX_SIGNS).map(|(s, (_, who))| json!({ "sign": s, "devices": who, "mine": who.iter().any(|w| mine.contains(*w)) })).collect()
+    l.into_iter().take(2 * MAX_SIGNS).map(|(s, (_, who))| json!({ "sign": s, "devices": who.iter().filter(|w| !mine.contains(**w)).collect::<Vec<_>>(), "mine": who.iter().any(|w| mine.contains(*w)) })).collect()
 }
 
 fn words_of(d: &Doc, block: &str) -> String {
@@ -420,7 +420,7 @@ mod tests {
     }
 
     fn signs_of(p: &mut Pages, page: &str) -> Vec<(String, usize, bool)> {
-        replies(p, page)[0]["signs"].as_array().unwrap().iter().map(|s| (s["sign"].as_str().unwrap().to_string(), s["devices"].as_array().unwrap().len(), s["mine"] == true)).collect()
+        replies(p, page)[0]["signs"].as_array().unwrap().iter().map(|s| (s["sign"].as_str().unwrap().to_string(), s["devices"].as_array().unwrap().len() + usize::from(s["mine"] == true), s["mine"] == true)).collect()
     }
 
     #[test]
@@ -440,15 +440,23 @@ mod tests {
         put(&mut b, "🎉", true).unwrap();
         let mut both = |a: &mut Pages, b: &mut Pages| { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
         both(&mut a, &mut b);
+        // (two people here)
         for p in [&mut a, &mut b] {
+            p.own.clear();
             let mut l = signs_of(p, &page);
             l.sort();
             assert_eq!(l.iter().map(|x| (x.0.as_str(), x.1)).collect::<Vec<_>>(), [("🎉", 1), ("👍", 2)]);
         }
-        // (two devices of one person here: either takes the person's own away, wherever it was put)
+        // one's own device is not among the others'
+        let theirs = b.device;
+        let up = |p: &mut Pages| replies(p, &page)[0]["signs"].as_array().unwrap().iter().find(|s| s["sign"] == "👍").cloned();
+        assert_eq!(up(&mut a).unwrap(), json!({ "sign": "👍", "devices": [hex_short(&theirs)], "mine": true }));
+        // of two devices of one person either takes the person's own away, wherever it was put
+        a.own.insert(theirs);
         put(&mut a, "👍", false).unwrap();
+        assert!(up(&mut a).is_none());
         both(&mut a, &mut b);
-        for p in [&mut a, &mut b] { assert!(signs_of(p, &page).iter().all(|x| x.0 != "👍" || !x.2 || x.1 == 1), "{:?}", signs_of(p, &page)); }
+        assert!(up(&mut b).is_none());
         for bad in ["", "ok", "<b>", "👍/x", "👍 👍", &"👍".repeat(17)] { assert!(put(&mut a, bad, true).is_err(), "{bad}"); }
         assert!(a.handle(&json!({ "do": "comment_react", "page": page, "thread": t, "reply": "aa-1", "sign": "👍" })).is_err());
         for i in 0..MAX_SIGNS as u32 { let _ = put(&mut a, &char::from_u32(0x1F400 + i).unwrap().to_string(), true); }
