@@ -37,6 +37,7 @@ crate: pub mod serve
 crate: pub mod shared
 crate: pub mod signed
 crate: pub mod stars
+crate: pub mod starts
 crate: pub mod storage
 crate: pub mod talk
 crate::about: pub fn last_year(days: &[(i64, usize)], now: i64) -> Vec<(i64, usize)>
@@ -972,6 +973,7 @@ crate::runpage: pub fn read_steps(mut log: impl BufRead) -> Result<Vec<Step>, St
 crate::runpage: pub fn steps(c: &mut dyn Storage, local: &Local, repo: &str, run: &str) -> Result<Value, String>
 crate::runpage: pub fn stop(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str) -> Result<Value, String>
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub by: crate::starts::By
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub commit: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub failed: Option<String>
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub repo: String
@@ -1024,6 +1026,7 @@ crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
 crate::runs: pub struct Going
 crate::runs: pub struct Going :: pub began: u64
+crate::runs: pub struct Going :: pub by: crate::starts::By
 crate::runs: pub struct Going :: pub cancelled: bool
 crate::runs: pub struct Going :: pub failed: bool
 crate::runs: pub struct Going :: pub jobs: Vec<GoingJob>
@@ -1099,6 +1102,24 @@ crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) 
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
 crate::stars: pub fn only(records: &[Body]) -> Option<bool>
 crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>
+crate::starts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct By
+crate::starts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct By :: pub actor: String
+crate::starts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct By :: pub branch: String
+crate::starts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct By :: pub event: String
+crate::starts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct By :: pub pull: Option<u64>
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub by: By
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub commit: String
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub owner: Key
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub repo: String
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub run_id: u64
+crate::starts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub workflow: String
+crate::starts: impl By
+crate::starts: impl By :: pub fn of(spec: &JobSpec) -> By
+crate::starts: impl Record for Start
+crate::starts: pub fn keep(c: &mut dyn Storage, repo: &str, spec: &JobSpec, fresh: &Fresh) -> Result<(), String>
+crate::starts: pub fn list(c: &mut dyn Storage, repo: &str) -> BTreeMap<(String, String), By>
+crate::starts: pub fn messages(bare: &std::path::Path, commits: &BTreeSet<String>) -> BTreeMap<String, String>
 crate::storage: impl Storage for Client
 crate::storage: pub trait Storage
 crate::storage: pub trait Storage :: fn boxes(&self) -> &[BoxRec]

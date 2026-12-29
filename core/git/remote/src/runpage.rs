@@ -57,14 +57,22 @@ pub fn page(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workfl
     let all = crate::ci::runs(c, repo)?;
     let records: Vec<&RunRecord> = all.values().filter(|r| !r.deleted && r.commit == commit && r.workflow == workflow).collect();
     let queue = Queue::at(&local.dir);
-    if let Some(going) = queue.runs().going(repo, commit, workflow, &queue)? {
-        return Ok(live(going, &records, workflow));
-    }
-    let text = source(c, local, repo, commit, workflow)?;
-    if records.is_empty() && text.is_none() {
-        return Err("no such run".into());
-    }
-    Ok(finished(text.as_deref(), &records, workflow))
+    let (mut v, by) = match queue.runs().going(repo, commit, workflow, &queue)? {
+        Some(mut going) => {
+            let by = std::mem::take(&mut going.by);
+            (live(going, &records, workflow), Some(by))
+        }
+        None => {
+            let text = source(c, local, repo, commit, workflow)?;
+            if records.is_empty() && text.is_none() {
+                return Err("no such run".into());
+            }
+            (finished(text.as_deref(), &records, workflow), crate::starts::list(c, repo).remove(&(commit.into(), workflow.into())))
+        }
+    };
+    v["by"] = json!(by);
+    v["message"] = json!(crate::starts::messages(&local.bare(repo), &[commit.to_string()].into()).remove(commit));
+    Ok(v)
 }
 
 /// Whether it can be run again from the commit alone: by a push or a pull
@@ -328,7 +336,7 @@ pub fn stop(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workfl
             finished: now,
         };
         // the run is stopped, whether or not that can be written down
-        if let Err(e) = crate::ci::store(c, repo, run, &[], &[], &fresh) {
+        if let Err(e) = crate::ci::store(c, repo, run, &[], &[], &fresh).and_then(|_| crate::starts::keep(c, repo, spec, &fresh)) {
             eprintln!("git: {repo}: a stopped job was not written down: {e}");
         }
     }

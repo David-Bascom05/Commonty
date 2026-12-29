@@ -9,7 +9,7 @@ globalThis.HTMLElement = class {};
 globalThis.CSSStyleSheet = class { replaceSync() {} };
 globalThis.customElements = { define() {} };
 globalThis.document = { adoptedStyleSheets: [] };
-const { grouped, inside, layout, matches, matching, told, took } = await import("../../app/web/screens/git/runs.js");
+const { grouped, inside, layout, matches, matching, startedBy, told, took } = await import("../../app/web/screens/git/runs.js");
 
 const job = (id, needs = [], legs = 1) => ({ id, needs, legs: Array.from({ length: legs }, (_, i) => ({ name: `${id} ${i}` })) });
 
@@ -40,6 +40,16 @@ test("a list row is a workflow on a commit, by its newest attempts", () => {
   const rows = grouped([run("test", "failure", 10), run("test", "success", 20), run("build", "success", 9), run("test", "failure", 5, { commit: "c0" }),
     { commit: "c2", workflow: "w.yml", live: true, conclusion: "failed, 2 still running" }, { commit: "c3", workflow: "w.yml", live: true, conclusion: "invalid", why: "line 3" }]);
   assert.deepEqual(rows.map((r) => [r.commit, r.state, r.jobs]), [["c2", "failing", 0], ["c3", "invalid", 0], ["c1", "success", 2], ["c0", "failure", 1]]);
+});
+
+test("what started a run, in words", () => {
+  const by = (event, more = {}) => startedBy({ event, branch: "main", actor: "ann", ...more });
+  assert.deepEqual([by("push"), by("pull_request", { pull: 7 }), by("schedule"), by("workflow_dispatch"), by("issue_comment")],
+    ["Push by ann", "Pull request #7 by ann", "On schedule", "Started by ann", "issue comment by ann"]);
+  assert.deepEqual([startedBy(null), startedBy({ event: "" })], ["", ""], "a run of before this was kept");
+  // a row has it from any of its jobs
+  const [row] = grouped([{ commit: "c", workflow: "w", job: "a", conclusion: "success", started: 1 }, { commit: "c", workflow: "w", job: "b", conclusion: "success", started: 2, by: { event: "push" }, message: "Beans" }]);
+  assert.deepEqual([row.by, row.message], [{ event: "push" }, "Beans"]);
 });
 
 test("the list by workflow and state, one's own runs and another's jobs", () => {

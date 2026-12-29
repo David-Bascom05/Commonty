@@ -1,5 +1,5 @@
 // CI logs and artifacts in storage (docs/design/ci.md): see the test below.
-use commonty_git::record::hex;
+use commonty_git::{record::hex, starts};
 use commonty_git_box::names::File as NameFile;
 use commonty_git_box::scan::{Scanner, Shared};
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -255,10 +255,27 @@ fn ci_logs_and_artifacts_in_storage() {
     let mut c = Client::open(&w.p("laptop")).unwrap();
     let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
     ci::store(&mut c, "logs", run("r2"), &files(&log), &[secret.into()], &fresh).unwrap();
+    // with what started it, written once however many jobs the run has
+    let mut context = serde_json::to_value(commonty_ci_workflow::context::Context::default()).unwrap();
+    context["github"] = serde_json::json!({ "actor": "ann" });
+    let spec: commonty_git::dispatch::JobSpec = serde_json::from_value(serde_json::json!({
+        "job": "0".repeat(64), "repo": "logs", "public": true, "commit": "a".repeat(40), "workflow": "ci.yml",
+        "workflow_digest": "", "workflow_name": "ci", "job_name": "build", "needs": [], "runs_on": [], "image": null,
+        "environment": null, "oidc": false, "audiences": [], "event": "push", "branch": "topic-beans", "runs": "any-box", "secrets": "none",
+        "context": context, "run_id": 7, "queued": 7,
+    })).unwrap();
+    let notes = || std::fs::read_dir(w.p("box1").join("git/pub/logs/starts")).map_or(0, |d| d.count());
+    let held = |c: &mut Client, repo: &str| starts::list(c, repo).into_values().map(|b| (b.event, b.branch, b.actor)).collect::<Vec<_>>();
+    let by = vec![("push".to_string(), "topic-beans".to_string(), "ann".to_string())];
+    starts::keep(&mut c, "logs", &spec, &fresh).unwrap();
+    starts::keep(&mut c, "logs", &spec, &fresh).unwrap();
+    assert_eq!((notes(), held(&mut c, "logs")), (1, by.clone()));
     drop(c);
     commonty_git_testing::command(&w.p("laptop"), "ann", &["private", "logs"]).unwrap();
     assert!(!boxes_hold(&w, &artifact[1000..1064]));
+    assert!(!boxes_hold(&w, b"topic-beans"));
     let mut c = Client::open(&w.p("laptop")).unwrap();
+    assert_eq!(held(&mut c, "logs"), by);
     let back = w.p("back.bin");
     ci::read(&mut c, "logs", "r2", "dist/app.bin", &back).unwrap();
     assert_eq!(std::fs::read(&back).unwrap(), artifact);
@@ -287,6 +304,7 @@ fn ci_logs_and_artifacts_in_storage() {
     commonty_git::repo::rename(&mut c, "logs", "builds", &fresh).unwrap();
     let after = ci::runs(&mut c, "builds").unwrap();
     assert!(after.contains_key("r2") && after.contains_key("r3"), "{:?}", after.keys());
+    assert_eq!(held(&mut c, "builds"), by);
     ci::read(&mut c, "builds", "r3", "dist/app.bin", &back).unwrap();
     assert_eq!(std::fs::read(&back).unwrap(), artifact);
 }

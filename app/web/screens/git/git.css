@@ -309,7 +309,7 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .git .rrow .head c-badge { height: 22px; padding: 0 9px; }
 .git .rrow .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.git .rrow .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .rrow .by { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--ink-2); }
 .git .rrow .by .why { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .rrow .id { font: 500 13px var(--mono); color: var(--link); }
 .git .rrow .outs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -585,10 +585,14 @@ c-repohead .forked a { color: var(--link); }
 /* a run: its jobs as a graph, and one job's log */
 .git .rrow .run-name { font-weight: 600; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .rrow .run-name:hover { text-decoration: underline; }
+.git .rrow .run-name { flex: 0 1 auto; }
+.git .rrow .said { flex: 1 1 0; min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .rrow .by .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .run-filter { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .git .run-filter[hidden] { display: none; }
 .git .run-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .git .run-head .tools { margin: 0; flex-wrap: wrap; }
+.git .run-said { font-size: var(--t-md); color: var(--ink); overflow-wrap: anywhere; }
 .git .run-by { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .git .run-by a { color: var(--link); }
 .git .run-graph { padding: 18px; margin-bottom: 16px; overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--panel); }

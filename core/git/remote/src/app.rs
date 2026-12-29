@@ -1962,6 +1962,7 @@ impl Local {
             }
             Action::Runs { repo } => {
                 let runs = crate::ci::runs(c, &repo)?;
+                let by = if runs.is_empty() { Default::default() } else { crate::starts::list(c, &repo) };
                 let mut list: Vec<Value> = runs
                     .values()
                     .filter(|r| !r.deleted)
@@ -1969,6 +1970,7 @@ impl Local {
                         serde_json::json!({
                             "run": r.run, "commit": r.commit, "workflow": r.workflow, "job": r.job,
                             "conclusion": r.conclusion, "started": r.started, "finished": r.finished,
+                            "by": by.get(&(r.commit.clone(), r.workflow.clone())),
                             "outputs": r.outputs.iter().map(|o| serde_json::json!({
                                 "name": o.name, "size": o.size,
                                 "kind": if o.kind == crate::record::OutputKind::Log { "log" } else { "artifact" },
@@ -1980,6 +1982,11 @@ impl Local {
                 // first the runs still going, as the command line's list has them
                 let mut going = crate::runs::cards(&self.dir, &repo);
                 going.append(&mut list);
+                let of = |r: &Value| r["commit"].as_str().unwrap_or("").to_string();
+                let said = crate::starts::messages(&self.bare(&repo), &going.iter().map(of).collect());
+                for r in &mut going {
+                    r["message"] = json!(said.get(&of(r)));
+                }
                 Ok(Value::Array(going))
             }
             Action::Workflows { repo, reference } => crate::manual::workflows(c, self, &repo, reference.as_deref()),

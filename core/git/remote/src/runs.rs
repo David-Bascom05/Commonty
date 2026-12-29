@@ -102,6 +102,7 @@ pub struct Live {
     /// the failed job's name
     pub failed: Option<String>,
     pub running: usize,
+    pub by: crate::starts::By,
 }
 
 impl Live {
@@ -139,7 +140,7 @@ pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
     let going = runs
         .live(repo)
         .into_iter()
-        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }));
+        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true, "by": l.by }));
     mistakes.chain(going).chain(unreadable).collect()
 }
 
@@ -243,6 +244,7 @@ pub struct Going {
     pub cancelled: bool,
     /// when it was dispatched: a record from before is an earlier attempt's
     pub began: u64,
+    pub by: crate::starts::By,
     pub jobs: Vec<GoingJob>,
 }
 
@@ -757,7 +759,8 @@ impl Runs {
             jobs.push(GoingJob { id, state, why, legs });
         }
         let began = run.jobs.values().map(|s| s.queued).min().unwrap_or(0);
-        Ok(Some(Going { began, source: run.source, failed: run.progress.failed.is_some(), cancelled: run.progress.cancelled, jobs }))
+        let by = run.jobs.values().next().map(crate::starts::By::of).unwrap_or_default();
+        Ok(Some(Going { began, by, source: run.source, failed: run.progress.failed.is_some(), cancelled: run.progress.cancelled, jobs }))
     }
 
     /// The owner stops every run of `workflow` for `commit`: what still waits
@@ -809,6 +812,7 @@ impl Runs {
                         workflow: spec.workflow.clone(),
                         failed: run.failed_name.clone(),
                         running: run.progress.running().saturating_sub(failing),
+                        by: crate::starts::By::of(spec),
                     }
                 })
             })

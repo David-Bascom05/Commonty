@@ -1173,6 +1173,10 @@ pub fn move_to_with(
         let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         // packages too: they are read by the repository's readers
         let (p, po) = crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        // what started the runs goes, and stays, where the runs do
+        if was_public && !public {
+            runs.extend(crate::signed::for_move::<crate::starts::Start>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?.0);
+        }
         runs.extend(r);
         runs.extend(k);
         runs.extend(a);
@@ -1274,7 +1278,7 @@ fn finish_move(
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
-    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages", "starts"]
         .iter()
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();
@@ -2033,18 +2037,20 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::starts::Start>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
     // and those left private when it went public, which stay private
-    let (old_private, private_objects) = if public {
+    let (old_private, private_objects, private_starts) = if public {
         drop(from);
         let mut p = area(c, repo, false);
-        crate::ci::for_move(p.as_mut(), &owner, repo, &signers)
+        let (runs, objects) = crate::ci::for_move(p.as_mut(), &owner, repo, &signers);
+        (runs, objects, crate::signed::for_move::<crate::starts::Start>(p.as_mut(), &owner, repo, &signers, to, signer.as_ref())?.0)
     } else {
         drop(from);
-        (Vec::new(), BTreeMap::new())
+        (Vec::new(), BTreeMap::new(), Vec::new())
     };
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
@@ -2080,7 +2086,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     };
     out.extend(resign(runs));
     out.extend(renamed_records);
-    let private_runs = resign(old_private);
+    let mut private_runs = resign(old_private);
+    private_runs.extend(private_starts);
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {
         named.entry(oid).or_insert(size);

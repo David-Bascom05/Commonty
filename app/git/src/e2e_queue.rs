@@ -267,6 +267,10 @@ fn a_run_is_read_stopped_and_run_again() {
     let page = ask(&w, of("runPage"));
     assert_eq!((page["name"].as_str(), page["state"].as_str()), (Some("Garden"), Some("failing")));
     is(&page, &[("build", "success"), ("test (linux)", "failure"), ("test (mac)", "queued"), ("docs", "queued"), ("deploy", "waiting")]);
+    // what started it, while it goes on and from its records afterwards
+    let by = json!({ "event": "push", "branch": "main", "actor": "david" });
+    let said = |v: &Value| assert!(v["by"] == by && v["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+    said(&page);
     let run = page["jobs"][1]["legs"][0]["record"]["run"].as_str().unwrap().to_string();
     let log = ask(&w, json!({ "do": "runSteps", "repo": "garden", "run": run }));
     assert_eq!(log[1]["conclusion"], "failure");
@@ -278,6 +282,11 @@ fn a_run_is_read_stopped_and_run_again() {
     let page = ask(&w, of("runPage"));
     assert_eq!((page["going"].as_bool(), page["state"].as_str()), (Some(false), Some("failure")));
     is(&page, &[("build", "success"), ("test (linux)", "failure"), ("test (mac)", "cancelled"), ("docs", "cancelled"), ("deploy", "notRun")]);
+    said(&page);
+    let list = ask(&w, json!({ "do": "runs", "repo": "garden" }));
+    let rows = list.as_array().unwrap();
+    assert!(rows.len() > 2);
+    rows.iter().for_each(said);
 
     let mut again = of("runAgain");
     again["all"] = json!(false);
