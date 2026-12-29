@@ -2,7 +2,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { searchIn } from "../../kit/menu.js";
+import { searchIn } from "../../kit/searchin.js";
 
 // items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
 // { note, icon } for a line that only says something (`note` a function: as it is when the menu opens), "-" for a rule. With `on()` a line is on
