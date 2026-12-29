@@ -104,7 +104,7 @@ const views = [
   at("time", { kind: "time", team: "T" }, ["First coat"]),
   at("money", { kind: "time", team: "T", tab: "money" }, ["40.00 an hour"]),
   at("workload", { kind: "time", team: "T", tab: "workload" }, ["6 / 30"]),
-  at("reports", { kind: "reports", team: "T" }, ["BURNDOWN"]),
+  at("reports", { kind: "reports", team: "T" }, ["burndown"]),
   at("import", { kind: "import", team: "T" }, ["Nothing read yet"]),
 ];
 // a card with a long title leaves the columns under their heads
@@ -164,7 +164,7 @@ async function board(p, mode) {
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
   const found = [];
-  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
+  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "Rates"],
     ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
     await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
     const said = await p.run("document.querySelector('.pj-main').innerText");
@@ -373,7 +373,7 @@ async function document_(p) {
     const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
     const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
     m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(250); window.__sent.length = 0;
-    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
+    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].filter((q) => q !== ".pj-miles" || innerWidth < 1200).map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
     no("is not in its order: " + order, order.every((t, i) => !i || t > order[i - 1]));
     const say = (q, t) => { const e = $(q); e.focus(); e.textContent = t; key("Enter", e); };
     say(".pj-doc h1", "The garden"); await wait(30); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
@@ -729,6 +729,24 @@ async function pictured(p) {
     const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
     return found; })()`);
 }
+// a project's page fills the window as an issue's does; on a phone a page
+// begins with its title, a list has one symbol to make something, and a name
+// has room; a section's heading looks the same on every page
+async function shaped(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("shape: " + what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(350); }, box = (q) => $(q).getBoundingClientRect(), phone = innerWidth <= 720;
+    const looks = (q) => { const c = getComputedStyle($(q)); return [c.fontSize, c.fontWeight, c.textTransform, c.color].join(); };
+    await go({ kind: "project", team: "T", project: "Q" }); const main = box(".pj-main"), of = main.width - 2 * parseFloat(getComputedStyle($(".pj-doc")).paddingLeft);
+    no("a project's page leaves its sides empty: " + Math.round(box(".pj-project-issues").width) + " of " + main.width, box(".pj-project-issues").width > of - 24);
+    no("a project's milestones are not beside its text", innerWidth < 1200 || (box(".pj-miles").left > box(".pj-updates").right && box(".pj-miles").top < box(".pj-updates").top));
+    const head = looks(".pj-updates h2"); no("its headings differ", looks(".pj-miles h2") === head && looks(".pj-resources h2") === head);
+    await go({ kind: "issue", id: "i2" }); no("an issue's headings are not a project's: " + looks(".pj-subs h3") + " and " + head, looks(".pj-subs h3") === head);
+    if (phone) no("an issue's properties stand over its title", box(".pj-issue-title").bottom <= box(".pj-props").top + 1 && box(".pj-props").bottom <= box(".pj-issue .pj-desc").top + 1);
+    if (phone) for (const kind of ["projects", "initiatives"]) { await go({ kind, team: "T" }); no(kind + ": more than one plus in its bar", [...document.querySelectorAll(".pj-bar.first c-button, .pj-bar.first c-iconbutton")].filter((e) => e.checkVisibility() && (e.icon ?? e.getAttribute("icon")) === "plus").length === 1); }
+    if (phone) { await go({ kind: "projects", team: "T" }); const n = [...document.querySelectorAll(".pj-project-row .name")].at(-1).getBoundingClientRect(); no("a project's name has " + Math.round(n.width) + " px, " + Math.round(n.height) + " high", n.width > 220 && n.height < 48); }
+    return found; })()`);
+}
 // A team's settings reach from one side of the page to the other, in two
 // columns that hold as much on a wide window and in one on a narrow one
 async function wideSettings(p, width) {
@@ -992,7 +1010,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await shaped(p, width), ...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
@@ -1008,7 +1026,7 @@ await look({
     // one report refused is not a team without cycles, nor money kept from it
     await p.run(`window.__mode = "full"; window.__no = "cycle"; import("./app.js").then(async (m) => { (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "reports", team: "T" } }); return ${wait}; })`);
     const reports = await read();
-    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("PROGRESS")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
+    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("progress")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
     // a long list of hours starts with the newest and shows the rest when asked
     const hours = await p.run(`window.__no = ""; window.__times = 700; import("./app.js").then(async (m) => {
       m.go("projects", { place: { kind: "time", team: "T" } }); await ${wait};

@@ -13,7 +13,7 @@ const writes = (rung) => ["write", "manage", "owner"].includes(rung);
 // `kit`: what projects.js shares, with its project rows and teams
 export function page(ans, kit) {
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: "Initiatives" }),
-    el("c-button", { className: "pj-make", label: "New initiative", icon: "plus", size: "tiny", onclick: () => edit(ans, kit) })));
+    el("c-button", { className: "pj-make alone", label: "New initiative", icon: "plus", size: "tiny", onclick: () => edit(ans, kit) })));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   if (!ans.initiatives.length) box.append(el("div", { className: "pj-none", text: "No initiatives yet" }));
   for (const x of ans.initiatives) {
