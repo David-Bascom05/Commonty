@@ -930,7 +930,8 @@ function rowEl(r, depth, triage) {
 function drawRows(ans, triage) {
   const { group, hide } = shape();
   queueMicrotask(() => markCursor(false));
-  return keptView("list", ans, `${group} ${hide} ${[...foldedHere()]}`, (had, used) => buildRows(ans, triage, had, used),
+  const none = !ans.groups.some((g) => g.rows.length) && Boolean(shape().filter.trim()); // what an empty one offers
+  return keptView("list", ans, `${group} ${hide} ${[...foldedHere()]} ${none}`, (had, used) => buildRows(ans, triage, had, used),
     place.kind === "mine" ? null : (v, ids) => renewRows(v, ids, triage)); // there a group wears its first issue's mark
 }
 
@@ -974,6 +975,14 @@ function foldHere() {
   if (g && shape().group !== "none") fold(g.key);
 }
 
+// a list with none: its first issue is a press away, or, where a filter hides
+// them, all of them are
+function noIssues(m) {
+  if (shape().filter.trim()) return el("c-empty", { quiet: true, title: "No issues match the filter", action: el("c-button", { label: "Clear filter", variant: "secondary", onclick: () => setFilter(shape(), []) }) });
+  const makes = ["list", "project"].includes(place.kind) && m && !["read", "comment"].includes(m.rung);
+  return el("c-empty", { quiet: true, title: "No issues here", action: makes ? el("c-button", { label: "New issue", variant: "secondary", onclick: () => createIssue() }) : null });
+}
+
 function buildRows(ans, triage, had, used) {
   const list = el("div", { className: ["pj-list", ...(shape().hide ?? []).map((h) => `no-${h}`)].join(" "), role: "grid", ariaLabel: "Issues", ariaMultiselectable: "true" });
   const frag = document.createDocumentFragment();
@@ -1007,7 +1016,7 @@ function buildRows(ans, triage, had, used) {
       })));
     }
   }
-  if (!shownRows.length && !ans.groups.some((g) => g.rows.length && foldedHere().has(g.key))) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
+  if (!shownRows.length && !ans.groups.some((g) => g.rows.length && foldedHere().has(g.key))) frag.append(triage || place.scope === "deleted" ? el("div", { className: "pj-none", text: triage ? "Nothing to triage" : "No deleted issues" }) : noIssues(m));
   list.append(frag);
   return list;
 }

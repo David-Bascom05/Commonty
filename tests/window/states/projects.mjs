@@ -167,7 +167,15 @@ async function bare(p) {
     const said = await p.run("document.querySelector('.pj-main').innerText");
     if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
   }
-  return found;
+  // an empty list offers its first issue; one a filter emptied, the way back
+  return [...found, ...await p.run(`window.__bare = true; import("./app.js").then(async (m) => { const found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), list = () => document.querySelector(".pj-list:not(.away)"), b = (t) => [...(list()?.querySelectorAll(".pj-none button, c-empty button") ?? [])].find((x) => x.textContent === t);
+    m.go("projects", { place: { team: "T", kind: "list", scope: "" } }); await wait(200); b("New issue")?.click(); await wait(100);
+    if (!document.querySelector(".pj-in-title")) found.push("an empty list does not offer its first issue"); document.querySelector(".c-popup-x")?.click(); await wait(60);
+    const f = document.querySelector(".pj-filter"); f.value = "priority:urgent"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await wait(200);
+    if (!list().innerText.includes("No issues match") || b("New issue")) found.push("a list a filter emptied says " + JSON.stringify(list().innerText.slice(-80)));
+    b("Clear filter")?.click(); await wait(200); if (document.querySelector(".pj-chips") || !list().innerText.includes("No issues here")) found.push("the filter is not cleared from the empty list");
+    m.go("projects", { place: { kind: "mine" } }); await wait(200); if (b("New issue")) found.push("My issues offers one that would not be in it");
+    return found; })`)];
 }
 // An issue's properties, by symbol: in a row, on a card, in New issue and on
 // the issue's page each has a name and a tooltip, and opens a list of its own
