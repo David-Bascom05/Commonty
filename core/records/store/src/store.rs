@@ -1451,15 +1451,20 @@ impl Syncing<'_> {
         // only those [`Store::settled`] believes
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
         let mut settled = self.settled(b)?;
+        let mut heads = Vec::new();
         while let Some((total, log, name)) = settled.pop() {
             // one of nothing is still what the others go on from
             if total <= have && self.replica.settled().is_some() {
                 break;
             }
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
-            if self.chain.signers.get(&log) != Some(&signer) {
-                continue;
+            if self.chain.signers.get(&log) == Some(&signer) {
+                heads.push(plain);
             }
+        }
+        // those the list contradicts last
+        heads.sort_by_key(|head| self.replica.contradicts(head));
+        for plain in heads {
             // one that counted other batches of this log than those here: a
             // copy of this device wrote them. Not taken up, or what was written
             // here would go with it
@@ -1607,11 +1612,14 @@ impl Syncing<'_> {
                 }
             }
         }
+        there.heads.sort_by_key(|head| self.replica.contradicts(head));
         Ok(there)
     }
 
     /// What one box holds, but for the batches named in `held`
     fn fetch_from(&mut self, b: &dyn PieceStore, mut settled: Vec<(u64, LogId, String)>, held: &mut BTreeSet<String>, there: &mut There) -> Result<(), Error> {
+        // one the list contradicts only where there is no other
+        let mut last = None;
         while let Some((_, log, name)) = settled.pop() {
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
             if self.chain.signers.get(&log) != Some(&signer) {
@@ -1628,9 +1636,14 @@ impl Syncing<'_> {
                     continue;
                 }
             }
+            if self.replica.contradicts(&plain) {
+                last = last.or(Some(plain));
+                continue;
+            }
             there.heads.push(plain);
             break;
         }
+        there.heads.extend(last);
         let leaving = self.leaving();
         let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
         for log in logs {

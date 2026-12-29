@@ -268,7 +268,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
         let id = hash(manifest);
         let base = Base { id: Some(id), checkpoint, acks };
-        base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && (self.agreed(&base) || self.vouched(&base))
+        // nor one the list contradicts, once here is one it does not
+        let worse = self.base.id.is_some() && !self.past_an_end(&self.base.checkpoint) && self.past_an_end(&base.checkpoint);
+        !worse && base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && (self.agreed(&base) || self.vouched(&base))
     }
 
     /// What [`checkpoint::gather`] and [`checkpoint::page_names`] read the
@@ -277,6 +279,18 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
+    }
+
+    /// Whether a checkpoint counts more of a log than the list does. It settled
+    /// among devices that had not heard of that log's end: of two side by side,
+    /// all go on from the other
+    fn past_an_end(&self, cp: &Checkpoint) -> bool {
+        cp.frontier.iter().any(|(log, h)| h.count > self.access.cut(log).map_or(u64::MAX, |cut| cut.0))
+    }
+
+    /// The same of a [`Replica::settled_head`]
+    pub fn contradicts(&self, head: &[u8]) -> bool {
+        read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).is_some_and(|cp| self.past_an_end(&cp))
     }
 
     /// The version of the list such a checkpoint settled under
