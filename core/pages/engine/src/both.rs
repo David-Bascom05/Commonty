@@ -68,6 +68,15 @@ fn joined(was: &Json, early: &Json, late: &Json) -> Json {
     }
 }
 
+/// A value put into a map, and the peer whose change it was
+#[derive(Clone, Debug, PartialEq)]
+pub struct Put {
+    pub peer: u64,
+    pub map: String,
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
 impl Doc {
     // the row or the page a map is of
     fn owner(&self, rows: &HashMap<String, String>, map: &str) -> Option<String> {
@@ -217,6 +226,25 @@ impl Doc {
             }
         }
         Ok(made.into_iter().filter_map(|(row, m)| { let l = last.get(&row)?; Some((row, (m, Stamp { peer: l.2, at: l.0 }))) }).collect())
+    }
+
+    /// Every value ever put into these maps, the oldest first, each with whose change it was: an
+    /// update carries only its sender's own changes, whatever the value itself says
+    pub fn puts(&self, maps: &[&str]) -> Result<Vec<Put>, Error> {
+        self.commit();
+        let all = self.doc.export_json_updates_without_peer_compression(&self.doc.shallow_since_vv().to_vv(), &self.doc.oplog_vv()).map_err(corrupt)?;
+        let all = serde_json::to_value(&all).map_err(corrupt)?;
+        let mut out = vec![];
+        for c in all["changes"].as_array().into_iter().flatten() {
+            let Some((from, peer)) = c["id"].as_str().and_then(|i| i.split_once('@')).and_then(|(n, p)| Some((n.parse::<i64>().ok()?, p.parse::<u64>().ok()?))) else { continue };
+            for op in c["ops"].as_array().into_iter().flatten().filter(|op| op["content"]["type"] == "insert") {
+                let (Some(key), Some(map)) = (op["content"]["key"].as_str(), maps.iter().find(|m| op["container"].as_str() == Some(&format!("cid:root-{m}:Map")))) else { continue };
+                let at = c["lamport"].as_i64().unwrap_or(0) + op["counter"].as_i64().unwrap_or(from) - from;
+                out.push(((at, peer), Put { peer, map: map.to_string(), key: key.into(), value: op["content"]["value"].clone() }));
+            }
+        }
+        out.sort_by_key(|(at, _)| *at);
+        Ok(out.into_iter().map(|(_, p)| p).collect())
     }
 
     /// One of them put back, as a new edit

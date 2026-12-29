@@ -156,6 +156,7 @@ crate::pages::whole: impl Pages :: pub fn versions(&self) -> Vec<(DocId, Vec<u8>
 crate::pages::whole: impl Pages :: pub fn whole(&self, page: &str) -> Result<Whole, String>
 crate::pages::whole: pub struct Late
 crate::pages::whole: pub struct Whole
+crate::pages::whose: impl Pages
 crate::pages::written: impl Pages
 crate::pages::written: impl Pages :: pub fn written_at_once(&mut self, db: &str, row: &str, column: &str, here: &Value, device: DeviceKey, there: &Value) -> Result<(), String>
 crate::pages_boxes: impl Objects for Boxes<'_>
