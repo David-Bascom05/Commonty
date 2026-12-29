@@ -36,6 +36,8 @@ use std::io::BufRead;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+pub mod aloud;
 pub mod by;
 pub mod chatgpt;
 pub mod endpoint;
@@ -816,6 +818,18 @@ impl AiDevice for Device {
             Some("pause") => local::pause(),
             Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
             Some("warm") => local::warm(self),
+            // an answer read aloud by the system's speech service, where the window has no voice of its own
+            #[cfg(target_os = "linux")]
+            Some("voices") => Ok(json!({ "voices": aloud::voices() })),
+            #[cfg(target_os = "linux")]
+            Some("say") => aloud::say(self, action["run"].as_u64().ok_or("which reading")?, action["module"].as_str().unwrap_or(""), action["voice"].as_str().unwrap_or(""), action["text"].as_str().ok_or("nothing to say")?),
+            #[cfg(target_os = "linux")]
+            Some("hush") => {
+                aloud::hush(action["run"].as_u64().ok_or("which reading")?);
+                Ok(json!({ "ok": true }))
+            }
+            #[cfg(not(target_os = "linux"))]
+            Some("voices") => Ok(json!({ "voices": [] })),
             Some("read") => self.ai_read(action),
             Some("readStop") => {
                 local::stop_reading();
