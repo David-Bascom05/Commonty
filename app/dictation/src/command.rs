@@ -220,15 +220,10 @@ impl<T: There> Host for Asks<'_, T> {
 }
 
 /// The second shortcut's state between its presses.
+#[derive(Default)]
 pub(crate) struct Commands {
     pub dictator: Dictator,
     pub read: Read,
-}
-
-impl Default for Commands {
-    fn default() -> Self {
-        Commands { dictator: Dictator::default(), read: Read::default() }
-    }
 }
 
 impl Commands {

@@ -111,6 +111,8 @@ FILES = {
     "tests/dictation/session.sh": None,  # run by gnome.sh, inside that folder
     "tests/dictation/plasma.sh": None,  # by hand: root, a 2 GB KDE folder and a speech model
     "tests/dictation/plasma_session.sh": None,  # run by plasma.sh, inside that folder
+    "tests/dictation/x11.sh": None,  # by hand: root, gnome.sh's folder and a speech model
+    "tests/dictation/x11_session.sh": None,  # run by x11.sh, inside that folder
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)

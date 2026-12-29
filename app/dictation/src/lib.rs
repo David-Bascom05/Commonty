@@ -1207,6 +1207,9 @@ impl DictationExt for Device {
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
                 Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command }))
             }
+            // no shortcut takes one there
+            #[cfg(not(any(windows, target_os = "linux")))]
+            Some("taken") => Ok(Value::Null),
             #[cfg(any(windows, target_os = "linux"))]
             Some(what @ ("taken" | "leaveTaken" | "writeTaken" | "writeBack")) => {
                 let s = sitting(self)?;

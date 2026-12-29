@@ -1,7 +1,7 @@
 use commonty_voice::keys::{self, windows as w, Chord, Mods};
 use commonty_voice::typing::{while_still, Action, Clipboard, paste_through};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -106,7 +106,7 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 /// the lock ends: `still` is asked each moment), pumping the messages a low-level hook needs,
 /// and reports the press and release of each to `on`, by its place among them. The hook is taken off when it returns.
 pub fn run(chords: &[&str], still: &dyn Fn() -> bool, mut on: impl FnMut(usize, Edge)) -> Result<(), Error> {
-    let (tx, rx): (Sender<(usize, Edge)>, Receiver<(usize, Edge)>) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let all = chords.iter().map(|chord| {
         let c: Chord = keys::parse(chord).map_err(|_| Error::NotAChord)?;
         Ok(Hooked { vk: w::vk(c.key).ok_or(Error::NotAChord)?, mods: c.mods, tx: tx.clone(), down: AtomicBool::new(false) })

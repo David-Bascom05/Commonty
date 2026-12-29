@@ -110,7 +110,7 @@ export function rewritePage() {
   paint();
   canTalk().then((yes) => { mic.hidden = !yes; });
   // named before anything is sent. A text from an app that is known goes with its command at once; any other is read here first
-  Promise.all([ask({ do: "who" }), there({ do: "taken" }).catch(() => null)]).then(([{ who: w }, t]) => {
+  Promise.all([ask({ do: "who" }), there({ do: "taken" })]).then(([{ who: w }, t]) => {
     const name = named(w);
     if (t?.why) tell(t.why);
     else if (t) {
