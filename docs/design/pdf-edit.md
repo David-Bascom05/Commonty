@@ -264,6 +264,8 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   (sum, product, average, least, most), as is the one for how a number is written (`totals.rs`). The shell works those out while
   the person types and again at the save, in the form's own order; no one types over them. A form that works something out
   in any other way says so on the screen.
+- The letters of a field the PDF has are changed by `make` too: each of its places is drawn anew with the answer it has, in one of the four fonts,
+  and read back by page and place, as a file written anew has other numbers. An answer with a letter those fonts lack is refused.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
 - **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, round buttons, a list, and a total
@@ -384,7 +386,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
-| Form fields made | yes | ? | same, but for the fonts and colours of a field |
+| Form fields made | yes | ? | same, in four fonts |
 | Form made part of the page | yes | yes | same, in a copy (`flat.rs`) |
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
@@ -421,7 +423,6 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Fonts and colours of a field the PDF has already | ? | not built: a new field has its font, size and colour | small |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |

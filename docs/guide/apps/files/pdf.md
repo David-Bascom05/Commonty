@@ -88,7 +88,7 @@ To send a filled-in form so that nobody changes the answers by accident, choose 
 3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
 4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
 
-**Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
+**Delete** also takes off a field the PDF already had. To change how its answer is written, click the field and choose **Change**: its letters, size and colour change, and the answer stays. A field you saved cannot be moved: delete it and add it again.
 
 ## Compare two PDFs, or two versions of one
 

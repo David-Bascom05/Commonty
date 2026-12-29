@@ -232,7 +232,7 @@ crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub page: usi
 crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub required: bool
 crate::made: pub const LEAST_FIELD: f64
 crate::made: pub const SIZES: std::ops::RangeInclusive<f64>
-crate::made: pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result<Document, Refused>
+crate::made: pub fn make(doc: &Document, on: &[Made], off: &[u32], letters: &[(u32, Letters)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Arrow
 crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Ellipse
