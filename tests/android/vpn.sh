@@ -177,6 +177,10 @@ hotel() {
   local spot='' at_all='' shade t
   # the first press may only unfold the system's notices
   for t in 1 2 3; do
+    # the system's other notices away: it folds two of its own into one
+    phone "cmd notification list" | grep '|android|' | grep -v ConnectivityNotification | while read -r other; do
+      $adb shell "cmd notification snooze --for 3600000 '$other'" > /dev/null 2>&1 < /dev/null || true
+    done || true
     phone "cmd statusbar expand-notifications" > /dev/null; sleep 3
     shade=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n') || true
     say "notices: $(grep -oE ' text="[^"]+"' <<< "$shade" | tr -d '\n' | cut -c1-600)"
@@ -235,9 +239,11 @@ answer "and our own still" "$(phone "ping -c1 -W1 desk.internal" | head -1); ask
 # which is there beside it
 beside() { tell Net servers | tr ' ' '\n' | grep -qvE '^($|wlan|tun)'; }
 root "settings put global mobile_data_always_on 1"
-phone "svc data enable" > /dev/null
-phone "cmd netpolicy set metered-network AndroidWifi true; cmd netpolicy set metered-network \\\"AndroidWifi\\\" true" >&2
-if most=60 until_ok "the carrier's network beside the Wi-Fi" beside; then
+phone "cmd connectivity airplane-mode disable; svc data enable" >&2
+if most=90 until_ok "the carrier's network beside the Wi-Fi" beside; then
+  phone "cmd netpolicy set metered-network AndroidWifi true; cmd netpolicy set metered-network \\\"AndroidWifi\\\" true" >&2
+  # a newer Android leaves the Wi-Fi at that, and joins it again as told
+  wifi_off; wifi_on
   say "both: $(tell Net servers)"
   phone "dumpsys connectivity" | grep -E 'NetworkAgentInfo' | grep -oE 'ni\{[A-Z]+|Transports: [A-Z]+|Capabilities: [A-Z_&]+' >&2
   # the first told of a network is the carrier's, where the Wi-Fi came later
@@ -247,10 +253,10 @@ if most=60 until_ok "the carrier's network beside the Wi-Fi" beside; then
   passes "a metered Wi-Fi beside the carrier's network" direct
 else
   wrong=$((wrong + 1)); say "it could not be asked: this emulator has no carrier's network"
-  phone "ip -o addr; dumpsys telephony.registry | grep -m3 -i mDataConnectionState" >&2
+  phone "ip -o addr; getprop | grep -E 'gsm|telephony|radio' | head -30; settings get global mobile_data; dumpsys telephony.registry | grep -m8 -iE 'mDataConnectionState|mServiceState'" | cut -c1-300 >&2
 fi
-phone "cmd netpolicy set metered-network AndroidWifi undefined" > /dev/null
 root "settings put global mobile_data_always_on 0"
+wifi_on
 
 # "Private DNS": the Wi-Fi's own server can do it, as Android finds out itself
 root "settings put global private_dns_mode opportunistic"
