@@ -237,6 +237,9 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 }
 
 fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
+    if matches!(went, Ok(Sent::Later | Sent::Full)) {
+        drafts::goes(d, &draft.id).unwrap_or_else(|e| eprintln!("mail: a draft that waits is not marked so: {e}"));
+    }
     // locked meanwhile, it waits on
     if !matches!(went, Ok(Sent::Later | Sent::Full | Sent::Stopped)) && d.account_key().is_ok() {
         drafts::settled(d, &draft.id, of);

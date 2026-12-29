@@ -92,7 +92,7 @@ HARMLESS = {
     "core/ci/executor/src/adapter.rs": 4,
     "core/ci/executor/src/disks.rs": 3,
     "core/ci/executor/src/engine.rs": 1,
-    "core/ci/executor/src/host.rs": 2,
+    "core/ci/executor/src/host.rs": 1,
     "core/cli/src/install/ticket.rs": 1,
     "core/cli/src/releases/publish.rs": 1,
     "core/cli/src/shared/rollout.rs": 1,

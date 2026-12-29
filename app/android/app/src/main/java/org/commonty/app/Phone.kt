@@ -36,7 +36,6 @@ object Phone {
     private const val WAIT_SECONDS = 300L
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
-    private const val NOTE_MOST = 10 * 60 * 1000L
     private const val APP_NOTE = 40
     private const val NOTE_KEY = "org.commonty.note"
     private val keys = AtomicInteger()
@@ -129,15 +128,26 @@ object Phone {
     @Volatile
     private var link: String? = null
 
-    // What a mail's notice was pressed for: {id, act}. Kept in memory, a few
-    // minutes at most, until the unlocked app takes it, once
+    // What mails' notices were pressed for: {id, act}. Each waits here until
+    // the app asks, which keeps it until it is done (presses.rs)
     private class Note(val id: String, val act: String, val at: Long)
 
-    @Volatile
-    private var mailNote: Note? = null
+    private val notes = ArrayList<Note>()
+    private val archives = ArrayList<Note>()
 
-    @Volatile
-    private var archive: Note? = null
+    private fun press(list: ArrayList<Note>, n: Note) {
+        synchronized(list) { list.add(n) }
+    }
+
+    // all of them, each once, with how long ago it was pressed
+    private fun pressed(list: ArrayList<Note>): String {
+        val all = org.json.JSONArray()
+        synchronized(list) {
+            list.forEach { all.put(JSONObject().put("id", it.id).put("act", it.act).put("ago", SystemClock.elapsedRealtime() - it.at)) }
+            list.clear()
+        }
+        return JSONObject().put("notes", all).toString()
+    }
 
     // what an intent of the notice's says; another app can send one too, but
     // knows no message's id, and Rust checks the shape of it again
@@ -146,25 +156,13 @@ object Phone {
         return Note(id, intent.getStringExtra(Notify.ACT) ?: "open", SystemClock.elapsedRealtime())
     }
 
-    private fun taken(n: Note?): String =
-        if (n == null || SystemClock.elapsedRealtime() - n.at > NOTE_MOST) ok()
-        else JSONObject().put("id", n.id).put("act", n.act).toString()
-
     @JvmStatic
-    fun openedNote(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
-        val n = mailNote
-        mailNote = null
-        return taken(n)
-    }
+    fun openedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(notes)
 
     // Archive pressed in the notice of an app unlocked off the screen: Rust
     // asks each second, as for a push
     @JvmStatic
-    fun archiveNoted(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
-        val n = archive
-        archive = null
-        return taken(n)
-    }
+    fun archivedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(archives)
 
     // locked meanwhile, or ended: only the app itself can ask who it is, and
     // a notice's button may not open it. The notice stays and says so
@@ -172,7 +170,7 @@ object Phone {
         override fun onReceive(context: Context, intent: Intent) {
             val n = noted(intent) ?: return
             if (unlocked) {
-                archive = n
+                press(archives, n)
                 Notify.done(context, n.id)
             } else {
                 Notify.unlockFirst(context, n.id)
@@ -182,7 +180,7 @@ object Phone {
 
     fun opened(intent: Intent?) {
         noted(intent)?.let {
-            mailNote = it
+            press(notes, it)
             // taken once: the activity made anew comes with the same intent
             intent?.removeExtra(Notify.ID)
             return

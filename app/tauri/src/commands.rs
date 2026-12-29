@@ -5,7 +5,7 @@ use crate::services::prelude::*;
 use commonty_app_device::buckets;
 use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
-use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
+use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, Noted, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::{Manager, State};
@@ -487,18 +487,23 @@ pub fn opened_code() -> Option<String> {
     }
 }
 
-/// What a mail's notice was pressed for, once: the page opens the message,
-/// and archives or answers it. Refused while locked, and kept until then
+/// What a mail's notice was pressed for: the page opens the message, and
+/// archives or answers it. It stays until the page says it is `done`, so
+/// neither a lock nor another press takes it away; several come one by one
 #[tauri::command(async)]
-pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+pub fn opened_note(device: State<'_, Device>, done: Option<Noted>) -> Result<Option<Noted>, String> {
     #[cfg(target_os = "android")]
-    {
-        commonty_app_device::android::opened_note()
+    commonty_app_device::android::gather_presses();
+    device.in_one_sitting(|| Ok(next_press(&device, &commonty_app_device::presses::OPENED, done)))
+}
+
+// what the page says is done once the app is locked may have failed for that:
+// it comes again after the unlock
+fn next_press(device: &Device, presses: &commonty_app_device::presses::Presses, done: Option<Noted>) -> Option<Noted> {
+    if let Some(done) = done.filter(|_| device.unlocked_here().is_ok()) {
+        presses.done(&done);
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        None
-    }
+    presses.first()
 }
 
 /// Settings, an organisation (docs/design/accounts.md, Organisations): the
@@ -1566,6 +1571,43 @@ mod sitting_tests {
             let body = &body[..end.unwrap_or(body.len())];
             assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
         }
+    }
+
+    // mails' notices pressed on the phone, and the app locked around the page's asking
+    #[cfg(unix)]
+    #[test]
+    fn a_mails_notice_waits_until_the_page_has_done_it() {
+        use super::{next_press, Noted};
+        use commonty_app_core::lock::Why;
+        use commonty_app_device::presses::Presses;
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        let note = |id: &str| Noted { id: id.repeat(16), act: "archive".into() };
+        let (first, second, phone) = (note("ab"), note("cd"), Presses::new());
+        for n in [&first, &second] {
+            phone.add(n.clone(), std::time::Duration::ZERO);
+        }
+        let ask = |done: Option<&Noted>, meanwhile: &dyn Fn()| {
+            d.in_one_sitting(|| {
+                meanwhile();
+                Ok(next_press(&d, &phone, done.cloned()))
+            })
+        };
+        let unlock = || d.unlock(Some(PIN)).map(|_| ()).unwrap();
+        assert_eq!(ask(None, &|| ()), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| d.lock(Why::Asked)), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| ()), Ok(Some(first.clone())));
+        // handed over, and locked before the page did it
+        d.lock(Why::Asked);
+        assert_eq!(ask(Some(&first), &|| ()), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| ()), Ok(Some(first.clone())), "a press handed over before the lock is lost");
+        assert_eq!(ask(Some(&first), &|| ()), Ok(Some(second.clone())), "the second press is lost");
+        assert_eq!(ask(Some(&second), &|| ()), Ok(None));
+        d.lock(Why::Asked);
     }
 }
 

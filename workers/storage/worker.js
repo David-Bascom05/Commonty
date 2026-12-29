@@ -2068,7 +2068,8 @@ export class Storage {
     // committed rebuild went, the copy checks ask for, until then
     e.claimed = place;
     await this.storage.put(`lease:${lease}`, e);
-    return json({ granted: true });
+    // with the rebuilds counted: a box that knows of fewer looks for the copy
+    return json({ granted: true, gen: e.gen ?? 0 });
   }
 
   // LocalArbiter::commit: the lease holder, in time. The receipt names the
