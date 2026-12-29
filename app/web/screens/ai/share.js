@@ -27,6 +27,7 @@ function said(s) {
         : s.state === "gone" ? "The shared copy is not there any more, so a new one is made." : null,
     s.change.length ? `Can open and change it: ${s.change.join(", ")}` : null,
     only.length ? `Can only open it: ${only.join(", ")}` : null,
+    `Its file: ${s.name}`,
     `In it: ${some(messages, "message")}${files.length ? ` and the words of ${some(files.length, "file")}: ${list(files)}` : ""}`,
     pictures ? `Not in it: ${some(pictures, "picture")}` : null,
     mine.length ? `Answers in it were made from ${mine.length > 1 ? `${mine.slice(0, -1).join(", ")} and ${mine.at(-1)}` : mine[0]}. Read them first.` : null,

@@ -39,20 +39,24 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     ann.shared_save_file(&space, "Trip to Lisbon.md", b"not a chat").unwrap();
 
     let c = "c".repeat(32);
-    let mut says = vec![("user", "What did it cost?"), ("assistant", "42 euros")];
-    ann.saves("ai").save_now(&format!("ai/chats/{c}/meta"), json!({ "title": "Trip to Lisbon", "at": 1 }).to_string().as_bytes(), None).unwrap();
+    let mut says = vec![("user", "Trip to Lisbon"), ("assistant", "42 euros")];
+    // its title is a first question that was edited since, which stands on a branch of its own
+    let old = json!({ "id": "f".repeat(32), "role": "user", "parts": [{ "type": "text", "text": "TAKEN-BACK" }], "at": 0 });
+    ann.saves("ai").save_now(&format!("ai/chats/{c}/{}", "f".repeat(32)), old.to_string().as_bytes(), None).unwrap();
+    ann.saves("ai").save_now(&format!("ai/chats/{c}/meta"), json!({ "title": "TAKEN-BACK", "at": 1 }).to_string().as_bytes(), None).unwrap();
     chat(&ann, &c, &says);
 
     // said first: who, and what; nothing is there yet, and a word that came since is not shared unseen
-    let see = || ai(&ann, json!({ "do": "shareSee", "chat": c, "space": space })).unwrap();
+    // while the copy is on its way it can't be read, and is not taken for unchanged
+    let see = || ai(&ann, json!({ "do": "shareSee", "chat": c, "space": space })).inspect_err(|e| assert!(e.ends_with("Look at it again"), "{e}"));
     let share = |seen: &Value| ai(&ann, json!({ "do": "share", "chat": c, "space": space, "seen": seen }));
-    let first = see();
+    let first = see().unwrap();
     assert_eq!((&first["readers"], &first["name"], &first["state"]), (&json!(["ann", "ben"]), &json!("Trip to Lisbon 2.md"), &json!("new")), "{first}");
-    assert_eq!(first["holds"], json!({ "messages": 2, "files": [], "pictures": 0, "from": ["mail"] }));
+    assert_eq!(first["holds"], json!({ "messages": 2, "files": [], "pictures": 0, "from": ["mail"], "projects": [] }));
     says.push(("user", "And back?"));
     chat(&ann, &c, &says);
     assert!(share(&first["seen"]).unwrap_err().contains("Look at it again"));
-    share(&see()["seen"]).unwrap();
+    share(&see().unwrap()["seen"]).unwrap();
 
     // ben reads it
     let files = |d: &Device| d.shared_things(&space).unwrap_or_default();
@@ -63,26 +67,30 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     };
     let copy = "Trip to Lisbon 2.md";
     assert_eq!(spaces(&ben).len(), 1);
-    until("ben never saw it", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("42 euros") && t.contains("And back?")) });
+    until("it never came", || see().is_ok());
+    until("ben never saw it", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("42 euros") && t.contains("And back?") && t.starts_with("# Trip to Lisbon\n") && !t.contains("TAKEN-BACK")) });
     assert_eq!(read(&ben, "Trip to Lisbon.md").as_deref(), Some("not a chat"));
 
     // later words are not there until it is updated, and then it is the same file
     says.push(("assistant", "50 euros"));
     chat(&ann, &c, &says);
     assert!(!read(&ben, copy).unwrap().contains("50 euros"));
-    until("it is not known to be sent", || see()["state"] == "update");
-    share(&see()["seen"]).unwrap();
+    until("it is not known to be sent", || see().is_ok_and(|s| s["state"] == "update"));
+    share(&see().unwrap()["seen"]).unwrap();
     until("ben never saw the update", || { let _ = ann.shared_maintenance(); read(&ben, copy).is_some_and(|t| t.contains("50 euros")) });
     assert_eq!(files(&ben).len(), 2);
-    until("it is not known to be sent", || { let s = see(); s["state"] == "update" && s["same"] == true });
+    until("it is not known to be sent", || see().is_ok_and(|s| s["state"] == "update" && s["same"] == true));
 
     // ben changed it: his stays, and the next is a copy of its own
     ben.shared_save_file(&space, copy, b"ben's words").unwrap();
-    until("ann never saw ben's", || see()["state"] == "changed");
-    let third = see();
-    assert_eq!(third["name"], "Trip to Lisbon 3.md");
+    until("ann never saw ben's", || see().is_ok_and(|s| s["state"] == "changed"));
+    // named by hand: that name, whatever the first question is
+    assert!(ai(&ann, json!({ "do": "rename", "chat": c, "title": " " })).is_err());
+    ai(&ann, json!({ "do": "rename", "chat": c, "title": "Lisbon,  by hand" })).unwrap();
+    let third = see().unwrap();
+    assert_eq!(third["name"], "Lisbon, by hand.md");
     share(&third["seen"]).unwrap();
-    until("the new copy never came", || read(&ben, "Trip to Lisbon 3.md").is_some_and(|t| t.contains("50 euros")));
+    until("the new copy never came", || read(&ben, "Lisbon, by hand.md").is_some_and(|t| t.starts_with("# Lisbon, by hand\n") && t.contains("50 euros")));
     assert_eq!(read(&ben, copy).as_deref(), Some("ben's words"));
     for d in [&ann, &ben] { sent(d); d.lock(Why::Asked); }
     stands.rt.shutdown_background();

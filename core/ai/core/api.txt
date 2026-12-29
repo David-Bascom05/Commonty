@@ -53,6 +53,7 @@ crate::attest: pub type Measurements = BTreeMap<u64, BTreeMap<u8, String>>
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub named: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub no_memory: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub search: bool
@@ -112,6 +113,7 @@ crate::chat: pub fn id_ok(id: &str) -> bool
 crate::chat: pub fn meta_path(chat: &str) -> Option<String>
 crate::chat: pub fn new_id() -> String
 crate::chat: pub fn record_path(chat: &str, msg: &str) -> Option<String>
+crate::chat: pub fn title_of(all: &[&Record]) -> String
 crate::chatgpt: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Reach>
 crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach
 crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub api: String

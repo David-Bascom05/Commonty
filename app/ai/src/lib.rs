@@ -841,7 +841,11 @@ impl AiDevice for Device {
                 still_there(self, id)?;
                 let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
                 if let Some(t) = action["title"].as_str() {
-                    m.title = t.trim().chars().take(120).collect();
+                    m.title = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+                    m.named = true;
+                    if m.title.is_empty() {
+                        return Err("Give it a name".into());
+                    }
                 }
                 if action.get("pin").is_some() {
                     m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;

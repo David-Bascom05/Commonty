@@ -1515,19 +1515,25 @@ access records learn nothing new.
 
 - **Before the press** the person sees who can open it and who can change it,
   how many messages are in it, the names of the files whose words go along,
-  how many pictures do not, and from which of their apps answers in it were
-  made. What was shown is what goes: when the chat, the name or the readers
+  how many pictures do not, the name its file will have, and from which of
+  their apps and projects answers in it were made. What was shown is what goes: when the chat, the name or the readers
   have changed meanwhile, it is shown again.
 - **In it** is the branch on the screen: the questions, the answers, the words
   of the files given. Not a project's instructions or files, not a remembered
   line, not the names or passages of the person's own things. An answer may
   still repeat some of them in its words, which is why its apps are said.
+- **Its title and its file's name** are the chat's when the person renamed it,
+  else the first question of the branch that is shared: a chat's own title
+  keeps the words of a first question that was edited since. An update keeps
+  the name the file has.
 - **Later messages** are not added. "Update the shared copy" writes a new
   version of the same file. The chat keeps what it put there last: a copy
   somebody changed, moved or deleted is left as it is, and a new one is made
   beside it.
 - Nothing there is written over: a new copy goes under a name that is free
-  there at that moment, a new version only on the file that was read. Sharing
+  there at that moment, a new version only on the file that was read and is
+  what was put there: one that can't be read, or is still being sent, is looked
+  at again, not taken for unchanged. Sharing
   asks the space each time who can read it, so it needs a connection; what
   then cannot be sent waits on this device like every file of a space.
 - Taking it back is deleting the file in Files. Deleting the chat leaves it.

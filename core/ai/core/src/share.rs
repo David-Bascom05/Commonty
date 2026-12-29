@@ -85,6 +85,16 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_is_titled_by_its_own_first_question() {
+        let ask = |id: &str, text: &str| record("user", json!({ "id": id.repeat(32), "parts": [{ "type": "text", "text": text }] }));
+        let mut c = crate::chat::Chat::default();
+        c.add(ask("1", "WORDS TAKEN BACK"));
+        c.add(ask("2", "What did it cost?"));
+        assert_eq!(c.title(), "WORDS TAKEN BACK");
+        assert_eq!(crate::chat::title_of(&c.path(&"2".repeat(32))), "What did it cost?");
+    }
+
+    #[test]
     fn a_copy_holds_what_stands_in_the_chat_and_says_what_that_is() {
         let all = [
             record("system", json!({ "parts": [{ "type": "text", "text": "SECRET-TOLD" }] })),

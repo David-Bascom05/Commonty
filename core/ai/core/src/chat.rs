@@ -123,6 +123,9 @@ impl Record {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub title: String,
+    /// the person gave it that title; else it is the first question's words, which may have been edited since
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     /// the project it is in (project.rs), or none
     #[serde(default)]
     pub folder: String,
@@ -240,10 +243,15 @@ impl Chat {
 
     /// A short title from the first question
     pub fn title(&self) -> String {
-        let first = self.children(None).into_iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
-        let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
-        if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
+        title_of(&self.children(None))
     }
+}
+
+/// The same from the first question of `all`: of one branch, say, when another holds words taken back
+pub fn title_of(all: &[&Record]) -> String {
+    let first = all.iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
+    let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
 }
 
 #[cfg(test)]

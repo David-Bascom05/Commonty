@@ -2,13 +2,15 @@
 //! file of that space, put there as Files puts one (docs/design/ai.md, Sharing
 //! a chat). It is shown before it goes: who can read it, and what is in it.
 use crate::{change, files, now, still_there, AiDevice};
-use commonty_ai::chat::{id_ok, meta_path, Meta};
+use commonty_ai::chat::{id_ok, meta_path, title_of, Meta};
 use commonty_ai::provenance::hash;
 use commonty_ai::share::{text, Copy, Holds};
 use commonty_app_device::device::Device;
 use serde_json::{json, Value};
 
 const AGAIN: &str = "The chat, the space or who can read it has changed meanwhile. Look at it again";
+
+const UNREAD: &str = "The shared copy can't be read just now, or is still being sent. Look at it again";
 
 struct Now {
     text: String,
@@ -27,8 +29,10 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
         None => c.latest_leaf().ok_or("nothing is in this chat yet")?.id.clone(),
     };
     let meta = d.ai_load_meta(chat).for_write(Meta::default())?;
-    let title = if meta.title.trim().is_empty() { "Chat" } else { &meta.title };
-    let (text, holds) = text(title, &d.username()?, &c.path(&leaf));
+    let path = c.path(&leaf);
+    // the chat's own title may be a first question that was edited since: only this branch's words go
+    let title = if meta.named { meta.title.clone() } else { title_of(&path) };
+    let (text, holds) = text(&title, &d.username()?, &path);
     if holds.messages == 0 {
         return Err("nothing is in this chat yet".into());
     }
@@ -40,15 +44,16 @@ fn look(d: &Device, chat: &str, leaf: Option<&str>, space: &str) -> Result<Now, 
         None => "new",
         Some(l) => match there.iter().find(|t| t.name == l.name) {
             None => "gone",
-            // not sent yet: its size is all that is known
-            Some(t) => match t.namespace.as_ref().filter(|_| !t.unsent).and_then(|thing| {
-                let at = d.shared_namespaces(space, commonty_accounts_core::access::Service::Files).ok()?.into_iter().find(|n| n.thing == *thing)?;
-                d.with_shared(at, false, |c| c.get(&l.name)).ok()
-            }) {
-                Some(bytes) if hash(&bytes) == l.sum => "update",
-                None if t.size == l.size => "update",
-                _ => "changed",
-            },
+            // not known to be the one put there: never taken for it
+            Some(t) => {
+                let thing = t.namespace.as_ref().filter(|_| !t.unsent).ok_or(UNREAD)?;
+                let at = d.shared_namespaces(space, commonty_accounts_core::access::Service::Files)?.into_iter().find(|n| n.thing == *thing).ok_or(UNREAD)?;
+                let bytes = d.with_shared(at, false, |c| c.get(&l.name)).map_err(|e| {
+                    eprintln!("a shared chat's copy: {e}");
+                    UNREAD
+                })?;
+                if hash(&bytes) == l.sum { "update" } else { "changed" }
+            }
         },
     };
     let name = match &last {

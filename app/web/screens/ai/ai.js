@@ -7,7 +7,7 @@
 
 import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
-import { confirmPopup } from "../../kit/popup.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
@@ -501,6 +501,7 @@ const aiScreen = {
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             ai.projects.length ? projectOf(chatId, c) : null,
+            el("c-iconbutton", { icon: "pen", label: "Rename this chat", onclick: () => renameChat(chatId, c) }),
             canShare() && c.leaf ? el("c-iconbutton", { icon: "team", label: "Share a copy", onclick: () => shareChat(chatId, path(c).at(-1).id).catch(fail) }) : null,
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
           ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
@@ -542,6 +543,24 @@ function projectOf(id, c) {
     } catch (e) { fail(e); ai.draw?.(); }
   });
   return sel;
+}
+
+function renameChat(id, c) {
+  const name = el("c-field", { label: "Name", maxlength: 120, value: c.meta.title ?? "" });
+  const keep = async () => {
+    save.disabled = true;
+    try {
+      c.meta = (await ask({ do: "rename", chat: id, title: name.value })).meta;
+      await loadChats();
+      pop.close();
+      ai.draw?.();
+    } catch (e) { fail(e); save.disabled = false; }
+  };
+  const save = el("c-button", { label: "Save", size: "small", onclick: keep });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!save.disabled) keep(); } });
+  const pop = popup({ title: "Rename chat", className: "small", body: name,
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => pop.close() }), save] });
+  name.focus();
 }
 
 function removeChat(id) {
