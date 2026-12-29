@@ -24,6 +24,7 @@ mod pages_pictures;
 pub mod preview;
 mod shared;
 mod tell;
+pub mod whole;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -276,6 +277,12 @@ impl commonty_app_device::hooks::Service for PagesService {
         let new = sitting.memory(|d: &mut Docs| d.0.as_mut().is_some_and(|o| !o.pages.unread(&Boxes { client: &client, saves, dir: &o.dir, seal: o.seal }).is_empty()));
         if new == Some(true) { self.after_sync(device); }
     }
+}
+
+/// Every page into one zip (whole.rs): what became of it
+pub fn all_pages<W: std::io::Write + std::io::Seek>(device: &Device, format: &str, out: W) -> Result<Value, String> {
+    use crate::attach::PageFilesExt;
+    whole::write(&|a| device.pages(a), &|f, to| device.page_file_to(f, to), format, out)
 }
 
 /// Tell the device what Pages keeps and what it must hear of

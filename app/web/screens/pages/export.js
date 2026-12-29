@@ -5,6 +5,7 @@
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { failure } from "../../kit/failure.js";
+import { notIn } from "./notin.js";
 
 const FORMATS = [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
   { value: "markdown", label: "Markdown", line: "Plain text, for another app. Pictures by their names" }];
@@ -73,10 +74,12 @@ async function pictured(list, sourceOf) {
 }
 
 // ask: the `pages` command; ready(): what is typed is with the app; `inside`:
-// how many pages stand in this one
-export function exportPage(page, { ask, ready, fail, toast, inside, table = false, pictureOf, sourceOf }) {
-  let as = table ? "csv" : "pdf", all = false;
-  const format = el("c-choice", { cols: 1, value: as, options: table ? TABLE : FORMATS, onchange: (e) => { as = e.detail; } });
+// how many pages stand in this one; namesOf(devices): who wrote on them, { device: name }
+export function exportPage(page, { ask, ready, fail, toast, inside, table = false, pictureOf, sourceOf, namesOf }) {
+  let as = table ? "csv" : "pdf", all = false, comments = false;
+  const format = el("c-choice", { cols: 1, value: as, options: table ? TABLE : FORMATS, onchange: (e) => { as = e.detail; said.hidden = table || as !== "html"; } });
+  // (a comment stands beside its line: a web page has room for that)
+  const said = el("c-row", { title: "With its comments", icon: "comment", hidden: true, end: el("c-toggle", { label: "With its comments", onchange: (e) => { comments = e.detail; } }) });
   const wrong = el("c-notice", { tone: "warn", hidden: true });
   const open = (what) => () => ask({ do: what }).catch(fail);
   const go = el("c-button", { label: "Export", onclick: async () => {
@@ -89,10 +92,11 @@ export function exportPage(page, { ask, ready, fail, toast, inside, table = fals
       const place = await ask({ do: "export_place", page, format: as });
       if (!place.ok) return;
       timer = setTimeout(() => { go.busy = true; }, SOON);
-      const want = ["markdown", "csv"].includes(as) ? { signs: [], pictures: [] } : await ask({ do: "export_signs", page, format: as, inside: all });
+      const want = ["markdown", "csv"].includes(as) ? { signs: [], pictures: [] } : await ask({ do: "export_signs", page, format: as, inside: all, comments: comments && as === "html" });
+      const names = want.devices?.length ? await namesOf(want.devices) : {};
       const signs = await drawn(want.signs, pictureOf), pictures = await pictured(want.pictures, sourceOf);
       const lost = want.pictures.length - pictures.length;
-      const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs, pictures });
+      const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs, pictures, comments: comments && as === "html", names });
       if (!r.ok) return;
       p.close();
       saved?.();
@@ -105,6 +109,43 @@ export function exportPage(page, { ask, ready, fail, toast, inside, table = fals
     } finally { clearTimeout(timer); go.busy = false; go.disabled = false; }
   } });
   const p = popup({ title: "Export", className: "pages-pop small", body: el("div", { className: "pexport" }, format,
-    inside ? el("c-row", { title: "With the pages inside it", icon: "file", meta: `${inside} page${inside === 1 ? "" : "s"}, in the same file`, end: el("c-toggle", { label: "With the pages inside it", onchange: (e) => { all = e.detail; } }) }) : null, wrong),
+    inside ? el("c-row", { title: "With the pages inside it", icon: "file", meta: `${inside} page${inside === 1 ? "" : "s"}, in the same file`, end: el("c-toggle", { label: "With the pages inside it", onchange: (e) => { all = e.detail; } }) }) : null, said, wrong),
   foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), go] });
+}
+
+const WHOLE = [{ value: "markdown", label: "Markdown", line: "Plain text, for another app. Tables as CSV" }, { value: "html", label: "HTML", line: "Web pages that lead to each other. Tables as CSV too" }];
+// Every page there is, one zip: a folder for each section, and beside a page the
+// pages inside it, its pictures and its files
+export function exportAll({ ask, fail, toast }) {
+  let as = "markdown", done = false;
+  const format = el("c-choice", { cols: 1, value: as, options: WHOLE, onchange: (e) => { as = e.detail; } });
+  const wrong = el("c-notice", { tone: "warn", hidden: true });
+  const say = (text) => { wrong.text = text; wrong.hidden = false; };
+  const go = el("c-button", { label: "Export", onclick: async () => {
+    if (done) { p.close(); return; }
+    if (go.disabled) return;
+    go.disabled = true;
+    wrong.hidden = true;
+    try {
+      const place = await ask({ do: "export_place", all: true });
+      if (!place.ok) return;
+      go.busy = true;
+      const r = await ask({ do: "export", all: true, format: as, at: place.at });
+      if (!r.ok) return;
+      saved?.();
+      saved = await toast(`Saved ${r.name}, ${r.pages} page${r.pages === 1 ? "" : "s"}`, "long", r.folder ? [["Show in folder", () => ask({ do: "export_show" }).catch(fail)]] : null);
+      const not = notIn(r);
+      // (all of it is there: nothing more to say)
+      if (!not) { p.close(); return; }
+      if (!wrong.isConnected) { fail(not); return; }
+      say(not);
+      done = true;
+      go.label = "Done";
+    } catch (e) {
+      if (!wrong.isConnected) { fail(e); return; }
+      say(failure(e).text);
+    } finally { go.busy = false; go.disabled = false; }
+  } });
+  const p = popup({ title: "Export all pages", className: "pages-pop small", body: el("div", { className: "pexport" }, format, wrong),
+    foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), go] });
 }

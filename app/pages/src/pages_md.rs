@@ -37,9 +37,13 @@ fn md_run(r: &Value) -> String {
     if let Some(to) = r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
         t = format!("[{}](<{}>)", t.replace(['[', ']'], ""), to.replace(['<', '>'], ""));
     }
+    if let Some(to) = leads(r) { t = format!("[{}]({to})", t.replace(['[', ']'], "")); }
     let lead = text.len() - text.trim_start().len();
     format!("{}{t}{}", &text[..lead], &text[lead + words.len()..])
 }
+// where something among all pages in one file stands (whole.rs): the mark of its place
+// and nothing else, so no address another device wrote
+fn leads(v: &Value) -> Option<&str> { v["href"].as_str().filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric())) }
 fn html_run(r: &Value) -> String {
     if let Some(src) = r["src"].as_str() { return format!("<img src=\"{}\" alt=\"{}\" style=\"height:1.2em;vertical-align:-0.2em\">", escape(src), escape(s(r, "text"))); }
     let mut t = escape(s(r, "text"));
@@ -51,6 +55,7 @@ fn html_run(r: &Value) -> String {
             t = format!("<span style=\"{what}:{}\">{t}</span>", if key == "color" { words } else { behind });
         }
     }
+    if let Some(to) = leads(r) { return format!("<a href=\"{to}\">{t}</a>"); }
     match r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
         Some(to) => format!("<a href=\"{}\" rel=\"noreferrer noopener\">{t}</a>", escape(to)),
         None => t,
@@ -104,7 +109,8 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
             "table" => md_table(b, text),
-            "file" => format!("File: {}{}", s(b, "name"), caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
+            "file" | "photo" | "preview" if b["src"].is_string() => format!("![{}]({}){}{}", one_line(said(b)).replace(['[', ']'], ""), s(b, "src"), if text.is_empty() { String::new() } else { format!("\n\n{text}") }, caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
+            "file" => format!("File: {}{}", match leads(b) { Some(to) => format!("[{}]({to})", s(b, "name").replace(['[', ']'], "")), None => s(b, "name").to_string() }, caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
             "photo" => format!("{PHOTO}{}", caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
             _ => text.to_string(),
         };
@@ -193,6 +199,20 @@ pub(crate) fn caption(b: &Value) -> Option<&str> { b["caption"].as_str().filter(
 // what a picture is called where it is not seen
 fn said(b: &Value) -> &str { b["alt"].as_str().filter(|a| !a.is_empty()).unwrap_or(s(b, "name")) }
 
+// the comments on a line, as pages_comments.rs gives them along
+fn comments(said: &Value) -> String {
+    said.as_array().into_iter().flatten().map(|t| {
+        let on = t["words"].as_str().map(|w| format!("<i>{}</i><br>", escape(w))).unwrap_or_default();
+        let each: Vec<String> = t["replies"].as_array().into_iter().flatten().map(|r| format!("<b>{}</b> <small>{}{}</small><br>{}", escape(s(r, "by")), day(r["at"].as_u64().unwrap_or(0)), if r["edited"].is_u64() { ", edited" } else { "" }, escape(s(r, "text")).replace('\n', "<br>"))).collect();
+        format!("<div style=\"margin:6px 0 10px 20px;padding:6px 12px;border-left:3px solid #C5CCC8;font-size:0.9em\">{on}{}{}</div>\n", each.join("<br>"), if t["resolved"] == true { "<br><small>Resolved</small>" } else { "" })
+    }).collect()
+}
+// the day of a time in milliseconds, as 2026-12-29
+fn day(ms: u64) -> String {
+    let (y, m, d) = commonty_pages_core::formula::civil_from_days((ms / 86_400_000) as i64);
+    format!("{y}-{m:02}-{d:02}")
+}
+
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
     let picture = |b: &Value| {
@@ -237,14 +257,20 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "file" | "photo" if b["src"].is_string() => picture(b),
             "preview" if b["src"].is_string() => format!("{}<p>{text}</p>\n", picture(b)),
             "photo" => format!("<p>{PHOTO}</p>\n{}", caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
-            "file" => format!("<p>File: {}</p>\n{}", escape(s(b, "name")), caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
+            "file" => format!("<p>File: {}</p>\n{}", match leads(b) { Some(to) => format!("<a href=\"{to}\">{}</a>", escape(s(b, "name"))), None => escape(s(b, "name")) }, caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
             "toggle" => format!("<p>&#9662; {text}</p>\n"),
+            "said" => String::new(),
             _ => format!("<p>{text}</p>\n"),
+        };
+        // what people said about it stands under it
+        let line = match comments(&b["said"]) {
+            said if said.is_empty() => line,
+            said => match line.strip_suffix("</li>\n") { Some(l) => format!("{l}{said}</li>\n"), None => line + &said },
         };
         body.push_str(&if depth > 0 && list.is_empty() { format!("<div{deep}>{line}</div>\n") } else { line });
     }
     if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
-    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'{pictures}\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title), pictures = if body.contains("<img src=\"data:") { "; img-src data:" } else { "" })
+    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'{pictures}\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title), pictures = if body.contains("<img src=\"data:") { "; img-src data:" } else if body.contains("<img src=") { "; img-src 'self' file:" } else { "" })
 }
 
 /// Markdown read into a title and blocks `{type, text, checked?}`. The first

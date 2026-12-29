@@ -541,6 +541,9 @@
 .pages-pop > .pbuttonform { width: min(420px, 84vw); }
 .pages-pop > .pgone { width: min(400px, 84vw); max-height: 60vh; overflow-y: auto; }
 .pages-pop .pgone { display: flex; flex-direction: column; }
+.pages-pop .pgonefind { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; }
+.pages-pop .pgonefind c-search { flex: 1; min-width: 0; }
+.pages-pop .pgonerow[hidden] { display: none; }
 .pages-pop .pgonerow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft, var(--edge)); }
 .pages-pop .pgonerow:last-child { border-bottom: 0; }
 .pages-pop .pgonerow .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink-3); }

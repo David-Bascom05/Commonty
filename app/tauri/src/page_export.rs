@@ -84,7 +84,7 @@ pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Resul
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
     let ending = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    let kind = match ending.as_str() { "pdf" => "PDF", "html" => "Web page", _ => "Markdown" };
+    let kind = match ending.as_str() { "pdf" => "PDF", "html" => "Web page", "zip" => "Zip file", _ => "Markdown" };
     let mut dialog = app.dialog().file().set_title("Export").set_file_name(name).add_filter(kind, &[&ending]);
     if let Some(dir) = folder.filter(|d| d.is_dir()).or_else(|| begins(app)) {
         dialog = dialog.set_directory(dir);
@@ -99,10 +99,23 @@ pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Resul
 /// file, not its place
 pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
-    commonty_app_core::files::replace_file(place, |f| f.write_all(bytes).map_err(|e| commonty_app_core::files::plain(&e))).map_err(|e| {
-        let why = e.strip_prefix(&format!("{}: ", place.display())).unwrap_or(&e);
-        format!("{} was not saved: {why}", file_name(place))
-    })
+    commonty_app_core::files::replace_file(place, |f| f.write_all(bytes).map_err(|e| commonty_app_core::files::plain(&e))).map_err(|e| not_saved(place, &e))
+}
+fn not_saved(place: &Path, e: &str) -> String {
+    let why = e.strip_prefix(&format!("{}: ", place.display())).unwrap_or(e);
+    format!("{} was not saved: {why}", file_name(place))
+}
+
+/// What `with` writes at `place`, as it comes: a file too large for the memory
+#[cfg(not(target_os = "android"))]
+pub fn fill(place: &Path, with: impl FnOnce(&mut std::fs::File) -> Result<Value, String>) -> Result<Value, String> {
+    commonty_app_core::files::replace_file(place, with).map_err(|e| not_saved(place, &e))
+}
+
+/// What was written, with what else is to be said of it
+pub fn with(mut wrote: Value, said: Value) -> Value {
+    if let (Some(w), Value::Object(s)) = (wrote.as_object_mut(), said) { w.extend(s); }
+    wrote
 }
 
 /// `file` in the program the system opens such files with, or in its folder
