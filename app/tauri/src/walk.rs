@@ -5314,9 +5314,9 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     // a file of a repository of the walk's, as in the app
-    if let Some((kind @ ("gv" | "gs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
+    if let Some((kind @ ("rv" | "rs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
         let name = hex::decode(name).ok().and_then(|n| String::from_utf8(n).ok()).ok_or("no such file")?;
-        return crate::opened::git_part(&|a| git(a, None), &name, kind == "gs", start, len);
+        return crate::opened::git_part(&|a| git(a, None), &name, kind == "rs", start, len);
     }
     if let Some(b) = crate::walk_files::bytes(path) {
         let b = b?;
