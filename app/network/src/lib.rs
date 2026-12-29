@@ -23,6 +23,8 @@ pub mod service;
 #[cfg(target_os = "linux")]
 pub mod notice;
 #[cfg(target_os = "linux")]
+pub mod signin;
+#[cfg(target_os = "linux")]
 pub mod way_out;
 
 use commonty_network::addr::NetId;

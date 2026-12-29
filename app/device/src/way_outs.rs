@@ -101,6 +101,46 @@ impl Device {
         Ok(())
     }
 
+    // the private networks the account's boxes stand in, by the addresses this
+    // device reaches them at. A home's network is taken for a /24, as nearly
+    // every router makes it
+    #[cfg(target_os = "linux")]
+    fn home_ranges(&self) -> Result<Vec<String>, String> {
+        let mut out = BTreeSet::new();
+        for (key, _) in self.home_boxes()? {
+            let Some((at, ..)) = self.with_client(|c| Ok(self.net.box_dial_key(c, &key)))? else { continue };
+            out.extend(at.direct.iter().filter_map(|a| match a.ip().to_canonical() {
+                std::net::IpAddr::V4(v) if v.is_private() => Some(format!("{}.{}.{}.0/24", v.octets()[0], v.octets()[1], v.octets()[2])),
+                _ => None,
+            }));
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    /// "Sign in to this Wi-Fi": one window goes out by it, and nothing else.
+    /// Not while locked
+    pub fn way_out_sign_in(&self, on: bool) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            if on {
+                return self.privnet.drive.sign_in(&self.home_ranges()?);
+            }
+            self.privnet.drive.sign_in_ends();
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = on;
+        Ok(())
+    }
+
+    /// While the internet is stopped: whether that window is open. None where
+    /// there is none to open
+    pub(crate) fn way_out_signing_in(&self) -> Option<bool> {
+        #[cfg(target_os = "linux")]
+        return Some(self.privnet.drive.signing_in());
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
     pub(crate) fn way_out_now(&self) -> Option<Value> {
         #[cfg(target_os = "linux")]
         return self.privnet.drive.way_out_now();

@@ -643,6 +643,12 @@ static WAY_ALLOWED: AtomicBool = AtomicBool::new(false);
 static WAY_ON: AtomicBool = AtomicBool::new(false);
 
 /// As the status says it
+static SIGNING_IN: AtomicBool = AtomicBool::new(false);
+
+pub fn signing_in() -> bool {
+    SIGNING_IN.load(Ordering::SeqCst)
+}
+
 pub fn way_out() -> Option<bool> {
     WAY_ON.load(Ordering::SeqCst).then(|| !WAY_AWAY.load(Ordering::SeqCst))
 }
@@ -661,6 +667,7 @@ pub fn network(action: &Value) -> Result<Value, String> {
         Some("staysTold") => TOLD.store(true, Ordering::SeqCst),
         Some("wayOuts") => return Ok(way_outs()),
         Some("wayOutAllow") => WAY_ALLOWED.store(action["on"] == true, Ordering::SeqCst),
+        Some("wayOutSignIn") => SIGNING_IN.store(action["on"] == true, Ordering::SeqCst),
         Some("wayOut") => WAY_ON.store(!action["box"].is_null(), Ordering::SeqCst),
         _ => {}
     }

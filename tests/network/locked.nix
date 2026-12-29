@@ -23,9 +23,13 @@ let
     part=$1; shift || true
     [ "$part" != network-service ] || part=service
     [ "$part" != network-notice ] || part=notice
+    [ "$part" != network-signin ] || part=signin
+    [ "$part" != network-signin-window ] || part=window
     # a press of the notice opens the app
     [ -n "$part" ] || exec touch "$HOME/opened"
     [ "$part" != network-helper ] || part=helper PATH=/tmp/first:/run/current-system/sw/bin
+    # the app reads its port there, and the test's own frame says more
+    [ "$part" != signin ] || exec > >(exec ${pkgs.gnugrep}/bin/grep --line-buffered -o '[0-9]\{4,5\}$')
     COMMONTY_TRY_SESSION=$(printf '%s\n' "$@") APPDIR=${programs} APPIMAGE=$0 \
       exec ${programs}/tests/session "the_$part" --exact --nocapture
   '';

@@ -594,7 +594,11 @@ function renderBanner() {
   if (forked) {
     b.replaceChildren(el("span", { text: "The users service showed two different histories. Account changes are stopped; tell your fleet's admins." }));
   } else if (stopped) {
-    b.replaceChildren(el("span", { text: "Your box at home does not answer. Internet is stopped." }),
+    const signs = (label, on) => el("c-button", { label, size: "tiny", onclick: async () => {
+      try { await invoke("network", { action: { do: "wayOutSignIn", on } }); await refresh(); } catch (e) { fail(e); }
+    } });
+    b.replaceChildren(el("span", { text: status.wifiSignIn ? "Only the sign-in window is on this Wi-Fi. Everything else is stopped." : "Your box at home does not answer. Internet is stopped." }),
+      ...(status.wifiSignIn == null ? [] : [status.wifiSignIn ? signs("Close the sign-in", false) : signs("Sign in to this Wi-Fi", true)]),
       el("c-button", { label: "Use this connection instead", size: "tiny", onclick: async () => {
         try { await invoke("network", { action: { do: "wayOut", box: null } }); await refresh(); } catch (e) { fail(e); }
       } }));

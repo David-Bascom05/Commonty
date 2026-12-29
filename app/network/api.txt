@@ -13,6 +13,7 @@ crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: 
 crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
 crate: #[cfg(target_os = "linux")] pub mod limits
 crate: #[cfg(target_os = "linux")] pub mod notice
+crate: #[cfg(target_os = "linux")] pub mod signin
 crate: #[cfg(target_os = "linux")] pub mod way_out
 crate: #[cfg(target_os = "linux")] pub use system::helper
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
@@ -118,6 +119,9 @@ crate::drive::carrying: impl Carrying :: pub fn in_memory(&self) -> bool
 crate::drive::carrying: impl Carrying :: pub fn one_vpn(&self) -> bool
 crate::drive::carrying: impl Default for Carrying
 crate::drive::carrying: impl Drive
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in(&self, homes: &[String]) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in_ends(&self)
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn signing_in(&self) -> bool
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out(&self, by: &NodeKey) -> Result<(), String>
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_ends(&self) -> Result<(), String>
 crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_now(&self) -> Option<Value>
@@ -167,6 +171,7 @@ crate::given: impl Written
 crate::given: pub const KEY: &str
 crate::given: pub fn records(own: &Own) -> io::Result<PathBuf>
 crate::limits: pub fn hands_nothing_on(c: &mut std::process::Command) -> &mut std::process::Command
+crate::limits: pub fn not_the_persons(needs: &[&Path]) -> io::Result<()>
 crate::limits: pub fn offered() -> bool
 crate::limits: pub fn only(own: &[&Path]) -> io::Result<()>
 crate::limits: pub fn signed_out() -> bool
@@ -188,6 +193,16 @@ crate::service: pub enum KeyAt
 crate::service: pub enum KeyAt :: Given
 crate::service: pub enum KeyAt :: Sealed
 crate::service: pub fn without_the_kernel(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String>
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over :: Off
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over :: SignedIn
+crate::signin: #[derive(Default)] pub struct SignIn
+crate::signin: impl SignIn
+crate::signin: impl SignIn :: pub fn end(&self)
+crate::signin: impl SignIn :: pub fn open(&self) -> bool
+crate::signin: pub const SIGNED_IN: &str
+crate::signin: pub fn started(homes: &[String]) -> Result<(), String>
+crate::signin: pub fn told() -> bool
 crate::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
 crate::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
 crate::system: pub fn anothers() -> bool

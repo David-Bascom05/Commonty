@@ -30,6 +30,34 @@ fn the_notice() {
     commonty_app_network::notice::started(&a).unwrap();
 }
 
+#[test]
+fn the_signin() {
+    let Some(a) = args() else { return };
+    commonty_app_network::signin::started(&a).unwrap();
+}
+
+// in the place of the app's window: asks for one page of this computer's by
+// the way it was given, and writes down that answer and all it is told
+#[test]
+fn the_window() {
+    use std::io::{Read, Write};
+    let Some(a) = args() else { return };
+    let mut out = std::fs::File::create(std::path::Path::new(&std::env::var("HOME").unwrap()).join("window")).unwrap();
+    let mut word = String::new();
+    std::io::stdin().read_line(&mut word).unwrap();
+    use base64::Engine;
+    let word = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", commonty_network::out::signin::USER, word.trim()));
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", a[0].parse().unwrap())).unwrap();
+    write!(c, "GET http://127.0.0.1:8080/ HTTP/1.1\r\nProxy-Authorization: Basic {word}\r\n\r\n").unwrap();
+    let mut said = String::new();
+    c.read_to_string(&mut said).unwrap();
+    writeln!(out, "{}", said.lines().next().unwrap_or("")).unwrap();
+    for l in std::io::stdin().lines() {
+        writeln!(out, "told {}", l.unwrap()).unwrap();
+    }
+    writeln!(out, "over").unwrap();
+}
+
 // what the app has pkexec start, as the app's own main does
 #[test]
 fn the_helper() {
@@ -257,6 +285,9 @@ mod there {
                 }
                 "out" | "in" => {
                     said = format!("{:?}", tokio::task::block_in_place(|| if told == "out" { drive.way_out(&at.key) } else { drive.way_out_ends() }));
+                }
+                "signin" => {
+                    said = format!("{:?}", tokio::task::block_in_place(|| drive.sign_in(&["192.168.1.0/24".into()])));
                 }
                 "off" | "on" => {
                     said = format!("{:?}", tokio::task::block_in_place(|| drive.switch(told == "on")));

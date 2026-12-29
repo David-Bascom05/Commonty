@@ -189,6 +189,9 @@ pub struct Status {
     /// all of this device's internet goes through a box at home: whether it
     /// goes now, or is stopped
     pub way_out: Option<bool>,
+    /// whether the window that signs in to a Wi-Fi meanwhile is open; null
+    /// where there is none
+    pub wifi_sign_in: Option<bool>,
     /// unlocked, it is, and the person has not been told yet
     pub network_tell: bool,
     /// what this device still has to upload, and why it waits, if it does

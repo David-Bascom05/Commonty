@@ -863,6 +863,7 @@ impl Device {
             guest,
             network_stays,
             way_out: self.way_out_view(),
+            wifi_sign_in: self.way_out_signing_in(),
             network_tell: unlocked && network_stays && self.network_untold(),
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),

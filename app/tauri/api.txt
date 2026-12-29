@@ -307,6 +307,7 @@ crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_people::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
+crate::signintest: pub fn run()
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
 crate::smoke: pub fn seen_status()
@@ -365,6 +366,7 @@ crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
+crate::walk_games: pub fn signing_in() -> bool
 crate::walk_games: pub fn way_out() -> Option<bool>
 crate::walk_games: pub static PHONE: AtomicBool
 crate::walk_games: pub static STAYS: AtomicBool
@@ -414,3 +416,4 @@ crate::walk_translate: pub fn translate(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)
 crate::webprocess: #[cfg(target_os = "linux")] impl Answers
+crate::wifi_window: pub fn run(args: &[String]) -> !

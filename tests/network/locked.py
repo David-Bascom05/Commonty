@@ -160,6 +160,36 @@ try:
         noticed("taken", 180)
         assert machine.succeed(SITE) == "a site"
 
+    with subtest("a sign-in to this Wi-Fi: only while the internet is stopped, over at a lock and once the box answers"):
+        opens("ann")
+        told("ann", "unlock")
+        goes()
+        assert "not stopped" in told("ann", "signin")["said"]
+        machine.succeed("systemctl stop attic")
+        for ending in ("lock", "answers"):
+            told("ann", "unlock")
+            for _ in range(60):
+                if told("ann", "look")["wayOut"]["is"] != "through":
+                    break
+                machine.sleep(1)
+            assert told("ann", "signin")["said"] == "Ok(())"
+            # what passes its traffic on runs where the service does, held as it is
+            machine.wait_until_succeeds("grep -q ' 403 ' /home/ann/window", timeout=30)
+            [passes] = machine.succeed("pgrep -f '[s]ession the_signin'").split()
+            assert "/commonty.slice/" in machine.succeed(f"cat /proc/{passes}/cgroup")
+            assert "Seccomp:\t2" in machine.succeed(f"grep -h Seccomp: /proc/{passes}/task/*/status")
+            machine.fail(SITE)
+            if ending == "lock":
+                told("ann", "lock")
+            else:
+                machine.succeed("systemctl start attic")
+            machine.wait_until_fails("pgrep -f '[s]ession the_signin'", timeout=180)
+            machine.wait_until_fails("pgrep -f '[s]ession the_window'", timeout=30)
+            assert ("told signed in" in machine.succeed("cat /home/ann/window")) == (ending == "answers")
+        goes()
+        told("ann", "lock")
+        told("ann", "quit")
+
     with subtest("the service killed, the internet stops until the app has started it again"):
         machine.succeed(f"kill -9 {pid}")
         machine.fail(SITE)

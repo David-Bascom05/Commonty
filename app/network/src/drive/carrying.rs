@@ -178,6 +178,8 @@ pub struct Carrying {
     not_before: Mutex<u64>,
     // the person was asked for an interface in this sitting
     asked: Mutex<bool>,
+    #[cfg(target_os = "linux")]
+    sign_in: crate::signin::SignIn,
 }
 
 impl Default for Carrying {
@@ -193,7 +195,7 @@ impl Default for Carrying {
 impl Carrying {
     fn with(starts: Box<dyn Starts>, socket: Option<PathBuf>, taken: Duration) -> Carrying {
         let socket = socket.map(OnceLock::from).unwrap_or_default();
-        Carrying { starts, socket, taken, memory: Mutex::default(), open: Arc::default(), not_before: Mutex::default(), asked: Mutex::default() }
+        Carrying { starts, socket, taken, memory: Mutex::default(), open: Arc::default(), not_before: Mutex::default(), asked: Mutex::default(), #[cfg(target_os = "linux")] sign_in: Default::default() }
     }
 
     #[cfg(target_os = "android")]
@@ -663,6 +665,33 @@ impl Drive {
         }
     }
 
+    /// "Sign in to this Wi-Fi": only while the internet is stopped. Ends by
+    /// itself once the box answers
+    #[cfg(target_os = "linux")]
+    pub fn sign_in(&self, homes: &[String]) -> Result<(), String> {
+        if self.way_out_now().is_none_or(|w| w["is"] == "through") {
+            return Err("the internet is not stopped".into());
+        }
+        let s = self.carrying.socket.get().ok_or("your private network is not on")?.clone();
+        self.carrying.sign_in.begin(homes, move || {
+            if !crate::way_out::on() {
+                return Some(crate::signin::Over::Off);
+            }
+            let said = door::ask(&s, &Ask::State).ok()?.ok()?;
+            (said["wayOut"]["is"] == "through").then_some(crate::signin::Over::SignedIn)
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn sign_in_ends(&self) {
+        self.carrying.sign_in.end();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn signing_in(&self) -> bool {
+        self.carrying.sign_in.open()
+    }
+
     /// None while it is off; else through which box, and how it goes, or
     /// nothing of that while nobody carries it and the internet is stopped
     #[cfg(target_os = "linux")]
@@ -695,6 +724,8 @@ impl Drive {
 
     /// At a lock: the app's own connections through the service end
     pub fn lock(&self) {
+        #[cfg(target_os = "linux")]
+        self.carrying.sign_in.end();
         for (_, c) in held(&self.carrying.open).1.drain(..) {
             c.close();
         }

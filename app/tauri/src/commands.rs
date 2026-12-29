@@ -1447,6 +1447,11 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             }
             Ok(serde_json::json!({ "ok": true }))
         }
+        // a Wi-Fi's own page, in a window of its own, while it is stopped
+        Some("wayOutSignIn") => {
+            device.way_out_sign_in(action["on"].as_bool().ok_or("on or off")?)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // a game server's invite list: the members it lets join, signed here
         Some("invites") => {
             let keys = |v: &serde_json::Value| -> Result<Vec<[u8; 32]>, String> {

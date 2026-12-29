@@ -10,7 +10,11 @@ use commonty_accounts_core::access;
 use commonty_app_network::Joins;
 pub use commonty_app_network::{carry, forward_name_ok, system_offered, Forward, Joined, Settings};
 #[cfg(target_os = "linux")]
-pub use commonty_app_network::{drive::carrying::started as service, helper, notice::started as notice};
+pub use commonty_app_network::{drive::carrying::started as service, helper, notice::started as notice, signin::started as signin};
+#[cfg(target_os = "linux")]
+pub use commonty_app_network::{limits::not_the_persons, signin::{told as sign_in_told, SIGNED_IN}};
+#[cfg(target_os = "linux")]
+pub use commonty_network::out::signin::{clock, FIRST as SIGN_IN_FIRST, LASTS as SIGN_IN_LASTS, USER as SIGN_IN_USER};
 use commonty_network::home::Switch;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::records::Org;

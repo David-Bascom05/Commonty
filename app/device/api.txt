@@ -874,6 +874,7 @@ crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
 crate::privnet: #[cfg(target_os = "linux")] pub use commonty_app_network::
+crate::privnet: #[cfg(target_os = "linux")] pub use commonty_network::out::signin::
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub all: bool
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub orgs: BTreeSet<[u8; 32]>
@@ -1352,5 +1353,6 @@ crate::way_outs: #[derive(Default)] pub struct WayOuts
 crate::way_outs: impl Device
 crate::way_outs: impl Device :: pub fn way_out_allow(&self, key: &str, on: bool) -> Result<(), String>
 crate::way_outs: impl Device :: pub fn way_out_ends(&self) -> Result<(), String>
+crate::way_outs: impl Device :: pub fn way_out_sign_in(&self, on: bool) -> Result<(), String>
 crate::way_outs: impl Device :: pub fn way_out_through(&self, key: &str) -> Result<(), String>
 crate::way_outs: impl Device :: pub fn way_outs_shown(&self) -> Result<Value, String>

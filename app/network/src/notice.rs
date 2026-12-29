@@ -42,9 +42,9 @@ impl Now {
 
     fn words(self) -> &'static str {
         match self {
-            Now::NoDirect => "This network allows no direct connection to your box at home. Open Commonty to use this connection instead.",
+            Now::NoDirect => "This network allows no direct connection to your box at home. Open Commonty to sign in to this Wi-Fi, or to use this connection instead.",
             Now::Nobody => "Internet through home is not running. Open Commonty to start it, or to use this connection instead.",
-            Now::Away | Now::Goes => "Your box at home does not answer. Open Commonty to use this connection instead.",
+            Now::Away | Now::Goes => "Your box at home does not answer. Open Commonty to sign in to this Wi-Fi, or to use this connection instead.",
         }
     }
 }

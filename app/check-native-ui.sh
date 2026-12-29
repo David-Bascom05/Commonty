@@ -254,6 +254,9 @@ if [[ $beside != 0 ]]; then
   # and what a TV answers: its own page alone (tauri/src/tvtest.rs)
   run_case tv-test 120 1280x800
   grep -qF 'calls refused, a TV answers its own page alone' "$ui_logs/tv-test.log"
+  # and the window of a Wi-Fi's own page, a hostile one (tauri/src/signintest.rs)
+  run_case signin-test 150 1280x800
+  grep -qF 'the page got nothing of the app or this computer, and nothing is left of it' "$ui_logs/signin-test.log"
 fi
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples

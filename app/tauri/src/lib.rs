@@ -31,6 +31,10 @@ mod pdf;
 mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
+mod wifi_window;
+#[cfg(target_os = "linux")]
+mod signintest;
+#[cfg(target_os = "linux")]
 mod pinch;
 mod smoke;
 mod tell;
@@ -342,7 +346,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 /// The app's runs that test it. (--live-check is not one: it is the live
 /// services' own check, with the test account)
-const TEST_MODES: [&str; 6] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test", "--smoke"];
+const TEST_MODES: [&str; 7] = ["--signin-test", "--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test", "--smoke"];
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -358,6 +362,18 @@ pub fn run() {
                 eprintln!("network-service: {e}");
             }
             std::process::exit(ended.is_err().into())
+        }
+        // a Wi-Fi's own page while everything else is stopped: what passes
+        // its traffic on, and the window
+        if args.get(1).map(String::as_str) == Some("network-signin") {
+            let ended = privnet::signin(&args[2..]);
+            if let Err(e) = &ended {
+                eprintln!("network-signin: {e}");
+            }
+            std::process::exit(ended.is_err().into())
+        }
+        if args.get(1).map(String::as_str) == Some("network-signin-window") {
+            wifi_window::run(&args[2..]);
         }
         // says that the internet stopped while it goes through home
         if args.get(1).map(String::as_str) == Some("network-notice") {
@@ -419,6 +435,8 @@ pub fn run() {
     agenttest::start();
     doortest::start();
     tvtest::start();
+    #[cfg(target_os = "linux")]
+    signintest::run();
     livecheck::start();
     frametest::start();
     walk::start();

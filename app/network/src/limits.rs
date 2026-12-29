@@ -101,6 +101,38 @@ pub fn only(own: &[&Path]) -> io::Result<()> {
     Ok(())
 }
 
+/// For a window that shows a stranger's page: it runs the system's programs
+/// and shows itself, and reads nothing of the person's. `needs`: what of
+/// theirs it cannot do without
+pub fn not_the_persons(needs: &[&Path]) -> io::Result<()> {
+    // SAFETY: asks for the version alone, with no attributes
+    let version = made(unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<Ruleset>(), 0usize, VERSION) })?;
+    let files = FIRST | if version >= 2 { REFER } else { 0 } | if version >= 3 { TRUNCATE } else { 0 };
+    let rules = Ruleset { files, ports: 0, scoped: 0 };
+    // SAFETY: `rules` holds these bytes, and outlives the call
+    let set = made(unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, &rules, 8usize, 0) })?;
+    // SAFETY: a descriptor the kernel just gave, nobody else's
+    let set = unsafe { OwnedFd::from_raw_fd(set as i32) };
+    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
+    let homes = ["/home", "/root", "/var/home"].map(std::path::PathBuf::from).into_iter().chain(home);
+    let homes: Vec<_> = homes.collect();
+    for d in std::fs::read_dir("/")?.flatten().map(|d| d.path()) {
+        // what holds a home is out as a whole
+        let real = std::fs::canonicalize(&d).unwrap_or(d.clone());
+        if !homes.iter().any(|h| h.starts_with(&real)) {
+            there(allow(&set, &d, files))?;
+        }
+    }
+    for p in needs {
+        there(allow(&set, p, READ_FILE | READ_DIR | EXECUTE))?;
+    }
+    // SAFETY: no pointers; asked for by Landlock
+    made(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) }.into())?;
+    // SAFETY: a ruleset's descriptor, and no flags
+    made(unsafe { libc::syscall(libc::SYS_landlock_restrict_self, set.as_raw_fd(), 0) })?;
+    Ok(())
+}
+
 /// Whether the person signed out of the computer. Their systemd ends the
 /// service then, but not where it is told to linger after a sign-out. Not
 /// known is no: nothing of this is there without systemd
