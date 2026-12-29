@@ -1,7 +1,7 @@
 //! What a person takes back while they speak: "on Wednesday, no wait, Thursday" is written "on Thursday" (docs/design/dictation.md,
 //! Clean-up and commands). By rule and at once, since the text is typed before any model has read it; so only where it is plain what is
-//! taken back: a day, a month or a number for another of its kind, or what is said again from the same small word ("to Anna, no wait, to
-//! Ben"). In any other place the words stay as they were said. English only.
+//! taken back: a day, a month or a number for another of its kind, or a short part said again from the same small word ("to Anna, no
+//! wait, to Ben"). In doubt every word stays: one too many is easier for a person than one that is lost. English only.
 
 /// A word as it stands in the text, and as it is compared: lower case, without the marks around it.
 struct Word<'a> {
@@ -26,18 +26,19 @@ impl Word<'_> {
 
 /// Said to take something back, whatever follows; and what may be said for other reasons too, which must stand between two pauses.
 const PLAIN: &[&str] = &["no wait", "wait no", "no sorry", "sorry no", "or rather", "no i mean", "sorry i mean", "no actually", "actually no", "no make that", "no make it"];
-const MAYBE: &[&str] = &["no", "sorry", "i mean", "actually"];
+/// ("Actually" alone is said to go on as often: "I'm free today, actually, tonight too")
+const MAYBE: &[&str] = &["no", "sorry", "i mean"];
 /// "no wait, make it four"
 const LED_BY: &[&str] = &["make it", "make that", "i mean", "i meant"];
 
-/// Words that a part of a sentence begins with: said again, the part is said again
-const AGAIN: &[&str] = &["to", "at", "on", "in", "from", "for", "with", "by", "the", "a", "an", "my", "your", "his", "her", "our", "their", "until", "before", "after"];
+/// Words that a part of a sentence begins with: said again, the part is said again. Not "the" or "my", which begin the next sentence
+/// as often: "in the fridge. No, wait, the door is broken"
+const AGAIN: &[&str] = &["to", "at", "on", "in", "from", "for", "with", "by", "until", "before", "after"];
+/// The most words that follow it, and the most that it takes back
+const SHORT: usize = 3;
 
-/// After these the sentence went on: "not on Monday, no wait, Tuesday is fine"
-const GOES_ON: &[&str] = &[
-    "is", "was", "are", "were", "will", "would", "can", "could", "might", "may", "should", "has", "had", "have", "works", "work", "suits", "seems", "isn't", "wasn't", "won't", "can't", "doesn't", "does", "did", "i", "we", "you",
-    "he", "she", "they", "it", "it's", "that's",
-];
+/// What is taken back in a sentence that says no may be the other half of it: "It was not Monday, no, Tuesday"
+const DENIED: &[&str] = &["not", "never", "nor", "neither", "without", "cannot", "nobody", "nothing", "none"];
 
 const DAYS: &[&str] = &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow", "tonight", "yesterday"];
 const MONTHS: &[&str] = &["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -117,10 +118,20 @@ fn once(text: &str) -> Option<String> {
         if plain == 0 && !(paused && words[i + n - 1].pauses() && !(words[i - 1].marks() == ".")) {
             continue;
         }
+        // "A table at six. No wait at the door.": after a sentence's end it stands apart too
+        if words[i - 1].ends_sentence() && !words[i + n - 1].marks().contains(|c: char| ",.!…;:–—".contains(c)) {
+            continue;
+        }
         let new = i + n + says(&words, i + n, LED_BY);
         // back to where the sentence began, before the mark
         let first = (i.saturating_sub(BACK)..i - 1).rev().find(|k| words[*k].ends_sentence()).map_or(i.saturating_sub(BACK), |k| k + 1);
-        let done = (words.get(new).is_some()).then(|| of_a_kind(text, &words, first, i, new, paused).or_else(|| (plain > 0 && paused).then(|| again(text, &words, first, i, new)).flatten())).flatten();
+        let begins = (0..i - 1).rev().find(|k| words[*k].ends_sentence()).map_or(0, |k| k + 1);
+        if words[begins..i].iter().any(|w| DENIED.contains(&w.bare.as_str()) || w.bare.ends_with("n't") || w.bare == "no") {
+            continue;
+        }
+        // "no wait at the gate" is no pause for thought; "or rather" is
+        let apart = says(&words, i, &["or rather"]) > 0 || !words[i + n - 1].marks().is_empty();
+        let done = (words.get(new).is_some()).then(|| of_a_kind(text, &words, first, i, new, paused).or_else(|| (plain > 0 && paused && apart).then(|| again(text, &words, first, i, new)).flatten())).flatten();
         if done.is_some() {
             return done;
         }
@@ -138,12 +149,11 @@ fn of_a_kind(text: &str, words: &[Word], first: usize, mark: usize, new: usize, 
         (is == kind && begins && k + len <= mark).then_some((k, len))
     })?;
     let (last, next) = (&words[new + n - 1], words.get(new + n));
-    if !last.pauses() && next.is_some_and(|w| GOES_ON.contains(&w.bare.as_str())) {
-        return None;
-    }
+    // more is said of the new one, which may be another matter: "ten, no wait, two of them left"
+    let ends = next.is_none() || !last.marks().is_empty();
     let between = &words[old + len..mark];
     if between.is_empty() {
-        return Some(join(text, &words[old], words[new].from));
+        return ends.then(|| join(text, &words[old], words[new].from));
     }
     // "no wait" may stand in a sentence for itself: "on Monday there was no wait Tuesday"
     if !paused {
@@ -153,8 +163,8 @@ fn of_a_kind(text: &str, words: &[Word], first: usize, mark: usize, new: usize, 
     if next.is_some_and(|w| !last.pauses() && w.bare == between[0].bare) {
         return Some(join(text, &words[old], words[new].from));
     }
-    // nothing more is said: it goes into the old one's place, with the mark after it at the end
-    if next.is_some() && !last.pauses() {
+    // it goes into the old one's place, with the mark after it at the end
+    if !ends {
         return None;
     }
     let shown = &text[words[new].from..last.to - last.marks().len()];
@@ -162,14 +172,24 @@ fn of_a_kind(text: &str, words: &[Word], first: usize, mark: usize, new: usize, 
     Some(format!("{}{shown}{kept}{}{}", &text[..words[old].from], last.marks(), &text[last.to..]))
 }
 
-/// "to Anna, no wait, to Ben"
+/// "to Anna, no wait, to Ben."
 fn again(text: &str, words: &[Word], first: usize, mark: usize, new: usize) -> Option<String> {
     let word = &words[new];
-    if !AGAIN.contains(&word.bare.as_str()) || word.pauses() || new + 1 >= words.len() {
+    if !AGAIN.contains(&word.bare.as_str()) || !word.marks().is_empty() {
+        return None;
+    }
+    // short, and the sentence ends there
+    let end = (new + 1..words.len()).find(|k| !words[*k].marks().is_empty()).unwrap_or(words.len() - 1);
+    if end == new || end - new > SHORT || !(end + 1 == words.len() || words[end].ends_sentence()) {
         return None;
     }
     let old = (first..mark - 1).rev().find(|k| words[*k].bare == word.bare)?;
-    // the word itself stays as it stood there: "No wait. The other one" begins no sentence now
+    // "on the table, no wait, on Monday" is said of two things
+    let of = |part: &[Word]| part.iter().find_map(|w| kind(&w.bare));
+    if mark - old - 1 > SHORT || of(&words[old + 1..mark]) != of(&words[new + 1..=end]) {
+        return None;
+    }
+    // the word itself stays as it stood there: "No wait. To Ben" begins no sentence now
     Some(format!("{}{}", &text[..words[old].to], &text[word.to..]))
 }
 
@@ -202,17 +222,17 @@ mod tests {
         for (said, written) in [
             ("Let's meet on Wednesday, no wait, Thursday.", "Let's meet on Thursday."),
             ("Let's meet on Wednesday. No, wait, Thursday.", "Let's meet on Thursday."),
-            ("Let's meet on Wednesday, no, Thursday at five.", "Let's meet on Thursday at five."),
-            ("let's meet on tuesday no wait wednesday at three", "let's meet on wednesday at three"),
+            ("Let's meet on Wednesday, no, Thursday.", "Let's meet on Thursday."),
+            ("let's meet on tuesday no wait wednesday", "let's meet on wednesday"),
             ("Come on Wednesday at five, no wait, Thursday.", "Come on Thursday at five."),
             ("Come on Wednesday at five, no wait, Thursday at six.", "Come on Thursday at six."),
-            ("It costs 20, sorry, 25 euros.", "It costs 25 euros."),
+            ("It costs 20 euros, sorry, 25 euros.", "It costs 25 euros."),
             ("I need five boxes, no wait, six boxes.", "I need six boxes."),
-            ("We are twenty five, no wait, twenty six people.", "We are twenty six people."),
+            ("We are twenty five people, no wait, twenty six people.", "We are twenty six people."),
             ("Meet me at 3:30, no wait, make it 4:15.", "Meet me at 4:15."),
             ("She was born in March, or rather, April.", "She was born in April."),
             ("Tuesday, no wait, wednesday is not what I", "Tuesday, no wait, wednesday is not what I"),
-            ("Tomorrow, no wait, today at noon.", "Today at noon."),
+            ("Tomorrow, no wait, today.", "Today."),
             ("On Monday, no wait, Tuesday, no wait, Friday.", "On Friday."),
         ] {
             assert_eq!(amend(said), written, "{said}");
@@ -223,7 +243,7 @@ mod tests {
     fn a_part_that_is_said_again_takes_the_place_of_the_first() {
         for (said, written) in [
             ("Send it to Anna, no wait, to Ben.", "Send it to Ben."),
-            ("Give the keys to the guard. No wait. The driver.", "Give the keys to the driver."),
+            ("Give the keys to the guard. No wait. To the driver.", "Give the keys to the driver."),
             ("Put it on the second shelf, or rather, on the third.", "Put it on the third."),
         ] {
             assert_eq!(amend(said), written, "{said}");
@@ -236,7 +256,7 @@ mod tests {
         for (said, written) in [
             ("Let's meet on Wednesday, no wait Thursday", "Let's meet on Thursday"),
             ("Send it to Anna, no wait! To Ben!", "Send it to Ben!"),
-            ("The report is due on Friday, sorry, Monday at noon.", "The report is due on Monday at noon."),
+            ("The report is due on Friday, sorry, Monday.", "The report is due on Monday."),
             ("She was born in March or rather in April.", "She was born in April."),
             ("It costs $20, no wait, make it $30", "It costs $30"),
             // a question and its answer, it may be
@@ -257,6 +277,23 @@ mod tests {
             "I can't on Monday, no wait, Tuesday is fine.",
             "It is not Monday. No, Tuesday is right.",
             "Three people came, sorry, I was late.",
+            // nothing a person wanted is lost: all of these are typed as said
+            "Put the milk in the fridge. No, wait, the door is broken.",
+            "We have a table at six. No wait at the door.",
+            "There were ten, actually, two of them left early.",
+            "There were ten, no wait, two of them left early.",
+            "I'm free today, actually, tonight too.",
+            "I'm free today, no wait, tonight too.",
+            "I can't come to the meeting, no, sorry, the train is late.",
+            "On Monday we had a long queue. No wait Tuesday.",
+            "Put it on the table, no wait, on Monday.",
+            "I went to the shop, no wait, to be honest, I forgot.",
+            "Send it to Anna, no wait, to be sure that it comes I will bring it.",
+            "It was not Monday, no, Tuesday.",
+            "I can't on Monday, no wait, Tuesday.",
+            "Give the keys to the guard. No wait. The driver.",
+            "Let's meet on Wednesday, no, Thursday at five.",
+            "It costs 20, sorry, 25 euros.",
             "I actually need two of the five.",
             "This one, no wait, that one.",
             "I bought two apples, actually, and three pears.",

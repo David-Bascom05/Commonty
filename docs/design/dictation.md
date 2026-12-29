@@ -128,7 +128,7 @@ and what a person who changes to Commonty finds. "Built" is in the app; the rest
 | Tone per app | Per app: cleaned up, as heard, code, or never; terminals and password managers are set from the start | A tone (Flow: formal, casual, very casual, by kind of app), and a way to add an app to the list: it holds only those we put there |
 | "New line" and the like | "New line", "new paragraph", spoken punctuation, "scratch that" and "delete that", in English and Chinese | Other languages; "press enter" to send a message |
 | "Make this an email", "as a list", "shorter" | The phrases and the model's instructions, tested, but nothing in the app carries them out: text is typed before the model runs, so they are typed as said | Doing it, to what is being said or to selected text (Flow: Command Mode). Its shortcut has a place in the settings' file and none on the page until it does something |
-| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English | Any other correction and the other fillers: the model does them, in the history only. Other languages |
+| Fillers, "no wait, Wednesday" | The recogniser leaves out most fillers. A day, a month, a number or a part said again takes the place of the one before in the typed text, in English, where it is plain; not on Wayland, which does not say whether the app is a terminal | Any other correction and the other fillers: the model does them, in the history only. Other languages |
 | Languages mixed in one sentence | English and Chinese: every switch right in the four recordings tried; the language is detected each time, from the 30 the model has; 6 more can be chosen | Measured for no other pair. Settings take one language or detect; Flow takes several to choose from, and names over 100 |
 | Very quiet speech | Speech 30 dB softer with hiss: 22 word errors in 431 words, against 14 as recorded | Real whispering, which has no voice in it, is not measured, and nothing is done for it |
 | Text by a short cue (Flow: snippets) | A correction does it for a short phrase: heard "my address", written the address, up to 80 characters | Longer texts, with line breaks |
@@ -475,10 +475,13 @@ memory for "Try again" until the next recording or a lock.
   Wednesday, no wait, Thursday" is typed "on Thursday". By rule, since the
   text goes out before the model has read it, and only where it is plain
   what is taken back: a day, a month or a number for another of its kind
-  after "no wait", "or rather", "sorry" and the like, or a part said again
-  from the same small word ("to Anna, no wait, to Ben"). Anything else is
-  typed as said. History keeps both. English only; not in a terminal, and
-  not where clean-up is off. On Wayland too, where no model is used.
+  after "no wait", "or rather", "sorry" and the like, or a short part said again
+  from the same small word ("to Anna, no wait, to Ben"), and only where the new
+  one ends the part or the same word follows it. In doubt every word is typed as
+  said ("Wednesday, no, Thursday at five" is): one too many is easier for a
+  person than one that is lost. History keeps both. English only; not in a
+  terminal, not where clean-up is off, and not on Wayland, which does not say
+  which app it is: it may be a terminal.
 - Commands: a dictation that starts with a known phrase ("make this an
   email", "as a list", "shorter", "fix the grammar", "把这个改成邮件") is an
   instruction for the rest of it, or, with the command hotkey, for the
