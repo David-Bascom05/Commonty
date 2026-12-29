@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Manager, Runtime};
 
 // files searched for at most, per search
 const SEARCH_MOST: usize = 200;
@@ -86,13 +86,13 @@ fn jobbed<R: Default>(device: &Device, f: impl FnOnce(&mut Option<Job>) -> R) ->
     held(device, |h| f(&mut h.job)).unwrap_or_default()
 }
 
-fn tell(app: &tauri::AppHandle, event: &str, detail: &Value) {
+fn tell<R: Runtime>(app: &tauri::AppHandle<R>, event: &str, detail: &Value) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval(format!("window.dispatchEvent(new CustomEvent({event:?}, {{ detail: {detail} }}));"));
     }
 }
 
-fn lend(app: &tauri::AppHandle) -> Lend {
+fn lend<R: Runtime>(app: &tauri::AppHandle<R>) -> Lend {
     let h = app.clone();
     Arc::new(move |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
         h.state::<Device>().with_client_lent(|c| {
@@ -137,25 +137,25 @@ fn err(e: impl std::fmt::Display) -> String {
 /// What the window adds to the device for backups (an extension trait, as the
 /// other services do: the device names none of them)
 pub trait BackupsExt {
-    fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
+    fn backups<R: Runtime>(&self, app: &tauri::AppHandle<R>, action: &Value) -> Result<Value, String>;
     fn backup_me(&self) -> Result<String, String>;
     fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String>;
     fn backups_view(&self) -> Value;
     fn folder_plan(&self) -> Result<Plan, String>;
     fn backups_estimate(&self) -> Result<Value, String>;
-    fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>;
-    fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
-    fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
-    fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
-    fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
+    fn backups_start<R: Runtime>(&self, app: &tauri::AppHandle<R>, confirmed: bool, scheduled: bool) -> Result<Value, String>;
+    fn backups_browse<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>;
+    fn backups_search<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>;
+    fn backups_versions<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>;
+    fn backups_restore<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String>;
     fn save_to_files(&self, store: &ClientStore, e: &Entry, path: &str, done: &mut Restored);
-    fn backups_tick(&self, app: &tauri::AppHandle);
+    fn backups_tick<R: Runtime>(&self, app: &tauri::AppHandle<R>);
     fn backup_running(&self, on: bool);
 }
 
 impl BackupsExt for Device {
     /// The window's `backups` command
-    fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+    fn backups<R: Runtime>(&self, app: &tauri::AppHandle<R>, action: &Value) -> Result<Value, String> {
         self.unlocked_now()?;
         match action["do"].as_str().unwrap_or_default() {
             "view" => {
@@ -273,8 +273,6 @@ impl BackupsExt for Device {
         let c = &h.cache;
         let me = c.me.clone().unwrap_or_default();
         let mut ids: Vec<String> = c.devices.iter().map(|d| d.0.clone()).collect();
-        // an id this or another computer had before it was set up again is that computer's
-        let before = |id: &str| c.shared.devices.values().any(|d| d.was.iter().any(|w| w == id));
         for id in c.shared.devices.keys().chain(c.rows.values().filter_map(|r| r["device"].as_str().map(String::from)).collect::<Vec<_>>().iter()) {
             if !ids.contains(id) {
                 ids.push(id.clone());
@@ -282,12 +280,12 @@ impl BackupsExt for Device {
         }
         let devices: Vec<Value> = ids
             .iter()
-            .filter(|id| !before(id))
+            .filter(|id| !again::before(&c.shared, id, &me))
             .map(|id| {
                 let info = c.shared.devices.get(id).cloned().unwrap_or_default();
                 let known = c.devices.iter().find(|d| &d.0 == id);
                 let name = if info.name.is_empty() { known.map(|d| d.1.clone()).unwrap_or_else(|| id.clone()) } else { info.name.clone() };
-                let all = again::all_of(&c.shared, id);
+                let all = again::all_of(&c.shared, id, &me);
                 let mut backups: Vec<&Value> = c.rows.values().filter(|r| of(r, &all)).collect();
                 backups.sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
                 json!({
@@ -346,7 +344,7 @@ impl BackupsExt for Device {
         }))
     }
 
-    fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String> {
+    fn backups_start<R: Runtime>(&self, app: &tauri::AppHandle<R>, confirmed: bool, scheduled: bool) -> Result<Value, String> {
         match schedule::may_start(&power(), scheduled) {
             Start::Go => {}
             Start::Ask(q) if !confirmed => return Ok(json!({ "ask": q })),
@@ -358,7 +356,7 @@ impl BackupsExt for Device {
         let progress = Arc::new(Progress::default());
         let halt = Arc::new(AtomicBool::new(false));
         let parent_id = cached(self, |c| {
-            let all = again::all_of(&c.shared, &me);
+            let all = again::all_of(&c.shared, &me, &me);
             c.rows
                 .values()
                 .filter(|r| of(r, &all) && r["kind"] == "folders")
@@ -407,7 +405,7 @@ impl BackupsExt for Device {
         Ok(self.backups_view())
     }
 
-    fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+    fn backups_browse<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String> {
         let (store, s) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
         let names = names_of(&a["names"]);
         let Some(i) = a["root"].as_u64() else {
@@ -419,7 +417,7 @@ impl BackupsExt for Device {
         Ok(json!({ "entries": view::listing(list) }))
     }
 
-    fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+    fn backups_search<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String> {
         let device = a["device"].as_str().unwrap_or_default();
         let q = a["q"].as_str().unwrap_or_default().trim();
         if q.is_empty() {
@@ -441,7 +439,7 @@ impl BackupsExt for Device {
         Ok(json!({ "hits": hits }))
     }
 
-    fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+    fn backups_versions<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String> {
         let (_, here) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
         let root = here.roots.get(a["root"].as_u64().unwrap_or(0) as usize).ok_or("no such folder")?.path.clone();
         let names = names_of(&a["names"]);
@@ -456,7 +454,7 @@ impl BackupsExt for Device {
         Ok(json!({ "versions": out }))
     }
 
-    fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+    fn backups_restore<R: Runtime>(&self, app: &tauri::AppHandle<R>, a: &Value) -> Result<Value, String> {
         let (store, s) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
         let root = s.roots.get(a["root"].as_u64().unwrap_or(0) as usize).ok_or("no such folder")?;
         let picks: Vec<Vec<Vec<u8>>> = a["picks"].as_array().map(|p| p.iter().map(names_of).collect()).unwrap_or_default();
@@ -472,7 +470,7 @@ impl BackupsExt for Device {
         let at: Option<String> = match a["to"].as_str().unwrap_or_default() {
             "origin" => {
                 let me = self.backup_me()?;
-                if !cached(self, |c| again::all_of(&c.shared, &me)).contains(&s.device) {
+                if !cached(self, |c| again::all_of(&c.shared, &me, &me)).contains(&s.device) {
                     return Err("only on the device it came from".into());
                 }
                 for (p, e) in &picked {
@@ -550,7 +548,7 @@ impl BackupsExt for Device {
         });
     }
 
-    fn backups_tick(&self, app: &tauri::AppHandle) {
+    fn backups_tick<R: Runtime>(&self, app: &tauri::AppHandle<R>) {
         if self.unlocked_now().is_err() || system() == "android" {
             return;
         }
@@ -605,7 +603,7 @@ fn of(row: &Value, ids: &[String]) -> bool {
 
 fn backups_of(d: &Device, device: &str) -> Vec<String> {
     cached(d, |c| {
-        let all = again::all_of(&c.shared, device);
+        let all = again::all_of(&c.shared, device, c.me.as_deref().unwrap_or_default());
         let mut v: Vec<(u64, String)> = c.rows.values().filter(|r| of(r, &all)).filter_map(|r| Some((r["time"].as_u64()?, r["id"].as_str()?.to_string()))).collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
         v.into_iter().map(|x| x.1).collect()
@@ -613,7 +611,7 @@ fn backups_of(d: &Device, device: &str) -> Vec<String> {
 }
 
 // a committed backup's record, and a store that can read its chunks
-fn open_backup(app: &tauri::AppHandle, id: &str) -> Result<(ClientStore, Snapshot), String> {
+fn open_backup<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(ClientStore, Snapshot), String> {
     let bid = parse_id(id)?;
     let store = ClientStore::new(lend(app));
     let s = snap::load(&store, &bid.device, &bid.time.to_string()).map_err(err)?;
@@ -646,7 +644,7 @@ fn job_view(j: &Job) -> Value {
 }
 
 // once a second while a backup runs: the speeds, the battery, the page told
-fn ticker(app: &tauri::AppHandle, sitting: &Sitting) {
+fn ticker<R: Runtime>(app: &tauri::AppHandle<R>, sitting: &Sitting) {
     for second in 0u64.. {
         std::thread::sleep(std::time::Duration::from_secs(1));
         // asked now and then: on a Mac it is a program to run
@@ -667,7 +665,7 @@ fn ticker(app: &tauri::AppHandle, sitting: &Sitting) {
     }
 }
 
-fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<Done, String> {
+fn run_folders<R: Runtime>(app: &tauri::AppHandle<R>, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<Done, String> {
     progress.set_phase(0);
     let scanned = folders::scan(plan, progress);
     if progress.stop.load(Relaxed) {
@@ -714,7 +712,7 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
 }
 
 // what the page shows read again behind it, then the page told
-fn refresh_behind(app: &tauri::AppHandle) {
+fn refresh_behind<R: Runtime>(app: &tauri::AppHandle<R>) {
     let device = app.state::<Device>();
     if cached(&device, |c| {
         if c.reading {
@@ -734,12 +732,12 @@ fn refresh_behind(app: &tauri::AppHandle) {
     }
 }
 
-fn after_change(app: &tauri::AppHandle) {
+fn after_change<R: Runtime>(app: &tauri::AppHandle<R>) {
     cached(&app.state::<Device>(), |c| c.reading = false);
     refresh_behind(app);
 }
 
-fn refresh(app: &tauri::AppHandle) {
+fn refresh<R: Runtime>(app: &tauri::AppHandle<R>) {
     let device = app.state::<Device>();
     let read = device.with_client_lent(|c| {
         let devices: Vec<(String, String, bool)> = c.devices().into_iter().map(|d| (format!("{:016x}", d.0), d.1, d.2)).collect();
@@ -828,6 +826,10 @@ fn refresh(app: &tauri::AppHandle) {
 
 // battery and network as the system says
 pub(crate) fn power() -> Power {
+    // what the machine a test runs on is plugged into is not the test's
+    if cfg!(test) {
+        return Power::default();
+    }
     #[cfg(target_os = "linux")]
     {
         linux_power()

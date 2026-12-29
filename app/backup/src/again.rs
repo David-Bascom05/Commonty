@@ -27,7 +27,9 @@ pub fn ids(dir: &Path, me: &str) -> io::Result<Vec<String>> {
 
 /// What was chosen under the earlier `ids` goes along to `me`; whether anything
 /// changed. An id that is not there may still come with a sync, and is looked for
-/// again. What was chosen under `me` already stands
+/// again. What was chosen under `me` already stands. The old line stays as it is:
+/// a folder copied to another computer has the note too, and the first one still
+/// backs up under its id
 pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool {
     let mut changed = false;
     for id in ids.iter().rev().filter(|i| *i != me) {
@@ -35,7 +37,7 @@ pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool {
         if mine.was.contains(id) {
             continue;
         }
-        let Some(old) = s.devices.get_mut(id) else { continue };
+        let Some(old) = s.devices.get(id) else { continue };
         if !chosen(&mine) && chosen(old) {
             mine = DeviceInfo { name: mine.name, kind: mine.kind, system: mine.system, meta: mine.meta, was: mine.was, ..old.clone() };
         }
@@ -43,8 +45,6 @@ pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool {
         mine.was.extend(old.was.clone());
         mine.was.sort();
         mine.was.dedup();
-        // nothing runs under it any more
-        (old.schedule.on, old.running) = (false, false);
         s.devices.insert(me.into(), mine);
         changed = true;
     }
@@ -55,18 +55,26 @@ fn chosen(d: &DeviceInfo) -> bool {
     !d.folders.is_empty() || d.schedule.on
 }
 
-/// Every id the computer known as `id` has or had, its own first
-pub fn all_of(s: &Shared, id: &str) -> Vec<String> {
-    let now = s.devices.iter().find(|(_, d)| d.was.iter().any(|w| w == id)).map_or(id, |(k, _)| k);
+/// Whether `id` is one a computer had before it was set up again. Never `me`: this
+/// computer is in use under it, whoever else has it in a note
+pub fn before(s: &Shared, id: &str, me: &str) -> bool {
+    id != me && s.devices.values().any(|d| d.was.iter().any(|w| w == id))
+}
+
+/// Every id the computer known as `id` has or had, its own first, as `me` sees it
+pub fn all_of(s: &Shared, id: &str, me: &str) -> Vec<String> {
+    let has = |d: &DeviceInfo| d.was.iter().any(|w| w == id);
+    let mine = id == me || s.devices.get(me).is_some_and(has);
+    let now = if mine { me } else { s.devices.iter().find(|(_, d)| has(d)).map_or(id, |(k, _)| k) };
     let was = s.devices.get(now).map(|d| d.was.clone()).unwrap_or_default();
-    std::iter::once(now.to_string()).chain(was).collect()
+    std::iter::once(now.to_string()).chain(was.into_iter().filter(|w| w != me)).collect()
 }
 
 /// Whether backups were on under this computer's name and are not now: nothing
 /// said that it is the same one, and the person is told rather than left to find out
 pub fn off(s: &Shared, me: &str) -> bool {
     let Some(mine) = s.devices.get(me).filter(|d| !chosen(d) && d.was.is_empty() && !d.name.is_empty()) else { return false };
-    s.devices.iter().any(|(id, d)| id != me && d.schedule.on && !d.folders.is_empty() && d.name == mine.name && d.system == mine.system)
+    s.devices.iter().any(|(id, d)| id != me && !before(s, id, me) && d.schedule.on && !d.folders.is_empty() && d.name == mine.name && d.system == mine.system)
 }
 
 #[cfg(test)]
@@ -110,9 +118,11 @@ mod tests {
         assert!(goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
         let now = &s.devices["a2"];
         assert_eq!((now.folders.as_slice(), now.schedule.on, now.last_scheduled, now.running), (&["/home/d/Docs".to_string()][..], true, 700, true));
-        assert!(!s.devices["a1"].schedule.on && !s.devices["a1"].running);
-        assert_eq!(all_of(&s, "a1"), ["a2", "a1"]);
-        assert_eq!(all_of(&s, "b7"), ["b7"]);
+        assert_eq!(s.devices["a1"], desk().devices["a1"]);
+        assert_eq!(all_of(&s, "a1", "a2"), ["a2", "a1"]);
+        assert_eq!(all_of(&s, "a1", "b7"), ["a2", "a1"]);
+        assert_eq!(all_of(&s, "b7", "a2"), ["b7"]);
+        assert!(before(&s, "a1", "b7") && !before(&s, "a2", "b7"));
         assert!(!goes_along(&mut s, &list(&["a1", "a2"]), "a2"), "once");
         // what the person then takes away does not come back
         s.devices.get_mut("a2").unwrap().folders.clear();
@@ -123,7 +133,26 @@ mod tests {
         named(&mut s, "a3", "Desk PC");
         assert!(goes_along(&mut s, &list(&["a1", "a2", "a3"]), "a3"));
         assert_eq!(s.devices["a3"].folders, ["/home/d/New"]);
-        assert_eq!(all_of(&s, "a2"), ["a3", "a1", "a2"]);
+        assert_eq!(all_of(&s, "a2", "a3"), ["a3", "a1", "a2"]);
+    }
+
+    // the app's folder came along on a cloned disk or a copied home folder
+    #[test]
+    fn a_first_computer_still_in_use_goes_on_as_it_was() {
+        let mut s = desk();
+        named(&mut s, "a2", "Desk PC");
+        assert!(goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
+        assert!(s.devices["a1"].schedule.on && s.devices["a2"].schedule.on);
+        assert_eq!(s.devices["a2"].folders, s.devices["a1"].folders);
+        assert!(!before(&s, "a1", "a1") && !before(&s, "a2", "a1"));
+        assert_eq!(all_of(&s, "a1", "a1"), ["a1"]);
+        assert_eq!(all_of(&s, "a2", "a1"), ["a2"], "its own are not the other's to it");
+        assert!(!off(&s, "a1") && !off(&s, "a2"));
+        assert!(!goes_along(&mut s, &list(&["a1"]), "a1") && !goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
+        // a third of that name, never set up for backups, is told of no old line
+        named(&mut s, "a4", "Desk PC");
+        s.devices.get_mut("a2").unwrap().schedule.on = false;
+        assert!(!off(&s, "a4"));
     }
 
     #[test]
@@ -135,7 +164,7 @@ mod tests {
         s.devices.insert("a1".into(), desk().devices["a1"].clone());
         assert!(goes_along(&mut s, &list(&["a1", "a2"]), "a2"));
         assert_eq!(s.devices["a2"].folders, ["/home/d/New"]);
-        assert_eq!(all_of(&s, "a2"), ["a2", "a1"], "the backups are this computer's all the same");
+        assert_eq!(all_of(&s, "a2", "a2"), ["a2", "a1"], "the backups are this computer's all the same");
     }
 
     #[test]

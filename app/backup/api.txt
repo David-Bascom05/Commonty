@@ -10,7 +10,8 @@ crate: pub mod store
 crate: pub mod view
 crate: pub use commonty_backup as engine
 crate::again: pub const NOTE: &str
-crate::again: pub fn all_of(s: &Shared, id: &str) -> Vec<String>
+crate::again: pub fn all_of(s: &Shared, id: &str, me: &str) -> Vec<String>
+crate::again: pub fn before(s: &Shared, id: &str, me: &str) -> bool
 crate::again: pub fn goes_along(s: &mut Shared, ids: &[String], me: &str) -> bool
 crate::again: pub fn ids(dir: &Path, me: &str) -> io::Result<Vec<String>>
 crate::again: pub fn off(s: &Shared, me: &str) -> bool

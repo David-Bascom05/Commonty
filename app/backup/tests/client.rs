@@ -306,7 +306,7 @@ fn what_was_chosen_before_a_forgotten_pin_goes_along() {
         let s = load(c).unwrap().0;
         let (one, two) = (&s.devices["a1"], &s.devices["a2"]);
         assert_eq!((two.folders.as_slice(), two.schedule.on, two.last_scheduled), (&["/home/d/Docs".to_string()][..], true, 700));
-        assert!(!one.schedule.on);
+        assert!(one.schedule.on && one.was.is_empty(), "the old line stays as it was");
         assert_eq!(c.heads_of(commonty_app_backup::settings::PATH).len(), 1);
     }
 }
