@@ -11,8 +11,10 @@ CALL = re.compile(
     r"(?:\.\s*|\b\w+::|(?<![\w.:]))(?:delete|delete_version|delete_multiple|purge|erase|remove_file|remove_dir|remove_dir_all|unlink|unlinkat|lfs_delete)\s*\("
     # the same handed on by name
     r"|\b(?:fs|nofollow)::remove_(?:file|dir|dir_all)\b"
+    # a build's sealed files in storage
+    r"|\bobjects::remove\s*\("
     # the wrappers with a name of their own
-    r"|\b(?:collect_object|delete_catalog|delete_repository|drop_stripe|drop_strays|erase_space|forget_account)\s*\("
+    r"|\b(?:collect_object|delete_catalog|delete_key|delete_repository|drop_stripe|drop_strays|erase_space|forget_account|remove_private)\s*\("
     # a storage folder's file, a server's saved worlds, a kept version on a box
     r"|(?<![\w.:])remove\s*\(\s*root\b"
     r"|\b(?:dir|saves)\s*\.\s*remove\s*\("
