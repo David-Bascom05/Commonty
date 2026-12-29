@@ -73,6 +73,8 @@ pub(crate) fn with_slow_box(dir: &Path) -> (Alone<Device>, std::sync::Arc<Slow>)
 pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>, config: commonty_app_device::signin::Config) -> Alone<Device> {
     with_turn(|| Device::with_parts(dir, keys, config, None, None))
 }
+/// Two devices, two boxes and the door of the links. The turn goes last: `let (_turn, w) =`
+pub(crate) fn links_world() -> (impl Sized, testing::links::LinkWorld) { (Turn::take(), testing::links::world()) }
 /// Several devices of one account
 pub(crate) fn world(make: impl FnOnce() -> World) -> Alone<World> { with_turn(make) }
 

@@ -1,9 +1,10 @@
 //! A playlist as a stranger gets it through a link, with the door's own
-//! program and two boxes (commonty_app_device::testing::links).
+//! program and two boxes (links_world in turn_test.rs).
 use crate::music::{change_playlists, library_now, Families, Store};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::links::*;
+use crate::turn_test::links::{ask, known_to_both, link, opened, ready, sync, until};
+use crate::turn_test::links_world;
 use commonty_music_core::tags::{Codec, Container, Read, Tags};
 use commonty_music_store::Mine;
 use serde_json::{json, Value};
@@ -32,7 +33,7 @@ fn list(d: &Device, op: Value) -> Value {
 #[test]
 fn a_playlist_opens_as_words_and_holds_nothing_of_the_music() {
     crate::register();
-    let w = world();
+    let (_turn, w) = links_world();
     let d = &w.ann;
     let (low, high, beside) = (put_song(d, "Low Tide", "The Choir", "Harbour"), put_song(d, "High\nTide", "", ""), put_song(d, "Not in it", "Nobody", "Other"));
     let made = list(d, json!({ "op": "new", "name": "Sunday", "tracks": [low, high, low] }));
