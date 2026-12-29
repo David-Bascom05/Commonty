@@ -694,7 +694,8 @@ rulesets are no key's action.
   assigned to wherever they are, and @mentions of them as a word; never of
   what they did themselves. Others' repositories are looked in once the
   member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (`notify.json`). Not yet: phone and desktop pop-ups (to be said through
+  notifications.md's part), custom watching
   (releases only and so on) and email.
 
 ### How the records are built

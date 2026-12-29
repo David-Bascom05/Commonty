@@ -13,6 +13,7 @@ const allowed = new Set([
   "lock",
   "leave",
   "activity",
+  "notices",
   "sign_in",
   "manage",
   "mail",

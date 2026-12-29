@@ -31,6 +31,7 @@ pub mod hooks;
 pub mod instance;
 pub mod kept;
 pub mod net;
+pub mod notes;
 pub mod notify;
 pub mod online;
 pub mod openfiles;

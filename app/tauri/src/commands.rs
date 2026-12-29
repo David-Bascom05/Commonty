@@ -176,6 +176,13 @@ pub fn activity(device: State<'_, Device>) {
     device.activity()
 }
 
+/// Notifications (docs/design/notifications.md): the app the window shows,
+/// which says nothing while it is looked at, and what a press of one opens
+#[tauri::command(async)]
+pub fn notices(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.in_one_sitting(|| device.notices(&action))
+}
+
 /// Signing in or up; what is typed (PINs, a password, the recovery key)
 /// arrives in memory that is wiped when the call ends
 #[tauri::command(async)]
