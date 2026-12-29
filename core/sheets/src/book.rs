@@ -332,7 +332,7 @@ impl Book {
         } else if self.tables.iter().any(|t| t.sheet == sheet && t.head > 0 && t.area.top == r && t.area.holds(r, c)) {
             Some(Refused("The headings of a table can't be changed here."))
         } else if s.merged.iter().any(|a| a.holds(r, c) && (a.top, a.left) != (r, c)) {
-            Some(Refused("This cell is joined to the one before it."))
+            Some(Refused("This cell is merged with the one before it."))
         } else {
             None
         }

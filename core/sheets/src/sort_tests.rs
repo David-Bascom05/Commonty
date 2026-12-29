@@ -131,7 +131,7 @@ fn links_and_notes_go_with_their_rows() {
 fn what_can_t_be_sorted_is_refused_and_nothing_moves() {
     let rows = r#"<row r="1"><c r="A1"><v>2</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#;
     for (inner, says) in [
-        (format!(r#"<sheetData>{rows}</sheetData><mergeCells><mergeCell ref="A2:B2"/></mergeCells>"#), "joined"),
+        (format!(r#"<sheetData>{rows}</sheetData><mergeCells><mergeCell ref="A2:B2"/></mergeCells>"#), "merged"),
         (format!(r#"<sheetData>{rows}</sheetData><sheetProtection sheet="1"/>"#), "protected"),
         (format!(r#"<sheetData>{rows}</sheetData><hyperlinks><hyperlink ref="A1:A2" location="S!A1"/></hyperlinks>"#), "link over several"),
         (r#"<sheetData><row r="1"><c r="A1"><v>2</v></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2"><f>A1</f><v>2</v></c></row></sheetData>"#.into(), "past the edge"),

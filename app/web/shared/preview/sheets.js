@@ -128,6 +128,8 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     // the charts of this sheet, and where one lies in px of the sheet; the corners of such a place in the file's cells and px
     charts: () => charts, lies,
     edge_of: (c) => lefts[c],
+    // whether so many rows and columns can stand still here: past most of the window nothing would be left to scroll
+    stands: (r, c) => still({ tops: at.tops, frozen: [r, c] }).join() === `${r},${c}`,
     corners([x, y, w, h]) {
       const at_ = (x, y) => { const c = Math.min(find(lefts, x), lefts.length - 2), r = Math.min(find(at.tops, y), at.shown - 1); return [c, (x - lefts[c]) / by, r, y - at.tops[r]]; };
       return [...at_(x, y), ...at_(x + w, y + h)];

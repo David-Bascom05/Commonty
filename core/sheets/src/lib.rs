@@ -25,6 +25,9 @@ mod load;
 mod made;
 #[cfg(test)]
 mod made_tests;
+mod merge;
+#[cfg(test)]
+mod merge_tests;
 mod package;
 mod save;
 mod series;
@@ -48,6 +51,7 @@ mod xml;
 pub use book::{Book, Changed, Said, Shown};
 pub use charts::{Chart, Corner, Kind, Place};
 pub use formula::Area;
+pub use merge::Merge;
 pub use find::Seek;
 pub use made::empty;
 pub use filter::{Filter, Keep};

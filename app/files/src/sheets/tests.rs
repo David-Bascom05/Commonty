@@ -158,6 +158,28 @@ fn sheets_are_put_in_named_moved_taken_out_and_saved() {
 }
 
 #[test]
+fn cells_are_merged_and_rows_frozen_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let does = |what: Value| { let mut a = json!({ "session": s, "sheet": "Budget", "now": 46382.5 }); a.as_object_mut().unwrap().extend(what.as_object().unwrap().clone()); ask(&d, a) };
+    does(json!({ "do": "set", "cells": [[40, 0, "a"], [40, 1, "b"], [41, 1, "c"]], "order": "mdy" })).unwrap();
+    let out = does(json!({ "do": "merge", "area": [40, 0, 41, 1], "how": "center" })).unwrap();
+    assert!(out["file"].is_string() && out["lost"] == 2 && out["at"] == json!(["Budget", 40, 0]));
+    does(json!({ "do": "freeze", "rows": 2, "columns": 1 })).unwrap();
+    for bad in [json!({ "do": "merge", "area": [40, 0, 41, 1], "how": "all" }), json!({ "do": "merge", "area": [41, 0, 40, 1], "how": "one" }), json!({ "do": "freeze", "rows": 2_000_000, "columns": 0 })] {
+        assert!(does(bad.clone()).is_err(), "{bad}");
+    }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 40, 0), holds(&d, 41, 1)), (commonty_sheets::Value::Text("a".into()), commonty_sheets::Value::Empty));
+    // typed into one that is under another: why not; and all of it back over the save
+    assert!(does(json!({ "do": "set", "cells": [[41, 1, "x"]], "order": "mdy" })).unwrap_err().contains("merged"));
+    for _ in 0..2 { ask(&d, json!({ "do": "undo", "session": s })).unwrap(); }
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(holds(&d, 41, 1), commonty_sheets::Value::Text("c".into()));
+}
+
+#[test]
 fn a_chart_is_made_put_elsewhere_taken_out_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

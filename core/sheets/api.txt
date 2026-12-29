@@ -19,6 +19,7 @@ crate: pub use filter::
 crate: pub use find::Seek
 crate: pub use formula::Area
 crate: pub use made::empty
+crate: pub use merge::Merge
 crate: pub use shift::Lines
 crate: pub use size::Size
 crate: pub use styles::
@@ -129,6 +130,14 @@ crate::graph: impl Graph
 crate::graph: impl Lines
 crate::load: impl Column
 crate::made: pub fn empty() -> Result<Vec<u8>, Refused>
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Apart
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Center
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: One
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Rows
+crate::merge: impl Book
+crate::merge: impl Book :: pub fn freeze(&mut self, sheet: usize, rows: u32, columns: u32, now: f64) -> Result<Changed, Refused>
+crate::merge: impl Book :: pub fn merge(&mut self, sheet: usize, a: Area, how: Merge, now: f64) -> Result<(Changed, usize), Refused>
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>

@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "merged.xlsx": office.budget({ merged: "C3:D4" }), "frozen.xlsx": office.budget({ frozen: [3, 2] }), "loose.xlsx": office.budget({ frozen: null }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }),
   // the same with a sheet more, named, moved: by the names of its tabs
   ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
   "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
@@ -167,6 +167,11 @@ const APP = `() => {
       const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = { chart: "charted.xlsx", chartPut: "charted2.xlsx", chartDelete: "budget.xlsx" }[ask.do];
       steps.length = done; steps.push({ at: [ask.sheet, 1, 8], file, was }); done++;
       return { ...said({}, [ask.sheet, 1, 8]), file: window.made[file], chart: ask.do === "chart" ? "c0" : undefined };
+    }
+    if (ask.do === "merge" || ask.do === "freeze") {
+      const was = steps[done - 1]?.file ?? "budget.xlsx", file = ask.how === "apart" ? "budget.xlsx" : ask.do === "merge" ? "merged.xlsx" : ask.rows ? "frozen.xlsx" : "loose.xlsx";
+      steps.length = done; steps.push({ at: [ask.sheet, 2, 2], file, was }); done++;
+      return { ...said({}, [ask.sheet, 2, 2]), file: window.made[file], lost: ask.do === "merge" && ask.how !== "apart" ? 3 : undefined };
     }
     if (ask.do === "size") return said({}, [ask.sheet, 0, 0]);
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
@@ -530,6 +535,56 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`sheet-chart-changed-${width}`);
   await p.run("p.discard(), p.end()");
   });
+  // cells made one and apart again; rows and columns that stand still
+  piece("cells merged, rows frozen", async (p) => {
+  await p.run(`(${APP})()`);
+  await p.show("budget.xlsx");
+  const open_ = async (button) => { await p.run(`[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === '${button}').querySelector('button').click()`); await p.until("document.querySelector('[role=menuitem]')", `the menu ${at}`); return p.run("[...document.querySelectorAll('[role=menuitem]')].map((e) => e.innerText.trim()).join()"); };
+  const pick = (name) => p.run(`[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === '${name}').click()`);
+  const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').at(-1) ?? null)`).then(JSON.parse), name = () => p.run("p.querySelector('.pv-line .name').textContent"), says = () => p.run("p.querySelector('.pv-line-said').textContent");
+  // to C3, and to D4 from there
+  const keys = (more = "") => p.run(`(() => { const o = p.querySelector('.over'), k = (key, more) => o.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })); o.focus(); k("Home", { ctrlKey: true }); k("ArrowDown"); k("ArrowDown"); k("ArrowRight"); k("ArrowRight"); ${more} })()`);
+  await p.run("p.querySelector('.over').focus()");
+  await p.key("ArrowDown", 40);
+  await p.until("p.querySelector('.pv-line .name').textContent !== ''", `a cell chosen ${at}`);
+  await keys();
+  hold(await name() === "C3", `C3 is chosen ${at}: ${await name()}`);
+  hold(await open_("Merge") === "Choose more than one cell first", `one cell can't be merged ${at}`);
+  await p.key("Escape", 27);
+  await keys('k("ArrowRight", { shiftKey: true }); k("ArrowDown", { shiftKey: true });');
+  hold(await open_("Merge") === "Merge and center,Merge cells,Merge each row", `what several can be ${at}`);
+  await pick("Merge and center");
+  await p.until("p.view.still && window.asked.some((a) => a.do === 'merge')", `merged ${at}`);
+  await p.rest();
+  const first = await asked("merge");
+  hold(first.area.join() === "2,2,3,3" && first.how === "center" && await name() === "C3" && (await says()).includes("What was in 3 other cells is gone. Undo brings it back."), `they are one, and what is gone is said ${at}: ${JSON.stringify(first)} ${await name()} ${await says()}`);
+  const cur = await p.run("(() => { const e = p.querySelector('.cur').getBoundingClientRect(); return e.height; })()");
+  hold(cur > 36, `it is as high as both rows ${at}: ${cur}`);
+  await p.keep(`sheet-merged-${width}`);
+  hold(await open_("Merge") === "Unmerge", `one of them can be taken apart ${at}`);
+  await pick("Unmerge");
+  await p.until("p.view.still && window.asked.at(-1).how === 'apart' || window.asked.some((a) => a.how === 'apart')", `apart ${at}`);
+  await p.rest();
+  hold((await asked("merge")).area.join() === "2,2,3,3" && !(await says()).includes("is gone"), `all of it is asked for ${at}: ${JSON.stringify(await asked("merge"))}`);
+  // rows above and columns left of a cell
+  await keys('k("ArrowDown");');
+  hold((await open_("Rows and columns")).endsWith("Freeze first row,Freeze first column,Freeze above and left of C4,Unfreeze"), `what can stand still ${at}`);
+  await pick("Freeze above and left of C4");
+  await p.until("p.view.still && window.asked.some((a) => a.do === 'freeze')", `frozen ${at}`);
+  await p.rest();
+  const still = await asked("freeze"), panes = await p.run("[...p.querySelectorAll('.pane.up.side .h')].map((e) => e.textContent).join()");
+  // two columns take most of a phone's window: said, as nothing would be left to scroll
+  hold(still.rows === 3 && still.columns === 2 && (width > 600 ? panes.includes("A,B") && panes.includes("3") && !(await says()).includes("too small") : (await says()).includes("too small")), `they stand still ${at}: ${JSON.stringify(still)} ${panes} ${await says()}`);
+  await p.keep(`sheet-frozen-${width}`);
+  await open_("Rows and columns");
+  await pick("Unfreeze");
+  await p.until("p.view.still && window.asked.filter((a) => a.do === 'freeze').length === 2", `loose ${at}`);
+  await p.rest();
+  const loose = await asked("freeze");
+  hold(loose.rows === 0 && loose.columns === 0 && !(await open_("Rows and columns")).includes("Unfreeze"), `none stand still ${at}`);
+  await p.key("Escape", 27);
+  await p.run("p.discard(), p.end()");
+  });
   // one made of the cells chosen, moved, sized, taken out: with the mouse, a finger and the keys
   piece("charts made and moved", async (p) => {
   await p.run(`(${APP})()`);
@@ -724,7 +779,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("document.querySelector('.c-menu')", "what rows and columns offer");
   await p.rest();
   await p.keep(`cell-lines-${width}`);
-  hold(await items() === "Insert row above,Insert row below,Delete row,Insert column left,Insert column right,Delete column", `rows and columns come and go ${at}: ${await items()}`);
+  hold(await items() === "Insert row above,Insert row below,Delete row,Insert column left,Insert column right,Delete column,Freeze first row,Freeze first column,Freeze above and left of B3,Unfreeze", `rows and columns come and go ${at}: ${await items()}`);
   await pick("Insert row below");
   await p.until("p.holds() && p.view.still && p.querySelector('.pv-line .name').textContent === 'B4'", `the row put in is chosen ${at}`);
   await p.rest();
@@ -903,7 +958,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.until("p.querySelector('.pv-line .name').textContent.startsWith('A8:')", "a row chosen whole");
     await p.run(`${lines}.click()`);
     await p.until("document.querySelector('.c-menu')", "what a row offers");
-    hold(await items() === "Insert row above,Insert row below,Delete row", `a whole row is about rows: ${await items()}`);
+    hold(await items() === "Insert row above,Insert row below,Delete row,Freeze first row,Freeze first column,Freeze above row 8,Unfreeze", `a whole row is about rows: ${await items()}`);
     await p.key("Escape", 27);
     await p.click(...await head("D", ".up"));
     await p.until("p.querySelector('.pv-line .name').textContent.startsWith('D1:')", "a column chosen whole");

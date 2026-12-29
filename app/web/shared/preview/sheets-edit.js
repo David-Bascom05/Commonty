@@ -148,7 +148,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     shown = popover(letters_, { label: "Text size", body: [field, el("c-button", { label: "Apply", variant: "primary", size: "small", onclick: give })] });
   }
   const lines = el("c-button", { label: "Rows and columns", variant: "quiet", size: "small", disabled: true });
-  menuButton(lines, () => LINES());
+  menuButton(lines, () => [...LINES(), "-", ...FREEZE()]);
   const sorts = el("c-button", { label: "Sort", variant: "quiet", size: "small", disabled: true });
   menuButton(sorts, () => [["A to Z, smallest first", false], ["Z to A, largest first", true]].map(([label, down]) => ({ label, onpick: () => sort(down) })));
   // the rows around the cell chosen, or those chosen, by its column. What is chosen stays so
@@ -263,6 +263,37 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     guide.hidden = true;
     if (gives && moved) { const w = with_it(n, column); size(to < 3 ? { columns: column, sizes: [[...w, null]], hidden: true } : { columns: column, sizes: [[...w, column ? to / view.by() : to]], hidden: null }); }
   }
+  // cells made one, and apart again
+  const merges = el("c-button", { label: "Merge", variant: "quiet", size: "small", disabled: true });
+  menuButton(merges, () => {
+    const [t, l, b, r] = joined(), all = view.sheet().merged.filter((m) => m[0] <= b && m[2] >= t && m[1] <= r && m[3] >= l), some = all.length > 0;
+    // (several cells, that are not one already)
+    const many = (t !== b || l !== r) && all[0]?.join() !== [t, l, b, r].join();
+    const go = (label, how) => ({ label, onpick: () => merge(how) });
+    return [...(many ? [go("Merge and center", "center"), go("Merge cells", "one"), ...(r > l && b > t ? [go("Merge each row", "rows")] : [])] : []), ...(some ? [...(many ? ["-"] : []), go("Unmerge", "apart")] : []),
+      ...(many || some ? [] : [{ label: "Choose more than one cell first", disabled: true }])];
+  });
+  function merge(how) {
+    if (!at || moving()) return;
+    end(true);
+    const [t, l, b, r] = joined(), s = view.sheet(), one = how === "center" || how === "one";
+    changes({ do: "merge", area: [t, l, b >= s.shown - 1 ? 1_048_575 : b, r >= s.lefts.length - 2 ? 16_383 : r], how }, null, one ? [t, l, t, l] : [t, l, b, r]);
+    over.focus({ preventScroll: true });
+  }
+  // rows above and columns before a cell stand still
+  function FREEZE() {
+    const { r, c } = at, [fr, fc] = view.sheet().frozen, go = (label, rows, columns) => ({ label, onpick: () => freeze(rows, columns) });
+    return [go("Freeze first row", 1, 0), go("Freeze first column", 0, 1),
+      ...(r > 0 && c > 0 ? [go(`Freeze above and left of ${view.letters(c)}${r + 1}`, r, c)] : r > 1 ? [go(`Freeze above row ${r + 1}`, r, 0)] : c > 1 ? [go(`Freeze left of column ${view.letters(c)}`, 0, c)] : []),
+      ...(fr || fc ? [go("Unfreeze", 0, 0)] : [])];
+  }
+  function freeze(rows, columns) {
+    if (!at || moving()) return;
+    end(true);
+    changes({ do: "freeze", rows, columns }, null, [at.r, at.c, at.r2, at.c2]);
+    if (!view.stands(rows, columns)) tells = "Saved with the file, but this window is too small for all of them to stand still.";
+    over.focus({ preventScroll: true });
+  }
   // charts: one made of the cells chosen, and one chosen itself. `picked`: { id, box }, box: where it is on its way to, in px of the sheet
   let picked = null, held = null, nudged = 0, fresh = null;
   const draws = el("c-button", { label: "Chart", variant: "quiet", size: "small", disabled: true });
@@ -363,7 +394,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     field.input?.select();
   }
   contextMenu(tabs, (e) => { const b = e.target.closest("button"), i = b ? [...tabs.querySelectorAll("button")].indexOf(b) : -1; return i < 0 || !view.sheet() || moving() ? null : TABS(view.names()[i]); });
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), letters_, null, ink, ground, borders, null, sides, null, numbers, null, sorts, filters, draws, null, lines, sizes, sheets] });
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), letters_, null, ink, ground, borders, null, sides, merges, null, numbers, null, sorts, filters, draws, null, lines, sizes, sheets] });
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -385,13 +416,17 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   }
   // cells made one count as one
   function joined() {
-    const a = area(), m = view.sheet().merged.filter((m) => m[0] <= a[2] && m[2] >= a[0] && m[1] <= a[3] && m[3] >= a[1]);
-    for (const [t, l, b, r] of m) { a[0] = Math.min(a[0], t); a[1] = Math.min(a[1], l); a[2] = Math.max(a[2], b); a[3] = Math.max(a[3], r); }
+    const a = area();
+    // (one that is taken in may reach to the next)
+    for (let was = ""; was !== a.join();) {
+      was = a.join();
+      for (const [t, l, b, r] of view.sheet().merged.filter((m) => m[0] <= a[2] && m[2] >= a[0] && m[1] <= a[3] && m[3] >= a[1])) { a[0] = Math.min(a[0], t); a[1] = Math.min(a[1], l); a[2] = Math.max(a[2], b); a[3] = Math.max(a[3], r); }
+    }
     return a;
   }
   function downs() {
     for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
-    for (const b of [letters_, ink, ground, borders, sides, numbers, sorts, filters, lines, sizes]) b.disabled = !at;
+    for (const b of [letters_, ink, ground, borders, sides, merges, numbers, sorts, filters, lines, sizes]) b.disabled = !at;
     draws.disabled = !at && !view.charts().length;
     sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
   }
@@ -626,13 +661,13 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   }
   // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
   function changes(what, sum = null, goes = null) {
-    const sheet = view.name(), tabbed = ["add", "rename", "move", "delete"].includes(what.do), charting = what.do.startsWith("chart"), shifting = tabbed || charting || ["lines", "sort", "filter", "size"].includes(what.do), so_far = refused;
+    const sheet = view.name(), tabbed = ["add", "rename", "move", "delete"].includes(what.do), charting = what.do.startsWith("chart"), shifting = tabbed || charting || ["lines", "sort", "filter", "size", "merge", "freeze"].includes(what.do), so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
     tells = "";
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
-    const long = shifting ? setTimeout(() => { if (!ended) note(charting ? "The chart is being changed." : tabbed ? "The sheets are being changed." : what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
+    const long = shifting ? setTimeout(() => { if (!ended) note(charting ? "The chart is being changed." : what.do === "merge" ? "The cells are being merged." : what.do === "freeze" ? "The sheet is being changed." : tabbed ? "The sheets are being changed." : what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : what.do === "size" ? "The rows and columns are being changed." : "The rows and columns are being moved."); }, 700) : 0;
     turn(async () => {
       // what was typed just before was refused and is to be put right first: nothing moves under it
       if (shifting && refused !== so_far) { clearTimeout(long); shifts--; return; }
@@ -647,6 +682,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
         if (what.filter) what = { do: "filter", ...(await lists({ filter: what.filter })).ask }; const out = await asks({ do: what.do, sheet, ...what, now: moment() });
         // what was filled is chosen, unless something else is by now
         if (out.area && !now && at && view.name() === sheet && joined().join() === what.area.join()) { const [t, l, b, r] = out.area; at = { r: t, c: l, r2: b, c2: r }; known.key = ""; view.redraw(); }
+        if (out.lost) tells = out.lost === 1 ? "What was in 1 other cell is gone. Undo brings it back." : `What was in ${out.lost.toLocaleString("en")} other cells is gone. Undo brings it back.`;
         if (out.chart) fresh = out.chart; else if (what.do === "chartDelete" && picked?.id === what.chart) { picked = null; name.textContent = ""; }
         heard(out, tabbed, goes);
       } catch (e) {

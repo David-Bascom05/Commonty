@@ -138,6 +138,24 @@ more than four million cells).
 - As they were: what stands still on the screen, and names that say a cell from
   where they are used.
 
+## Merged cells, frozen rows
+
+`core/sheets/src/merge.rs` writes both into the sheet's own file; undo goes back to
+the workbook before.
+
+- **Merge** offers what Excel does: into one with what is in it in the middle, into
+  one, each row by itself, and apart again. The first cell is kept; where it is
+  empty, the first that isn't goes there, and formulas go on meaning it. The others
+  are emptied. Excel asks before that; here it is done, how many is said, and undo
+  brings them back.
+- Refused, with the reason: a part of cells that are one, cells of a table or a
+  pivot table, or under a formula over several cells, a protected sheet, and more than
+  10,000 rows each by itself.
+- **Freeze** in the menu **Rows and columns** makes the first row, the first column,
+  or all above and left of the cell chosen stand still, in place of what did. It
+  counts from the first row, whichever Excel showed first. A window in which they
+  would take most of the room lets them scroll, and says so.
+
 ## Sheets
 
 `core/sheets/src/tabs.rs` puts an empty sheet in, names one anew, moves one or
@@ -351,6 +369,8 @@ as any other.
 | a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
 | a chart made or moved changes a cell, or leaves a file Excel calls broken | only the parts that say a chart are written, in the format's order; every cell is compared; LibreOffice draws every kind | `a_chart_is_made_of_the_cells_chosen_and_nothing_else_differs`, `libreoffice_draws_every_kind_from_its_cells`, `real_workbooks_take_charts` |
 | a chart taken out takes something else along, or its numbers stay in the file | the one place that holds it alone goes, with the files only it used | `a_chart_goes_where_it_is_put_and_keeps_all_else`, `real_workbooks_take_charts` |
+| merged cells lose more than is said, or leave a formula at an empty cell | the ones emptied are counted; one that moves takes its formulas along; every cell is compared | `merged_cells_keep_the_first_and_say_how_many_others_are_gone`, `where_the_first_is_empty_the_next_goes_there_and_formulas_go_on_meaning_it` |
+| merged or frozen cells make a file Excel calls broken: areas over each other, over a table, out of order | what they meet is replaced or refused, and the lists go in their places; LibreOffice reads them | `cells_that_can_t_be_merged_say_why_and_nothing_changes`, `rows_and_columns_are_frozen_as_excel_writes_it`, `libreoffice_reads_what_was_merged_and_frozen`, `real_workbooks_are_merged_frozen_and_as_they_were` |
 | the window, or a cell's words, write XML of their own into a chart | kinds are names of a list, places are numbers within the sheet, words are escaped | `a_chart_that_can_t_be_is_refused_and_changes_nothing`, `a_chart_is_made_put_elsewhere_taken_out_and_saved` (app/files) |
 | Delete takes a chart for a cell, or a cell for a chart | one of them alone is chosen | tests/window/previews.mjs |
 | a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |

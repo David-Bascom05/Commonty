@@ -83,6 +83,16 @@ Press a chart to choose it. Then drag it to move it, or pull a corner to size it
 
 Titles, colors and the kind of a chart can't be changed here yet.
 
+## Merge cells
+
+Choose the cells and press **Merge**. **Merge and center** makes them one cell with its text in the middle, and **Merge cells** leaves the text where it was. **Merge each row** makes one cell of every row.
+
+Only the first cell keeps what is in it. If others had something in them too, Commonty says how many, and undo brings it back. **Unmerge** takes the cells apart.
+
+## Freeze rows and columns
+
+Frozen rows and columns stay in view while you scroll. Choose **Rows and columns** above the sheet, then **Freeze first row** or **Freeze first column**. To freeze more, choose a cell first: you can then freeze everything above and left of it. **Unfreeze** lets all of it scroll again.
+
 ## Insert or delete rows and columns
 
 1. Choose a cell in the row or column, or several to add as many. Click a row's number or a column's letter to choose all of it.
@@ -105,7 +115,7 @@ Formulas follow a new name. A formula that used a deleted sheet shows `#REF!`. I
 
 The rows around the cell are sorted, up to the next empty row and column. Each row stays whole, and headings stay on top. Hidden rows stay where they are. A total right under the rows is sorted with them, so choose only the rows above it.
 
-A formula moves with its row. A formula somewhere else that uses a sorted cell keeps the address, so it now uses whatever stands there. Rows with joined cells can't be sorted here.
+A formula moves with its row. A formula somewhere else that uses a sorted cell keeps the address, so it now uses whatever stands there. Rows with merged cells can't be sorted.
 
 ## Show only some rows
 

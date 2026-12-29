@@ -8,7 +8,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::files::{free_name, Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_sheets::{Across, Area, Book, Borders, Changed, Chart, Colour, Filter, Keep, Kind, Line as Drawn, Lines, Look, Made, Numbers, Order, Place, Seek, Size, Tab, Value as Holds};
+use commonty_sheets::{Across, Area, Book, Borders, Changed, Chart, Colour, Filter, Keep, Kind, Merge, Line as Drawn, Lines, Look, Made, Numbers, Order, Place, Seek, Size, Tab, Value as Holds};
 use commonty_storage::client::{parse_version, show_version};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
@@ -63,7 +63,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
             let typing = text.as_ref().map(|text| Typing { sheet: sheet.clone(), row: *row, column: *column, text: text.clone() });
             Ok(json!({ "unkept": one.journal.typed(d, typing).err() }))
         }),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Add { session, .. } | Sheet::Rename { session, .. } | Sheet::Move { session, .. } | Sheet::Delete { session, .. } | Sheet::Chart { session, .. } | Sheet::ChartPut { session, .. } | Sheet::ChartDelete { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Add { session, .. } | Sheet::Rename { session, .. } | Sheet::Move { session, .. } | Sheet::Delete { session, .. } | Sheet::Merge { session, .. } | Sheet::Freeze { session, .. } | Sheet::Chart { session, .. } | Sheet::ChartPut { session, .. } | Sheet::ChartDelete { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
             let mut out = of_book(&mut one.book, ask)?;
             if changes(ask) {
                 one.journal.add(&Line::Did(ask.clone()));
@@ -137,6 +137,20 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
         Sheet::Rename { sheet, name, now, .. } => tab(book, &Tab::Rename { sheet: place(book, sheet)?, name: name.clone() }, *now)?,
         Sheet::Move { sheet, before, now, .. } => tab(book, &Tab::Move { sheet: place(book, sheet)?, to: before.as_ref().map(|b| place(book, b)).transpose()? }, *now)?,
         Sheet::Delete { sheet, now, .. } => tab(book, &Tab::Delete { sheet: place(book, sheet)? }, *now)?,
+        Sheet::Merge { sheet, area, how, now, .. } => {
+            let how = match how.as_str() {
+                "center" => Merge::Center,
+                "one" => Merge::One,
+                "rows" => Merge::Rows,
+                "apart" => Merge::Apart,
+                _ => return Err("no such way".into()),
+            };
+            let (changed, lost) = book.merge(place(book, sheet)?, area_of(area), how, *now).map_err(|e| e.0)?;
+            let mut out = told(book, &changed);
+            out["lost"] = json!(lost);
+            return Ok(out);
+        }
+        Sheet::Freeze { sheet, rows, columns, now, .. } => book.freeze(place(book, sheet)?, *rows, *columns, *now).map_err(|e| e.0)?,
         Sheet::Chart { sheet, area, kind, place: at, now, .. } => {
             let what = Chart::Add { area: area_of(area), kind: kind_of(kind)?, place: corners(at)? };
             let (changed, made) = book.chart(place(book, sheet)?, &what, *now).map_err(|e| e.0)?;

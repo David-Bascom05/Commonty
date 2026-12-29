@@ -208,7 +208,7 @@ impl Book {
         }
         let meets = |m: &Area| m.top <= a.bottom && m.bottom >= a.top && m.left <= a.right && m.right >= a.left;
         if s.merged.iter().any(meets) {
-            return Err(Refused("Some of these cells are joined, so their rows can't be sorted. Take the cells apart in Excel first."));
+            return Err(Refused("Some of these cells are merged, so their rows can't be sorted. Unmerge them first."));
         }
         if s.arrays.iter().any(meets) {
             return Err(Refused("A formula over several cells is among these rows, so they can't be sorted."));

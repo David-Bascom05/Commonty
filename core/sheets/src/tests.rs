@@ -257,7 +257,7 @@ fn a_cell_that_can_t_be_changed_says_why_and_nothing_else_is() {
     let rels = r#"<Relationships xmlns="x"><Relationship Id="rId1" Type="http://x/table" Target="../tables/table1.xml"/></Relationships>"#;
     let one = BUDGET.replace("<f>SUM(B1:B3)</f>", r#"<f t="array" ref="B4:B4">SUM(B1:B3)</f>"#);
     let mut b = Book::open(book(&[("S", &one)], &[("xl/tables/table1.xml", table), ("xl/worksheets/_rels/sheet1.xml.rels", rels)], "")).unwrap();
-    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "joined")] {
+    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "merged")] {
         let no = set(&mut b, 0, &[("A9", "x"), (at, "1")]).unwrap_err();
         assert!(no.0.contains(why), "{at}: {no}");
     }
