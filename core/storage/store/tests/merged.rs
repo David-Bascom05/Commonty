@@ -2,7 +2,7 @@
 // syncing each keep their change, in any order of syncing, again and again,
 // offline for long, and across a crash in the middle of the merge.
 use commonty_storage::boxes::{Faults, MemStore};
-use commonty_storage::client::Client;
+use commonty_storage::client::{Client, Saved};
 use commonty_storage::keys::Keys;
 use commonty_storage::merged::{self, Mergeable, Merged};
 use std::collections::{BTreeMap, BTreeSet};
@@ -310,6 +310,49 @@ fn a_change_of_a_record_removed_meanwhile_is_refused() {
     c.delete(PATH).unwrap();
     assert!(merged::change_on(c, PATH, join, Some(first), &on(&["was"]), &on(&["mine", "was"])).is_err());
     assert!(c.get(PATH).is_err());
+}
+
+// A joined record waited, and storage takes it in later: what it let go of
+// stays gone also where another device went on from the copy it was joined with
+#[test]
+fn a_joined_record_that_waited_still_knows_what_it_replaced() {
+    for cut in [false, true] {
+        let mut w = world(2);
+        w.set(0, &[("was", true)]);
+        w.sync(&[0, 1]);
+        w.set(0, &[("one", true)]);
+        w.set(1, &[("two", true)]);
+        w.sync(&[0, 1]);
+        let two = w.devices[1].put("mail/other", b"x").unwrap().device;
+        let heads: Vec<_> = w.devices[0].heads_of(PATH).iter().map(|v| v.id).collect();
+        let (theirs, own): (Vec<_>, Vec<_>) = heads.iter().partition(|v| v.device == two);
+        let mine = Marks([("one", true), ("two", false), ("was", true)].map(|(k, v)| (k.to_string(), v)).into()).encode();
+        let c = &mut w.devices[0];
+        let at = c.clock.unwrap() + 1;
+        let saved = Saved { at, after: None };
+        c.clock = Some(at + 500);
+        let id = match cut {
+            false => c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(),
+            // an earlier version was cut off between the two
+            true => {
+                let id = c.put_saved(PATH, &mine, Some(own[0]), saved).unwrap();
+                assert_eq!(c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(), id);
+                id
+            }
+        };
+        assert_eq!(c.heads_of(PATH).iter().map(|v| (v.id, v.time)).collect::<Vec<_>>(), [(id, at)]);
+        assert_eq!(c.put_saved_for(PATH, &mine, Some(own[0]), saved, &theirs).unwrap(), id, "given twice");
+        if cut {
+            continue;
+        }
+        // offline, on the copy it had
+        let late = Marks([("two", true), ("was", true), ("late", true)].map(|(k, v)| (k.to_string(), v)).into()).encode();
+        w.devices[1].put_on(PATH, &late, Some(theirs[0])).unwrap();
+        w.sync(&[1, 0]);
+        for d in 0..2 {
+            assert_eq!(w.get(d), marks(&[("late", true), ("one", true), ("two", false), ("was", true)]));
+        }
+    }
 }
 
 // Prepared beside the client, written only on what it was made from

@@ -348,6 +348,9 @@ MAY = {
         "the backup is committed: its upload's own notes": "backup_commit",
         "an upload's own notes, untouched for 14 days": "backup_expire",
     },
+    "core/storage/store/src/based.rs": {
+        "the versions a save given again takes the place of, once the save itself is there": "put_for",
+    },
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",

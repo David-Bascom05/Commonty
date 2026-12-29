@@ -68,13 +68,14 @@ impl Client {
 
     // when a version was made: a save that waited, when it was typed, not when
     // storage took it, or it would stand before what another device changed
-    // since. No earlier than what it was made from, and never ahead of now
-    pub(super) fn time_for(&self, path: &str, base: Base) -> u64 {
+    // since. No earlier than what it was made from or takes
+    // the place of (`over`), and never ahead of now
+    pub(super) fn time_for(&self, path: &str, base: Base, over: &[VersionId]) -> u64 {
         match base {
             Base::Late(made) => made,
             Base::Saved(on, s) => {
                 let of = self.cat.index.versions.of_path(path.as_bytes());
-                let before = of.iter().filter(|v| Some(v.id) == on || Some(v.id) == s.after).map(|v| v.time).max();
+                let before = of.iter().filter(|v| Some(v.id) == on || Some(v.id) == s.after || over.contains(&v.id)).map(|v| v.time).max();
                 s.at.max(before.unwrap_or(0)).min(self.now())
             }
             _ => self.now(),
@@ -126,6 +127,42 @@ impl Client {
     /// version, and never taken for another save with the same bytes
     pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error> {
         self.put_at(usable_name(path)?, data, Base::Saved(base, saved))
+    }
+
+    /// `put_saved`, taking the place of the versions in `over` that still stand:
+    /// all in one commit, by which it is known later that the save was made from
+    /// them too (`merged`). In two, what the save had let go of came back
+    pub fn put_saved_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved, over: &[VersionId]) -> Result<VersionId, Error> {
+        let (path, on) = (usable_name(path)?, Base::Saved(base, saved));
+        let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
+        let over: Vec<VersionId> = over.iter().copied().filter(|v| live.contains(v)).collect();
+        if over.is_empty() {
+            return self.put_at(path, data, on);
+        }
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+        self.pin(&ids);
+        let done = self.put_for(&path, data, (&cuts, &ids), on, &over);
+        self.unpin(&ids);
+        done
+    }
+
+    fn put_for(&mut self, path: &str, data: &[u8], (cuts, ids): (&[(usize, usize)], &[Hash]), on: Base, over: &[VersionId]) -> Result<VersionId, Error> {
+        let known = |id: &Hash| self.has_chunk(id);
+        let prepared = pipeline::prepare(data, cuts, ids, &known)?;
+        let refs = self.append_chunks(prepared)?;
+        let parent = self.parent_for(path, on);
+        // given before, and cut off: only what it replaced is left to go
+        if let Some(there) = self.same_save(path, self.manifest_hash(&refs), parent, on) {
+            for v in over.iter().filter(|v| **v != there) {
+                self.delete_version(path, *v)?;
+            }
+            return Ok(there);
+        }
+        // what the save is made on goes by being its parent
+        let over: Vec<VersionId> = over.iter().copied().filter(|v| Some(*v) != parent).collect();
+        let time = self.time_for(path, on, &over);
+        self.commit_over(path, refs, data.len() as u64, parent, time, &over)
     }
 
     /// The versions of `path` that stand and can be what a save became of which

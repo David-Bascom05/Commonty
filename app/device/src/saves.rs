@@ -1466,16 +1466,11 @@ impl Folder {
         let on = made_from(c, &name, &k);
         k.gone.retain(|v| live.contains(v));
         if k.kind == Kind::Text {
-            let over = !k.gone.is_empty() && live.first().copied() == k.base && k.gone.iter().all(|v| Some(*v) != k.base);
-            let v = match over {
-                // one commit: a record's history says what it was joined from
-                true => c.put_over(&name, &bytes, k.base, &std::mem::take(&mut k.gone)),
-                false => c.put_saved(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }),
-            };
-            let id = v.map_err(text)?;
+            // one commit: a record's history says what it was joined from, and
+            // what it was typed over goes with it
+            k.gone.append(&mut unsaid);
+            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &std::mem::take(&mut k.gone)).map_err(text)?;
             k.given = Some((k.at, id));
-            // what it was typed over goes once it is there itself
-            k.gone.extend(unsaid.into_iter().filter(|v| *v != id));
         }
         for v in std::mem::take(&mut k.gone) {
             c.delete_version(&name, v).map_err(text)?;

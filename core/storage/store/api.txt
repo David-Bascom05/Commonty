@@ -866,6 +866,7 @@ crate::client::based: impl Client
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error>
+crate::client::based: impl Client :: pub fn put_saved_for(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved, over: &[VersionId]) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn saved_as(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId>
 crate::client::based: impl Saved
 crate::client::based: pub fn safe_name(path: &[u8]) -> bool
