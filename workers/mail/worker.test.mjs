@@ -1150,6 +1150,8 @@ test('a phone with a notify key is told the checked sender and the subject, seal
   assert.equal(note.service, 'mail');
   assert.equal(note.who, 'shop@example.net', 'the address the checks passed for, not a name');
   assert.equal(note.text, 'Your order');
+  assert.match(note.id, /^[0-9a-f]{32}$/, 'the message, for the notice to archive it');
+  assert.equal(note.reply, false, 'no mail to people outside: nothing to answer with');
   assert.ok(!contains(plain, 'secret body') && !contains(plain, 'Your order'), 'nothing readable without the notify key');
   // a claimed name the checks did not pass: "mail" alone
   later(WAKE_EVERY);

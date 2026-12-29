@@ -349,7 +349,8 @@ and trailing silence so nothing is spent on it.
 | macOS | `CGEventTap` listening only (`kCGEventTapOptionListenOnly`) for the hotkey's keys and `flagsChanged` for Fn | Needs Input Monitoring; asked once, with the system's own prompt |
 | Linux X11 | `XGrabKey` on the root window (press and release) | |
 | Linux Wayland, GNOME 48+ and KDE Plasma 6 | GlobalShortcuts portal (`org.freedesktop.portal.GlobalShortcuts`): `CreateSession`, `BindShortcuts`, `Activated` and `Deactivated` give press and release | The desktop shows its own dialog to confirm the shortcut, once |
-| Linux Wayland, wlroots (Sway, Hyprland), niri, COSMIC, older GNOME | The member binds `commonty dictate toggle` (or `start` and `stop`) in the desktop's own shortcut settings; the command reaches the running app over its existing local socket (agent.md) | Settings shows the command to copy and, on Sway and Hyprland, the line for the config. No evdev reading by default: reading `/dev/input` means reading every key typed on the machine |
+| Linux Wayland, GNOME before 48 | One custom shortcut in GNOME's own keyboard settings (`gsettings`, `media-keys custom-keybindings`), added by a button in Dictation's settings and removed there; the person's own are not touched. GNOME calls the running app on the session bus with `gdbus` (`org.commonty.app.Dictation`, one call, `Press`, which answers nothing), and starts `commonty-app --dictate` only where none answers: an AppImage is slow to start | One key without Ctrl, Alt, Shift or Super: F9 is offered first. GNOME does not say when a key is let go, so a press starts, and the next one or three seconds of silence end. It repeats a held key's press (first after half a second, then every 30 ms, each a program started, about one core's work while it is held): these are one press, and when they stop the key was let go, so it can also be held to talk. A person who turned key repeat off presses twice |
+| Linux Wayland, wlroots (Sway, Hyprland), niri, COSMIC | The member binds `commonty dictate toggle` (or `start` and `stop`) in the desktop's own shortcut settings; the command reaches the running app over its existing local socket (agent.md) | Settings shows the command to copy and, on Sway and Hyprland, the line for the config. No evdev reading by default: reading `/dev/input` means reading every key typed on the machine |
 
 The shortcut ends only the dictation it began. A dictation nobody ends stops
 after ten minutes, when nothing more of it is kept: the microphone is closed,
@@ -387,13 +388,38 @@ memory for "Try again" until the next recording or a lock.
   ends when its second press is let go, the text waits for the keys (two
   seconds at most; after that it is in the history and typed nowhere), and
   on X11 the server is asked again before every key. The RemoteDesktop
-  portal does not say which keys are held, so until something does
-  (`ConnectToEIS`, not tried), nothing is typed on Wayland and the desktop
-  is not asked to allow it: what is said is in the history.
+  portal does not say which keys are held, and neither does `ConnectToEIS`
+  on GNOME 46 (Mutter 46.2 sends no modifiers there, and the portal then
+  refuses to type by keysym). So on Wayland text is typed only after a
+  shortcut of one key alone, which GNOME answers only while Ctrl, Alt,
+  Shift and Super are up. Not seen: one of them pressed later, while the
+  text is written. With any other shortcut what is said is in the history.
+- A lock, or Dictation turned off, ends the typing at that key: it is
+  looked at before each one (on macOS before each event, which carries up
+  to 20 UTF-16 units). The whole text is in the history. What the system
+  has taken by then still arrives.
+- KDE Plasma 6.6 and later are apart from that: KWin sets the held keys
+  aside for every character the portal types (`fakeinputbackend.cpp`,
+  `keyboard_keysym`), so the text comes right with any shortcut held, and
+  Dictation types there. Seen in a real Plasma 6.6.4 with Ctrl, Alt, Shift
+  and Super held, and with characters the layout lacks
+  (`tests/dictation/plasma.sh`). Before 6.6 the portal looks a character up
+  in the layout by itself and leaves the held keys: nothing is typed.
+  KWin presses a key as in the first layout, whichever is in use, so
+  Dictation goes to the first while it types and back when it ends, also
+  after a lock or an error (`org.kde.keyboard`).
+  For each character the first layout lacks KWin makes two maps, long after
+  the portal has answered; so Dictation asks it for the layout after each
+  key and goes on when it answers. Then nothing is left to type when a lock
+  comes, or when the person's layout is set again.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
-  virtual keyboard both take any Unicode keysym; the portal maps it with a
-  temporary keymap. Where an app drops them (some XWayland apps), the
+  virtual keyboard both take any Unicode keysym; KDE's maps it with a
+  temporary keymap. GNOME 46 does not: it drops, without a word, what the
+  person's current layout has no key for, and knows a Russian letter only
+  by its old keysym. So the layout is read first (`app/tauri/src/keymap.rs`):
+  a text is typed whole or not at all, and the person is told the character.
+  A book's quotes and dashes become the keyboard's. Where an app drops them (some XWayland apps), the
   clipboard is used; the platform tests list which.
 - uinput (ydotool, dotool) is not used: it needs root or a udev rule and
   types as a physical keyboard, with the layout guessed.
@@ -952,21 +978,46 @@ Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a co
 ## First use on Wayland, GNOME
 
 What the person does and sees, in order. The messages are Dictation's, word for word; the dialogs are the desktop's, and
-only their purpose is written here (they were not seen: a stand-in portal is all this was tried against, and a GNOME
-session is on the laptop's list).
+only their purpose is written here (GNOME 48's was not seen: it was tried against a stand-in portal).
+
+**GNOME before 48** (tried in a real GNOME 46.0, `tests/dictation/gnome.sh`):
+
+1. Dictation settings has a key to choose and *Set up the shortcut*. Pressed, GNOME asks: its dialog is called "Remote Desktop". Beside
+   the shortcut stands *"GNOME is asking whether Commonty may type for you. Turn on “Allow Remote Interaction”, then choose Share."* It
+   asks once: the token is kept.
+2. F9 starts. A notice of the desktop's says *Listening*, then *Writing*, and goes when the text is typed; it takes no keyboard. If
+   nothing could be typed it says why. GNOME also shows its orange sharing sign, as long as the dictation lasts.
+3. F9 again, or three seconds of silence, ends; F9 held to talk ends when it is let go. Pressed while Commonty is closed or locked, a notice says so.
+
+4. While it writes, the person stays in the window and presses no keys: Settings says so beside the shortcut. A lock, or the end of the
+   session by GNOME's sharing sign, ends the typing at that key; the whole text is in the history.
+
+No desktop file is needed: portal 1.18 names a program by the unit it runs in, for an AppImage opened in Files by the file's name, and
+asks once more when that name changes. With several layouts the text is typed in the one in use, and is not where that lacks a character.
+
+A key that is another shortcut, the person's own or one of GNOME's, is refused with what it does; one that they give to GNOME later is
+said beside the shortcut.
+
+The first text stood in another program 1.6 to 1.7 s after the last word of a 5 s sentence there (Whisper small, four cores, no GPU).
+
+**GNOME 48 and KDE:**
 
 1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
-   registry), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
+   registry, on the connection that then asks: since 1.20 the portal knows an app by that alone and refuses a shortcut without a name), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
    may use Ctrl+Alt+Space. Answer its question to go on."*
+   On KDE an AppImage has no desktop file, and is not known. Dictation settings then has *Set up the shortcut*, which says what it does: it
+   puts `~/.local/share/applications/org.commonty.app.desktop` there, hidden from the menu, and the desktop is asked at once. *Remove*
+   takes the file away and gives the shortcut back. Neither happens by itself; a file there that Commonty did not write, or that
+   somebody changed, is left as it is. If the AppImage is moved, the desktop knows it no longer and the button is there again.
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
    in the desktop's own keyboard settings, not in Dictation.
 3. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go. For now nothing is typed on
-   Wayland and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
+   GNOME 48 or newer and on KDE before 6.6, and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
    apps). What was said is in the history and on the Record page, which say so.
 
-   Once it does: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
+   KDE since 6.6: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
    the shortcut's question and before anything is said. Dictation keeps the token the desktop gives back (in the member's
    saves, for this device), so the next start does not ask again. A Wayland desktop does not say which app has the keyboard,
    so the text is typed as heard (no clean-up model, no line break) and "never dictate into this app" cannot be applied: it is
@@ -977,7 +1028,8 @@ works in every case):
 
 | What happened | What the person reads |
 |---|---|
-| No GlobalShortcuts portal (GNOME before 48, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
+| No GlobalShortcuts portal (a desktop that is neither GNOME nor KDE, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
+| The desktop has no desktop file of the app's name (the .deb and .rpm install `app/tauri/known.desktop`, an AppImage nothing), and its portal is 1.20 or newer | *Your desktop sets a shortcut only for an app it knows, and does not know Commonty yet, so Ctrl+Alt+Space is not available. Set the shortcut up in Dictation settings. Until then use the Record button.* On GNOME the shortcut of the person's own is offered instead |
 | The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.* Changing the shortcut asks again. |
 | The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.* |
 | Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |
@@ -1103,7 +1155,7 @@ For David, most important first:
    (today) means asking again after each update. A self-signed
    certificate kept with the release key would keep them. Which?
 4. Linux hotkeys on desktops without the GlobalShortcuts portal (Sway,
-   Hyprland, older GNOME): the member binds our command in their desktop.
+   Hyprland): the member binds our command in their desktop.
    Reading the keyboard directly (evdev) would work everywhere with no
    setup, but gives the app every keystroke on the computer and needs a
    udev rule. Keep it out?
@@ -1156,7 +1208,8 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   `dictation`).
 - Wayland: the hotkey from the GlobalShortcuts portal and typing through the
   RemoteDesktop portal (`core/voice/portal`), tested against a stand-in
-  desktop; a plugged-in check for automatic transcription (`core/voice/power`).
+  desktop; on GNOME before 48 a shortcut of the person's own
+  (`app/dictation/src/gnome.rs`), tested in a real GNOME 46; a plugged-in check for automatic transcription (`core/voice/power`).
 - Windows and macOS: the hotkey and typing (`core/voice/typewin`,
   `core/voice/typemac`), the clipboard fallback for text an app drops
   (concealed, restored afterwards), and every character on X11 typed by a key

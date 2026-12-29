@@ -9,6 +9,7 @@ import { browser, page, serve } from "./corner.mjs";
 
 const LONG = "A page with a name far too long for the side of the window it stands in";
 const APP = `(() => {
+  performance.setResourceTimingBufferSize(2000); // the app reads more than the 250 files a browser lists
   const tree = ["Welcome", "Costs", ${JSON.stringify(LONG)}, "Family trip"].map((title, i) => ({ id: "p" + i, title, icon: "", kind: "page", parent: null, section: "private" }));
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["pages"], settings: {} });

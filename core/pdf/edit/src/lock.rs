@@ -4,7 +4,7 @@
 //! to keep, not something the file enforces, so none is offered.
 use crate::append::{may_read, OF_ITS_SECTION};
 use crate::arrange::{whole_tree, Placed};
-use crate::rewrite::{file, plan, Plan};
+use crate::rewrite::{file, plan, Lock, Plan};
 use crate::Refused;
 use commonty_pdf::crypt::Sealer;
 use commonty_pdf::{Cancel, Dict, Document, Name, Object, Stream, StreamData};
@@ -33,7 +33,7 @@ pub fn lock(doc: &Document, password: &str, random: &[u8; SEAL_RANDOM], cancel: 
         }
     }
     let sealer = Sealer::new(password, random).ok_or(Refused::TooMuch)?;
-    let bytes = file(doc, &plan, Some(&sealer), cancel)?;
+    let bytes = file(doc, &plan, Lock::New(&sealer), cancel)?;
     let shut = matches!(Document::open(bytes.clone(), doc.limits().clone(), cancel), Err(commonty_pdf::Error::Encrypted));
     if !shut {
         return Err(Refused::ReadBack("its lock"));
@@ -47,7 +47,7 @@ pub fn unlock(doc: &Document, cancel: &Cancel) -> Result<Document, Refused> {
         return Err(Refused::Unchanged);
     }
     let plan = whole(doc, cancel)?;
-    let bytes = file(doc, &plan, None, cancel)?;
+    let bytes = file(doc, &plan, Lock::None, cancel)?;
     same(&plan, doc, Document::open(bytes, doc.limits().clone(), cancel)?, cancel)
 }
 
@@ -80,8 +80,8 @@ pub fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Resu
         let got = new.get(commonty_pdf::ObjId::new(i as u32 + 1, 0)).map_err(|_| wrong.clone())?;
         let is = match (&*got, o) {
             (Object::Stream(a), Object::Stream(b)) => {
-                let data = match &b.data { StreamData::Owned(d) => Some(&d[..]), StreamData::InFile(_) => doc.stream_raw(o) };
-                plain(&a.dict) == plain(&b.dict) && data.is_some() && new.stream_opened(&got).as_deref() == data
+                let data = match &b.data { StreamData::Owned(d) => Some(std::borrow::Cow::Borrowed(&d[..])), StreamData::InFile(_) => doc.stream_opened(o) };
+                plain(&a.dict) == plain(&b.dict) && data.is_some() && new.stream_opened(&got) == data
             }
             (a, b) => a == b,
         };

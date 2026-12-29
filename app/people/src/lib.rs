@@ -451,6 +451,10 @@ impl PeopleExt for Device {
     fn server_deleted(&self, name: &str) -> Result<(), String> {
         let sitting = self.this_sitting().ok_or("locked")?;
         servers::deleted(&sitting, &self.account_key()?, name)?;
+        // the server is gone whatever becomes of this note
+        if let Err(e) = self.invites_end(name) {
+            eprintln!("people: a deleted server's invite list has no end noted: {e}");
+        }
         self.people_post();
         Ok(())
     }
