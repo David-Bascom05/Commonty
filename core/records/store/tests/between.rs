@@ -1094,3 +1094,21 @@ fn plays_count_once_over_long_histories_with_one_box() {
         found(19200499, &ONE_BOX);
     }
 }
+
+/// What a device wrote last on a page it shares stays with one box too
+#[test]
+fn an_own_page_outlasts_a_long_history_with_one_box() {
+    found(28201136, &ONE_BOX);
+}
+
+/// A value kept beside others reaches every device
+#[test]
+fn a_kept_value_reaches_all_over_a_long_history_with_one_box() {
+    found(28201007, &ONE_BOX);
+}
+
+/// What was deleted stays so
+#[test]
+fn a_deletion_outlasts_a_long_history_with_one_box() {
+    found(28200289, &ONE_BOX);
+}
