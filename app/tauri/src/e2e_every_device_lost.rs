@@ -81,7 +81,9 @@ impl Fleet {
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         };
-        Arc::new(Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None))
+        let device = Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None);
+        commonty_app_device::testing::space_writing(&device, true);
+        Arc::new(device)
     }
 }
 
