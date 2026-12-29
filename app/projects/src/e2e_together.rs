@@ -342,8 +342,9 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
     assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
 
-    // once, and never to who gave it
-    assert_eq!(to_ann.try_recv().ok(), None);
+    // once, and never to who gave it, who hears of his answers
+    let told: Vec<_> = to_ann.try_iter().map(|n| (n.title, n.text)).collect();
+    assert_eq!(told, [("ravi commented on HM-1", "Picture"), ("ravi commented on HM-1", "Which oil?")].map(|(a, b)| (a.to_string(), b.to_string())));
     assert!(!to_ravi.try_iter().any(|n| n.title.contains("shared")));
 
     // taken out again: what comes after does not reach him

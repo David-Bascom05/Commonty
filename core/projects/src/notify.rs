@@ -626,7 +626,20 @@ fn stamp_str(team: &Team, id: &str, field: &str) -> String {
     team.reg(&Key::new(Entity::Issue, id, field)).map_or(String::new(), |r| format!("{}.{}", r.stamp.lamport, r.stamp.peer))
 }
 
+// a picture in a text is said, and not its address
+fn no_pictures(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find("![") {
+        let Some(end) = rest[at..].find("](").and_then(|m| Some(at + m + rest[at + m..].find(')')? + 1)) else { break };
+        out.push_str(&rest[..at]);
+        out.push_str("Picture");
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
 fn excerpt(text: &str) -> String {
+    let text = no_pictures(text);
     let mut s: String = text.chars().take(140).collect();
     if text.chars().count() > 140 {
         s.push('…');
@@ -938,6 +951,12 @@ mod tests {
         ba.merge(&a);
         assert_eq!((&ab.views, &ab.timers), (&ba.views, &ba.timers));
         assert_eq!((&ab.views["v"].2, &ab.timers["d"].1), (&None, &None), "a view deleted later stays deleted");
+    }
+
+    #[test]
+    fn a_picture_is_said_and_not_its_address() {
+        assert_eq!(excerpt("See ![door](.commonty/a) and ![](b)!"), "See Picture and Picture!");
+        assert_eq!(excerpt("Wow![x] (y) and ![half](z"), "Wow![x] (y) and ![half](z");
     }
 
     #[test]
