@@ -81,6 +81,7 @@ pub fn start_android() {
 
 fn begin() {
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     local_only();
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,

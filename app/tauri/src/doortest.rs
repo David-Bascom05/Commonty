@@ -49,6 +49,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     commonty_git::local_only();
     // the control calls are to be refused for the lock: there is an address
     // to refuse to ask, where nothing listens

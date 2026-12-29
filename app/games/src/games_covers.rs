@@ -78,7 +78,9 @@ fn kept(folder: &Path, id: u32) -> Option<Vec<u8>> {
 
 fn fetch(id: u32) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
-    let b = agent.get(&COVER.replace("{}", &id.to_string())).call()
+    let url = COVER.replace("{}", &id.to_string());
+    commonty_app_device::outside::may_ask(&url)?;
+    let b = agent.get(&url).call()
         .map_err(|e| match e { ureq::Error::StatusCode(404) => "404".to_string(), e => e.to_string() })?
         .body_mut().with_config().limit(MOST).read_to_vec().map_err(|e| e.to_string())?;
     if b.len() < 3 || b[..3] != [0xFF, 0xD8, 0xFF] { return Err("not a JPEG".into()); }
@@ -88,6 +90,14 @@ fn fetch(id: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a test that asks for a cover is told no, and no name is looked up
+    #[test]
+    fn a_test_asks_steam_for_none() {
+        commonty_app_device::outside::shut();
+        assert!(fetch(730).unwrap_err().contains("only this machine"));
+        assert!(commonty_app_device::outside::asked().iter().any(|u| u.contains("/730/")));
+    }
 
     // no game of the library is left a bare colour: Steam's cover, or our own
     #[test]
