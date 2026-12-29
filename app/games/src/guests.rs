@@ -219,6 +219,7 @@ impl GuestsExt for Device {
             // its box may have changed, or this guest was taken off it
             self.guest_ask_again(false);
         }
+        s["planned"] = status.as_ref().map(|v| v["planned"].clone()).unwrap_or(Value::Null);
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
             s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());

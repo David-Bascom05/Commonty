@@ -194,6 +194,8 @@ box's mailbox), at most:
 who                     a minute   a day   where
 a box (repair, book)          10     200   core/storage/net/src/relay_budget.rs BOX
 a member's device             10     100   relay_budget.rs DEVICE
+the scheduled restore test     -   1,000   core/storage/net/src/bare.rs RUN, one run a day
+                                           (restore-test.md), nothing while quiet
 any node, fleet quiet          2      30   relay_budget.rs QUIET, urgent frames only
 each sender, Worker           20     600   workers/storage/worker.js RELAY_FROM, in the
                                            Worker's memory: no object asked to refuse

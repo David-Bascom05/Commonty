@@ -1,8 +1,10 @@
 # commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod convert
+crate: pub mod ai
 crate: pub mod allowance
 crate: pub mod arbiter
 crate: pub mod backoff
+crate: pub mod bare
 crate: pub mod book_asks
 crate: pub mod closed
 crate: pub mod compute_now
@@ -23,6 +25,7 @@ crate: pub mod people
 crate: pub mod public
 crate: pub mod public_fetch
 crate: pub mod reach
+crate: pub mod records
 crate: pub mod relay_budget
 crate: pub mod relay_check
 crate: pub mod relay_gate
@@ -37,6 +40,17 @@ crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod wire
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub answer: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub files: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub on: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub owner: PathBuf
+crate::ai: impl Ai
+crate::ai: impl Ai :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::ai: impl Ai :: pub fn new(paths: Paths, may: May) -> Arc<Ai>
+crate::ai: pub const ALPN: &[u8]
+crate::ai: pub struct Ai
+crate::ai: pub type May = Arc<dyn Fn(&Key, &Key) -> bool + Send + Sync>
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub at: u64
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub key: Key
@@ -127,6 +141,20 @@ crate::backoff: pub const BASE: u64
 crate::backoff: pub const CAP: u64
 crate::backoff: pub fn backs_off(status: u16) -> bool
 crate::backoff: pub fn retry_after<B>(r: &ureq::http::Response<B>) -> Option<u64>
+crate::bare: impl Drop for Bare
+crate::bare: impl Fleet
+crate::bare: impl Fleet :: pub fn parse(text: &str) -> Option<Fleet>
+crate::bare: pub const RUN: Caps
+crate::bare: pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key, still: &dyn Fn() -> bool) -> Result<Bare, String>
+crate::bare: pub fn scheduled(fleet: &Fleet, keys: &Keys) -> (Vec<String>, bool)
+crate::bare: pub struct Bare
+crate::bare: pub struct Bare :: pub places: Places
+crate::bare: pub struct Fleet
+crate::bare: pub struct Fleet :: pub admins: Vec<String>
+crate::bare: pub struct Fleet :: pub storage: String
+crate::bare: pub struct Fleet :: pub storage_key: Key
+crate::bare: pub struct Fleet :: pub users: String
+crate::bare: pub struct Fleet :: pub users_owner: Key
 crate::book_asks: #[derive(Default)] pub struct Asks
 crate::book_asks: impl Asks
 crate::book_asks: impl Asks :: pub fn answered(&mut self, key: &Key)
@@ -164,6 +192,7 @@ crate::compute_now: pub struct ComputeNow :: pub router: Arc<Router>
 crate::compute_now: pub struct ComputeNow :: pub socket: PathBuf
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub admin_keys: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub ai: Option<crate::ai::Paths>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub checkers: Vec<String>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_game: Option<PathBuf>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_now: Option<PathBuf>
@@ -646,6 +675,14 @@ crate::reach: pub fn named_ok(n: &Named, t: u64) -> bool
 crate::reach: pub fn open_answer(secret: &crypto_box::SecretKey, sealed: &[u8], worker: &Key) -> Option<Book>
 crate::reach: pub fn sealed_answer(book: &Book, body: &[u8]) -> Option<Vec<u8>>
 crate::reach: pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String
+crate::records: pub const KEPT_SECS: u64
+crate::records: pub enum Put
+crate::records: pub enum Put :: Held
+crate::records: pub enum Put :: Stored
+crate::records: pub enum Put :: Unsigned
+crate::records: pub fn drop_one(store: &dyn PieceStore, space: &str, inner: &str, now: u64) -> io::Result<()>
+crate::records: pub fn holds(inner: &str) -> bool
+crate::records: pub fn put(store: &dyn PieceStore, name: &str, inner: &str, body: &[u8]) -> io::Result<Put>
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Background
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Urgent
@@ -829,6 +866,7 @@ crate::removed: impl UsersLog :: pub fn early_floor(mut self, floor: Duration) -
 crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog
 crate::removed: impl UsersLog :: pub fn members(&self) -> Result<Vec<(Key, Key)>, String>
 crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog
+crate::removed: impl UsersLog :: pub fn of_root(&self, root: &Key) -> Result<Option<(Key, Option<&'static str>)>, String>
 crate::removed: impl UsersLog :: pub fn purges(&self) -> Result<Vec<PurgeDecision>, String>
 crate::removed: impl UsersLog :: pub fn removed(&self) -> Result<Vec<Key>, String>
 crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>)

@@ -12,7 +12,8 @@ use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
-use commonty_app_core::commands::{Manage, SignIn};
+use commonty_app_core::commands::{Manage, SignIn, TestedView};
+use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
 use commonty_storage::boxes::DirStore;
 use commonty_storage::homes::{Kind as Said, Statement};
@@ -135,8 +136,44 @@ fn start_boxes(dir: &std::path::Path, fleet: &Fleet, worker: &SigningKey, owner:
     public
 }
 
-#[test]
-fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
+struct World {
+    tmp: tempfile::TempDir,
+    url: String,
+    owner: [u8; 32],
+    admin: String,
+    fleet: Arc<Fleet>,
+    storage: String,
+    worker: SigningKey,
+}
+
+impl World {
+    fn device(&self, name: &str) -> Device {
+            let dir = self.tmp.path().join(name);
+            Device::with_parts(
+                &dir,
+                Box::new(FileStore::new(dir.join("keys"))),
+                Config {
+                    transport: Arc::new(Http::new(&self.url)),
+                    owner: Some(self.owner),
+                    admins: vec![self.admin.clone()],
+                    boxes: vec![],
+                    mail_url: None,
+                    mail_keys: vec![],
+                    names_key: None,
+                    users_url: None,
+                    storage_url: Some(self.storage.clone()),
+                    storage_key: Some(self.worker.verifying_key().to_bytes()),
+                    transport_relays: Vec::new(),
+                    domain: "commonty.org".into(),
+                },
+                None,
+                None,
+            )
+    }
+}
+
+// ann signed up on her first device, and her recovery key
+fn signed_up() -> (World, Device, String) {
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
     let (admin, admin_public) = ssh_key(tmp.path());
@@ -152,37 +189,20 @@ fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
     let fleet = Arc::new(Fleet::default());
     let storage = stand_in(fleet.clone());
     let worker = SigningKey::from_bytes(&[31; 32]);
-    let make = |name: &str| {
-        let dir = tmp.path().join(name);
-        Device::with_parts(
-            &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
-            Config {
-                transport: Arc::new(Http::new(&url)),
-                owner: Some(owner_key),
-                admins: vec![admin_public.clone()],
-                boxes: vec![],
-                mail_url: None,
-                mail_keys: vec![],
-                names_key: None,
-                users_url: None,
-                storage_url: Some(storage.clone()),
-                storage_key: Some(worker.verifying_key().to_bytes()),
-                transport_relays: Vec::new(),
-                domain: "commonty.org".into(),
-            },
-            None,
-            None,
-        )
-    };
-    let ann = make("ann");
+    let w = World { tmp, url, owner: owner_key, admin: admin_public, fleet, storage, worker };
+    let ann = w.device("ann");
     let secret = new_secret().unwrap();
     users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
     ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
-    ann.test_sign_up(pin()).unwrap();
+    let key = ann.test_sign_up(pin()).unwrap().recovery.unwrap();
+    (w, ann, key)
+}
 
+#[test]
+fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
+    let (w, ann, _) = signed_up();
     // three boxes, each in a house of its own
-    let public = start_boxes(tmp.path(), &fleet, &worker, ann.test_storage_root(), &[1, 2, 3]);
+    let public = start_boxes(w.tmp.path(), &w.fleet, &w.worker, ann.test_storage_root(), &[1, 2, 3]);
     // a box takes nothing signed in the second it started
     std::thread::sleep(std::time::Duration::from_millis(1100));
     ann.after_unlock();
@@ -200,13 +220,85 @@ fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
     assert_eq!(ann.status().homes_short, None, "nothing to say with three homes");
 
     // a second device, approved by the first
-    let tablet = make("tablet");
+    let tablet = w.device("tablet");
     let joining = tablet.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap();
     ann.manage(&Manage::Approve { code: joining.code }).unwrap();
     assert!(tablet.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
     ann.after_unlock();
     // one house gone, with its box and everything on it
-    fleet.boxes.lock().unwrap().remove(0);
+    w.fleet.boxes.lock().unwrap().remove(0);
     tablet.after_unlock();
     assert_eq!(tablet.view("notes.txt").unwrap().text.as_deref(), Some("kept in three houses"));
+}
+
+// a test of the recovery key, to its end
+fn tested(d: &Device, key: &str) -> TestedView {
+    d.manage(&Manage::TestRecovery { key: Zeroizing::new(key.into()) }).unwrap();
+    ended(d).expect("a result")
+}
+
+fn ended(d: &Device) -> Option<TestedView> {
+    for _ in 0..600 {
+        let t = d.status().account.unwrap().recovery_test;
+        if !t.running {
+            return t.last;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("the test does not end");
+}
+
+/// "Test my recovery" on the real path: behind the window, from the key and
+/// the boxes alone
+#[test]
+fn the_recovery_key_is_tested_behind_the_window() {
+    let (w, ann, key) = signed_up();
+    start_boxes(w.tmp.path(), &w.fleet, &w.worker, ann.test_storage_root(), &[1, 2, 3]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.after_unlock();
+    ann.save_locked("private-notes.txt", b"kept in three houses").unwrap();
+    for _ in 0..3 {
+        ann.after_unlock();
+    }
+    let test = |key: &str| ann.manage(&Manage::TestRecovery { key: Zeroizing::new(key.into()) });
+    assert!(test("CRK1-00000").unwrap_err().contains("not a recovery key"));
+    let other = commonty_storage::keys::Keys::generate().unwrap().recovery_key();
+    assert!(test(&other).unwrap_err().contains("not your current recovery key"));
+    assert_eq!(ann.status().account.unwrap().recovery_test, Default::default());
+
+    // it runs behind: what a person saves meanwhile goes on, and a second
+    // click begins no second one
+    test(&key).unwrap();
+    test(&key).unwrap();
+    ann.save_locked("meanwhile.txt", b"not held up").unwrap();
+    let good = ended(&ann).expect("a result");
+    assert_eq!((good.outcome.as_str(), good.faults.len(), good.failed.len()), ("good", 0, 0), "{good:?}");
+    assert!(good.restored >= 1 && good.bytes >= 20 && good.at > 0, "{good:?}");
+    assert!(good.not_proved.iter().any(|n| n.contains("loss of a home")), "{good:?}");
+    ann.after_unlock();
+
+    // kept on this device over a lock, sealed
+    let kept = std::fs::read(w.tmp.path().join("ann/recovery-test")).unwrap();
+    assert!(!kept.windows(4).any(|b| b == b"good"));
+    ann.lock(Why::Asked);
+    assert!(ann.status().account.is_none());
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(ann.status().account.unwrap().recovery_test.last, Some(good.clone()));
+
+    // a lock ends one that runs, and nothing of it is kept
+    test(&key).unwrap();
+    ann.lock(Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(ended(&ann), Some(good));
+
+    // a box gone: named, though every file still comes back
+    w.fleet.boxes.lock().unwrap().remove(0);
+    let weak = tested(&ann, &key);
+    assert_eq!(weak.outcome, "weakened", "{weak:?}");
+    assert!(weak.faults.iter().any(|f| f.ends_with("does not answer")) && weak.restored >= 1, "{weak:?}");
+    // none left: said, and no file called lost
+    w.fleet.boxes.lock().unwrap().clear();
+    let none = tested(&ann, &key);
+    assert_eq!(none.outcome, "notTested", "{none:?}");
+    assert!(none.why.is_some() && none.failed.is_empty());
 }
