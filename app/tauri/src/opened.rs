@@ -3,7 +3,7 @@
 //! part of its bytes, a page's file too, and "/<token>/fs/..." what the app
 //! makes of a 3D file or a DWG (core/shapes), whole. "mv" is a movie's, so a
 //! mail's attachment has "ev" and "es", named "<message> <which>". A file of one of
-//! the member's repositories has "gv" and "gx", named by the repository, the
+//! the member's repositories has "gv" and "gs", named by the repository, the
 //! commit and the path: another version never answers at the same address.
 use commonty_app_device::{device::Device, played::Played, sitting::OfSitting};
 use commonty_app_git::git::GitExt;
@@ -85,9 +85,9 @@ pub fn part(device: &Device, path: &str, start: u64, len: u64) -> Result<Played,
         let (id, index) = attached(&name)?;
         return device.attachment_part(id, index, start, len);
     }
-    if kind == "gv" || kind == "gx" {
+    if kind == "gv" || kind == "gs" {
         let sitting = device.this_sitting().ok_or("locked")?;
-        let p = git_part(&|a| device.git(commonty_app_git::git::action(a)?), &name, kind == "gx", start, len)?;
+        let p = git_part(&|a| device.git(commonty_app_git::git::action(a)?), &name, kind == "gs", start, len)?;
         return if sitting.now() { Ok(p) } else { Err("locked".into()) };
     }
     if !is_page_file(&name) { return device.file_part(&name, start, len); }
