@@ -7,6 +7,7 @@
 
 use crate::app::Local;
 use crate::gitcli::Git;
+use crate::later::{self, Later};
 use crate::repo::{self, Fresh, Loaded, Update};
 use crate::device::Settings;
 use commonty_agent::proto::{Request, Risk};
@@ -71,6 +72,26 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
     })
 }
 
+// what a change that waits is answered with (later.rs)
+fn waiting(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Reply, String> {
+    let (_, mut m) = repo::locate(c, repo).0.ok_or("no such repository")?;
+    let l = later::of(&local.dir, repo)?.unwrap_or_default();
+    repo::described(&mut m, l.description, l.topics, l.default_branch);
+    let mut v = card(local, &m);
+    v["coming"] = json!({ "public": l.public == Some(true), "name": l.name });
+    Ok(Reply::Json(v))
+}
+
+// What may take back, or say otherwise, what waits: that is then not written
+// before the request is heard, but at the next one (later.rs)
+fn may_take_back(req: &Request) -> bool {
+    match req {
+        Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } | Request::GitDelete { .. } => true,
+        Request::GitTalk { action } => matches!(action["do"].as_str(), Some("visibility" | "rename" | "describe" | "delete")),
+        _ => false,
+    }
+}
+
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     // waits with nothing held: no storage, no copy
@@ -90,10 +111,17 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
     }
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
     let _use = crate::mirrors::using();
+    // before it waits for the storage: what is taken back is not begun meanwhile
+    if let Request::GitPrivate { repo, .. } = &req {
+        later::replaced(local, repo, &Later { public: Some(false), ..Default::default() })?;
+    }
     // a purge a box away missed goes now that it may be back
     // (locked: tried on a later request)
     let _ = run(with, |c| {
         crate::repo::retry_purges(c, &|r| Settings::seen(&local.dir, r));
+        if !may_take_back(&req) {
+            later::finish(c, local);
+        }
         Ok(())
     });
     match req {
@@ -154,11 +182,16 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
             let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             commonty_agent::server::require_authorized()?;
+            let what = Later { description: description.clone(), topics: topics.clone(), default_branch: default_branch.clone(), ..Default::default() };
+            if later::keep(c, local, &repo, what)? {
+                return waiting(c, local, &repo);
+            }
             let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
             Settings::remember(&local.dir, &repo, m.seq)?;
             Ok(Reply::Json(card(local, &m)))
         }),
         Request::GitDelete { repo } => run(with, |c| {
+            later::ended(&local.dir, &repo)?;
             let deleted = repo::delete(c, &repo)?;
             crate::dispatch::Queue::at(&local.dir).runs().gone(&repo);
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
@@ -386,8 +419,12 @@ fn run_card(r: &crate::record::RunRecord) -> Value {
 
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
     run(with, |c| {
+        later::replaced(local, repo, &Later { public: Some(public), ..Default::default() })?;
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         commonty_agent::server::require_authorized()?;
+        if later::keep(c, local, repo, Later { public: Some(public), ..Default::default() })? {
+            return waiting(c, local, repo);
+        }
         let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
         Settings::remember(&local.dir, repo, m.seq)?;
         Ok(Reply::Json(card(local, &m)))

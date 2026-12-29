@@ -235,6 +235,8 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     }
     if public {
         fresh.may_publish(c, Some(&m))?;
+    } else if crate::repo::awaited(c, repo) {
+        return Err(crate::repo::AWAITED.into());
     }
     let owner = c.owner();
     let signers = c.signers();
