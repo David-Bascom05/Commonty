@@ -27,12 +27,25 @@ const copying = (l, row, pressed) => {
   // a login that asks for the PIN: Commonty's window takes it, and this one closes then
   const parts = el("div", { className: "parts", hidden: true }, l.user && part("User name", "user"),
     ...(l.asks ? [el("button", { className: "quiet", textContent: "Password in Commonty", onclick: (e) => pressed(e, { do: "open" }) })]
-      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code")] : []));
+      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code"), l.more && el("button", { className: "quiet", textContent: "Notes and fields", onclick: (e) => pressed(e, { do: "more", id: l.id }) })] : []));
   if (!parts.children.length) return row;
   const more = el("button", { className: "quiet copies", textContent: "Copy", ariaLabel: `Copy from ${l.name}`, ariaExpanded: "false" });
   more.onclick = () => { parts.hidden = !parts.hidden; more.ariaExpanded = String(!parts.hidden); };
-  return el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+  const login = el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+  login.dataset.id = l.id;
+  return login;
 };
+
+/** A login's note and its own fields, under its parts; a hidden one is not
+ *  here, only its name, and the app copies it */
+export function drawMore(at, id, v, pressed) {
+  const login = [...at.querySelectorAll(".login")].find((l) => l.dataset.id === id);
+  if (!login) return;
+  login.querySelector(".own")?.remove();
+  const field = (f) => el("div", { className: "field" }, el("span", { className: "words" }, el("span", { className: "sub", textContent: f.name || "Field" }), el("span", { className: "said", textContent: f.value ?? "Hidden" })),
+    el("button", { className: "quiet", textContent: "Copy", ariaLabel: `Copy ${f.name || "field"}`, onclick: (e) => pressed(e, { do: "field", id, at: f.at }) }));
+  login.append(el("div", { className: "own" }, ...v.fields.map(field), v.notes?.trim() ? el("p", { className: "said", textContent: v.notes }) : null));
+}
 
 /** The app's answer drawn into `at`; `pressed(event, message)` sends what a
  *  person pressed; `copies`: with each login's parts to copy */
