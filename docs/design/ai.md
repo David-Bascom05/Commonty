@@ -543,6 +543,26 @@ clear(slot)         drop a slot's cache before another session uses it
 - Regenerate, edit a message and branch, copy, stop.
 - A chat can be pinned to a model, a route or a provider.
 
+### Projects
+
+Built (`core/ai/core/src/project.rs`, `app/ai/src/projects.rs`): chats with the
+same instructions and files.
+
+- A project is `ai/projects/<id>/about` (its name and the instructions, 8,000
+  characters at most) and a record for each of up to ten files, their words
+  only, read on this device as a chat's files are. Two devices adding files at
+  once lose none.
+- A chat keeps its project's id. The instructions go first, as the system
+  message, and the files with the chat's first question, to whoever answers;
+  the page says so. A model on the person's own hardware is given the parts
+  that fit the question, as with a chat's own files. A change counts from the
+  next question, in chats already begun too, and so does putting a chat into a
+  project or taking it out.
+- Deleting one takes its records from storage as a chat's are, and leaves its
+  chats, which go on without it. One that cannot be read refuses the question
+  before it is kept; one not here yet, its chat being quicker, is passed over.
+- Monty is given none of it.
+
 ### History
 
 - Each chat is a folder of sealed records in the member's space,
@@ -1426,7 +1446,7 @@ The gaps, in the order they are built, a pull request each:
 | 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
 | 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
-| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
+| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; Monty's memory, a line at a time, and none for chats | Projects built, the memory next |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
 | 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Not begun |

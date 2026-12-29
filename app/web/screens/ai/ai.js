@@ -5,14 +5,15 @@
 // their whole address, never followed from here
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
-import { APPS, CHATGPT, ai, answerers, asked, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, MOST_FILE, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
+import { nameOf, nameProject, projectPage } from "./project.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
 
@@ -139,12 +140,10 @@ function picker(meta, changed) {
 
 // how much of files a model on the person's own hardware reads whole, in characters
 const HERE_READS = 16_000;
-const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("file", 16), el("span", { className: "ai-name", text: f.name, title: f.name }),
-  off ? el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }) : f.cut ? el("span", { className: "ai-cut", text: "only its start" }) : null);
 
 // The composer, made once for a page: an answer that comes meanwhile never
-// takes what is being typed
-function composer(chatId, meta) {
+// takes what is being typed. `project`: the one a new chat is begun in
+function composer(chatId, meta, project = null) {
   const kept = draft(chatId);
   let images = [], files = [];
   const box = el("textarea", { rows: 1, placeholder: "Message", ariaLabel: "Message", autofocus: true }); // grows with what is typed, in the composer's own frame
@@ -158,7 +157,7 @@ function composer(chatId, meta) {
   // its words are read on this device; the file itself goes nowhere
   const wait = new Set();
   const readFile = async (f) => {
-    if (f.size > 32 * 1024 * 1024) { fail(`${f.name} is larger than 32 MB`); return; }
+    if (f.size > MOST_FILE) { fail(`${f.name} is larger than 32 MB`); return; }
     const mine = { name: f.name };
     const chip = fileChip(mine, () => { wait.delete(mine); files = files.filter((x) => x !== mine); chip.remove(); canSend(); ahead(); });
     chip.classList.add("busy");
@@ -166,8 +165,7 @@ function composer(chatId, meta) {
     wait.add(mine);
     canSend();
     try {
-      const data = await new Promise((yes, no) => { const rd = new FileReader(); rd.onload = () => yes(String(rd.result).split(",")[1] ?? ""); rd.onerror = () => no(new Error(`${f.name} can't be opened`)); rd.readAsDataURL(f); });
-      Object.assign(mine, await ask({ do: "readFile", name: f.name, data }));
+      Object.assign(mine, await ask({ do: "readFile", name: f.name, data: await dataOf(f) }));
       if (!wait.has(mine)) return;
       files = [...files, mine];
       read.refused = null;
@@ -235,7 +233,8 @@ function composer(chatId, meta) {
       if (read.refused !== null && !text.startsWith(read.refused)) read.refused = null;
       const goesOn = reads() && same() && text.startsWith(read.text) && parent === read.parent;
       // of a file too long for it, the parts that fit the question are read: once it is sent
-      const whole = given.reduce((n, f) => n + f.text.length, 0) <= HERE_READS;
+      const inside = ai.opened.get(chatId)?.meta.folder || project, shared = inside && nameOf(inside) ? ai.project.get(inside)?.files : [];
+      const whole = shared && given.reduce((n, f) => n + f.text.length, 0) + shared.reduce((n, f) => n + f.chars, 0) <= HERE_READS;
       if (long < LONG || !whole || elsewhere() || (things.pressed && !things.hidden) || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
       if (goesOn && text.length - read.text.length < LONG) return;
       Object.assign(read, { text, parent, files: given, done: false });
@@ -243,7 +242,7 @@ function composer(chatId, meta) {
         await kept.read();
         // changed, sent or left meanwhile
         if (read.text !== text || read.files !== given || !box.isConnected) return;
-        await ask({ do: "read", chat: chatId ?? kept.chat, parent, text, files: given });
+        await ask({ do: "read", chat: chatId ?? kept.chat, project, parent, text, files: given });
       } catch { showFar(null); } // sent, it is read all the same
     }, 500);
   };
@@ -261,7 +260,7 @@ function composer(chatId, meta) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -286,7 +285,7 @@ function composer(chatId, meta) {
         // its first events may be here before this
         ai.live.set(r.answer, { chat: r.chat, id: r.answer, text: "", ...ai.live.get(r.answer), whom: whom(pin), since });
       }
-      ai.chats = [{ id: r.chat, title: r.meta.title, at: r.meta.at }, ...(ai.chats ?? []).filter((x) => x.id !== r.chat)];
+      ai.chats = [{ id: r.chat, title: r.meta.title, folder: r.meta.folder, at: r.meta.at }, ...(ai.chats ?? []).filter((x) => x.id !== r.chat)];
       if (chatId !== r.chat) go("ai", { chat: r.chat });
       else ai.draw?.();
       return true;
@@ -379,8 +378,10 @@ function byDay(chats) {
   return groups.filter((g) => g.chats.length);
 }
 
-// beside every page of AI's: New chat, the chats, Settings
-export function sidebar(here, current) {
+const chatTabs = (chats) => chats.map((c) => ({ key: c.id, label: c.title || "New chat" }));
+
+// beside every page of AI's: New chat, the projects, the chats, Settings
+export function sidebar(here, current, project = null) {
   const nav = (tabs, active, label, to) => {
     const n = el("c-sidenav", { tabs, active, label });
     n.addEventListener("change", (e) => to(e.detail));
@@ -388,8 +389,9 @@ export function sidebar(here, current) {
   };
   const chats = ai.chats ?? [];
   return el("aside", { className: "ai-side" },
-    nav([{ key: "new", label: "New chat", icon: "plus" }], here === "ai" && !current ? "new" : "", "AI", () => go("ai")),
-    el("div", { className: "ai-recents" }, ...byDay(chats).flatMap((g) => [el("h2", { text: g.label }), nav(g.chats.map((c) => ({ key: c.id, label: c.title || "New chat" })), current ?? "", `Chats, ${g.label}`, (id) => go("ai", { chat: id }))])),
+    nav([{ key: "new", label: "New chat", icon: "plus" }, ...(canAnswer() ? [{ key: "project", label: "New project", icon: "folder" }] : [])], here === "ai" && !current && !project ? "new" : "", "AI", (to) => { if (to === "new") { go("ai"); return; } ai.draw?.(); nameProject(); }),
+    ai.projects.length ? el("div", { className: "ai-projects" }, el("h2", { text: "Projects" }), nav(ai.projects.map((p) => ({ key: p.id, label: p.name })), project ?? "", "Projects", (id) => go("ai", { project: id }))) : null,
+    el("div", { className: "ai-recents" }, ...byDay(chats).flatMap((g) => [el("h2", { text: g.label }), nav(chatTabs(g.chats), current ?? "", `Chats, ${g.label}`, (id) => go("ai", { chat: id }))])),
     nav([{ key: "settings", label: "Settings", icon: "gear" }], here === "settings" ? "settings" : "", "AI's settings", () => go("aiSettings")));
 }
 
@@ -399,6 +401,8 @@ const aiScreen = {
   search: false,
   render(p) {
     const chatId = p.chat ?? null;
+    const projectId = chatId ? null : p.project ?? null;
+    let inside = null;
     const page = el("div", { className: "ai-page" });
     let comp = null;
     let shown = "";
@@ -438,13 +442,14 @@ const aiScreen = {
       let fresh = false;
       if (shown !== now) {
         shown = now;
-        comp = composer(chatId, chatId ? ai.opened.get(chatId)?.meta : null);
+        comp = composer(chatId, chatId ? ai.opened.get(chatId)?.meta : null, projectId);
+        inside = null;
         thread = el("div", { className: "ai-column" });
         scroller = el("div", { className: "ai-scroll", onscroll: () => { down.hidden = atEnd(); } }, thread);
         down = el("c-iconbutton", { className: "ai-down", icon: "down", label: "To the end", variant: "edge", size: "small", hidden: true, onclick: toEnd });
         comp.el.prepend(down);
-        main.className = `ai-main${chatId ? "" : " middle"}`;
-        main.replaceChildren(...(chatId ? [scroller] : []), comp.el);
+        main.className = `ai-main${chatId || projectId ? "" : " middle"}`;
+        main.replaceChildren(...(chatId || projectId ? [scroller] : []), comp.el);
         fresh = true;
         if (readyModel()) ask({ do: "warm" }).catch(fail);
       }
@@ -452,7 +457,18 @@ const aiScreen = {
       // field taken out and put back loses its focus
       if (main.parentElement === page) page.querySelector(".ai-side")?.remove();
       else page.replaceChildren(main);
-      page.prepend(sidebar("ai", chatId));
+      page.prepend(sidebar("ai", chatId, projectId));
+      if (projectId) {
+        if (inside) inside.refresh();
+        else {
+          inside = projectPage(ai.project.get(projectId), (chats) => {
+            const n = el("c-sidenav", { tabs: chatTabs(chats), active: "", label: "Chats in this project" });
+            n.addEventListener("change", (e) => go("ai", { chat: e.detail }));
+            return n;
+          });
+          thread.replaceChildren(...inside.nodes);
+        }
+      }
       if (fresh) comp.el.querySelector("textarea").focus();
       const c = chatId ? ai.opened.get(chatId) : null;
       if (c) {
@@ -464,6 +480,7 @@ const aiScreen = {
         const typing = edit.now?.node.contains(document.activeElement);
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
+            ai.projects.length ? projectOf(chatId, c) : null,
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
           ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
@@ -475,19 +492,36 @@ const aiScreen = {
     ai.draw = redraw;
     ai.left = () => comp?.leave();
     // the chat's own model is known before its composer is made
-    const known = !chatId || ai.opened.has(chatId);
+    const known = (!chatId || ai.opened.has(chatId)) && (!projectId || ai.project.has(projectId));
     if (known) redraw();
-    Promise.all([loadState(), loadChats(), chatId ? openChat(chatId) : null])
+    const shared = async () => { const id = projectId ?? ai.opened.get(chatId)?.meta.folder; if (id && (projectId || nameOf(id))) await loadProject(id); };
+    Promise.all([loadState(), Promise.all([loadChats(), chatId ? openChat(chatId) : null]).then(shared)])
       .then(() => { if (ai.draw === redraw) redraw(); }).catch(fail);
     return page;
   },
   // another device's chats came: read again, and what is typed stays
   changed() {
     const { draw } = ai;
-    Promise.all([loadState(), loadChats()]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
+    const shown = [...ai.project.keys()].at(-1);
+    Promise.all([loadState(), loadChats().then(() => (shown && nameOf(shown) ? loadProject(shown) : null))]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
-  leave() { ai.left?.(); ai.left = ai.draw = null; sendNow(); },
+  leave() { ai.told?.save(); ai.left?.(); ai.left = ai.draw = null; sendNow(); },
 };
+
+// the project a chat is in: from its next question on
+function projectOf(id, c) {
+  const sel = el("c-select", { className: "ai-pick", label: "Project", bare: true, size: "small", value: nameOf(c.meta.folder) ? c.meta.folder : "",
+    options: [{ value: "", label: "No project" }, ...ai.projects.map((p) => ({ value: p.id, label: p.name }))] });
+  sel.addEventListener("change", async () => {
+    try {
+      c.meta = (await ask({ do: "rename", chat: id, project: sel.value })).meta;
+      if (sel.value) await loadProject(sel.value);
+      await loadChats();
+      ai.draw?.();
+    } catch (e) { fail(e); ai.draw?.(); }
+  });
+  return sel;
+}
 
 function removeChat(id) {
   confirmPopup({ title: "Delete this chat?", text: "It goes from all your devices as they sync. Your boxes keep it, sealed, for 90 days or more.", yes: "Delete", onyes: async () => {
