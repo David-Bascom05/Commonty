@@ -694,7 +694,8 @@ rulesets are no key's action.
   assigned to wherever they are, and @mentions of them as a word; never of
   what they did themselves. Others' repositories are looked in once the
   member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (`notify.json`). Not yet: phone and desktop pop-ups (to be said through
+  notifications.md's part), custom watching
   (releases only and so on) and email.
 
 ### How the records are built
@@ -909,6 +910,22 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   copy (the app keeps one per repository it opened), so it works offline; a
   push while offline is saved on the device and uploaded at the next sync,
   as storage does. Public repositories are browsed online, or from a clone.
+- Kept on this device: under Clone, "Keep on this device" on a private
+  repository of the person's own. The copies above are lately viewed things
+  and are cleared away to make room; what is kept is not. It is the shared
+  piece (storage.md, Kept on this device): Git says which stored files the
+  repository is, all under `git/<its name>/` (packs, records, issues and pull
+  requests, large files; `app/git/src/git_here.rs`), and the copy the pages
+  read is made from them again with no box. A later push, from any device,
+  follows by itself. On the disk are then the stored files and, while it is
+  viewed, the copy too. Kept by its name: a renamed repository is another.
+  A public one is stored in the clear on the boxes, not among the person's
+  files, and is not kept.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A name reaches other files of the storage | only names a repository can have, and its own folder whole | `a_later_push_is_kept_too_and_no_other_name_is_a_repository` |
+  | The copy is cleared away while the boxes are gone | it is made again from what is kept | `a_kept_repository_opens_with_no_box_once_its_copy_was_cleared_away` |
 - Importing with full history: `git clone --bare <url>`, then `git push
   --mirror commonty://<me>/<repo>` from it. Refs other than branches and
   tags are refused by name. Mirroring to GitHub: later.
