@@ -102,8 +102,8 @@ body.frame-app #view { overflow: visible; }
     --link: #8FBDEE; --add-bg: #173528; --add-ink: #B9E8D0; --del-bg: #3D1F1B; --del-ink: #F3C2B8; --del: #F0A093; --mark: #6A5312; /* dark: code and diffs */
   }
   c-header, c-header.searching .mid { background: var(--bar-navy); }
-  .gbtn.primary, .site-front c-button > button { background: var(--fill); border-color: var(--fill); }
-  .gbtn.primary:hover, .site-front c-button > button:hover { background: var(--fill-2); border-color: var(--fill-2); }
+  .gbtn.primary, c-button:not(.secondary, .quiet, .danger) > button { background: var(--fill); border-color: var(--fill); }
+  .gbtn.primary:hover, c-button:not(.secondary, .quiet, .danger) > button:hover { background: var(--fill-2); border-color: var(--fill-2); }
   .c-toast:not(.error) { background: var(--bar-navy); }
   .git .avatar { background: var(--bg, var(--fill)); }
   .git-search .check[aria-checked="true"] .box { background: var(--fill); border-color: var(--fill); }

@@ -113,7 +113,7 @@ fn change(d: &Device, mut to: impl FnMut(&mut Kept)) -> Result<Kept, String> {
     loop {
         let (mut k, on) = read(d, &name)?;
         to(&mut k);
-        match d.saves(APP).save_now(&name, &serde_json::to_vec(&k).map_err(|e| e.to_string())?, on) {
+        match d.saves(APP).save(&name, &serde_json::to_vec(&k).map_err(|e| e.to_string())?, on) {
             Ok(_) => return Ok(k),
             Err(NotSaved::Changed) => {}
             Err(e) => return Err(e.to_string()),
@@ -459,7 +459,7 @@ enum Place {
 
 /// `kept`, with `new` in it, saved over the version `on`; changed meanwhile, only the token in it is
 fn replaced(d: &Device, name: &str, kept: &Kept, new: &Key, on: Option<Stamp>) -> Result<Place, String> {
-    match d.saves(APP).save_now(name, &serde_json::to_vec(kept).map_err(|e| e.to_string())?, on) {
+    match d.saves(APP).save(name, &serde_json::to_vec(kept).map_err(|e| e.to_string())?, on) {
         Ok(_) => return Ok(Place::InUse),
         Err(NotSaved::Changed) => {}
         Err(e) => return Err(e.to_string()),

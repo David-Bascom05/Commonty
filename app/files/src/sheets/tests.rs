@@ -39,7 +39,7 @@ fn a_save_is_a_new_version_and_the_one_before_stays() {
     assert_eq!((&out["sheets"]["Budget"][0], &out["unsaved"], &out["undo"], &out["redo"]), (&json!([0, 7, 4711.0, 0, 0]), &json!(true), &json!(true), &json!(false)));
     // nothing is written before it is saved
     assert_eq!(d.get_file(N).unwrap(), FILE);
-    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap(), json!({ "text": "4711", "fixed": null }));
+    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap(), json!({ "text": "4711", "fixed": null, "style": 0 }));
     assert_eq!(ask(&d, json!({ "do": "save", "session": s })).unwrap(), json!({ "beside": false }));
     assert_eq!(holds(&d, 0, 7), Holds::Number(4711.0));
     d.with_client(|c| {
@@ -102,6 +102,76 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
     assert!(set(&d, s, json!([[0, 7, "=I1"]])).unwrap_err().contains("own result"));
     ask(&d, json!({ "do": "save", "session": s })).unwrap();
     assert_eq!((holds(&d, 0, 8), holds(&d, 1, 8), holds(&d, 2, 8)), (Holds::Number(40.0), Holds::Number(50.0), Holds::Number(0.0)));
+}
+
+#[test]
+fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
+    use base64::Engine;
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let lines = |at: u32, count: u32, gone: bool| ask(&d, json!({ "do": "lines", "session": s, "sheet": "Budget", "columns": false, "at": at, "count": count, "gone": gone, "now": 46382.5 }));
+    let was = holds(&d, 2, 1);
+    let out = lines(1, 2, false).unwrap();
+    // what the page is to show is what is saved
+    let file = base64::engine::general_purpose::STANDARD.decode(out["file"].as_str().unwrap()).unwrap();
+    assert_eq!((commonty_sheets::Book::open(file).unwrap().value(0, 4, 1).clone(), &out["at"], &out["unsaved"]), (was.clone(), &json!(["Budget", 1, 0]), &json!(true)));
+    assert!(lines(0, 0, true).is_err() && lines(u32::MAX, 5, true).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(holds(&d, 4, 1), was);
+    let back = ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    assert!(back["file"].is_string() && back["unsaved"] == true);
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["file"].is_null());
+}
+
+#[test]
+fn rows_are_sorted_and_saved_and_a_refusal_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Name"], [120, 1, "Cost"], [121, 0, "pear"], [121, 1, "3"], [122, 0, "fig"], [122, 1, "2"]])).unwrap();
+    let sort = |row: u32, down: bool| ask(&d, json!({ "do": "sort", "session": s, "sheet": "Budget", "area": [row, 1, row, 1], "column": 1, "down": down, "now": 46382.5 }));
+    // the headings stay, the whole row goes
+    let out = sort(120, false).unwrap();
+    assert_eq!((&out["at"], &out["file"], out["sheets"]["Budget"].as_array().unwrap().len()), (&json!(["Budget", 121, 0]), &json!(null), 4), "{out}");
+    assert!(sort(130, false).unwrap_err().contains("no rows to sort"));
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 120, 0), holds(&d, 121, 0), holds(&d, 122, 1)), (Holds::Text("Name".into()), Holds::Text("fig".into()), Holds::Number(3.0)));
+}
+
+#[test]
+fn rows_are_filtered_and_saved_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Name"], [120, 1, "Cost"], [121, 0, "pear"], [121, 1, "3"], [122, 0, "fig"], [122, 1, "2"], [123, 0, "=SUBTOTAL(9,B122:B123)"]])).unwrap();
+    let area = ask(&d, json!({ "do": "filtering", "session": s, "sheet": "Budget", "area": [121, 0, 122, 0], "column": 0 })).unwrap()["area"].clone();
+    assert_eq!(area, json!([121, 0, 122, 1]));
+    let filter = |hidden: Value| ask(&d, json!({ "do": "filter", "session": s, "sheet": "Budget", "area": [120, 0, 122, 1], "column": 0, "keep": { "texts": ["fig"], "blank": false, "days": [] }, "hidden": hidden, "now": 46382.5 }));
+    assert!(filter(json!([[120, 121]])).is_err());
+    assert!(filter(json!([[121, 121]])).unwrap()["file"].is_string());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 121, 1), holds(&d, 123, 0)), (Holds::Number(3.0), Holds::Number(2.0)));
+}
+
+#[test]
+fn a_look_is_given_told_to_the_page_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let dress = |look: Value| ask(&d, json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": look }));
+    let out = dress(json!({ "bold": true, "colour": "#C00000", "ground": "", "across": "center", "numbers": "euros" })).unwrap();
+    let style = out["styles"][0].clone();
+    assert_eq!((&style[2]["bold"], &style[2]["colour"], &style[2]["ground"], &style[2]["across"]), (&json!(true), &json!("#c00000"), &json!(null), &json!("center")));
+    assert!(style[2]["code"].as_str().unwrap().contains('€') && out["sheets"]["Budget"] == json!([[0, 7, null, style[0], 0]]), "{out}");
+    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap()["style"], style[0]);
+    for bad in [json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
+        assert!(dress(bad).is_err());
+    }
+    assert!(serde_json::from_value::<Sheet>(json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": { "font": "x" } })).is_err());
+    let before = heads(&d);
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((heads(&d), holds(&d, 0, 7)), (before, Holds::Empty));
 }
 
 // renamed while it is open, here or on another device, once and again, with its

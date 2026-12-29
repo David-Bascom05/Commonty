@@ -545,3 +545,98 @@ fn an_answer_names_the_conversation_it_is_in() {
     let kept = after(long.as_bytes());
     assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "0@x", "last@x"));
 }
+
+#[test]
+fn a_mailing_says_where_it_is_left() {
+    let of = |header: &str, body: &str| {
+        let raw = format!("From: Shop <news@shop.example>\r\n{header}Content-Type: text/html\r\n\r\n{body}");
+        let s = show(raw.as_bytes());
+        // opened by its place, as every link of a message
+        s.unsubscribe.map(|i| link(raw.as_bytes(), i).unwrap())
+    };
+    let body = "<a href=\"https://shop.example/a\">Look</a>";
+    let left = |header: &str| of(header, body);
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example?subject=x>, <https://shop.example/off?u=1&t=2>\r\n").as_deref(), Some("https://shop.example/off?u=1&t=2"));
+    assert_eq!(left("List-Unsubscribe: <mailto:off@shop.example>,\r\n <https://shop.example/off/a-long\r\n -way>\r\n").as_deref(), Some("https://shop.example/off/a-long-way"));
+    // nothing but an address to write to, nothing at all, and what is no web address
+    for none in ["", "List-Unsubscribe: <mailto:off@shop.example>\r\n", "List-Unsubscribe: https://shop.example/off\r\n", "List-Unsubscribe: <javascript:alert(1)>, <file:///etc/passwd>\r\n", "List-Unsubscribe: <https://>\r\n", "List-Unsubscribe: <x https://shop.example/off>\r\n", "List-Unsubscribe: <https://shop.example/\"onclick=x>\r\n", "List-Unsubscribe:\r\n"] {
+        assert_eq!(left(none), None, "{none}");
+    }
+    assert_eq!(left(&format!("List-Unsubscribe: <https://shop.example/{}>\r\n", "a".repeat(3000))), None);
+    // the message's own links keep their places
+    let raw = format!("List-Unsubscribe: <https://shop.example/off>\r\nContent-Type: text/html\r\n\r\n{body}");
+    assert_eq!(show(raw.as_bytes()).links, ["https://shop.example/a", "https://shop.example/off"]);
+}
+
+fn html_mail(body: &str) -> Vec<u8> {
+    format!("From: Shop <news@shop.example>\r\nContent-Type: text/html\r\n\r\n{body}").into_bytes()
+}
+
+#[test]
+fn pictures_from_elsewhere_are_named_and_only_the_fetched_are_drawn() {
+    let raw = html_mail("<p>Hi</p><img src=\"http://a.example/one.png?u=1&amp;v=2#x\"><img src=\"HTTPS://a.example/two words.png\"><img src=\"//a.example/three\"><img src=\"http://a.example/one.png?u=1&amp;v=2\">\
+        <img src=\"cid:none\"><img src=\"four.png\"><img src=\"data:image/svg+xml,x\"><img src=\"ftp://a.example/x\"><img src=\"https://\"><a href=\"https://a.example/\">a</a>");
+    let s = show(&raw);
+    assert_eq!(s.remote, ["https://a.example/one.png?u=1&v=2", "https://a.example/two%20words.png", "https://a.example/three"]);
+    let bare = s.html.unwrap();
+    // (an address of another kind than these is dropped before it is counted)
+    assert!(!bare.contains("<img src"), "{bare}");
+    let none = s.blocked;
+    let dot = picture(b"GIF89a\x01\x00\x01\x00rest").unwrap();
+    let came = HashMap::from([("https://a.example/one.png?u=1&v=2".to_string(), dot.clone()), ("https://never.example/".to_string(), "data:text/html,x".to_string())]);
+    let s = show_with(&raw, &came);
+    let html = s.html.unwrap();
+    assert_eq!((s.blocked, html.matches(&format!("src=\"{dot}\"")).count(), html.matches("<img src=").count()), (none - 2, 2, 2), "{html}");
+    assert!(html.contains("data-link=\"0\"") && !html.contains("text/html,x") && !html.contains("#m"), "{html}");
+}
+
+// one picture shown any number of times: the page has an end all the same
+#[test]
+fn a_picture_shown_often_is_counted_each_time() {
+    let mut big = b"GIF89a\x01\x00\x01\x00".to_vec();
+    big.resize(1 << 20, 7);
+    let boundary = "Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n";
+    let raw = format!("{boundary}{}\r\n--b\r\nContent-Type: image/gif\r\nContent-ID: <p>\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--b--\r\n", "<img src=\"cid:p\">".repeat(5000), base64(&big));
+    let s = show(raw.as_bytes());
+    let html = s.html.expect("shown as it is");
+    let shown = html.matches("src=\"data:").count();
+    assert_eq!(shown, MOST_PLACED / picture(&big).unwrap().len());
+    assert_eq!(s.blocked, 5000 - shown);
+    assert!(html.len() < MOST_PLACED + (1 << 20));
+}
+
+#[test]
+fn a_fetched_picture_is_one_by_its_bytes_and_of_a_size_to_draw() {
+    let png = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), b"\x08\x06"].concat();
+    assert!(picture(&png(600, 400)).unwrap().starts_with("data:image/png;base64,"));
+    let jpeg = |w: u16, h: u16| [&b"\xff\xd8\xff\xe0\x00\x04ab\xff\xff\xc2\x00\x11\x08"[..], &h.to_be_bytes(), &w.to_be_bytes(), b"\x03"].concat();
+    assert_eq!(pixels("image/jpeg", &jpeg(300, 200)), Some((300, 200)));
+    assert!(picture(&jpeg(300, 200)).is_some());
+    let webp = |kind: &[u8], rest: &[u8]| [&b"RIFF\0\0\0\0WEBP"[..], kind, b"\0\0\0\0", rest].concat();
+    assert_eq!(pixels("image/webp", &webp(b"VP8X", b"\0\0\0\0\x2b\x01\0\xc7\0\0")), Some((300, 200)));
+    assert_eq!(pixels("image/webp", &webp(b"VP8L", &[0x2f, 0x2b, 0xc1, 0x31, 0])), Some((300, 200)));
+    assert_eq!(pixels("image/webp", &webp(b"VP8 ", b"\0\0\0\x9d\x01\x2a\x2c\x01\xc8\0")), Some((300, 200)));
+    for no in [png(100_000, 100_000), jpeg(65_000, 65_000), b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec(), b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(), b"\0\0\x01\0\x01\0\x10\x10".to_vec(), vec![]] {
+        assert_eq!(picture(&no), None, "{:?}", &no[..no.len().min(8)]);
+    }
+}
+
+#[test]
+fn a_printed_message_is_a_page_that_runs_and_loads_nothing() {
+    let html = "From: x@example.com\r\nSubject: s\r\nContent-Type: text/html\r\n\r\n<style>h1{display:none}</style><script>alert(1)</script><p style=\"position:fixed\" onclick=\"x()\">Dear <b>Ann</b></p><img src=\"https://t.example/a.png\"><a href=\"https://a.example/\">here</a><form action=\"https://b.example\"><input></form></main></body></html><h1>Not the subject</h1>";
+    let page = print_page("Bill <b>1</b>", &[("From", "Eve <eve@example.com>".into()), ("Attached", "a.pdf".into())], &show(html.as_bytes()));
+    assert!(page.contains("<h1>Bill &lt;b&gt;1&lt;/b&gt;</h1><dl><dt>From</dt><dd>Eve &lt;eve@example.com&gt;</dd><dt>Attached</dt><dd>a.pdf</dd></dl><main>"), "{page}");
+    assert!(page.contains("Dear <b>Ann</b>") && page.ends_with("</main></body></html>"));
+    // the message ends no part of the page, nor styles, runs or fetches
+    for (what, times) in [("<main", 1), ("</main>", 1), ("<body>", 1), ("<style>", 1), ("<meta", 2)] {
+        assert_eq!(page.matches(what).count(), times, "{what}: {page}");
+    }
+    for never in ["<script", "onclick", "position:fixed", "t.example", "<form", "<input", "<iframe", "display:none"] {
+        assert!(!page.contains(never), "{never}: {page}");
+    }
+    assert_eq!(PRINT_POLICY.split("; ").nth(2).unwrap(), format!("style-src 'sha256-{}'", base64(&sha256(PRINT_STYLE.as_bytes()))));
+    assert!(!PRINT_POLICY.contains("script-src") && !PRINT_POLICY.contains("http") && !PRINT_POLICY.contains("unsafe"));
+
+    let text = print_page("s", &[], &show(b"Subject: s\r\n\r\nOne <two>\r\n  three & https://a.example/\r\n"));
+    assert!(text.contains("<main class=\"text\">One &lt;two&gt;") && text.contains("  three &amp; https://a.example/"), "{text}");
+}

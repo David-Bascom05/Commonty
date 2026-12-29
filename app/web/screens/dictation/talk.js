@@ -5,8 +5,10 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, fail, go, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { hush } from "../../shared/aloud/aloud.js";
 import { placer } from "./place.js";
 import { allowed, refuse } from "./dictation.js";
 
@@ -22,9 +24,12 @@ export async function hears() {
   } catch { return "no"; }
 }
 
+export const canTalk = async () => (await hears()) === "yes";
+
 // Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
 // of them; `failed`: what to say. After `cancel` none of them is called. `gone`: ended, as `here` said so
 export async function talk({ heard, done, failed, gone = () => {}, here = () => true }) {
+  hush(); // or the microphone hears it
   const { run } = await ask({ do: "talk" });
   let on = true, dropped = false;
   const end = () => { on = false; clearInterval(timer); };
@@ -73,7 +78,7 @@ export function talkButton(field, { size, leads = false } = {}) {
   const here = () => seen(field) && seen(b);
   const drop = () => { going?.cancel(); over(); };
   // told at once when a panel closes over it or the page goes; `talk` asks too
-  const watch = new ResizeObserver(() => { if (going && !here()) drop(); });
+  const watch = watchSizes(() => { if (going && !here()) drop(); });
   const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
     if (can !== "yes") { if (can === "off") go("settings", { tab: "apps" }); else go("dictation"); return; }

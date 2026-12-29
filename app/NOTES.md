@@ -547,6 +547,12 @@ its look is chosen.
   ms to 107-223 ms on CI. Before this, a walk asked the real
   git.commonty.org for the talk of the walk's repositories, again on every
   redraw, and the updater asked for real releases.
+- The other UI tests (`--frame-test`, `--door-test`, `--agent-test`,
+  `--tv-test`) open Home on the real commands, and Home asks for every game's
+  cover ahead: those are the walk's made-up ones in all of them. What would
+  still ask another host through `commonty_app_device::outside::may_ask`
+  (covers, whether a service answers) is refused before its name is looked
+  up, and turns the test red with the address in its output.
 - `WALK_SKIP=Mail,Photo,Video,Files` leaves steps out of a local walk (the
   local walk has no GStreamer, so Photos stops the page). The test agent
   must be on PATH: `cargo build -p commonty-git -p commonty-git-testing --bins`.

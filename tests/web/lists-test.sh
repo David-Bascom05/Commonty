@@ -25,9 +25,19 @@ for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
   "$chromium" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --window-size="$size" \
     --user-data-dir="$HOME/profile-$run" --enable-logging=stderr --v=0 http://127.0.0.1:8773/index.html > chromium.log 2>&1 &
   browser=$!
-  for _ in $(seq 1800); do [ -f results.json ] && break; sleep 0.1; done
-  # no result: what the page said before it stopped, and chromium's last lines
-  [ -f results.json ] || { grep -E 'CONSOLE|Uncaught' chromium.log | tail -20 >&2; tail -30 chromium.log >&2; echo "no results from the page (${run%:*}, $size)" >&2; exit 1; }
+  # as long as the page says it goes on (its AT lines): twenty thousand rows take
+  # 45 s on an idle machine and four times that beside a build. Three minutes
+  # without a word, or the browser gone, and it is given up
+  said=0 since=$SECONDS
+  while [ ! -f results.json ]; do
+    now=$(grep -c '"AT ' chromium.log || true)
+    [ "$now" = "$said" ] || { said=$now; since=$SECONDS; }
+    if [ $((SECONDS - since)) -ge "${QUIET:-180}" ] || ! kill -0 $browser 2>/dev/null; then
+      { grep -E 'CONSOLE|Uncaught' chromium.log | tail -20; tail -30 chromium.log; echo "no results from the page (${run%:*}, $size); it was last at: $(grep -o '"AT [^"]*' chromium.log | tail -1)"; } >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
   python3 - results.json <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
