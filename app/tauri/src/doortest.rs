@@ -194,6 +194,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
         ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
         ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
+        ("files", json!({ "action": { "do": "star", "names": ["notes.txt"], "on": true } })),
         ("files", json!({ "action": { "do": "download", "names": ["notes.txt"] } })),
         ("files", json!({ "action": { "do": "downloadRetry" } })),
         ("files", json!({ "action": { "do": "downloadStop" } })),
@@ -204,10 +205,15 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "uploads" } })),
         ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
         ("files", json!({ "action": { "do": "dropped", "to": "" } })),
+        ("files", json!({ "action": { "do": "readers", "names": ["notes.txt"], "space": "00" } })),
+        ("files", json!({ "action": { "do": "share", "names": ["notes.txt"], "space": "00" } })),
+        ("files", json!({ "action": { "do": "who", "items": [{ "thing": "00", "name": "notes.txt" }], "space": "00" } })),
+        ("files", json!({ "action": { "do": "takeBack", "files": [{ "thing": "00", "name": "notes.txt", "size": 1, "time": 1 }], "space": "00" } })),
         ("files", json!({ "action": { "do": "answer", "id": 1, "how": "both" } })),
         ("files", json!({ "action": { "do": "retry", "id": 1 } })),
         ("files", json!({ "action": { "do": "pause", "on": true } })),
         ("files", json!({ "action": { "do": "stop", "id": null } })),
+        ("files", json!({ "action": { "do": "seen" } })),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -383,7 +389,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
         ]),
         ("music", &[
-            "open", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
+            "open", "named", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
             "prefs", "radio", "remove", "restore", "trash", "emptyTrash", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
             "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "podcastCover", "serverCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "catalogueWarm", "cataloguePlay",
@@ -392,7 +398,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("movies", &[
             "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
-            "list", "trash", "trashed", "restore", "rename", "still",
+            "list", "trash", "trashed", "restore", "rename", "still", "named",
         ]),
     ];
     for (command, dos) in by_do {
@@ -407,7 +413,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let monty = [
         r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
         r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
-        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, r#"{"do":"open"}"#, r#"{"do":"stop"}"#, r#"{"do":"who"}"#, face,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, r#"{"do":"open"}"#, r#"{"do":"stop"}"#, r#"{"do":"who"}"#, r#"{"do":"did","ask_id":1,"ok":true}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,

@@ -964,6 +964,12 @@ impl MusicExt for Device {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
+        // for Files: every song by a name a person reads, and the album it opens in
+        if action["do"] == "named" {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            return Ok(json!(crate::music_named::named(m.tracks()).into_iter().map(|(name, t)| json!({ "id": t.id, "name": name, "size": t.size, "time": t.added,
+                "album": commonty_music_core::group::album_key(&t.tags()).map(|k| k.id()) })).collect::<Vec<_>>()));
+        }
         let sitting = self.this_sitting().ok_or("Commonty is locked")?;
         // unlocked again: the player takes every control, the open library the proof
         if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {

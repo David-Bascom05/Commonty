@@ -7,12 +7,15 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 #[cfg(all(test, unix))]
+mod named_on_a_device;
+#[cfg(all(test, unix))]
 mod trash;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
 pub mod movies_cast_auth;
 pub mod movies_convert;
+mod movies_named;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};

@@ -381,7 +381,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     let several = vec![("notes.txt", b"ann's notes".to_vec()), ("films/one/film.mkv", noise(9 << 20)), ("empty", vec![]), ("old letter.txt", b"in Trash".to_vec())];
     for (name, bytes) in several {
         let (to, name) = name.rsplit_once('/').map_or(("".into(), name), |(f, n)| (format!("{f}/"), n));
-        d.upload_bytes(vec![(name.into(), bytes)], &to).unwrap();
+        d.upload_bytes(vec![(name.into(), bytes)], &to, None).unwrap();
     }
     until("not every file is in", || d.things().unwrap().len() == 4);
     files(d, json!({ "do": "delete", "names": ["old letter.txt"] }));
@@ -657,7 +657,7 @@ fn without(mut v: Value, keys: &[&str]) -> Value {
 
 fn of_files(d: &Arc<Device>) -> Map<String, Value> {
     let mut out = Map::new();
-    out.insert("list".into(), files(d, json!({ "do": "list" })));
+    out.insert("list".into(), without(files(d, json!({ "do": "list" })), &["token"]));
     out.insert("trash".into(), files(d, json!({ "do": "trash" })));
     for t in d.things().unwrap() {
         out.insert(t.name.clone(), hash(&d.get_file(&t.name).unwrap()).into());
@@ -772,7 +772,7 @@ fn of_mail(d: &Arc<Device>) -> Map<String, Value> {
             let m = mail(d, json!({ "do": "open", "id": e["id"], "quietly": true }));
             let n = m["attachments"].as_array().map_or(0, Vec::len);
             let with: Vec<Value> = (0..n).map(|i| d.attachment(e["id"].as_str().unwrap(), i).map(|(name, b)| json!([name, hash(&b)])).unwrap()).collect();
-            out.insert(format!("{view} {}", e["subject"]), json!({ "message": m, "files": with }));
+            out.insert(format!("{view} {}", e["subject"]), json!({ "message": without(m, &["token"]), "files": with }));
         }
         out.insert(view.into(), list);
     }

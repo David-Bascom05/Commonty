@@ -416,6 +416,15 @@ impl MoviesExt for Device {
         // screen is this device's copy, and what needs the client waits there
         self.unlocked_here()?;
         let space = space_of(action)?;
+        // for Files: every film and episode by a name a person reads. Movies shows
+        // the space it did
+        if action["do"] == "named" {
+            let o = opened(self, &space)?;
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let now = commonty_app_device::device::now() as i64;
+            return Ok(json!(crate::movies_named::named(m.library(), |t| shown_as(&m, t, now)).into_iter()
+                .map(|(name, v)| json!({ "id": v.id, "title": v.title, "name": name, "size": v.size, "time": v.added })).collect::<Vec<_>>()));
+        }
         mem(self, |m| m.shown = Some(space.clone()));
         let o = opened(self, &space)?;
         // the person's own storage: progress, ratings, their list and choices
@@ -1209,12 +1218,19 @@ fn this_device() -> String {
 
 /// A title as the screens draw it: what TMDB said while it may be shown,
 /// else ours.
+// a title's name and year: as looked up, else as it came
+fn shown_as(m: &Movies, t: &library::Title, now: i64) -> (String, Option<u32>) {
+    let found = meta::shown(m.details(&t.id), now);
+    (found.map_or(&t.name, |f| &f.title).clone(), found.and_then(|f| f.year).or(t.year))
+}
+
 fn title_json(m: &Movies, t: &library::Title, now: i64) -> Value {
     let found = meta::shown(m.details(&t.id), now);
+    let (name, year) = shown_as(m, t, now);
     let lib = m.library();
     let count = lib.videos_of(&t.id).count();
     json!({
-        "id": t.id, "kind": t.kind, "name": found.map_or(t.name.as_str(), |f| f.title.as_str()), "year": found.and_then(|f| f.year).or(t.year),
+        "id": t.id, "kind": t.kind, "name": name, "year": year,
         "overview": found.map_or("", |f| f.overview.as_str()), "poster": found.and_then(|f| f.poster.clone()), "backdrop": found.and_then(|f| f.backdrop.clone()),
         "still": t.still, "count": count, "added": lib.videos_of(&t.id).map(|v| v.added).max().unwrap_or(t.added),
         "rating": m.records().get(&t.id).and_then(|r| r.rating), "listed": m.records().get(&t.id).is_some_and(|r| r.listed),

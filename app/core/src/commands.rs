@@ -164,6 +164,11 @@ pub struct Status {
     pub shared_protection: Option<SharedProtection>,
     /// this release protects against losing a home (storage's protection.rs)
     pub protects: bool,
+    /// locked: files on this device alone, which setting it up again leaves
+    /// behind (storage's unsent.rs); none when not known
+    pub files_alone: Option<usize>,
+    /// the same of what the apps keep for themselves, such as passwords and pages
+    pub apps_alone: Option<usize>,
     /// files whose pieces are on no box and in no cache here, by two looks a
     /// day apart (storage's missing.rs)
     pub not_on_boxes: Vec<String>,
@@ -412,6 +417,10 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
+    /// what it is shown as, where that is not its name: a second version
+    /// that an earlier version of the app named by a number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One thing, decrypted for the window to show and nothing else
