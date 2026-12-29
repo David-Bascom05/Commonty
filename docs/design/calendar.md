@@ -1,8 +1,7 @@
 # Calendar
 
-Status: proposed 2026-12-29, nothing built. What is stored, and naming the
-time zone library, need a yes first (Stored; Time zones). Contacts comes first:
-contacts.md.
+Status: decided 2026-12-29, nothing built yet. It goes live with Contacts, once
+the boxes can hold its store: contacts.md, What it waits for.
 
 ## What it is
 
@@ -28,13 +27,14 @@ device is on, and CalDAV, since it needs a server that can read the events.
 
 ## Stored
 
-One store of Records (records.md) in the person's own space, with two tables. A
-box sees how many changes there are, their padded size and when they came,
-never a date or a title.
+Two tables in the person's one store of Records (records.md), which every app
+that stands on it shares: Calendar has no store of its own. A box sees how many
+changes there are, their padded size and when they came, never a date or a
+title.
 
-**`calendars`**: `name`, `colour` (from a fixed set) and `place` in the order.
+**`calendar.calendars`**: `name`, `colour` (from a fixed set) and `place` in the order.
 
-**`events`**
+**`calendar.events`**
 
 | Field | Type | Holds |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ never a date or a title.
   stays nine. Whole days have no zone.
 - **"This and the following"** ends the old event the day before and begins a new one.
 - **Size** (estimate): about 400 bytes an event; 20,000 events are about 8 MB.
-- **An older app** knows no such store and leaves it alone.
+- **An older app**: as for Contacts (contacts.md, Stored).
 - **On this device only, not synced**: which calendars are ticked, and the
   moments of the next reminders.
 
@@ -66,8 +66,9 @@ The window knows the zones through its engine. Reminders cannot rely on it: they
 are worked out without a window. That takes the zones' rules, which no one should
 write by hand. `jiff` (MIT or Unlicense) is already built into the app, through
 Git's `gix`. It reads the zones the system keeps, and carries a copy of its own
-for Windows, which keeps none in that form. **To be decided:** that
-`core/calendar` may name it directly. The repeat rules are our own code on it.
+for Windows, which keeps none in that form. `core/calendar` names it directly
+(decided 2026-12-29), at the version the app has. The repeat rules are our own
+code on it.
 
 ## Reminders
 
@@ -91,7 +92,7 @@ never call each other (layers.md): the window hands it over.
 ## Order of work
 
 1. `core/calendar`: iCalendar read and written, repeat rules, reminders worked
-   out. No storage and no window; it waits only for the yes to `jiff`.
+   out. No storage and no window.
 2. The app on the way in that Contacts brings (contacts.md, What it waits for).
 3. Reminders on computers, then on Android.
 4. Mail's card.

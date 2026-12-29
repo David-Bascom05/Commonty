@@ -533,6 +533,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-contacts" = rec {
+      packageId = "commonty-contacts";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-contacts";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-agent" = rec {
       packageId = "commonty-control-agent";
       build = internal.buildRustCrateWithFeatures {
@@ -9467,6 +9477,20 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-contacts" = rec {
+        crateName = "commonty-contacts";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/contacts; };
+        libName = "commonty_contacts";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
           }
         ];
 
