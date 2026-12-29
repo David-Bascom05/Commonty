@@ -24,7 +24,9 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   original, Say again and Copy, in its reader's language. Say again is slow
   whatever the voice's speed, comes next after what is being said, and works
   with Speak off and after Stop: theirs in the earbuds, or else on the phone;
-  yours on the phone. Not into a call, and with Listen only never aloud. Each half stays at its newest line until its reader goes back;
+  yours on the phone. Not into a call, and with Listen only never aloud. One's own words stand small on the right of one's own half as they
+  are understood, so that each sees being heard, and a word misheard; a tap
+  shows what the other reads. Each half stays at its newest line until its reader goes back;
   then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
 - **Turn.** Two people opposite each other read with the top half turned round;
@@ -96,6 +98,22 @@ so David first.
 | Handwriting | Not built; the phone's keyboard may have it | large: a model that reads strokes |
 | Documents and websites | Not built | medium: text files and the app's own Pages first |
 | On a computer | Not built: the tile is on phones only | large: the engine for each system |
+
+### A talk's screen, beside Google's and Apple's
+
+From their help pages (2026-12-29: support.google.com/translate/answer/6142474,
+support.apple.com/guide/iphone/translate-in-person-conversations-n4pjjxr31uel);
+neither app was tried.
+
+| What | Theirs | Ours |
+| --- | --- | --- |
+| Each reads the whole talk in their own language | Google, face to face | Built: the other's words large, one's own small |
+| A half turned to the person opposite | Both | Built; Turn for two side by side |
+| Who speaks is told by itself | Both | Built, by the language |
+| Hear a line again, slowly | Apple: Play, held for its speed | Built: Say again, always slow |
+| Large words | Apple: one translation over the whole screen, for words and phrases | Four sizes (Aa), up to 37 px, in both halves; not one line over the whole screen |
+| Going back while the talk goes on | Not said | Built |
+| Finished talks kept | Google: a transcript is shown; keeping it is not said | Save only; a history is David's to decide |
 
 ## Languages for typed text
 
