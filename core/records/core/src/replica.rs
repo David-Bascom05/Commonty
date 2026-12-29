@@ -574,6 +574,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// The batches held of a closed log: before its end those that count, not
+    /// what another self of its writer has under the same numbers
+    pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)> {
+        let (end, mut last) = self.access.cut(log).unwrap_or_default();
+        let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
+        for ((_, n), v) in self.held.range((*log, 0)..=(*log, u64::MAX)).rev() {
+            let counts = v.iter().find(|h| *n < end && h.hash == last);
+            if let Some(h) = counts {
+                last = h.batch.prev;
+            }
+            out.extend(v.iter().filter(|h| counts.is_none_or(|c| c.hash == h.hash)).map(|h| (*n, h.sealed.clone())));
+        }
+        out.reverse();
+        out
+    }
+
     /// Lets go of this log's batches from `n` on, for one that reads a log
     /// only to make its changes again
     pub fn drop_own_from(&mut self, n: u64) {

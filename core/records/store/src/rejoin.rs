@@ -697,7 +697,8 @@ impl Syncing<'_> {
             // no journal: only what is held here, laid out to be read as that log
             let mut old = self.laid_out(log)?;
             old.take_over(&self.replica);
-            let batches: Vec<(u64, Vec<u8>)> = self.replica.batches().filter(|x| x.0 == log && x.1 < to).map(|x| (x.1, x.2.to_vec())).collect();
+            // what this folder wrote where another self's counted is made again already
+            let batches: Vec<(u64, Vec<u8>)> = self.replica.closed_batches(&log).into_iter().filter(|x| x.0 < to).collect();
             for (n, sealed) in &batches {
                 old.take_back(*n, sealed);
             }

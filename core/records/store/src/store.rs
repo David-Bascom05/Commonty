@@ -1462,8 +1462,7 @@ impl Syncing<'_> {
                 heads.push(plain);
             }
         }
-        // those the list contradicts last
-        heads.sort_by_key(|head| self.replica.contradicts(head));
+        heads.sort_by_key(|head| self.standing(head));
         for plain in heads {
             // one that counted other batches of this log than those here: a
             // copy of this device wrote them. Not taken up, or what was written
@@ -1612,14 +1611,21 @@ impl Syncing<'_> {
                 }
             }
         }
-        there.heads.sort_by_key(|head| self.replica.contradicts(head));
+        there.heads.sort_by_key(|head| self.standing(head));
         Ok(there)
+    }
+
+    /// Of two checkpoints side by side, all go on from the one that comes first
+    /// by this: one the list does not contradict, then the one made under more of
+    /// the list, whose makers knew what those of the other had not heard of
+    fn standing(&self, head: &[u8]) -> (bool, std::cmp::Reverse<u64>) {
+        let contradicts = self.replica.contradicts(head);
+        (contradicts, std::cmp::Reverse(if contradicts { self.replica.made_under(head) } else { 0 }))
     }
 
     /// What one box holds, but for the batches named in `held`
     fn fetch_from(&mut self, b: &dyn PieceStore, mut settled: Vec<(u64, LogId, String)>, held: &mut BTreeSet<String>, there: &mut There) -> Result<(), Error> {
-        // one the list contradicts only where there is no other
-        let mut last = None;
+        // of those the list contradicts all, the others only as far as the last
         while let Some((_, log, name)) = settled.pop() {
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
             if self.chain.signers.get(&log) != Some(&signer) {
@@ -1637,13 +1643,12 @@ impl Syncing<'_> {
                 }
             }
             if self.replica.contradicts(&plain) {
-                last = last.or(Some(plain));
+                there.heads.push(plain);
                 continue;
             }
             there.heads.push(plain);
             break;
         }
-        there.heads.extend(last);
         let leaving = self.leaving();
         let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
         for log in logs {
