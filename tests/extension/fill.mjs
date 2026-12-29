@@ -771,6 +771,9 @@ test("a new login typed in the popup", async () => {
   assert.equal(await pop.locator("#site").textContent(), "shop.test");
   await pop.click("#save");
   assert.match(await pop.locator("#why").textContent(), /^Type a password/);
+  await until(() => pop.locator("#folder").isVisible(), "the person's folders");
+  assert.deepEqual(await pop.locator("#folder option").allTextContents(), ["None", "Family", "House"]);
+  await pop.locator("#folder").selectOption({ label: "House" });
   await pop.fill("#user", "nia"); await pop.click("#strong");
   await until(async () => (await pop.locator("#secret").inputValue()).length === 20, "one made");
   const strong = await pop.locator("#secret").inputValue();
@@ -780,6 +783,7 @@ test("a new login typed in the popup", async () => {
   await pop.click("#save");
   await until(() => kept().length, "saved");
   assert.equal(kept()[0], `keep https://shop.test nia ${strong} "shop.test" None`);
+  assert.ok(seen.includes('in folder "f2"'), "in the one picked");
   await until(async () => await pop.locator("#add").isHidden() && (await pop.locator("#told").textContent()) === "Login saved", "said");
   assert.equal(await pop.locator("#secret").inputValue(), "", "nothing left in the form");
   // one that is there is not written over, nor twice

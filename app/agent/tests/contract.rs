@@ -46,6 +46,7 @@ fn a_browsers_request_is_one_site_and_one_login() {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    assert!(!parse(json!({ "do": "passwords.folders", "origin": "https://example.com" })).unwrap().writes() && parse(json!({ "do": "passwords.folders", "origin": "null" })).is_err());
     assert!(!parse(json!({ "do": "passwords.elsewhere", "origin": "https://example.com", "password": "made-up-one" })).unwrap().writes());
     for (origin, password) in [("null", "made-up-one"), ("https://example.com", ""), ("https://example.com", &*"x".repeat(1001))] {
         assert!(parse(json!({ "do": "passwords.elsewhere", "origin": origin, "password": password })).is_err());
