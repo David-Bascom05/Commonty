@@ -481,10 +481,34 @@ await look({
       await see(there("1"), "the first message is not listed");
       await row("1");
       await see(shows("About the boiler", "1"), "the first message does not open");
-      if (width > 720) await cmd("Move");
-      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
-      await see(`[...document.querySelectorAll(".c-menu .words")].map((w) => w.textContent).join() === "Archive,Trips,Work,Work / Clients with a rather long name,New folder,Always, for mail like this"`, "Move does not offer the folders");
-      await picksIn("Work");
+      const opensMove = async () => {
+        if (width > 720) await cmd("Move");
+        else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
+        await see(`document.querySelector(".c-picker")`, "Move does not open");
+      };
+      await opensMove();
+      const to = `[...document.querySelectorAll(".c-picker .pick-line .pick-words")].map((w) => w.textContent).join()`;
+      const picksTo = (name) => p.run(`[...document.querySelectorAll(".c-picker .pick-line")].find((l) => l.querySelector(".pick-words").textContent === "${name}")?.click()`);
+      const narrows = (text) => p.run(`(() => { const i = document.querySelector(".c-picker input"); i.value = "${text}"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const enters = () => p.run(`document.querySelector(".c-picker input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))`);
+      await see(`${to} === "Archive,Trips,Work,Work / Clients with a rather long name,New folder,Always, for mail like this"`, "Move does not offer the folders");
+      // typed into: the folders that say so, and one there is not yet
+      await narrows("rather");
+      await see(`${to} === "Work / Clients with a rather long name,New: rather"`, "Move is not narrowed by what is typed");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/move-${width}.png`, await p.shot());
+      await narrows("Tax papers");
+      await see(`${to} === "New: Tax papers"`, "Move does not offer to make a folder that is typed");
+      await enters();
+      await see(`!${there("1")} && ${tells("Moved to Tax papers")}`, "a folder that is typed is not made, or the message not moved there");
+      await undoes();
+      await p.run(`import("./app.js").then((m) => m.invoke("mail", { action: { do: "folderRemove", folder: "Tax papers" } }))`);
+      await mail();
+      await see(there("1"), "Undo does not bring back what went to a new folder");
+      await row("1");
+      await see(shows("About the boiler", "1"), "the message does not open again after Undo");
+      await opensMove();
+      await narrows("work");
+      await enters();
       await see(`!${there("1")} && ${tells("Moved to Work")}`, "a message moved to a folder stays in the inbox");
       await inFolder("Work");
       await see(`${here} === "1"`, "a message moved to a folder is not in it");
@@ -498,10 +522,9 @@ await look({
       // always for mail like it: a filter from the open message, with the mail it takes
       await row("1");
       await see(shows("About the boiler", "1"), "the first message does not open again");
-      if (width > 720) await cmd("Move");
-      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
-      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Always, for mail like this")`, "Move offers no filter");
-      await picksIn("Always, for mail like this");
+      await opensMove();
+      await see(`${to}.endsWith("Always, for mail like this")`, "Move offers no filter");
+      await picksTo("Always, for mail like this");
       await see(`document.querySelector(".filter-form")`, "the filter does not open");
       await see(`document.querySelector(".filter-count")?.textContent === "1,234 emails here match" && document.querySelectorAll(".filter-hit").length > 2`, "a filter does not show the mail it takes");
       const put = (label, value) => p.run(`(() => { const f = [...document.querySelectorAll(".filter-form c-select, .filter-form c-field, .filter-form c-check, .filter-here")].find((x) => x.textContent.startsWith(${JSON.stringify(label)})), i = f.querySelector("select, input"); if (i.type === "checkbox") return i.click(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event(i.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);

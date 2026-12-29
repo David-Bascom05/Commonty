@@ -151,7 +151,7 @@ export const mail = {
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
     screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry), { disabled: true });
-    screen.moveTo = withMenu(cmd("Move", "folder", null, { disabled: true }), () => own.targets([screen.message.entry]), { label: "Move to" });
+    screen.moveTo = cmd("Move", "folder", () => own.moves(screen.moveTo, [screen.message.entry]), { disabled: true, ariaHasPopup: "dialog", ariaExpanded: "false" });
     screen.snooze = withMenu(cmd("Snooze", "clock", null, { disabled: true }), () => sleeps(screen.message.entry), { label: "Snooze until" });
     screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
@@ -1122,7 +1122,7 @@ function drawMessage() {
     withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
       ...(m.answerAll ? [{ label: "Reply all", icon: "reply-all", onpick: () => reply(true) }] : []),
       { label: "Forward", icon: "forward", onpick: forward },
-      ...(canArchive(e) ? [{ label: "Move", icon: "folder", onpick: () => own.opens(r.querySelector(".phone-acts"), own.targets([e]), { label: "Move to", align: "end" }) }] : []),
+      ...(canArchive(e) ? [{ label: "Move", icon: "folder", onpick: () => own.moves(r.querySelector(".phone-acts"), [e], { align: "end" }) }] : []),
       ...(canSnooze(e) ? [{ label: "Snooze", icon: "clock", onpick: () => own.opens(r.querySelector(".phone-acts"), sleeps(e), { label: "Snooze until", align: "end" }) }] : []),
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
@@ -1317,7 +1317,7 @@ function drawPicked() {
   const act = (name, label, onclick) => el("c-iconbutton", { icon: name, label, size: "small", onclick });
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, list.length.toLocaleString(), el("span", { text: " selected" })), ...(list.length < screen.entries.length ? [btn("All", pickAll)] : []), el("span", { className: "grow" }),
     ...(!list.every(canArchive) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
-    ...(!list.every(canArchive) ? [] : [screen.moveMany ??= withMenu(act("folder", "Move"), () => own.targets(pickedOnes()), { label: "Move to" })]),
+    ...(!list.every(canArchive) ? [] : [screen.moveMany ??= Object.assign(act("folder", "Move", () => own.moves(screen.moveMany, pickedOnes())), { popup: "dialog", expanded: false })]),
     act(list.every(trashed) ? "undo" : "trash", list.every(trashed) ? "Put back" : "Delete", () => throwAway(...pickedOnes())),
     // the same one however often the bar is drawn: its menu may be open
     screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
