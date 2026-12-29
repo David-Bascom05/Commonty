@@ -11,7 +11,7 @@ use commonty_ci_workflow::glob;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-const DIR: &str = "ci-environments";
+pub(crate) const DIR: &str = "ci-environments";
 const DOMAIN: &[u8] = b"commonty git environment\0";
 pub const MOST: usize = 32;
 
@@ -50,6 +50,11 @@ impl Record {
         let Some(sig) = unhex64(&self.signature) else { return false };
         key.verify_strict(&self.message(), &Signature::from_bytes(&sig)).is_ok()
     }
+}
+
+/// The key that says it signed this environment
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<[u8; 32]> {
+    serde_json::from_slice::<Record>(bytes).ok().map(|r| r.signer)
 }
 
 fn unhex64(s: &str) -> Option<[u8; 64]> {
@@ -110,11 +115,12 @@ pub fn get(c: &mut dyn Storage, repo: &str, name: &str) -> Result<Option<Environ
     if !a.names(DIR).iter().any(|n| n.eq_ignore_ascii_case(name)) {
         return Ok(None);
     }
-    let record: Record = serde_json::from_slice(&a.get(&path(name))?).map_err(|e| format!("the environment {name}: {e}"))?;
+    let bytes = a.get(&path(name))?;
+    let record: Record = serde_json::from_slice(&bytes).map_err(|e| format!("the environment {name}: {e}"))?;
     let ours = record.account == owner
         && record.rid == rid
         && record.environment.name.eq_ignore_ascii_case(name)
-        && signers.accepts(&record.signer)
+        && signers.counts(&record.signer, || crate::record::id_of(&bytes))
         && record.signed_by_its_signer();
     if !ours {
         return Err(format!("the environment {name} is not signed by this account"));
@@ -149,6 +155,10 @@ pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment, fresh: &Fr
     let held = Private::new(c, &home).names(DIR);
     if held.len() >= MOST && !held.iter().any(|n| n.eq_ignore_ascii_case(&environment.name)) {
         return Err("a repository has at most 32 environments".into());
+    }
+    // one that does not count is not written over
+    if held.iter().any(|n| n.eq_ignore_ascii_case(&environment.name)) {
+        get(c, repo, &environment.name).map_err(|_| crate::left_out::waits(&format!("an environment {}", environment.name)))?;
     }
     let signer = c.device_key();
     let mut record = Record { account: c.owner(), rid, environment, signer: signer.public(), signature: String::new() };

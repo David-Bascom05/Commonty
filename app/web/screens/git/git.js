@@ -362,6 +362,28 @@ async function withStars(host, list) {
   return list.map((r) => ({ ...r, stars: stars.get(r.name) ?? 0 }));
 }
 
+// What a device taken off the account had signed and one home alone has: only
+// the person knows whether it is theirs (docs/design/storage.md)
+function leftBehind(host, section) {
+  host.data.left().then(({ asks }) => {
+    if (!asks?.length || !section.isConnected) return;
+    const keep = el("c-button", { variant: "secondary", label: "Keep" });
+    const leave = el("c-button", { variant: "secondary", label: "Leave out" });
+    const card = el("section", { className: "card left-behind" },
+      el("h2", { text: "From a device you removed" }),
+      el("p", { text: "Only one of your homes has these, and a device that has left your account signed them. Keep them if you know them." }),
+      el("ul", {}, ...asks.map((a) => el("li", { text: a }))),
+      el("div", { className: "with" }, keep, leave));
+    const say = (yes) => async () => {
+      keep.disabled = leave.disabled = true;
+      try { await host.data.left(yes); card.remove(); host.toast(yes ? "Kept" : "Left out"); } catch (e) { keep.disabled = leave.disabled = false; host.fail(e); }
+    };
+    keep.onclick = say(true);
+    leave.onclick = say(false);
+    section.children[0].after(card);
+  }).catch(() => {}); // asked again at the next look
+}
+
 function home(p, host, root) {
   let list = [];
   const [find, input] = findField("Find a repository", () => redraw(), 240);
@@ -369,6 +391,7 @@ function home(p, host, root) {
     el("div", { className: "head" }, el("h1", { text: "Your repositories" }), find,
       host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
+  if (!host.readOnly && !host.web) leftBehind(host, section);
   // the list redraws in place
   const redraw = () => {
     const q = input.value.trim().toLowerCase();
@@ -2617,6 +2640,7 @@ export function appData(call, me, onChange) {
         return card;
       }, (e) => { k.drop(key); k.changed(); throw e; });
     },
+    left: (keep) => (keep === undefined ? call({ do: "left" }) : wrote(call({ do: "left", keep }))),
     rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),

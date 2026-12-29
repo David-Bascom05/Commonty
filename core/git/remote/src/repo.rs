@@ -1552,14 +1552,59 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    in_packs(dir, packs, tips, |git| {
-        let blobs = git.blobs(tips, &[])?;
-        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
-    })
+    let mut take = |git: &Git| Ok(packs.iter().filter_map(|(id, b)| git.index_pack(b).err().map(|e| refusal(id, &e))).collect());
+    in_packs(dir, &mut take, tips, |git| pointed_at(git, tips))
 }
 
-// `look` at a repository made of the packs, which hold every one of `tips`
-fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: impl FnOnce(&Git) -> Result<T, String>) -> Result<T, String> {
+fn pointed_at(git: &Git, tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    let blobs = git.blobs(tips, &[])?;
+    Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+}
+
+fn refusal(id: &str, e: &str) -> String {
+    format!("{} ({e})", &id[..id.len().min(12)])
+}
+
+// Every pack of a place into a scratch repository, one after the other by way
+// of a file, never whole in memory; which of them git refused. One that no box
+// gives stops it
+fn take_packs(a: &mut dyn Area, git: &Git, file: &Path) -> Result<Vec<String>, String> {
+    let mut refused = Vec::new();
+    for id in a.packs() {
+        pack_to_file(a, &id, file)?;
+        if let Err(e) = git.index_pack_file(file) {
+            refused.push(refusal(&id, &e));
+        }
+    }
+    Ok(refused)
+}
+
+fn pack_to_file(a: &mut dyn Area, id: &str, file: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let say = |e: std::io::Error| format!("{}: {e}", file.display());
+    let mut f = std::fs::File::create(file).map_err(say)?;
+    let mut wrote = Ok(());
+    let got = a.pack_in_order(id, &mut |part| {
+        if wrote.is_ok() {
+            wrote = f.write_all(&part);
+        }
+    });
+    wrote.map_err(say)?;
+    match got {
+        Ok(()) => Ok(()),
+        // boxes that list it in more than one way: each is looked at whole
+        Err(_) => std::fs::write(file, a.get_pack(id)?).map_err(say),
+    }
+}
+
+// `look` at a repository made of the packs `take` gives it, which hold every
+// one of `tips`; `take` answers with those git refused
+fn in_packs<T>(
+    dir: &Path,
+    take: &mut dyn FnMut(&Git) -> Result<Vec<String>, String>,
+    tips: &[String],
+    look: impl FnOnce(&Git) -> Result<T, String>,
+) -> Result<T, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
@@ -1571,12 +1616,7 @@ fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: i
         // a pack git refuses (a box's made-up bytes) is passed over only while
         // every signed tip is still whole without it: what is read here
         // decides which objects move, so a real pack missing stops it all
-        let mut refused = Vec::new();
-        for (id, b) in packs {
-            if let Err(e) = git.index_pack(b) {
-                refused.push(format!("{} ({e})", &id[..id.len().min(12)]));
-            }
-        }
+        let refused = take(&git)?;
         if let Some(t) = tips.iter().find(|t| !git.has(t)) {
             return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
         }
@@ -1588,26 +1628,28 @@ fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: i
 
 // Every Git LFS object a pointer in the repository's commits names, for the
 // deletes of what is kept beside them
-pub(crate) fn objects_in(c: &dyn Storage, l: &Loaded, packs: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
-    Ok(named_lfs(c, packs, &targets(l))?.into_keys().collect())
+pub(crate) fn objects_in(a: &mut dyn Area, l: &Loaded, tmp: &Path) -> Result<BTreeSet<String>, String> {
+    let tips = targets(l);
+    if tips.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let dir = tmp.join(format!("scan-{}", std::process::id()));
+    let mut take = |git: &Git| take_packs(a, git, &dir.join("coming"));
+    Ok(in_packs(&dir, &mut take, &tips, |git| pointed_at(git, &tips))?.into_keys().collect())
 }
 
 // Which of `commits` the records that count here do not lead to
 pub(crate) fn not_reached(c: &mut dyn Storage, repo: &str, public: bool, commits: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let (owner, signers) = (c.owner(), c.signers());
+    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
     let mut a = area(c, repo, public);
     let tips = targets(&Loaded::load(a.as_mut(), &owner, repo, &signers));
     let mut apart: BTreeSet<String> = commits.into_iter().filter(|o| !tips.contains(o)).collect();
     if apart.is_empty() {
         return Ok(apart);
     }
-    let mut packs = Vec::new();
-    for p in a.packs() {
-        packs.push((p.clone(), a.get_pack(&p)?));
-    }
-    drop(a);
-    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
-    in_packs(&dir, &packs, &tips, |git| {
+    let mut take = |git: &Git| take_packs(a.as_mut(), git, &dir.join("coming"));
+    in_packs(&dir, &mut take, &tips, |git| {
         apart.retain(|o| !tips.iter().any(|t| git.is_ancestor(o, t).unwrap_or(false)));
         Ok(apart)
     })
@@ -1802,6 +1844,9 @@ fn create_from(
     // one name in any case: `myapp` cannot be made beside `MyApp`
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
+    }
+    if crate::left_out::made_by_one_that_left(c, repo) {
+        return Err(crate::left_out::waits(&format!("a repository {repo}")));
     }
     fresh.none_unseen(c, repo)?;
     let owner = c.owner();
