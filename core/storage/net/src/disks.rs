@@ -39,6 +39,9 @@ pub struct DiskServers {
     disks: Vec<(u64, Option<Arc<PieceServer>>)>,
     // where each disk's health is read (its pool's state), for disks that have one
     states: Vec<(u64, PathBuf)>,
+    // what a guest's device asks (Op::Servers), where the box holds the
+    // networks' records
+    my_servers: std::sync::OnceLock<Arc<crate::my_servers::MyServers>>,
 }
 
 // A disk is up while its pool says it is whole enough to serve: a disk that
@@ -211,7 +214,12 @@ impl DiskServers {
                 )
             })
             .collect();
-        DiskServers { key, disks, states }
+        DiskServers { key, disks, states, my_servers: Default::default() }
+    }
+
+    /// What answers a guest's device (Op::Servers); set once
+    pub fn set_my_servers(&self, m: Arc<crate::my_servers::MyServers>) {
+        let _ = self.my_servers.set(m);
     }
 
     fn up(&self, disk: u64) -> bool {
@@ -275,6 +283,14 @@ impl Handle for DiskServers {
         // a request for another box is answered as such, whatever its disk
         if req.to != self.key.verifying_key().to_bytes() {
             return (Answer::status(Status::Refused, "meant for another box").seal(&self.key, &id), None);
+        }
+        // no disk's: the network records answer, or nobody
+        if req.op == Op::Servers {
+            let a = match self.my_servers.get() {
+                Some(m) => m.answer(&req),
+                None => Answer::status(Status::Refused, "no game servers here"),
+            };
+            return (a.seal(&self.key, &id), None);
         }
         // the box's question goes to a disk that is up, which checks it as
         // any request; with none up, the box can serve nothing

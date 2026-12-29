@@ -28,6 +28,8 @@ pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
 pub mod kept;
+pub mod my_servers;
+pub mod taken_off;
 pub mod net;
 pub mod notify;
 pub mod online;

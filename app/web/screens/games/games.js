@@ -583,21 +583,32 @@ function playersSection(s, again) {
   const row = (p, remove) => el("li", {},
     el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
     can.invite && !p.guest && p.manager !== undefined ? btn(p.manager ? "Make member" : "Make manager", () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail)) : null,
-    can.invite ? btn("Remove", remove) : null);
+    // taken off, and not yet by the server's own box: no more to press
+    p.leaving ? el("span", { className: "kind leaving", role: "status", text: "Being removed: the server has not heard yet" }) : can.invite ? btn("Remove", remove) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
   const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
   const drawGuests = (list) => {
     invited.querySelectorAll("li.guest").forEach((n) => n.remove());
     for (const g of list) {
-      const li = row(g, () => guests({ do: "revoke", ...thingOf(s), guest: g.id }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }, fail));
+      const li = row(g, () => guests({ do: "revoke", ...thingOf(s), guest: g.id }).then((r) => heard(r, 300), fail));
       li.classList.add("guest");
       invited.append(li);
     }
     empty.hidden = members.length + list.length > 0;
   };
+  // a new list: whoever was on their way off and is on it no more is off,
+  // by the word of the server's box; while one still is, it is looked at again
+  let next = null;
+  const heard = (r, wait = 2000) => {
+    clearTimeout(next);
+    for (const g of guestLists.get(s.id) ?? []) if (g.leaving && !r.guests.some((x) => x.id === g.id)) toast(`Removed ${g.name || g.username || "the guest"}`);
+    guestLists.set(s.id, r.guests);
+    drawGuests(r.guests);
+    if (r.guests.some((g) => g.leaving)) next = setTimeout(() => { if (invited.isConnected) guests({ do: "told", ...thingOf(s) }).catch(() => r).then((x) => heard(x)); }, wait); // no answer: as before, and asked again
+  };
   // the last list at once, so a redraw never drops the guests for a moment
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
-  if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
+  if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => heard(r)).catch(() => {});
   // a link just made, shown until the page is left: the section may be drawn
   // anew while it is on its way, so it is kept beside it
   const link = el("div", { className: "invite-link" });

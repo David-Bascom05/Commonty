@@ -23,6 +23,7 @@ crate: pub mod files_open
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod kept
+crate: pub mod my_servers
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
@@ -39,6 +40,7 @@ crate: pub mod shared
 crate: pub mod shelf
 crate: pub mod signin
 crate: pub mod sitting
+crate: pub mod taken_off
 crate: pub mod trust
 crate: pub mod uploads
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
@@ -358,6 +360,7 @@ crate::device: pub struct Parts :: pub feed: crate::feed::Feed
 crate::device: pub struct Parts :: pub in_front: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub key_gone: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub locking: std::sync::atomic::AtomicUsize
+crate::device: pub struct Parts :: pub my_servers: crate::my_servers::MyServers
 crate::device: pub struct Parts :: pub net: Net
 crate::device: pub struct Parts :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Parts :: pub online: crate::online::Online
@@ -372,6 +375,7 @@ crate::device: pub struct Parts :: pub seen: Mutex<Option<State>>
 crate::device: pub struct Parts :: pub sender: crate::send::Sender
 crate::device: pub struct Parts :: pub set_up_seen: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub store: Box<dyn KeyStore>
+crate::device: pub struct Parts :: pub taken_off: crate::taken_off::TakenOff
 crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
 crate::device: pub struct Parts :: pub views: crate::reads::Views
 crate::device: pub type Page = Box<dyn Fn(&[&'static str]) + Send + Sync>
@@ -488,6 +492,7 @@ crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, St
 crate::files_open: impl OfSitting for Opening
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
+crate::guest_words: pub const SERVER_FULL: &str
 crate::guest_words: pub fn plain(e: String) -> String
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
@@ -587,8 +592,20 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::my_servers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Heard
+crate::my_servers: #[derive(Default)] pub struct MyServers
+crate::my_servers: impl Device
+crate::my_servers: impl Device :: pub fn game_box(&self, carrier: &Key, ask: &Value) -> Option<Value>
+crate::my_servers: impl Device :: pub fn guest_ask_again(&self, asked_now: bool)
+crate::my_servers: impl Device :: pub fn guest_list(&self) -> Vec<(String, Option<Mine>)>
+crate::my_servers: impl Device :: pub fn guest_turn(&self)
+crate::my_servers: impl Heard
+crate::my_servers: impl Turn
+crate::my_servers: pub const ASK_WAIT: Duration
+crate::my_servers: pub const FILE: &str
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
+crate::net: #[derive(Default)] pub struct Net :: pub guest: std::sync::atomic::AtomicBool
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Giving
 crate::net: impl Giving :: pub fn gave_way(&self) -> bool
@@ -603,6 +620,7 @@ crate::net: impl Net :: pub fn box_dial_key(&self, c: &Client, key: &Key) -> Opt
 crate::net: impl Net :: pub fn connect(&self, c: &mut Client) -> usize
 crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr>
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn guest_routes(&self, relays: Vec<commonty_transport::RelaySpec>, boxes: impl Iterator<Item = Key>)
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8], had: &std::collections::BTreeSet<Key>, change: bool) -> commonty_storage_net::people::Left
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
@@ -716,7 +734,7 @@ crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<S
 crate::privnet: impl Privnet :: pub fn run(&self, router: Option<(Arc<Router>, tokio::runtime::Handle, usize)>)
 crate::privnet: impl Privnet :: pub fn server_list(&self, owner: &[u8; 32], name: &str) -> Option<ServerList>
 crate::privnet: impl Privnet :: pub fn set_invites(&self, rec: Vec<u8>)
-crate::privnet: impl Privnet :: pub fn set_ledger(&self, record: &Value, read: bool)
+crate::privnet: impl Privnet :: pub fn set_ledger(&self, answer: &Value, read: bool)
 crate::privnet: impl Privnet :: pub fn set_system(&self, on: bool) -> Result<(), String>
 crate::privnet: impl Privnet :: pub fn settings(&self) -> Settings
 crate::privnet: impl Privnet :: pub fn sign_invites(&self, account: &[u8; 32], name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]], device: &dyn commonty_storage::keys::KeySigner) -> Result<(), String>
@@ -941,6 +959,14 @@ crate::sitting: pub struct Kept<V>
 crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
+crate::taken_off: #[derive(Default)] pub struct TakenOff
+crate::taken_off: impl Device
+crate::taken_off: impl Device :: pub fn taken_off_ask(&self)
+crate::taken_off: impl Device :: pub fn taken_off_now(&self, thing: &str, guest: &Key, name: &str, username: Option<String>)
+crate::taken_off: impl Device :: pub fn taken_off_of(&self, thing: &str, on: &[Value]) -> Vec<Value>
+crate::taken_off: impl Device :: pub fn taken_off_turn(&self)
+crate::taken_off: impl Turn
+crate::taken_off: pub const FILE: &str
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain

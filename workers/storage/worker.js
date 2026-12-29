@@ -344,7 +344,7 @@ async function signer(env) {
 }
 
 // Requests and answers (storage/net/src/wire.rs)
-export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8, disks: 10 };
+export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8, disks: 10, servers: 31 };
 const REQUEST = encoder.encode('commonty storage request v1\0');
 const ANSWER = encoder.encode('commonty storage answer v1\0');
 
@@ -1051,11 +1051,13 @@ export async function usersRoots(env) {
     throw new Error('not signed by the names key');
   }
   const t = JSON.parse(table);
-  if (typeof t.roots !== 'object' || t.roots === null || !Number.isInteger(t.count)
-    || !Object.entries(t.roots).every(([k, v]) => HEX64.test(k) && typeof v === 'string' && HEX64.test(v))) {
-    throw new Error('not a table of roots');
-  }
-  return { roots: t.roots, count: t.count };
+  const isRoots = (x) => typeof x === 'object' && x !== null
+    && Object.entries(x).every(([k, v]) => HEX64.test(k) && typeof v === 'string' && HEX64.test(v));
+  // the guests' apart, whom storage never serves; none from a users Worker
+  // of before
+  const guests = t.guests ?? {};
+  if (!isRoots(t.roots) || !isRoots(guests) || !Number.isInteger(t.count)) throw new Error('not a table of roots');
+  return { roots: t.roots, guests, count: t.count };
 }
 
 // Each account's ban state by storage name, as the users Worker signs it with
@@ -1116,8 +1118,9 @@ export class Mailbox {
       const counted = request.headers.get(RELAYED_HEADER);
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
-        const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
-        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, reserved);
+        const as = request.headers.get(RELAY_CLASS_HEADER);
+        const [wait, whose] = as === 'guest' ? await this.guestBudget(now(), from)
+          : await this.budget(now(), counted === 'quiet', from, as === 'reserved');
         if (wait > 0) {
           const r = budgetRefusal(wait, whose === 'box' ? 'that box\'s relay budget is spent' : 'your share of that box\'s relay budget is spent');
           r.headers.set(SPENT_HEADER, whose);
@@ -1181,6 +1184,26 @@ export class Mailbox {
     day.by[who] = (day.by[who] ?? 0) + 1;
     if (!reserved) day.open += 1;
     if ((this.relay.normal.n + this.relay.quiet.n) % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay', this.relay);
+    return [0, ''];
+  }
+
+  // Guests' asks at this box, counted beside the members' budget and never
+  // into it: [seconds to wait, whose], or [0, ''].
+  async guestBudget(t, from) {
+    const caps = scaled(this.env, RELAY_GUESTS_BOX);
+    const d = Math.floor(t / 86400);
+    const m = Math.floor(t / 60);
+    this.guests ??= (await this.ctx.storage.get('relay-guests')) ?? { d: 0, n: 0, by: {} };
+    if (this.guests.d !== d) this.guests = { d, n: 0, by: {} };
+    if (this.guestMinute?.m !== m) this.guestMinute = { m, n: 0 };
+    const toMidnight = (d + 1) * 86400 - t;
+    if (this.guests.n >= caps.day) return [toMidnight, 'guests'];
+    if ((this.guests.by[from] ?? 0) >= Math.floor(caps.day * RELAY_SHARE)) return [toMidnight, 'sender'];
+    if (this.guestMinute.n >= caps.minute) return [(m + 1) * 60 - t, 'guests'];
+    this.guestMinute.n += 1;
+    this.guests.n += 1;
+    this.guests.by[from] = (this.guests.by[from] ?? 0) + 1;
+    if (this.guests.n % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay-guests', this.guests);
     return [0, ''];
   }
 
@@ -2580,6 +2603,10 @@ export const RELAY_BOX = { minute: 30, day: 1000 };
 export const RELAY_QUIET_BOX = { minute: 5, day: 100 };
 export const RELAY_FROM = { minute: 20, day: 600 };
 export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
+// guests' devices asking which game servers they reach (guestAsk): a box's
+// mailbox for all of them, and one device in the Worker's memory
+export const RELAY_GUESTS_BOX = { minute: 6, day: 100 };
+export const RELAY_GUEST = { minute: 4, day: 20 };
 export const RELAY_SAVE_EVERY = 10;
 export const BUDGET_HEADER = 'x-commonty-budget';
 export const URGENT_HEADER = 'x-commonty-urgent';
@@ -2665,7 +2692,7 @@ const relayCounts = new WeakMap();
 export function relayCountsFor(env) {
   let c = relayCounts.get(env);
   if (!c) {
-    c = { senders: new Map(), holds: new Map() };
+    c = { senders: new Map(), guests: new Map(), holds: new Map() };
     relayCounts.set(env, c);
   }
   return c;
@@ -2757,6 +2784,55 @@ export async function sending(box, frame, env, peeked = null) {
       || Object.hasOwn(await fleetBoxes(env, from), from);
     if (to !== box || !allowed || Math.abs(now() - time) > SKEW) return false;
     return await policyFor(env, from, op, name);
+  } catch {
+    return false;
+  }
+}
+
+// "My servers" (docs/design/games.md, How a guest's device reaches its
+// server): the one frame the relay takes from a key that is no member's, for
+// a guest's device no box knows yet. It is an OP.servers for that box whose
+// body shows the device's own account chain, whole and signed, at the root
+// the users log holds for that guest. The answer is sealed to the device.
+const MOST_GUEST_FRAME = 512 * 1024;
+const GUEST_ROOTS_EVERY = 30;
+const guestRootsKept = new WeakMap();
+// the users log's guests, by storage name: read once an isolate, and again
+// for a guest it does not have as shown
+async function guestAt(env, owner, root) {
+  let kept = guestRootsKept.get(env);
+  const t = now();
+  if (!kept || (kept.guests[owner] !== root && t - kept.at >= GUEST_ROOTS_EVERY) || t - kept.at >= ROOTS_EVERY) {
+    // never an older table than one taken; unread, nobody is a guest
+    try {
+      const { guests, count } = await usersRoots(env);
+      kept = count >= (kept?.count ?? 0) ? { at: t, guests, count } : { ...kept, at: t };
+    } catch (error) {
+      console.error(`guests' roots: ${error.message}`);
+      kept = { at: t, guests: {}, count: kept?.count ?? 0 };
+    }
+    guestRootsKept.set(env, kept);
+  }
+  return Object.hasOwn(kept.guests, owner) && kept.guests[owner] === root;
+}
+
+// whether `frame`, signed by `peeked.from`, is that ask
+export async function guestAsk(env, box, frame, peeked) {
+  try {
+    if (frame.length > MOST_GUEST_FRAME || peeked.to !== box || peeked.name !== '') return false;
+    const r = new Reader(frame);
+    const head = r.bytes();
+    r.raw(64);
+    const body = r.rest();
+    const { chain } = JSON.parse(decoder.decode(body));
+    const acc = decodeAccount(Uint8Array.from(atob(chain), (c) => c.charCodeAt(0)));
+    const owner = hex(acc.owner);
+    if (!acc.links.at(-1)?.devices.includes(peeked.from)) return false;
+    if (!(await guestAt(env, owner, rootAt(acc, acc.links.length)))) return false;
+    // the signed head names its body by hash; hashed only for a guest's
+    // chain, so a stranger's frame costs little
+    if (hex(blake3(body)) !== hex(head.subarray(head.length - 32))) return false;
+    return (await accountCheck(acc, owner)) !== null && Object.hasOwn(await fleetBoxes(env, box), box);
   } catch {
     return false;
   }
@@ -3084,6 +3160,17 @@ export default {
           peeked = await peekRequest(frame);
         } catch {
           return text(403, 'not a signed request for a box of the fleet');
+        }
+        // a guest's device asks which servers it reaches: its own count and
+        // the mailbox's for guests, none while the fleet is quiet
+        if (peeked.op === OP.servers) {
+          if (quiet) return budgetRefusal(quiet.until - t, 'the fleet is quiet', quiet);
+          if (Math.abs(t - peeked.time) > SKEW) return text(403, `stale request: signed ${peeked.time}, the relay's clock ${t}`);
+          if (!(await guestAsk(env, box, frame, peeked))) return text(403, 'not a signed request for a box of the fleet');
+          const wait = relayTake(relayCountsFor(env).guests, peeked.from, scaled(env, RELAY_GUEST), t);
+          if (wait > 0) return budgetRefusal(wait, 'your relay budget is spent');
+          const headers = { [RELAYED_HEADER]: '1', [RELAY_FROM_HEADER]: peeked.from, [RELAY_CLASS_HEADER]: 'guest' };
+          return object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
         }
         // counted only once the sender is one the fleet knows: a stranger's
         // key, made up per frame, is refused and never counted

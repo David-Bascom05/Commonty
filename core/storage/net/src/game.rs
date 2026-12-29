@@ -7,7 +7,11 @@
 // signed records this box holds, and only with what its place there allows
 // (commonty-accounts-guests access): the owner and managers everything, players
 // and guests its status, its players and its mods. The server's credentials
-// go to its owner only.
+// go to its owner only. Two asks are the box's own to answer: `{"servers":{..}}`,
+// which servers a guest's device reaches (my_servers.rs), and
+// `{"guests":<record>}`, the signed record of a server's guests as the device
+// that took one off holds it: the box takes it and says which it has now, so
+// the page says "removed" by the word of the box that lets guests in.
 //
 // And the network's wake: a packet for an asleep game server's node, which
 // has no port here, asks the compute service's wake.sock to start it.
@@ -88,6 +92,8 @@ pub struct Game {
     pub socket: PathBuf,
     pub router: Arc<Router>,
     pub keeper: Arc<Keeper>,
+    /// what tells a guest's device its servers
+    pub mine: Option<Arc<crate::my_servers::MyServers>>,
 }
 
 impl Game {
@@ -121,6 +127,15 @@ impl Game {
         if (&mut s.recv).take(ASK_MAX + 1).read_to_end(&mut ask).await.is_err() {
             return;
         }
+        let own = match self.servers(&ask, &peer).await {
+            None => self.guests(&ask, &peer).await,
+            a => a,
+        };
+        if let Some(answer) = own {
+            let _ = s.send.write_all(format!("{answer}\n").as_bytes()).await;
+            let _ = s.send.shutdown().await;
+            return;
+        }
         let answer = match self.check(&ask, &peer) {
             Ok((line, place, v)) => match self.ask_service(&line).await {
                 Ok(a) => json!({"ok": shown(place, &v, a)}).to_string(),
@@ -131,6 +146,28 @@ impl Game {
         let _ = s.send.write_all(answer.as_bytes()).await;
         let _ = s.send.write_all(b"\n").await;
         let _ = s.send.shutdown().await;
+    }
+
+    // the answer to `{"servers":{..}}`, None for any other ask
+    async fn servers(&self, ask: &[u8], peer: &NodeKey) -> Option<Value> {
+        let v: Value = serde_json::from_slice(ask).ok()?;
+        let shown = v.get("servers")?.clone();
+        let (Some(m), key) = (self.mine.clone(), peer.0) else { return Some(json!({ "error": "no game servers here" })) };
+        // signatures are checked and records written
+        tokio::task::spawn_blocking(move || json!({ "ok": m.list(&key, &shown) })).await.ok()
+    }
+
+    // the answer to `{"guests":<record>}`, None for any other ask
+    async fn guests(&self, ask: &[u8], peer: &NodeKey) -> Option<Value> {
+        let v: Value = serde_json::from_slice(ask).ok()?;
+        let record = v.get("guests")?.as_str().unwrap_or_default().to_string();
+        let (Some(m), here, peer) = (self.mine.clone(), self.router.key(), *peer) else { return Some(json!({ "error": "no game servers here" })) };
+        tokio::task::spawn_blocking(move || match m.told(&here, &peer, &record) {
+            Ok(version) => json!({ "ok": { "version": version } }),
+            Err(e) => json!({ "error": e }),
+        })
+        .await
+        .ok()
     }
 
     // the ask, checked against the asker's place, as the line the compute
