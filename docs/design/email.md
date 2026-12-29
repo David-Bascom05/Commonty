@@ -149,6 +149,9 @@ appears. Replies to outside addresses are not built yet; the message says so.
   the others did. Two that send it all the same send the same ids, and it
   arrives once. An older app shows an ordinary draft; saved there unchanged it
   still goes, once.
+  Of Send with no line, a time given and a time taken back, the later choice
+  stands, on whichever device it was made: a draft that waits and is given a
+  time does not go before it, and Send ends the time.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known

@@ -481,9 +481,12 @@ struct Waits {
     /// discarded, and its Undo not passed: it does not go meanwhile
     #[serde(default)]
     held: bool,
+    /// when Send was pressed (seconds)
+    #[serde(default)]
+    at: u64,
 }
 
-fn waits_file(id: &str) -> Result<String, String> {
+pub(crate) fn waits_file(id: &str) -> Result<String, String> {
     Ok(format!("{WAITING}/{}", hex_of(id, 32)?))
 }
 
@@ -497,12 +500,20 @@ fn write_waits(d: &Device, id: &str, w: &Waits) -> Result<(), String> {
 }
 
 fn waits(d: &Device, id: &str, t: &DraftText) -> bool {
-    matches!(waits_of(d, id), Ok(Some(w)) if !w.held && w.of == content_of(t))
+    matches!(waits_of(d, id), Ok(Some(w)) if !w.held && w.of == content_of(t) && !overtaken(d, id, &w))
+}
+
+// a time given or taken back since Send was pressed, here or on another
+// device: the later choice stands
+fn overtaken(d: &Device, id: &str, w: &Waits) -> bool {
+    crate::later::chosen(d, id, &w.of).is_some_and(|at| at > w.at)
 }
 
 /// Written before it is tried, so that an app that ends meanwhile goes on
 pub(crate) fn wait(d: &Device, id: &str, of: &str) -> Result<(), String> {
-    write_waits(d, id, &Waits { of: of.into(), held: false })
+    // (another device's clock may be ahead)
+    let at = crate::records::now().max(crate::later::chosen(d, id, of).unwrap_or(0));
+    write_waits(d, id, &Waits { of: of.into(), held: false, at })
 }
 
 /// The draft kept here goes by itself from `when` on, while it says what it
@@ -515,6 +526,8 @@ pub(crate) fn send_at(d: &Device, id: &str, when: Option<u64>, confirm: &BTreeMa
     }
     if when.is_some() {
         goes(d, id)?;
+        // Send pressed before that with no line would let it go at once
+        no_note(d, id).map_err(|e| format!("this draft still waits to be sent: {e}"))?;
     }
     crate::later::send_at(d, id, &content_of(&t.text), when, confirm)
 }
@@ -541,7 +554,7 @@ pub(crate) fn goes(d: &Device, id: &str) -> Result<(), String> {
 /// Its time has come: it waits as one that Send was pressed for. Not one that
 /// says something else by now, was sent or discarded, or is held
 pub(crate) fn time_has_come(d: &Device, id: &str, of: &str) -> Result<(), String> {
-    if waits_of(d, id)?.is_some() {
+    if waits_of(d, id)?.is_some_and(|w| w.held || !overtaken(d, id, &w)) {
         return Ok(());
     }
     let all = texts(&saves(d), &name_of(id)?)?;
@@ -556,7 +569,7 @@ pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
     // one that goes by itself has a note only while it is held
     if let Some((_, when, of)) = crate::later::sends(d).into_iter().find(|s| s.0 == id) {
         if held {
-            return write_waits(d, id, &Waits { of, held });
+            return write_waits(d, id, &Waits { of, held, at: crate::records::now() });
         }
         if when > crate::records::now() {
             waits_no_more(d, id);
@@ -569,12 +582,15 @@ pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
     }
 }
 
-fn waits_no_more(d: &Device, id: &str) {
-    let Ok(file) = waits_file(id) else { return };
-    match std::fs::remove_file(d.dir.join(file)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("mail: a draft still said to wait: {e}"),
-        _ => {}
+fn no_note(d: &Device, id: &str) -> Result<(), String> {
+    match std::fs::remove_file(d.dir.join(waits_file(id)?)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
     }
+}
+
+fn waits_no_more(d: &Device, id: &str) {
+    no_note(d, id).unwrap_or_else(|e| eprintln!("mail: a draft still said to wait: {e}"));
 }
 
 /// What Send was pressed for is settled: `of` waits no more. What Send was
@@ -603,7 +619,7 @@ pub(crate) fn still_waits(d: &Device, id: &str) -> Result<Option<(DraftRef, Draf
     // the note first: one written after it is about a newer text
     let Some(w) = waits_of(d, id)?.filter(|w| !w.held) else { return Ok(None) };
     let mut all = texts(&saves(d), &name_of(id)?)?;
-    if all.len() != 1 || content_of(&all[0].0.text) != w.of {
+    if all.len() != 1 || content_of(&all[0].0.text) != w.of || overtaken(d, id, &w) {
         settled(d, id, &w.of);
         return Ok(None);
     }
