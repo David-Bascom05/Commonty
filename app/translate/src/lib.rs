@@ -361,7 +361,7 @@ impl Translate {
 
     /// Typed during a talk, or under one that was stopped: it stands among the
     /// lines at once as typed, for the other person to read, then translated
-    fn tell(self: &Arc<Self>, text: &str) -> Result<(), String> {
+    fn tell(self: &Arc<Self>, side: talk::Side, text: &str) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -377,17 +377,22 @@ impl Translate {
             if self.over.load(Ordering::SeqCst) {
                 return Err("locked".into());
             }
-            let Some(mine) = talk.mine().filter(|_| self.running() || !talk.lines.is_empty()) else {
+            let Some(mine) = talk.mine().filter(|_| self.running() || talk.with.is_some() || !talk.lines.is_empty()) else {
                 return Err("Start first.".into());
             };
-            let theirs: &Tongue = other(mine).into();
-            let number = talk.tell(text);
+            // the other one types only where nobody listens to them
+            let (to, own) = match (side, talk.with) {
+                (talk::Side::Theirs, None) => return Err("not a talk they type in".into()),
+                (talk::Side::Theirs, Some(_)) => (mine.into(), None),
+                (talk::Side::Yours, with) => (with.unwrap_or_else(|| other(mine).into()), Some(mine)),
+            };
+            let number = talk.tell(side, text);
             // they can read it as it is: an address copied in their language
-            if theirs.has(text) {
+            if to.has(text) {
                 talk.telling(number, text.into(), String::new(), None);
                 return Ok(());
             }
-            typed.set(text, Some(theirs), mine);
+            typed.set(text, Some(to), own.unwrap_or(mine));
             number
         };
         self.telling.fetch_add(1, Ordering::SeqCst);
@@ -401,6 +406,26 @@ impl Translate {
         } else {
             Err("locked".into())
         }
+    }
+
+    /// A talk begins that both type: the other one's language is `with`, which
+    /// nobody listens for
+    fn open(&self, with: &'static Tongue) -> Result<(), String> {
+        self.able()?;
+        let c = self.choices();
+        let _none_starts = lock(&self.starting);
+        let mut talk = lock(&self.talk);
+        if self.over.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        if self.running() || !talk.lines.is_empty() {
+            return Err("Close the talk first.".into());
+        }
+        if *with == *<&Tongue>::from(c.yours) {
+            return Err("Two different languages, please.".into());
+        }
+        talk.open(c.yours, with);
+        Ok(())
     }
 
     // line `number`'s pieces, while it stands
@@ -558,6 +583,9 @@ impl Translate {
         }
         if self.running() {
             return Ok(());
+        }
+        if lock(&self.talk).with.is_some() {
+            return Err("Close the talk first.".into());
         }
         // a stop still at work would close this talk's microphone
         drop(lock(&self.stopping));
@@ -737,18 +765,20 @@ impl Translate {
     // the translation of line `number` said again, to the one who reads it;
     // a call or a lecture is not talked into
     fn again(&self, number: u64) -> Result<(), String> {
-        let c = self.choices();
-        let (text, side) = {
+        let mut c = self.choices();
+        let (text, lang) = {
             let talk = lock(&self.talk);
             let line = talk.lines.iter().find(|l| l.line == number).ok_or("no such line")?;
-            (line.said.clone(), line.side)
+            // both type: there is no lecture to be quiet in
+            c.listen_only &= talk.with.is_none();
+            let lang = if line.side == Some(talk::Side::Yours) { talk.theirs() } else { None };
+            (line.said.clone(), lang.unwrap_or_else(|| c.yours.into()))
         };
         let text = zeroize::Zeroizing::new(text);
         if text.trim().is_empty() {
             return Ok(());
         }
-        let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
-        self.aloud(&c, text, lang.into())
+        self.aloud(&c, text, lang)
     }
 
     // a built-in phrase, as the person picked it: no model is needed for it
@@ -1071,6 +1101,7 @@ impl Translate {
             "running": self.running(),
             "typed": typed,
             "talk": talk.id,
+            "with": talk.with.map(|t| t.code),
             "rev": talk.rev,
             "lines": talk.since(from),
             "behind": talk.behind,
@@ -1164,7 +1195,8 @@ impl Translate {
                 lock(&self.typed).clear();
             }
             "write" => self.write(action["text"].as_str().ok_or("no text")?)?,
-            "tell" => self.tell(action["text"].as_str().ok_or("no text")?)?,
+            "open" => self.open(action["with"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
+            "tell" => self.tell(if action["side"] == "theirs" { talk::Side::Theirs } else { talk::Side::Yours }, action["text"].as_str().ok_or("no text")?)?,
             // the screen was left: a talk goes on, an idle engine does not
             "leave" => {
                 if !self.running() {

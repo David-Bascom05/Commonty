@@ -118,15 +118,18 @@ crate::talk: #[derive(Default)] pub struct Talk :: pub low: Option<(u8, Instant)
 crate::talk: #[derive(Default)] pub struct Talk :: pub noisy: bool
 crate::talk: #[derive(Default)] pub struct Talk :: pub rev: u64
 crate::talk: #[derive(Default)] pub struct Talk :: pub saved: Option<(String, u64)>
+crate::talk: #[derive(Default)] pub struct Talk :: pub with: Option<&'static Tongue>
 crate::talk: impl Talk
 crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
 crate::talk: impl Talk :: pub fn go_on(&mut self, mine: Lang)
 crate::talk: impl Talk :: pub fn mine(&self) -> Option<Lang>
+crate::talk: impl Talk :: pub fn open(&mut self, mine: Lang, with: &'static Tongue)
 crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
-crate::talk: impl Talk :: pub fn tell(&mut self, text: &str) -> u64
+crate::talk: impl Talk :: pub fn tell(&mut self, side: Side, text: &str) -> u64
 crate::talk: impl Talk :: pub fn telling(&mut self, number: u64, said: String, draft: String, back: Option<String>) -> bool
 crate::talk: impl Talk :: pub fn text(&self) -> String
+crate::talk: impl Talk :: pub fn theirs(&self) -> Option<&'static Tongue>
 crate::talk: impl Talk :: pub fn unsaved(&self) -> bool
 crate::talk: pub const MOST: usize
 crate::talk: pub fn mark(text: &str) -> u64
