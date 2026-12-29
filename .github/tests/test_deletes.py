@@ -86,6 +86,7 @@ MAY = {
         "storage has the text, or the removal, on its disk": "given",
         "the boxes have it; not known is no": "sent",
         "only the note of a save the boxes had, a day after it; no text is in it": "held",
+        "a second copy of a version storage has; what was made of it is in storage, let go, or on the disk on another version": "drop_made_of",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
