@@ -19,6 +19,8 @@
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
 
 mod audio;
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+mod clock;
 mod commit;
 #[cfg(test)]
 mod contract_test;

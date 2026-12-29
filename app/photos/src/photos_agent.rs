@@ -35,8 +35,8 @@ enum Asking {
     Open,
     // one question about more is up: every original waits on its answer
     Pending,
-    // the person said no: no more originals until the program is allowed again
-    Denied,
+    // the person said no, or nobody answered: no more originals until the program is allowed again
+    Denied { nobody: bool },
 }
 
 #[derive(Default)]
@@ -63,7 +63,8 @@ impl Originals {
         loop {
             let c = m.entry(program.to_string()).or_insert_with(|| Count { allowed: every, ..Count::default() });
             match c.state {
-                Asking::Denied => return Err("not done: you said no to more originals in the Commonty app".into()),
+                Asking::Denied { nobody: true } => return Err("not done: nobody answered about more originals in the Commonty app".into()),
+                Asking::Denied { nobody: false } => return Err("not done: you said no to more originals in the Commonty app".into()),
                 Asking::Pending => {
                     m = self.answered.wait(m).unwrap_or_else(|e| e.into_inner());
                 }
@@ -82,7 +83,8 @@ impl Originals {
                             c.allowed += every;
                             c.state = Asking::Open;
                         }
-                        Ok(false) | Err(_) => c.state = Asking::Denied,
+                        Ok(false) => c.state = Asking::Denied { nobody: false },
+                        Err(ref e) => c.state = Asking::Denied { nobody: e == commonty_agent::server::UNANSWERED },
                     }
                     self.answered.notify_all();
                     yes?;
@@ -369,6 +371,16 @@ mod tests {
         assert!(o.take("q", 3, &mut |_| Ok(true)).is_ok(), "another program has its own count");
         o.allowed("p");
         assert!(o.take("p", 3, &mut |_| Ok(true)).is_ok(), "allowed again: counted again");
+    }
+
+    #[test]
+    fn nobody_there_refuses_as_a_deny_does_and_says_so() {
+        let o = Originals::default();
+        o.take("p", 1, &mut |_| Ok(true)).unwrap();
+        let away = commonty_agent::server::UNANSWERED;
+        assert_eq!(o.take("p", 1, &mut |_| Err(away.into())).unwrap_err(), away);
+        let e = o.take("p", 1, &mut |_| Ok(true)).unwrap_err();
+        assert!(e.contains("nobody answered") && !e.contains("said no"), "{e}");
     }
 
     #[test]

@@ -103,6 +103,7 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
         let keys = Keys::generate().unwrap();
         w.u.invite(&w.david, &w.david_dev, &Speaker::public(&key(invite)), None, None).unwrap();
         let account = w.u.sign_up(&key(invite), name, keys.signer(), &key(dev), None).unwrap();
+        w.ways.lock().unwrap().push((account, key(dev)));
         w.change(json!({"do":"add", "key":hex::encode(account), "role":"member"}));
         (account, keys)
     };

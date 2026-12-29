@@ -59,6 +59,7 @@ impl Backend for StandIn {
         let mut copy = None;
         let action = match req {
             Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+            Request::PasswordsFolders { origin } => json!({ "do": "folders", "origin": origin }),
             Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
@@ -114,6 +115,10 @@ impl Backend for StandIn {
         }
         Ok(Reply::Json(v))
     }
+}
+
+fn folders() -> Value {
+    json!([{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }])
 }
 
 impl StandIn {
@@ -253,13 +258,17 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "of": fit::elsewhere(items.iter(), &page, a["password"].as_str().unwrap_or_default()) })),
             },
+            Some("folders") => match asked.site(now, &page.host) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(json!({ "folders": folders() })),
+            },
             Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
                 Ok(()) => {
                     println!("compared");
                     let mut v = fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
                     if v["state"] == "new" {
-                        v["folders"] = json!([{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }]);
+                        v["folders"] = folders();
                     }
                     Ok(v)
                 }

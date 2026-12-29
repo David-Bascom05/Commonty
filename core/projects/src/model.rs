@@ -258,6 +258,8 @@ pub struct Issue {
     pub snoozed: Option<Date>,
     pub archived: Option<String>,
     pub deleted: bool,
+    /// the team it moved to and the issue it is there
+    pub moved: Option<(String, String)>,
     pub decline_reason: Option<String>,
     pub template: Option<String>,
     /// last change to any of its fields (writer's clock)
@@ -390,6 +392,37 @@ pub struct Comment {
     pub to: Option<String>,
     /// each emoji and who gave it, by their accounts
     pub reactions: Vec<(String, Vec<String>)>,
+    /// written by somebody else, and copied by `by` with its issue: on their
+    /// word alone
+    pub copied: Option<Copied>,
+    /// its thread is settled: the account that said so
+    pub resolved: Option<String>,
+}
+
+/// Who wrote a comment that was copied: their account and their name then
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    pub by: String,
+    pub name: String,
+    /// the team they wrote it in
+    #[serde(default)]
+    pub team: String,
+}
+
+impl Copied {
+    fn head(&self) -> String {
+        format!("Copied, written by {}:\n\n", self.name)
+    }
+
+    /// The text of the copy, which says whose it is in every app
+    pub fn text(&self, words: &str) -> String {
+        self.head() + words
+    }
+
+    /// What they wrote, of a copy's text: None when it does not say it is theirs
+    pub fn words<'a>(&self, text: &'a str) -> Option<&'a str> {
+        text.strip_prefix(&self.head())
+    }
 }
 
 /// A view shared with the team: a filter, a grouping, an order and a layout

@@ -2,25 +2,24 @@
 //! Google Takeout makes with one in it (docs/design/email.md, Old mail); or
 //! straight from another mailbox (server.rs). Read here behind the window,
 //! message by message; of a file nothing is asked of anyone. A
-//! message's id is made from its bytes, so that the same one is taken once,
-//! and an import that was cut off goes on when the file is picked again.
+//! message's id is made from its bytes, so that the same one is taken once.
+//! Cut off, it goes on by itself after the next unlock (old_files.rs).
+use crate::old_files::{self, Picked, Place, Run};
 use crate::{folders, lists};
 use crate::server::{self, Mailbox, Stopped};
 use crate::mail::{last_list, message_file};
-use crate::words;
+use crate::{texts, words};
 use commonty_app_core::mbox::{self, Mbox, Old};
 use commonty_app_core::message;
 use commonty_app_device::device::Device;
+use commonty_app_device::hooks::given_back;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_mail::index::{Entry, ARCHIVED};
 use commonty_mail::summary::Checks;
 use commonty_storage::boxes::disk_space;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,9 +29,11 @@ const AT_ONCE: usize = 8 << 20;
 /// is this part of it, and at the least and the most so many
 const PART: usize = 4;
 const LEAST: usize = 200;
-const MOST: usize = 5000;
+const MOST: usize = 25_000;
 /// the texts held until then
-const TEXTS: usize = 32 << 20;
+const TEXTS: usize = 16 << 20;
+/// so much read and nothing new: how far is kept
+const FAR: u64 = 1 << 30;
 /// The disk keeps this much free: what the boxes have makes room again
 const SPARE: u64 = 1 << 30;
 
@@ -66,10 +67,21 @@ pub(crate) struct State {
 struct Bringing {
     now: State,
     stop: bool,
+    // what was cut off before this unlock was looked for
+    looked: bool,
 }
 
 impl OfSitting for Bringing {
     const APP: &'static str = "mail";
+}
+
+// the screen told, and whether the person asked it to stop
+fn heard(s: &Sitting, f: impl FnOnce(&mut State)) -> Result<(), End> {
+    let stop = s.memory(|b: &mut Bringing| {
+        f(&mut b.now);
+        b.stop
+    });
+    if stop.ok_or("locked".to_string())? { Err(End::Stopped) } else { Ok(()) }
 }
 
 fn tell(s: &Sitting, f: impl FnOnce(&mut State)) -> Result<(), String> {
@@ -91,21 +103,47 @@ pub(crate) fn start(d: &Device, files: Vec<PathBuf>) -> Result<State, String> {
     if files.is_empty() {
         return Ok(state(d));
     }
-    begin(d, State::default(), move |s, new| from_files(s, new, &files))
+    let mut files = files.into_iter().map(|f| Picked::of(f.clone()).map_err(|e| format!("{} cannot be read: {e}", old_files::file_name(&f)))).collect::<Result<Vec<_>, _>>()?;
+    old_files::in_order(&mut files);
+    begin(d, State::default(), move |new| from_files(new, Place { files, ..Place::default() }))
+}
+
+/// What a lock or the app's end cut off goes on, once a sitting
+pub(crate) fn go_on(d: &Device) {
+    let first = |s: Sitting| s.memory(|b: &mut Bringing| !std::mem::replace(&mut b.looked, true) && !b.now.running);
+    if d.this_sitting().and_then(first) != Some(true) {
+        return;
+    }
+    let place = match Place::read(d) {
+        Ok(Some(place)) => place,
+        Ok(None) => return,
+        Err(e) => return eprintln!("mail: how far old mail was read cannot be read: {e}"),
+    };
+    let c = place.count.clone();
+    let now = State { new: c.new, had: c.had, left_out: c.left_out, not_read: c.not_read, ..State::default() };
+    let begun = begin(d, now, move |new| {
+        new.count = c;
+        new.place = Some(place.clone());
+        place.there()?;
+        from_files(new, place)
+    });
+    if let Err(e) = begun {
+        eprintln!("mail: old mail does not go on now: {e}");
+    }
 }
 
 /// Begins with another mailbox
 pub(crate) fn start_from(d: &Device, at: Mailbox) -> Result<State, String> {
-    begin(d, State { from: Some(at.address.clone()), connecting: true, ..State::default() }, move |_, new| server::bring(new, &at))
+    begin(d, State { from: Some(at.address.clone()), connecting: true, ..State::default() }, move |new| server::bring(new, &at))
 }
 
-fn begin(d: &Device, now: State, work: impl FnOnce(&Sitting, &mut New) -> Result<(), End> + Send + 'static) -> Result<State, String> {
+fn begin(d: &Device, now: State, work: impl FnOnce(&mut New) -> Result<(), End> + Send + 'static) -> Result<State, String> {
     let s = d.this_sitting().ok_or("locked")?;
     s.memory(|b: &mut Bringing| {
         if b.now.running {
             return Err("Old email is being brought in already".to_string());
         }
-        *b = Bringing { now: State { running: true, ..now }, stop: false };
+        (b.now, b.stop) = (State { running: true, ..now }, false);
         Ok(())
     })
     .ok_or("locked")??;
@@ -119,6 +157,7 @@ fn begin(d: &Device, now: State, work: impl FnOnce(&Sitting, &mut New) -> Result
                 Err(e) => now.error = Some(e),
             }
         });
+        given_back();
         s.device().tell_page("mail");
     });
     if !begun {
@@ -127,52 +166,67 @@ fn begin(d: &Device, now: State, work: impl FnOnce(&Sitting, &mut New) -> Result
     Ok(state(d))
 }
 
-// what was read of the files as they lie on the disk
-struct Counted<R>(R, Arc<AtomicU64>);
-
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
-        let n = self.0.read(to)?;
-        self.1.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-fn file_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-// a folder's name out of its file's: `Takeout/Mail/Inbox.mbox`
-fn folder(name: &str) -> String {
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    name.get(..name.len().saturating_sub(5)).filter(|_| name.to_lowercase().ends_with(".mbox")).unwrap_or(name).to_string()
-}
-
-fn bring(s: &Sitting, work: impl FnOnce(&Sitting, &mut New) -> Result<(), End>) -> Result<(), String> {
-    let mut new = New::begin(s)?;
-    let done = work(s, &mut new);
+fn bring(s: &Sitting, work: impl FnOnce(&mut New) -> Result<(), End>) -> Result<(), String> {
+    let mut new = match New::begin(s) {
+        // the list is not here yet: looked at again after the next sync
+        Err(e) if e == lists::BEHIND => {
+            s.memory(|b: &mut Bringing| b.looked = false);
+            return Err(e);
+        }
+        new => new?,
+    };
+    let done = work(&mut new);
     // what was saved is listed, however it ended
     let listed = new.list();
+    // a lock or a full disk: the rest comes after the next unlock
+    let over = match &done {
+        Ok(()) => listed.is_ok(),
+        Err(End::Failed(_)) => false,
+        Err(End::Stopped | End::File(_)) => true,
+    };
+    if over && new.place.is_some() {
+        Place::done(s.device());
+    }
     match done {
         Err(End::Stopped) => {
             listed?;
             tell(s, |now| now.stopped = true)
         }
-        Err(End::Failed(e)) => Err(e),
+        Err(End::Failed(e) | End::File(e)) => Err(e),
         Ok(()) => listed,
     }
 }
 
-fn from_files(_: &Sitting, new: &mut New, files: &[PathBuf]) -> Result<(), End> {
-    let sizes = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).map_err(|e| format!("{} cannot be read: {e}", file_name(f)))).collect::<Result<Vec<_>, _>>()?;
-    let whole = sizes.iter().sum::<u64>().max(1);
-    let read = Arc::new(AtomicU64::new(0));
-    files.iter().try_for_each(|f| one_file(new, f, &read, whole))
+fn from_files(new: &mut New, from: Place) -> Result<(), End> {
+    let runs = old_files::runs(&from.files)?;
+    let whole = runs.iter().map(Run::size).sum::<u64>().max(1);
+    let mut before = 0;
+    for (n, run) in runs.iter().enumerate() {
+        let (at, gmail) = if n == from.run { (from.at, from.gmail) } else { (0, false) };
+        if n >= from.run {
+            new.place = Some(Place { files: from.files.clone(), run: n, at, gmail, ..Place::default() });
+            let percent = |at: u64| ((before + at) * 100 / whole).min(99);
+            messages(new, run, &run.folder(&runs), &percent)?;
+        }
+        before += run.size();
+    }
+    Ok(())
 }
 
 pub(crate) enum End {
     Stopped,
     Failed(String),
+    /// it is the file: beginning again would end the same way
+    File(String),
+}
+
+/// What became of the messages read
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Count {
+    pub new: usize,
+    pub had: usize,
+    pub left_out: usize,
+    pub not_read: usize,
 }
 
 impl From<String> for End {
@@ -181,60 +235,39 @@ impl From<String> for End {
     }
 }
 
-fn one_file(new: &mut New, at: &Path, read: &Arc<AtomicU64>, whole: u64) -> Result<(), End> {
-    let name = file_name(at);
-    let bad = |e: &dyn std::fmt::Display| End::Failed(format!("{name} cannot be read: {e}"));
-    let mut file = BufReader::with_capacity(1 << 20, Counted(File::open(at).map_err(|e| bad(&e))?, read.clone()));
-    let start = file.fill_buf().map_err(|e| bad(&e))?;
-    if start.starts_with(&[0x1f, 0x8b]) {
-        return Err(End::Failed(format!("{name} is packed as .tgz: unpack it and choose the .mbox file in it, or ask Google Takeout for a .zip")));
-    }
-    if !start.starts_with(b"PK") {
-        if !start.is_empty() && !mbox::is_mbox(start) {
-            return Err(End::Failed(format!("{name} is not an mbox file")));
+fn messages(new: &mut New, run: &Run, folder: &str, percent: &dyn Fn(u64) -> u64) -> Result<(), End> {
+    let Some((at, mut gmail)) = new.place.as_ref().map(|p| (p.at, p.gmail)) else { return Ok(()) };
+    let broken = |e: std::io::Error| End::File(format!("{} cannot be read to its end: {e}", run.name()));
+    let s = new.s;
+    run.read(at, &|at| heard(s, |now| now.percent = percent(at)), |from| {
+        // it was the beginning of a message
+        if at > 0 && !mbox::is_mbox(from.fill_buf().map_err(broken)?) {
+            return Err(End::File(format!("{} has changed: choose it again to bring in the rest", run.name())));
         }
-        return messages(new, file, &name, &folder(&name), &|| read.load(Ordering::Relaxed) * 100 / whole);
-    }
-    drop(file);
-    let before = read.load(Ordering::Relaxed);
-    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(at).map_err(|e| bad(&e))?)).map_err(|e| bad(&e))?;
-    let inside: Vec<String> = zip.file_names().flatten().filter(|n| n.to_lowercase().ends_with(".mbox")).map(|n| n.into_owned()).collect();
-    if inside.is_empty() {
-        return Err(End::Failed(format!("{name} holds no .mbox file")));
-    }
-    // of a zip, what lies packed in it is counted
-    let size = std::fs::metadata(at).map(|m| m.len()).map_err(|e| bad(&e))?;
-    let mut past = 0;
-    for one in inside {
-        let entry = zip.by_name(&one).map_err(|e| bad(&e))?;
-        let (packed, unpacked) = (entry.compressed_size(), entry.size().max(1));
-        let here = Arc::new(AtomicU64::new(0));
-        let from = BufReader::with_capacity(1 << 20, Counted(entry, here.clone()));
-        messages(new, from, &name, &folder(&one), &|| {
-            let of_this = (packed as f64 * here.load(Ordering::Relaxed) as f64 / unpacked as f64) as u64;
-            (before + (past + of_this).min(size)) * 100 / whole
-        })?;
-        past += packed;
-    }
-    read.store(before + size, Ordering::Relaxed);
-    Ok(())
-}
-
-fn messages(new: &mut New, from: impl BufRead, file: &str, folder: &str, percent: &dyn Fn() -> u64) -> Result<(), End> {
-    // a file that has Gmail's labels has them on every message that has any
-    let mut gmail = false;
-    for old in Mbox::new(from) {
-        let old = old.map_err(|e| End::Failed(format!("{file} cannot be read to its end: {e}")))?;
-        gmail |= old.marks.labels.is_some();
-        new.take(old, (!gmail).then_some(folder), percent)?;
-    }
-    Ok(())
+        let mut mbox = Mbox::new(from);
+        while let Some(old) = mbox.next() {
+            let old = old.map_err(broken)?;
+            if mbox.cut() && run.in_parts() {
+                return Err(End::File(format!("{} ends in the middle of a message: choose all parts together", run.name())));
+            }
+            // a file that has Gmail's labels has them on every message that has any
+            gmail |= old.marks.labels.is_some();
+            let now = at + mbox.at();
+            if let Some(p) = &mut new.place {
+                (p.at, p.gmail) = (now, gmail);
+            }
+            new.take(old, (!gmail).then_some(folder), &|| percent(now))?;
+        }
+        Ok(())
+    })
 }
 
 // What was read and is not in the list yet
 pub(crate) struct New<'a> {
     s: &'a Sitting,
-    known: HashSet<String>,
+    // every message's id that is one of ours: 16 bytes each, not its text
+    known: HashSet<[u8; 16]>,
+    all: usize,
     // to be saved: the messages' files
     files: Vec<(String, Vec<u8>)>,
     size: usize,
@@ -242,7 +275,11 @@ pub(crate) struct New<'a> {
     entries: Vec<Entry>,
     texts: BTreeMap<String, String>,
     text: usize,
-    pub(crate) count: State,
+    starts: BTreeMap<String, String>,
+    pub(crate) count: Count,
+    // how far the files are read; none: another mailbox
+    place: Option<Place>,
+    kept_at: u64,
 }
 
 impl<'a> New<'a> {
@@ -252,8 +289,9 @@ impl<'a> New<'a> {
         if behind {
             return Err(lists::BEHIND.into());
         }
-        let known = list.all().iter().map(|e| e.id.clone()).collect();
-        Ok(New { s, known, files: vec![], size: 0, entries: vec![], texts: BTreeMap::new(), text: 0, count: State::default() })
+        let all = list.all();
+        let known: HashSet<_> = all.iter().filter_map(|e| bytes(&e.id)).collect();
+        Ok(New { s, known, all: all.len(), files: vec![], size: 0, entries: vec![], texts: BTreeMap::new(), text: 0, starts: BTreeMap::new(), count: Count::default(), place: None, kept_at: 0 })
     }
 
     /// What is in the list now
@@ -275,7 +313,7 @@ impl<'a> New<'a> {
 
     /// Every message that is here or was taken
     pub(crate) fn taken(&self) -> usize {
-        self.known.len()
+        self.all
     }
 
     pub(crate) fn take(&mut self, old: Old, folder: Option<&str>, percent: &dyn Fn() -> u64) -> Result<(), End> {
@@ -284,11 +322,12 @@ impl<'a> New<'a> {
             _ if place.left_out => self.count.left_out += 1,
             Some(raw) if !raw.trim_ascii().is_empty() => {
                 let id = id_of(&raw);
-                if !self.known.insert(id.clone()) {
+                if !bytes(&id).is_some_and(|id| self.known.insert(id)) {
                     self.count.had += 1;
                 } else {
+                    self.all += 1;
                     let e = entry(id, &raw, old.received, place);
-                    let text = message::text_of(&raw);
+                    let text = message::searched(&raw);
                     self.text += text.len();
                     self.texts.insert(e.id.clone(), text);
                     self.size += raw.len();
@@ -301,23 +340,39 @@ impl<'a> New<'a> {
         if self.size >= AT_ONCE {
             self.save()?;
         }
-        if self.entries.len() >= (self.known.len() / PART).clamp(LEAST, MOST) || self.text >= TEXTS {
+        if self.text >= TEXTS {
+            self.words();
+        }
+        if self.entries.len() >= (self.all / PART).clamp(LEAST, MOST) {
             self.list()?;
         }
+        // nothing new for long: that far is that far
+        if self.entries.is_empty() && self.place.as_ref().is_some_and(|p| p.at > self.kept_at + FAR) {
+            self.keep_place();
+        }
         self.look(percent().min(99))
+    }
+
+    // the texts are kept for the search; of them only the first words wait
+    fn words(&mut self) {
+        let read = std::mem::take(&mut self.texts);
+        texts::add(self.s.device(), &read);
+        self.starts.extend(words::in_short(read.iter()));
+        self.text = 0;
+    }
+
+    fn keep_place(&mut self) {
+        let count = self.count.clone();
+        if let Some(p) = &mut self.place {
+            (p.count, self.kept_at) = (count, p.at);
+            p.keep(self.s.device());
+        }
     }
 
     // the screen told, and what the person asks for heard
     pub(crate) fn look(&self, percent: u64) -> Result<(), End> {
         let c = &self.count;
-        let stop = self.s.memory(|b: &mut Bringing| {
-            (b.now.percent, b.now.had, b.now.left_out, b.now.not_read) = (percent, c.had, c.left_out, c.not_read);
-            b.stop
-        });
-        match stop.ok_or("locked".to_string())? {
-            true => Err(End::Stopped),
-            false => Ok(()),
-        }
+        heard(self.s, |now| (now.percent, now.had, now.left_out, now.not_read) = (percent, c.had, c.left_out, c.not_read))
     }
 
     fn save(&mut self) -> Result<(), End> {
@@ -360,7 +415,7 @@ impl<'a> New<'a> {
     fn list(&mut self) -> Result<(), String> {
         if !self.files.is_empty() {
             match self.save() {
-                Err(End::Failed(e)) => return self.listed().and(Err(e)),
+                Err(End::Failed(e) | End::File(e)) => return self.listed().and(Err(e)),
                 Err(End::Stopped) | Ok(()) => {}
             }
         }
@@ -368,12 +423,12 @@ impl<'a> New<'a> {
     }
 
     fn listed(&mut self) -> Result<(), String> {
-        let mut new = std::mem::take(&mut self.entries);
-        let mut read = std::mem::take(&mut self.texts);
-        self.text = 0;
-        if new.is_empty() {
+        if self.entries.is_empty() {
             return Ok(());
         }
+        self.words();
+        let mut new = std::mem::take(&mut self.entries);
+        let mut read = std::mem::take(&mut self.starts);
         let count = new.len();
         let ids: HashSet<String> = new.iter().map(|e| e.id.clone()).collect();
         read.retain(|id, _| ids.contains(id));
@@ -389,15 +444,26 @@ impl<'a> New<'a> {
         // all at once: adding one by one walks the list for each
         lists::change(d, |index| {
             let there: HashSet<String> = index.entries.iter().map(|e| e.id.clone()).collect();
+            // (as many as there are, not twice as many)
+            index.entries.reserve_exact(new.len());
             index.entries.extend(new.into_iter().filter(|e| !there.contains(&e.id)));
             index.entries.sort_by(|x, y| (y.received, &y.id).cmp(&(x.received, &x.id)));
             Ok(())
         })?;
+        self.count.new += count;
+        self.keep_place();
         tell(self.s, |now| now.new += count)?;
         d.tell_page("mail");
-        words::seen(d, read);
+        words::begun(d, read);
+        // the list and what storage knows were copied for it
+        given_back();
         Ok(())
     }
+}
+
+// the ids made here
+fn bytes(id: &str) -> Option<[u8; 16]> {
+    hex::decode(id).ok()?.try_into().ok()
 }
 
 fn id_of(raw: &[u8]) -> String {

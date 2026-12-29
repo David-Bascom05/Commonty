@@ -113,7 +113,7 @@ impl Platform for X<'_> {
     }
 }
 
-fn run(sitting: &Sitting) {
+pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut held: Option<(String, Hotkey)> = None;
@@ -168,14 +168,6 @@ fn run(sitting: &Sitting) {
             commands.edge(sitting, &id, &mut platform, there, edge);
             continue;
         }
-        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+        dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
     }
-    // locked or turned off: a recording in the air is thrown away with its audio
-    if let Some(rec) = sitting_recorder(device) {
-        rec.cancel();
-    }
-}
-
-fn sitting_recorder(device: &Device) -> Option<Arc<Recorder>> {
-    device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten()
 }

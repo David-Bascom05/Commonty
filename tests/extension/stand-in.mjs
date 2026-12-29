@@ -34,7 +34,9 @@ export async function standIn(dir, see) {
     return a === b ? "" : a.endsWith(`.${b}`) || b.endsWith(`.${a}`) ? a : null;
   };
   const may = (a) => { const l = items.find((x) => x.id === a.id), f = l ? fit(l, a.origin) : null; return f === "" || (f && a.near === true) ? l : null; };
+  const FOLDERS = [{ id: "f1", name: "Family" }, { id: "f2", name: "House" }];
   const answers = {
+    folders: () => ({ folders: FOLDERS }),
     fits: (a) => ({ logins: items.filter((l) => fit(l, a.origin) !== null).map((l) => ({ id: l.id, name: l.name, user: l.user, near: fit(l, a.origin) || null, open: false, asks: false, code: l.code === true })).sort((x, y) => Boolean(x.near) - Boolean(y.near) || (x.name < y.name ? -1 : 1)) }),
     fill: (a) => { const l = may(a); return l && { username: l.user, password: l.password }; },
     code: (a) => may(a)?.code && { code: "287082" },
@@ -44,10 +46,15 @@ export async function standIn(dir, see) {
       return { password: `${Array.from({ length: (a.length ?? 20) - 1 }, () => of(all)).join("")}${a.symbols === false ? of(plain) : of("!#$%&*+-=?@_")}` };
     },
     used: () => ({}),
+    // whose a pasted password is, where this site has no login with it
+    elsewhere: (a) => {
+      const same = items.filter((l) => l.password === a.password), its = same.some((l) => fit(l, a.origin) !== null) ? null : same[0];
+      return { of: its ? { name: its.name, site: new URL(its.site).host } : null };
+    },
     known: (a) => {
       const mine = items.filter((l) => fit(l, a.origin) === "" && (!a.user || l.user === a.user));
       if (mine.some((l) => l.password === a.password)) return { state: "same" };
-      return mine.length ? { state: "changed", logins: mine.map(({ id, name, user }) => ({ id, name, user })) } : { state: "new", folders: [{ id: "f1", name: "Family" }, { id: "f2", name: "House" }] };
+      return mine.length ? { state: "changed", logins: mine.map(({ id, name, user }) => ({ id, name, user })) } : { state: "new", folders: FOLDERS };
     },
     keep: (a) => {
       const old = items.find((l) => l.id === a.id);
@@ -70,7 +77,7 @@ export async function standIn(dir, see) {
       await new Promise((done) => waiting.push(done));
     }
     if (!open) return no("closed", "closed");
-    if (!Object.hasOwn(answers, what)) return no("not in this stand-in");
+    if (!Object.hasOwn(answers, what)) { see(`not in this stand-in: ${what}`); return no("not in this stand-in"); }
     see(said[what]?.(m.ask) ?? [what, m.ask.origin, m.ask.id].filter(Boolean).join(" "));
     const v = answers[what](m.ask);
     return v ? { ok: v } : no("no such login for this site");
