@@ -468,6 +468,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"searchCode","q":"x"}"#,
             r#"{"do":"notifications"}"#,
             r#"{"do":"activity"}"#,
+            r#"{"do":"left"}"#,
+            r#"{"do":"left","keep":true}"#,
             r#"{"do":"notificationsRead","upto":1}"#,
             r#"{"do":"stars","show":true}"#,
             r#"{"do":"libraryUpdate","name":"a"}"#,
