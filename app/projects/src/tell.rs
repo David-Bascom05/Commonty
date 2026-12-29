@@ -12,7 +12,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 /// The issues told of as due today, by this device only
-const TOLD: &str = "told";
+const TOLD: &str = ".commonty/projects/told";
 
 #[derive(Default, PartialEq, Serialize, Deserialize)]
 struct Told {
