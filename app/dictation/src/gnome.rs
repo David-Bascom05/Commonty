@@ -162,6 +162,19 @@ impl Hold {
     }
 }
 
+/// What of GNOME's own `key` does already ("toggle fullscreen"): the person may have put it there. None: nothing.
+pub fn taken(s: &dyn Settings, key: &str) -> Option<String> {
+    // each line a schema, a name and a value
+    s.run(&["list-recursively"]).ok()?.lines().find_map(|l| {
+        let (schema, rest) = l.split_once(' ')?;
+        if !["keybindings", "media-keys", "shell.extensions"].iter().any(|k| schema.contains(k)) {
+            return None;
+        }
+        let (name, value) = rest.split_once(' ')?;
+        texts(value)?.iter().any(|b| b.eq_ignore_ascii_case(key)).then(|| format!("\u{201c}{}\u{201d}", name.trim_end_matches("-static").replace('-', " ")))
+    })
+}
+
 /// What GNOME starts: this program, as the shell would read it.
 fn command(program: &str) -> String {
     format!("'{}' {PRESS_FLAG}", program.replace('\'', "'\\''"))
@@ -190,6 +203,9 @@ fn set_up_for(s: &dyn Settings, key: &str, program: &str) -> Result<(), String> 
             let name = text(s, other, "name").unwrap_or_default();
             return Err(format!("{key} is your shortcut for \u{201c}{name}\u{201d} already. Choose another key."));
         }
+    }
+    if let Some(what) = taken(s, key) {
+        return Err(format!("{key} is GNOME's own shortcut for {what} already. Choose another key."));
     }
     // whole before it is in the list
     s.run(&["set", &at(OURS), "name", &quoted("Commonty Dictation")])?;

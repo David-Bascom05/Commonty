@@ -6,6 +6,8 @@
 //! apart from the one shortcut the desktop reports. A connection is ended by
 //! its `Closer`, so a thread waiting on it ends when the sitting does.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
@@ -13,6 +15,7 @@ use zbus::MatchRule;
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
+const SESSION: &str = "org.freedesktop.portal.Session";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
@@ -226,6 +229,8 @@ pub struct Keyboard {
     conn: Connection,
     portal: String,
     session: String,
+    /// the desktop ended the session (the person may, by its sharing sign)
+    ended: Arc<AtomicBool>,
 }
 
 /// Opens the keyboard session. The desktop asks the person; with the token it gave last time (`restore`) it
@@ -241,6 +246,14 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
     let session_token = token("rdsession")?;
     let results = ask(&conn, &portal, REMOTE, "CreateSession", &first, &(HashMap::from([("handle_token", Value::from(first.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]),))?;
     let session = session_of(&results)?;
+    let ended = Arc::new(AtomicBool::new(false));
+    let rule = MatchRule::builder().msg_type(Type::Signal).sender(portal.as_str()).map_err(failed)?.interface(SESSION).map_err(failed)?.member("Closed").map_err(failed)?.path(session.as_str()).map_err(failed)?.build();
+    let closes = MessageIterator::for_match_rule(rule, &conn, Some(1)).map_err(failed)?;
+    let (from_portal, over) = (portal.clone(), ended.clone());
+    // it ends with the session or with the connection, which the closer ends
+    std::thread::spawn(move || if closes.flatten().any(|m| from(&m, &from_portal)) {
+        over.store(true, Ordering::Relaxed);
+    });
     let sel = token("rdsel")?;
     // 1: keyboard
     let mut options = HashMap::from([("handle_token", Value::from(sel.as_str())), ("types", Value::from(1u32)), ("persist_mode", Value::from(2u32))]);
@@ -257,7 +270,7 @@ pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboar
         }
     }
     let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
-    Ok((Keyboard { conn, portal, session }, closer, next))
+    Ok((Keyboard { conn, portal, session, ended }, closer, next))
 }
 
 /// A character's keysym: itself up to 0xff, and 0x01000000 + the code point above.
@@ -269,20 +282,11 @@ impl Keyboard {
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
+        if self.ended.load(Ordering::Relaxed) {
+            return Err(Error::Failed("it closed Dictation's keyboard".into()));
+        }
         for state in [1u32, 0u32] {
             self.conn.call_method(Some(self.portal.as_str()), PATH, Some(REMOTE), "NotifyKeyboardKeysym", &(&session, HashMap::<&str, Value>::new(), keysym, state)).map_err(failed)?;
-        }
-        Ok(())
-    }
-
-    /// Types characters (each by its keysym; the Return key is 0xff0d).
-    pub fn text(&self, text: &str) -> Result<(), Error> {
-        for c in text.chars() {
-            if c == '\n' {
-                self.key(0xff0d)?;
-            } else {
-                self.key(keysym(c))?;
-            }
         }
         Ok(())
     }

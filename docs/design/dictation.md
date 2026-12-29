@@ -971,6 +971,12 @@ only their purpose is written here (GNOME 48's and KDE's were not seen: they wer
    nothing could be typed it says why. GNOME also shows its orange sharing sign, as long as the dictation lasts.
 3. F9 again, or three seconds of silence, ends; F9 held to talk ends when it is let go. Pressed while Commonty is closed or locked, a notice says so.
 
+4. While it writes, the person stays in the window and presses no keys: Settings says so beside the shortcut. A lock, or the end of the
+   session by GNOME's sharing sign, ends the typing at that key; the whole text is in the history.
+
+A key that is another shortcut, the person's own or one of GNOME's, is refused with what it does; one that they give to GNOME later is
+said beside the shortcut.
+
 The first text stood in another program 1.6 to 1.7 s after the last word of a 5 s sentence there (Whisper small, four cores, no GPU).
 
 **GNOME 48 and KDE:**

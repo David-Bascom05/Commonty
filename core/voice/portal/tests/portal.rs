@@ -2,7 +2,7 @@
 //! thread that answers as xdg-desktop-portal does (Requests with a Response
 //! signal each, the session handle as a string). The real desktops are tried
 //! on the laptop; this holds the protocol as the portal documents it.
-use commonty_voice_portal::{bind, keyboard, press, presses, register, Edge, Error, Sign};
+use commonty_voice_portal::{bind, keyboard, keysym, press, presses, register, Edge, Error, Sign};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -229,9 +229,25 @@ fn keys_are_typed_by_keysym_press_then_release_and_a_no_is_a_no() {
     let b = bus();
     let f = fake(&b.1);
     let (kb, _closer, _token) = keyboard(Some(&b.1), None).expect("a keyboard session");
-    kb.text("Hi\n你").unwrap();
+    for k in [keysym('H'), keysym('i'), 0xff0d, keysym('你')] {
+        kb.key(k).unwrap();
+    }
     let keys = f.log.lock().unwrap().keys.clone();
     assert_eq!(keys, [(72, 1), (72, 0), (105, 1), (105, 0), (0xff0d, 1), (0xff0d, 0), (0x0100_0000 + 0x4F60, 1), (0x0100_0000 + 0x4F60, 0)]);
+    // the desktop ends the session, as the person may by its sharing sign: not one key more. Another program's word is not taken
+    let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
+    let closed = |c: &Connection| c.emit_signal(None::<&str>, session.as_str(), "org.freedesktop.portal.Session", "Closed", &(HashMap::<&str, Value>::new(),)).unwrap();
+    let other = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    closed(&other);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    kb.key(65).unwrap();
+    closed(&f.conn);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while kb.key(65).is_ok() {
+        assert!(std::time::Instant::now() < end, "it types on");
+    }
+    let typed = f.log.lock().unwrap().keys.len();
+    assert!(kb.key(65).is_err() && f.log.lock().unwrap().keys.len() == typed);
     // the person said no to the keyboard
     f.log.lock().unwrap().decline_next_start = true;
     assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined));

@@ -36,6 +36,7 @@ impl Settings for Fake {
                 self.0.borrow_mut().retain(|(of, _), _| of != s);
                 Ok(String::new())
             }
+            ["list-recursively"] => Ok(self.0.borrow().iter().map(|((s, k), v)| format!("{s} {k} {v}\n")).collect()),
             _ => Err("not a call".into()),
         }
     }
@@ -164,4 +165,20 @@ fn the_repeat_of_the_persons_own_setting_is_known() {
     assert_eq!(repeats_after(&f), Duration::from_millis(500));
     f.put("org.gnome.desktop.peripherals.keyboard", "delay", "uint32 250");
     assert_eq!(repeats_after(&f), Duration::from_millis(250));
+}
+
+#[test]
+fn a_key_that_gnome_itself_uses_is_refused_with_what_it_does() {
+    let f = Fake::with("@as []", &[]);
+    f.put("org.gnome.desktop.wm.keybindings", "begin-move", "['<Alt>F7']");
+    f.put("org.gnome.desktop.wm.keybindings", "toggle-fullscreen", "['<Super>f', 'F9']");
+    f.put("org.gnome.desktop.interface", "font", "'F7'");
+    f.put(KEYS_OF, "volume-step", "5");
+    let said = set_up_for(&f, "F9", "/opt/c").unwrap_err();
+    assert!(said.contains("toggle fullscreen") && key(&f).is_none(), "{said}");
+    assert_eq!(taken(&f, "F7"), None, "with Alt it is another shortcut, and a font is none");
+    set_up_for(&f, "F7", "/opt/c").unwrap();
+    // put there later, in GNOME's settings
+    f.put(KEYS_OF, "calculator-static", "['f7']");
+    assert_eq!(taken(&f, "F7").as_deref(), Some("\u{201c}calculator\u{201d}"));
 }

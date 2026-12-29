@@ -11,7 +11,6 @@ crate: impl Drop for Closer
 crate: impl Drop for Sign
 crate: impl Keyboard
 crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
-crate: impl Keyboard :: pub fn text(&self, text: &str) -> Result<(), Error>
 crate: impl Presses
 crate: impl Presses :: pub fn wait(&mut self) -> bool
 crate: impl Shortcut

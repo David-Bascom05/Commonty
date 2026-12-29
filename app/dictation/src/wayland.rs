@@ -13,7 +13,7 @@ use commonty_voice::dictator::{Dictator, Edge as DEdge, TypeError};
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::{bind, keyboard, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
+use commonty_voice_portal::{bind, keyboard, keysym, presses, register, Closer, Edge, Error as PortalError, Keyboard, Sign};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -41,23 +41,42 @@ pub fn start_hotkey(device: &Device) {
     shortcut(device, run);
 }
 
-fn type_with(kb: &Keyboard, text: &str) -> Result<(), String> {
-    for a in typing::plan(text, Mode::Code) {
-        match a {
-            Action::Text(t) => kb.text(&t).map_err(|e| e.to_string())?,
-            Action::Return => kb.key(0xff0d).map_err(|e| e.to_string())?,
+/// Why a text was not written to its end.
+#[derive(Debug, PartialEq)]
+enum Stopped {
+    /// locked, or Dictation turned off
+    Locked,
+    Desktop(String),
+}
+
+impl Stopped {
+    fn told(self) -> TypeError {
+        TypeError::Refused(match self {
+            Stopped::Locked => "Commonty was locked, or Dictation turned off, so no more was typed: what you said is in your history.".to_string(),
+            Stopped::Desktop(e) => format!("Your desktop stopped the typing: {e}. What you said is in your history."),
+        })
+    }
+}
+
+/// Presses the keys one after the other. `still` is asked before each: a long text takes seconds, and a lock ends it where it is.
+fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), String>) -> Result<(), Stopped> {
+    for k in keys {
+        if !still() {
+            return Err(Stopped::Locked);
         }
+        press(*k).map_err(Stopped::Desktop)?;
     }
     Ok(())
 }
 
 /// The portal as the dictator's platform: no app name (a Wayland desktop does not say), and the keyboard
 /// session already open (or the reason it is not).
-struct Portal {
+struct Portal<'a> {
+    sitting: &'a Sitting,
     keyboard: Result<Keyboard, String>,
 }
 
-impl Platform for Portal {
+impl Platform for Portal<'_> {
     fn active_app(&mut self) -> Option<String> {
         None
     }
@@ -73,9 +92,15 @@ impl Platform for Portal {
 
     fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
         let kb = self.keyboard.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
-        type_with(kb, text).map_err(|e| {
-            self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {e}. Restart Commonty to be asked again."));
-            TypeError::Refused(format!("What you said is in your history, but could not be typed: {e}"))
+        let keys: Vec<i32> = typing::plan(text, Mode::Code).into_iter().flat_map(|a| match a {
+            Action::Text(t) => t.chars().map(|c| if c == '\n' { 0xff0d } else { keysym(c) }).collect(),
+            Action::Return => vec![0xff0d],
+        }).collect();
+        press_all(&keys, &|| working(self.sitting), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(|e| {
+            if let Stopped::Desktop(why) = &e {
+                self.keyboard = Err(format!("The desktop ended Dictation's keyboard session: {why}. Restart Commonty to be asked again."));
+            }
+            e.told()
         })
     }
 
@@ -146,11 +171,11 @@ const HELD_KEY: &str = "In GNOME's settings the shortcut has Ctrl, Alt, Shift or
 
 /// The portal's keyboard after a press of one key alone, on a GNOME that drops what its keyboard map has no key for. It is open only
 /// during a dictation: all that time GNOME shows its orange sign that the screen is shared.
-struct Alone(Result<(Keyboard, Closer), String>);
+struct Alone<'a>(&'a Sitting, Result<(Keyboard, Closer), String>);
 
 const NOT_OPEN: &str = "The desktop's keyboard is not open, so nothing was typed: what you said is in your history.";
 
-impl Platform for Alone {
+impl Platform for Alone<'_> {
     fn active_app(&mut self) -> Option<String> {
         None
     }
@@ -166,7 +191,7 @@ impl Platform for Alone {
 
     fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
         let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
-        let (kb, _) = self.0.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
+        let (kb, _) = self.1.as_ref().map_err(|why| TypeError::Refused(why.clone()))?;
         // changed in GNOME's own settings meanwhile
         if !gnome::key(&Gsettings).is_some_and(|k| gnome::alone(&k)) {
             return Err(TypeError::Refused(HELD_KEY.into()));
@@ -182,12 +207,7 @@ impl Platform for Alone {
                 Action::Return => keys.push(0xff0d),
             }
         }
-        for k in keys {
-            if let Err(e) = kb.key(k) {
-                return Err(refused(&format!("Your desktop stopped the typing: {e}.")));
-            }
-        }
-        Ok(())
+        press_all(&keys, &|| working(self.0), &mut |k| kb.key(k).map_err(|e| e.to_string())).map_err(Stopped::told)
     }
 
     fn paste_text(&mut self, _text: &str) -> Result<(), String> {
@@ -226,9 +246,11 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         // asked now, not in the middle of the first dictation
         let keyboard = if gnome::alone(&key) { may_type(sitting, id, ASKING) } else { Err(HELD_KEY.to_string()) };
-        hotkey_state(device, match &keyboard {
-            Ok(_) => "on",
-            Err(why) => why.as_str(),
+        let also = gnome::taken(&Gsettings, &key).map(|what| format!("{key} is GNOME's own shortcut for {what} too. Remove it here and choose another key."));
+        hotkey_state(device, match (&keyboard, &also) {
+            (Err(why), _) => why.as_str(),
+            (_, Some(also)) => also.as_str(),
+            _ => "on",
         });
         // a no is not asked again
         let may = keyboard.is_ok();
@@ -236,7 +258,7 @@ fn own_key(sitting: &Sitting, id: &str) {
         let mut show = |title: &str, body: &str, stays: bool| if let Some(s) = &mut sign {
             if title.is_empty() { s.hide() } else { s.show(title, body, stays) }
         };
-        let mut platform = Alone(keyboard.and(Err(NOT_OPEN.into())));
+        let mut platform = Alone(sitting, keyboard.and(Err(NOT_OPEN.into())));
         let mut dictator = Dictator::default();
         let mut listening = false;
         let mut hold = Hold::new(gnome::repeats_after(&Gsettings));
@@ -266,7 +288,7 @@ fn own_key(sitting: &Sitting, id: &str) {
                     if listening && run.is_none() {
                         listening = false;
                         if may {
-                            platform.0 = Err(NOT_OPEN.into());
+                            platform.1 = Err(NOT_OPEN.into());
                         }
                         show("", "", false);
                     }
@@ -293,8 +315,8 @@ fn own_key(sitting: &Sitting, id: &str) {
                 }
                 None => show("", "", false),
             }
-            if may && listening != platform.0.is_ok() {
-                platform.0 = if listening { may_type(sitting, id, "on") } else { Err(NOT_OPEN.into()) };
+            if may && listening != platform.1.is_ok() {
+                platform.1 = if listening { may_type(sitting, id, "on") } else { Err(NOT_OPEN.into()) };
             }
             // pressed while it wrote: nothing listened then
             if !listening {
@@ -351,7 +373,7 @@ fn run(sitting: &Sitting) {
             Ok(_) => "on",
             Err(why) => why.as_str(),
         });
-        let mut platform = Portal { keyboard };
+        let mut platform = Portal { sitting, keyboard };
         let mut dictator = Dictator::default();
         while let Some(edge) = shortcut.wait() {
             if !working(sitting) {
@@ -377,7 +399,7 @@ fn run(sitting: &Sitting) {
 
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_refused, trigger, typing_refused};
+    use super::{press_all, shortcut_refused, trigger, typing_refused, Stopped};
     use commonty_voice_portal::Error;
 
     #[test]
@@ -386,6 +408,25 @@ mod tests {
         assert_eq!(trigger("Super+F9"), "SUPER+f9");
         assert_eq!(trigger("Fn"), "fn");
         assert_eq!(trigger(""), "");
+    }
+
+    #[test]
+    fn a_lock_or_the_desktop_ends_the_typing_at_that_key() {
+        let keys: Vec<i32> = (0..20_000).collect();
+        let typed = std::cell::RefCell::new(vec![]);
+        let mut press = |k| {
+            typed.borrow_mut().push(k);
+            Ok(())
+        };
+        assert_eq!(press_all(&keys, &|| typed.borrow().len() < 7, &mut press), Err(Stopped::Locked));
+        assert_eq!(typed.borrow().len(), 7, "locked in the middle: not one key more");
+        let mut n = 0;
+        let ended = press_all(&keys, &|| true, &mut |_| {
+            n += 1;
+            if n == 3 { Err("the session was closed".into()) } else { Ok(()) }
+        });
+        assert_eq!((ended, n), (Err(Stopped::Desktop("the session was closed".into())), 3));
+        assert_eq!(press_all(&keys, &|| true, &mut |_| Ok(())), Ok(()));
     }
 
     #[test]

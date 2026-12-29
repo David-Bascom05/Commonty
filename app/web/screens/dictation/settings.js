@@ -53,7 +53,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     };
     if (own.key) {
       const remove = el("c-button", { label: "Remove", size: "small", variant: "secondary", onclick: () => change(remove, { do: "dropShortcut" }) });
-      ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop", end: remove }));
+      ownRow.replaceChildren(el("c-row", { icon: "key", title: `Shortcut: ${name(own.key)}`, meta: "Hold to talk. Or press to start, and press again or stop talking for three seconds to stop. Stay in the window and press no keys until it has written", end: remove }));
       return;
     }
     const pick = el("c-select", { bare: true, size: "small", label: "Key", value: own.keys[0], options: own.keys.map((k) => ({ value: k, label: name(k) })) });
