@@ -6,6 +6,10 @@
 # - A dispatch without a base, the complete run a release needs, asks for all.
 # - A run for main (a push, the daily run, the queue's dispatch after a merge)
 #   tests nothing: mode=cache, it builds what later runs restore.
+# - One started by hand for ONLY one system plans its jobs, passed before or
+#   not, and its title keeps it from passing anything itself.
+# - The Mac's run of main's newest tip (ONLY=mac, started after every merge)
+#   tests the Mac: a queued change does only when it alters code for one.
 # Then one rule leaves out what already passed: a job does not run when it
 # passed, in a run of this repository, on a commit that differs from this one
 # in nothing the job reads. GitHub's own record of the runs says so, nothing is
@@ -19,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 
 import units
@@ -28,6 +33,9 @@ ROOT = units.ROOT
 # how far back a pass counts: the toolchains and the runners move on
 DAYS, RUNS = 7, 100
 COMMIT = re.compile(r"[0-9a-f]{40}")
+# the step that ran a VM test, as vm-plan.py names it: the test, its part, the
+# hash of its machines
+STEP = re.compile(r"([a-z0-9-]+(?: \([\w-]+\))?) ([a-z0-9]{32})")
 
 # what decides what runs: a pass from before a change here counts for nothing,
 # but a VM test's, which its machines' hash decides
@@ -48,13 +56,15 @@ def closure(names):
 
 RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
-STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"]
+STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
+           "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
 # what Windows and the Macs test
-DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-loopback", "commonty-passwords"))
+DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
-EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core"]
+EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core",
+             "core/records/rules"]
 
 # what each job that runs whole or not at all reads, by workflow and job name
 JOBS = {
@@ -112,16 +122,18 @@ AREAS = {
 IMAGE = "ci-vm-ubuntu-full"
 IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", "tests/ci/ci-vm-ubuntu-full.nix"]
 # half an hour and more each: the queue starts one only when its own files
-# change, the complete run always. Longest first, as every run starts them
+# change, the complete run always
 LONG = ["storage-mixed", "releases-restart", "releases-switch"]
-NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
-        "storage-boxes"]
 # code for one desktop system: Windows and a Mac test a queued change that
 # touches a file with some, or what every system's build is made from. The
 # complete run tests every change on all of them
 DESKTOP_CFG = re.compile(r"""\bcfg!?\s*\([^\n]*?(\bwindows\b|\bunix\b|target_os\s*=\s*"(linux|macos|windows)"
                          |\btarget_(family|vendor|env|arch|pointer_width|endian)\b)
                          |\bos::(unix|linux|windows|macos|fd)\b|\b(libc|windows_sys|windows|objc2)::""", re.VERBOSE)
+
+# code for a Mac: its items say so, or leave out both other systems
+MAC_CODE = re.compile(r"""["']macos["']|\btarget_vendor\s*=\s*"apple"|\bos::macos\b|\b(objc2|security_framework|core_foundation)\w*::
+                      |\bnot\(\s*any\((?=[^)]*\bwindows\b)(?=[^)]*"linux")[^)]*\)""", re.VERBOSE)
 
 
 def needs(files, prefixes):
@@ -184,8 +196,8 @@ class Run:
         by_hand = re.fullmatch(r"vm by hand ([a-z0-9-]+)", r["display_title"]) if workflow == "vm" else None
         self.only = by_hand and by_hand[1]
         # any other run that counts is named for its workflow alone, or with the
-        # commit it is measured against
-        self.counts = by_hand is not None or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
+        # commit it is measured against; main's Mac passes the one job it runs
+        self.counts = by_hand is not None or (workflow, r["display_title"]) == ("app", MAC) or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -193,15 +205,17 @@ class Run:
     def jobs(self):
         return gh(f"actions/runs/{self.id}/jobs?per_page=100", "jobs")
 
+    @functools.cached_property
+    def vm_tests(self):
+        """What its VM tests' steps say: name -> (the hash of its machines, whether it passed)"""
+        steps = [(STEP.fullmatch(s["name"]), s["conclusion"]) for j in self.jobs for s in j.get("steps") or []]
+        return {m[1]: (m[2], ended == "success") for m, ended in steps if m and ended in ("success", "failure")}
+
     def said(self, job):
         """True, False, or None when it did not run: a matrix by its id, or one of its jobs by its name"""
         ran = [j for j in self.jobs if (j["name"] == job or j["name"].startswith(f"{job} (")) and j["conclusion"] != "skipped"]
         ended = {j["conclusion"] for j in ran}
-        if ended & {"failure", "timed_out"}:
-            return False
-        # a VM test left out for its machines ends well without its step
-        left_out = any(s["name"] == "The test" and s["conclusion"] == "skipped" for j in ran for s in j.get("steps") or [])
-        return True if ended == {"success"} and not left_out else None
+        return False if ended & {"failure", "timed_out"} else True if ended == {"success"} else None
 
 
 class History:
@@ -219,8 +233,6 @@ class History:
     def last(self, job, reads, tested=lambda run: True, decides=PLAN):
         """The newest run that says how this job ends on what it reads now, and what it said"""
         for run in self.runs:
-            if run.only and job != f"vm ({run.only})":
-                continue
             # git's answer first: it costs nothing, GitHub's a call a run
             differ = between(run.sha, self.head)
             if differ is None or needs(differ, [*reads, *decides]):
@@ -229,6 +241,20 @@ class History:
             if said is not None and tested(run):
                 return run, said
         return None, False
+
+    def vm_tests(self):
+        """The runs whose VM tests ran as they would now, the newest first"""
+        some = [r for r in self.runs if (d := between(r.sha, self.head)) is not None and not needs(d, VM_JOB)]
+        # a call a run, a few at a time (no concurrent.futures: queue.py is ours here)
+        def read(mine):
+            for r in mine:
+                r.vm_tests
+        readers = [threading.Thread(target=read, args=(some[n::8],)) for n in range(8)]
+        for t in readers:
+            t.start()
+        for t in readers:
+            t.join()
+        return some
 
     def passed(self, job, reads, tested=lambda run: True):
         return self.last(job, reads, tested)[1]
@@ -313,7 +339,7 @@ def units_of(base, head):
 STARTED = ["app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/tauri.conf.json", "app/tauri/capabilities", "app/tauri/icons"]
 
 
-def for_one_system(f, base, head):
+def for_one_system(f, base, head, code=DESKTOP_CFG):
     """Whether what a change alters in a Rust file, by its top-level items, has code for one desktop system"""
     def of(commit):
         out = [""]
@@ -324,7 +350,7 @@ def for_one_system(f, base, head):
             out[-1] += "\n" + line
         return out
     was, now = of(base), of(head)
-    return any(DESKTOP_CFG.search(i) for i in [i for i in was if i not in now] + [i for i in now if i not in was])
+    return any(code.search(i) for i in [i for i in was if i not in now] + [i for i in now if i not in was])
 
 
 def platform_change(files, base, head):
@@ -343,6 +369,25 @@ def platform_change(files, base, head):
     return False
 
 
+def mac_change(files, base, head):
+    """Whether a change alters code only a Mac runs"""
+    crates = [d for n in DESKTOP for d in units.reads(DIRS[n], DEPS)]
+
+    def tables(commit, f):
+        """A manifest's tables for a Mac"""
+        text = git("show", f"{commit}:{f}") or ""
+        return [t for t in re.split(r"(?m)^(?=\[)", text) if MAC_CODE.search(t.partition("\n")[0])]
+    for f in files:
+        # the walk too: it runs on Linux, and the Mac's clippy reads it
+        if not needs([f], crates):
+            continue
+        if f.endswith("/Cargo.toml") and tables(base, f) != tables(head, f):
+            return True
+        if f.endswith(".rs") and (re.search(r"(^|[/_])mac(os)?[_.][^/]*$", f) or for_one_system(f, base, head, MAC_CODE)):
+            return True
+    return False
+
+
 def desktop_units(plan):
     """What Windows and the Macs test: the desktop units a change touches, or
     all of them; units started only for their audits never stand in for those"""
@@ -351,25 +396,40 @@ def desktop_units(plan):
     return some + [n for n in audits if n in DESKTOP and n not in some]
 
 
-def app(base, head, mode, event):
+# the jobs a run by hand for one system plans (app.yml, `only`), and what the
+# others' say when they have nothing to do
+ONLY = {"windows": {"platforms", "lint"}, "linux": {"linux", "app_build", "walk"}, "android": {"android"}}
+# and main's own for its Mac, by its title
+MAC = "app the Mac on main"
+NOTHING = {"linux": "", "app_build": False, "walk": "[]", "platforms": "[]", "lint": "", "android": False}
+
+
+def vouches(run, what, name):
+    """Whether another run tested a unit: a complete run every one, a queue run its plan's"""
+    if run.base and (not COMMIT.fullmatch(run.base) or between(run.base, run.sha) is None):
+        return False
+    return name in units_of(run.base, run.sha)[what]
+
+
+def app(base, head, mode, event, only=""):
     out = {}
     linux = sorted(set(NAMES.values()) - set(STORAGE))
     systems = ["windows-latest", "macos-latest", "macos-15-intel"]
     if mode == "cache":
-        # after a merge no Mac, the scarce machines: the daily run builds theirs
-        systems = systems[1:] if event == "schedule" else systems[:1]
+        # the Mac's own run of main's tip keeps its build; the Intel one, which
+        # only a complete run tests, has a daily one
+        systems = systems[2:] if event == "schedule" else systems[:1]
         return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
+    if only == "mac":
+        some = [n for n in DESKTOP if not past.passed(f"platforms ({systems[1]})", units.reads(DIRS[n], DEPS) + APP, lambda run: vouches(run, "desktop", n))]
+        return NOTHING | {"platforms": json.dumps([{"os": systems[1], "units": " ".join(some)}] if some else [])}
+    if only:
+        past.runs = []  # asked for by name: it runs, whatever passed
     files, plan = asked(base, head), units_of(base, head)
-    # the units another run tested: a complete run every one, a queue run its plan's
-    def held(run, what, name):
-        if run.base and (not COMMIT.fullmatch(run.base) or between(run.base, run.sha) is None):
-            return False
-        return name in units_of(run.base, run.sha)[what]
-
     def left(job, names, what="desktop"):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, what, n))]
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: vouches(run, what, n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux], "units")
     # the window and the commands, which the app's and Git's tests run
@@ -377,18 +437,25 @@ def app(base, head, mode, event):
     out["linux"] = " ".join(out["linux"])
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
-                if not past.passed("walk", window, lambda run: held(run, "sections", s))]
+                if not past.passed("walk", window, lambda run: vouches(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
     some = plan["desktop"]
     if files is not None:
-        # the two Macs share their code: the Intel one tests a complete run
-        systems = systems[:2] if plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
+        # a Mac only for a Mac's code: main's own run tests the rest. The two
+        # share their code, so the Intel one tests a complete run
+        mac = "platforms" in plan["jobs"] or APP_YML in plan["files"] or mac_change(plan["files"], base, head)
+        other = mac or only or "platforms-lint" in plan["jobs"] or platform_change(plan["files"], base, head)
+        systems = systems[:2] if mac else systems[:1] if other else []
     jobs = [{"os": s, "units": " ".join(left(f"platforms ({s})", some))} for s in systems]
     out["platforms"] = json.dumps([j for j in jobs if j["units"]])
     out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""
+    if only == "windows":
+        out["platforms"] = json.dumps([j for j in jobs if j["os"] == "windows-latest"])
     reads = JOBS["app"]["android"]
     # no page can change what clippy says
     out["android"] = (files is None or "android" in plan["jobs"] or needs([f for f in plan["files"] if not needs([f], NOTES + units.PAGES)], reads)) and not past.passed("android", reads)
+    if only:
+        out = NOTHING | {k: v for k, v in out.items() if k in ONLY[only]} | ({"android": True} if only == "android" else {})
     return out
 
 
@@ -409,28 +476,33 @@ def boxes():
     """The crates a box or a VM test's machine is built from, and what their Nix files read"""
     def under(d):
         return [os.path.relpath(os.path.join(at, f), ROOT) for at, _, fs in os.walk(os.path.join(ROOT, d)) for f in fs]
-    todo = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
-    read, text = set(), []
-    while todo:
-        f = os.path.normpath(todo.pop())
+    names, deps = units.graph(("dependencies", "build-dependencies"))
+    read, crates = set(), set()
+    # a package of the flake's, asked for by its name there, may hold more
+    # crates than are named where it is used
+    with open(os.path.join(ROOT, "flake.nix")) as t:
+        packages = re.findall(r"(?m)^ *([\w-]+) = [^\n]*callPackage (\./[\w./-]+)", t.read())
+    files = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
+    while files:
+        f = os.path.normpath(files.pop())
         f = os.path.join(f, "default.nix") if os.path.isfile(os.path.join(ROOT, f, "default.nix")) else f
         # Cargo.nix names every crate there is
         if f in read or f in SHARED or f.startswith(".."):
             continue
         read.add(f)
-        if f.endswith(".nix") and os.path.isfile(os.path.join(ROOT, f)):
-            with open(os.path.join(ROOT, f)) as t:
-                nix = re.sub(r"(?m)#.*$", "", t.read())
-            text.append(nix)
-            todo += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
-    names, deps = units.graph(("dependencies", "build-dependencies"))
-    named = {n for t in text for n in re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", t)}
-    todo, crates = [d for d, n in names.items() if n in named], set()
-    while todo:
-        d = todo.pop()
-        if d not in crates:
-            crates.add(d)
-            todo += deps[d]
+        if not f.endswith(".nix") or not os.path.isfile(os.path.join(ROOT, f)):
+            continue
+        with open(os.path.join(ROOT, f)) as t:
+            nix = re.sub(r"(?m)#.*$", "", t.read())
+        files += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
+        files += [p for name, p in packages if re.search(rf"\.{name}(?![\w-])", nix)]
+        named = {*re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", nix)}
+        todo = [d for d, n in names.items() if n in named]
+        while todo:
+            d = todo.pop()
+            if d not in crates:
+                crates.add(d)
+                todo += deps[d]
     return crates, read, deps
 
 
@@ -535,9 +607,27 @@ def unplaced(f):
     return {a for p in hits if p for a in AREAS[p]} or None
 
 
+def unread(files):
+    """Those no VM test's machine is made from. A test is worked out in a tree
+    without them (vm-plan.py), so one that is read after all fails there"""
+    crates, read, _ = boxes()
+    site = [f"app/{p}" for p in re.findall(r"\$\{\./([^}]+)\}", open(os.path.join(ROOT, "app/git-site.nix")).read())]
+
+    def out(f):
+        if needs([f], VM_JOB + ["*Cargo.toml", "*.nix"]):
+            return False
+        if needs([f], ["docs", "proofs", ".github"]):
+            return True
+        if needs([f], [*site, *read]):
+            return False
+        unit = units.unit_of(f, DIRS.values())
+        return unit not in crates if unit else f.startswith("app/")
+    return [f for f in files if out(f)]
+
+
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps(jobs_of([{"check": os.environ["ONLY"], "same": []}], tests()))}
+        return {"vm": json.dumps([{**t, "same": [], "passed": []} for t in parts_of([os.environ["ONLY"]], tests())])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
@@ -554,43 +644,43 @@ def vm(base, head):
         own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []
-    first = [IMAGE] + LONG + NEXT
-    out = []
-    for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
-        # the plan does not decide whether an earlier pass is this test's: that
-        # its machines have the same hash does, evaluated in its job
-        run, said = past.last(f"vm ({n})", VM_JOB, decides=[])
-        since = between(run.sha, head) if said else []
-        if said and not needs(since, PLAN) and not [f for f in since if not needs([f], NOTES + [".github"])]:
-            continue
-        # not run where the test's machines are the same (vm-plan.py): before
-        # the change, and where it passed
-        same = [base] if base and not needs(files, VM_JOB) else []
-        out.append({"check": n, "same": same + ([run.sha] if said else [])})
-    return {"vm": json.dumps(jobs_of(out, all_tests))}
+    runs, out = past.vm_tests(), []
+    for t in parts_of(sorted(names), all_tests):
+        said = [(r, *r.vm_tests[t["name"]]) for r in runs if r.only in (None, t["check"]) and t["name"] in r.vm_tests]
+        if said and said[0][2]:
+            since = between(said[0][0].sha, head)
+            if not {f for f in since if not needs([f], NOTES)} - {*unread(since)}:
+                continue
+        # else its machines decide (vm-plan.py): where they have a hash whose
+        # newest result is a pass, or are those from before the change
+        newest = {}
+        for _, machines, passed in said:
+            newest.setdefault(machines, passed)
+        out.append({**t, "same": [base] if base and not needs(files, VM_JOB) else [], "passed": [m for m, passed in newest.items() if passed]})
+    return {"vm": json.dumps(out)}
 
 
-def jobs_of(asked, folders):
-    """A job a test, or one a part where its .nix lists `parts`"""
+def parts_of(names, folders):
+    """What runs by itself: a test, or a part of one whose .nix lists `parts`"""
     out = []
-    for t in asked:
-        name, text = t["check"], ""
+    for name in names:
+        text = ""
         with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
             text = f.read()
         parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
-        out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
+        out += [{"name": f"{name} ({p})" if p else name, "check": name, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
     return out
 
 
-def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1"):
+def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1", only=""):
     if base and not COMMIT.fullmatch(base):
         sys.exit(f"::error::base must be a full commit id, not {base}")
     main = ref == "refs/heads/main"
-    mode = "cache" if main and (event != "workflow_dispatch" or base) else "test"
+    mode = "cache" if main and (event != "workflow_dispatch" or base) and not only else "test"
     if base and mode == "test" and between(base, head) is None:
         sys.exit(f"::error::no commit {base} to compare with")
     if workflow == "app":
-        out = app(base, head, mode, event)
+        out = app(base, head, mode, event, only)
     elif mode == "cache":
         out = {job.replace("-", "_"): True for job in JOBS[workflow]}
     else:
@@ -604,7 +694,7 @@ def main():
     if sys.argv[1] == "steps":
         out = {k: str(v).lower() for k, v in steps(base, head).items()}
     else:
-        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
+        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env.get("ONLY", "") if sys.argv[1] == "app" else "")
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
     print(lines, end="")
     with open(env["GITHUB_OUTPUT"], "a") as f:

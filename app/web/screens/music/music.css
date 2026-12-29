@@ -125,6 +125,9 @@
 .mu-table td b, .mu-table td small { display: block; }
 .mu-table tbody tr { cursor: pointer; border-radius: 6px; }
 .mu-table tbody tr:hover { background: var(--mu-lift); }
+.mu-table tbody .mu-rest, .mu-table tbody .mu-rest:hover { background: none; cursor: default; }
+.mu-table .mu-rest td { padding: 0; }
+.mu-main:focus { outline: none; }
 .mu-table tr.now td b { color: var(--mu-amber); }
 .mu-table tr.now .n { color: var(--mu-amber); }
 
@@ -341,3 +344,10 @@ button.mu-hubcover { cursor: pointer; }
 /* the kit's round buttons, on Music's dark */
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
+/* its settings: other music apps (settings.js) */
+.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:hover { text-decoration: underline; }
+.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
+.sub-box { display: grid; gap: var(--s4); }

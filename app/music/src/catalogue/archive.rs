@@ -21,6 +21,8 @@ const ASKED: usize = 150;
 const ASKED_NEW: usize = 600;
 const MOST_ROW: usize = 40;
 const MOST_FOUND: usize = 25;
+/// Letters in a word that may have two of them wrong, as the suggestions count it.
+const LONG: usize = 7;
 const MOST_SONGS: usize = 300;
 const DAY: u64 = 86_400;
 
@@ -198,16 +200,21 @@ impl Catalogue for Archive {
         let words = plain(words);
         let list: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).take(8).collect();
         if list.is_empty() { return Ok(Vec::new()); }
-        let of: String = list.iter().enumerate().map(|(i, w)| {
+        // a word of four letters or more may have one wrong
+        let of = |wrong: usize| -> String { list.iter().enumerate().map(|(i, w)| {
             let w: String = w.chars().take(40).collect();
             let mut any = w.clone();
             if i + 1 == list.len() { any.push_str(&format!(" OR {w}*")); }
-            if w.chars().count() >= 4 { any.push_str(&format!(" OR {w}~1")); }
+            let long = w.chars().count();
+            if long >= 4 { any.push_str(&format!(" OR {w}~{}", if long >= LONG { wrong } else { 1 })); }
             format!(" AND (title:({any}) OR creator:({any}))")
-        }).collect();
+        }).collect() };
         // no date is needed to put these in order: how well they match does (`fits`), then the plays
-        let mut hits: Vec<(u32, Doc)> = self.docs(ask.get(&self.address(&of, "downloads desc", 50), super::MOST_ANSWER)?, 0)?.into_iter()
-            .map(|d| (super::suggest::fits(&words, &d.found.title, &d.found.by), d)).collect();
+        let find = |wrong| -> Result<Vec<Doc>, Trouble> { self.docs(ask.get(&self.address(&of(wrong), "downloads desc", 50), super::MOST_ANSWER)?, 0) };
+        let mut docs = find(1)?;
+        // a long word may have two, as in the suggestions: asked only when nothing else is found
+        if docs.is_empty() && list.iter().any(|w| w.chars().count() >= LONG) { docs = find(2)?; }
+        let mut hits: Vec<(u32, Doc)> = docs.into_iter().map(|d| (super::suggest::fits(&words, &d.found.title, &d.found.by), d)).collect();
         hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.score.total_cmp(&a.1.score)));
         Ok(hits.into_iter().map(|(_, d)| d.found).take(MOST_FOUND).collect())
     }
@@ -333,6 +340,15 @@ mod tests {
         assert_eq!(row.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["a1", "b1", "bot"]);
         assert_eq!((row[0].licence.as_str(), row[0].link.as_str()), ("CC BY", "https://archive.org/details/a1"));
         assert_eq!(ON.row(&t, "nothing", 0), Err(Trouble::Missing));
+    }
+
+    #[test]
+    fn a_long_word_that_finds_nothing_is_asked_again_with_two_letters_wrong() {
+        let t = Table::new([("bethofen~2", answer(vec![doc("b", "Beethoven", "Godalni Kvartet", "a", 1)])), ("advancedsearch", answer(vec![]))]);
+        assert_eq!(ON.search(&t, "bethofen").unwrap()[0].id, "b");
+        assert_eq!(t.asked().len(), 2);
+        assert!(ON.search(&t, "nigt").unwrap().is_empty());
+        assert_eq!(t.asked().len(), 3, "a short word is asked for once");
     }
 
     #[test]

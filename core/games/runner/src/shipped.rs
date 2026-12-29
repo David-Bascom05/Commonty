@@ -36,8 +36,10 @@ pub fn end(server: &Folder) -> std::io::Result<()> {
     server.remove(BEFORE)
 }
 
-/// A world is put back: nothing that was here then is taken for a try's
-pub fn put_back(server: &Folder) -> std::io::Result<()> {
+/// The game runs, or a world is put back, with a try that failed behind it:
+/// nothing that comes now is taken for that try's. What it had fetched counts
+/// as the server's own then.
+pub fn play(server: &Folder) -> std::io::Result<()> {
     server.remove(BEFORE)
 }
 

@@ -159,6 +159,8 @@ impl Server {
             None => false,
         };
         if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+            // the game runs next: what it makes is not a failed try's
+            shipped::play(&self.folder).map_err(|e| e.to_string())?;
             return Ok(());
         }
         self.say(Status::Installing);
@@ -443,5 +445,44 @@ mod tests {
         let s = probe(dir.path(), "true", "exit 4", None, "^C");
         assert!(s.install().unwrap_err().contains("install script failed"));
         assert!(!dir.path().join("server/.commonty-installed").exists());
+    }
+
+    // an install that failed, one with nothing left to do, play, then a good
+    // one: what was made while playing is the world's
+    #[test]
+    fn what_was_made_while_playing_is_backed_up_after_a_failed_install() {
+        use crate::{confined::Folder, world};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |update: bool, script: &str| {
+            let mut s = probe(dir.path(), "true", script, None, "^C");
+            s.spec.game.world.clear();
+            s.spec.game.mods = None;
+            s.spec.update_on_start = update;
+            s
+        };
+        at(false, "echo 1 > game.bin").install().unwrap();
+        assert!(at(true, "echo 2 > new.bin; exit 1").install().is_err());
+        // "update on start" turned off: nothing to install, and the game runs
+        let s = at(false, "exit 1");
+        s.install().unwrap();
+        s.folder.write("Saved/day.sav", b"played").unwrap();
+        s.folder.write("Saved/base/walls.sav", b"built").unwrap();
+        // and a good update after it, tried twice
+        assert!(at(true, "echo 3 > later.bin; exit 1").install().is_err());
+        let s = at(true, "echo 3 > last.bin");
+        s.install().unwrap();
+
+        let saves = Folder::open(&dir.path().join("saves")).unwrap();
+        world::save(&s.spec.game, &s.folder, &saves, 1).unwrap();
+        let other = Folder::open(&dir.path().join("other")).unwrap();
+        world::restore(&s.spec.game, &other, &saves, 1).unwrap();
+        for (path, bytes) in [("Saved/day.sav", "played"), ("Saved/base/walls.sav", "built")] {
+            assert!(other.exists(path), "{path} is in no backup");
+            assert_eq!(other.read(path).unwrap(), bytes.as_bytes());
+        }
+        // the install's own stays out, a retry's too
+        for path in ["game.bin", "later.bin", "last.bin"] {
+            assert!(!other.exists(path), "{path}");
+        }
     }
 }

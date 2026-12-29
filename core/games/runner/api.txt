@@ -178,7 +178,7 @@ crate::serve: pub struct Runner
 crate::shipped: pub fn begin(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn end(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn own(server: &Folder) -> std::io::Result<Vec<(String, u64)>>
-crate::shipped: pub fn put_back(server: &Folder) -> std::io::Result<()>
+crate::shipped: pub fn play(server: &Folder) -> std::io::Result<()>
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64
@@ -188,6 +188,7 @@ crate::world: pub const ARCHIVE_MAX: u64
 crate::world: pub const KEEP_LOCAL: usize
 crate::world: pub fn archive<W: Write + Seek>(saves: &Folder, n: u64, out: W) -> std::io::Result<u64>
 crate::world: pub fn backups(saves: &Folder) -> std::io::Result<Vec<Backup>>
+crate::world: pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>>
 crate::world: pub fn prune(saves: &Folder, keep: usize) -> std::io::Result<()>
 crate::world: pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
 crate::world: pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>

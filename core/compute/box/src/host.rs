@@ -757,7 +757,7 @@ impl Job {
         fs::File::open("/dev/urandom")
             .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut key))
             .map_err(|e| format!("random: {e}"))?;
-        replace_file(&self.key(), hex::encode(key).as_bytes(), 0, 0o600)?;
+        replace_file(&self.key(), hex::encode(key).as_bytes(), own_uid(), 0o600)?;
         let made = (|| {
             let d = self.stage(uid, 1)?;
             root_dir(&d.disks, 0o711)?;
@@ -793,7 +793,7 @@ impl Job {
         let tmp = d.run.join("seed.tmp");
         root_dir(&tmp, 0o700)?;
         for (name, text) in [("meta-data", &s.meta_data), ("user-data", &s.user_data), ("network-config", &s.network_config)] {
-            create_file(&tmp.join(name), text.as_bytes(), 0, 0o600)?;
+            create_file(&tmp.join(name), text.as_bytes(), own_uid(), 0o600)?;
         }
         let img = tmp.join("seed.img");
         let mut mk = Command::new(&self.config.mkfs_fat);
