@@ -477,6 +477,9 @@ crate::held: pub fn read_token(users: &VerifyingKey, t: &str) -> Option<Ask>
 crate::held: pub fn token(users: &ed25519_dalek::SigningKey, ask: &Ask) -> String
 crate::held::hexkey: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Key, D::Error>
 crate::held::hexkey: pub fn serialize<S: Serializer>(k: &Key, s: S) -> Result<S::Ok, S::Error>
+crate::invited: #[derive(Clone, Copy, Debug)] pub enum About<'a>
+crate::invited: #[derive(Clone, Copy, Debug)] pub enum About<'a> :: Invitation(&'a str)
+crate::invited: #[derive(Clone, Copy, Debug)] pub enum About<'a> :: Record(u64)
 crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say
 crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Accept
 crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Decline
@@ -510,7 +513,7 @@ crate::invited: pub const YES: &str
 crate::invited: pub fn inside(a: &Access, k: &Key) -> bool
 crate::invited: pub fn mark_key(record: &Key, person: &Key) -> String
 crate::invited: pub fn read_bytes(owner: &Key, record: Option<&Key>, account: &Key, by: &Key, at: u64) -> Vec<u8>
-crate::invited: pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &Key, at: u64) -> Vec<u8>
+crate::invited: pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, about: About, account: &Key, by: &Key, at: u64) -> Vec<u8>
 crate::invited: pub fn stored_key(person: &Key, record: &Key) -> String
 crate::invited: pub fn taken_from(team: &dyn Fn(u64) -> Vec<Key>, had: &dyn Fn(&Grant) -> u8, by: &Key, op: &Op) -> Vec<Key>
 crate::invited: pub fn taken_in(a: &Access, after: &Access, op: &Op) -> Vec<Key>

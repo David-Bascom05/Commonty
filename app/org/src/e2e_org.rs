@@ -8,7 +8,7 @@ use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
-use commonty_accounts::transport::Http;
+use commonty_accounts::transport::{Answer, Http, Transport};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
@@ -19,6 +19,7 @@ use commonty_network::kept::{chain_record, Keeper, Rec, Signers};
 use commonty_network::rules::Kind;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -70,12 +71,16 @@ impl World {
 
     // the app on `name`'s device, started
     fn open(&self, name: &str) -> Device {
+        self.open_over(name, Arc::new(Http::new(&self.url)))
+    }
+
+    fn open_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
         let dir = self.tmp.path().join(name);
         let d = Device::with_parts(
             &dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
-                transport: Arc::new(Http::new(&self.url)),
+                transport,
                 owner: Some(OWNER),
                 admins: vec![self.admin.clone()],
                 boxes: vec![],
@@ -96,13 +101,52 @@ impl World {
     }
 
     fn member(&self, name: &str) -> Device {
-        let d = self.open(name);
+        self.joined(name, self.open(name))
+    }
+
+    fn joined(&self, name: &str, d: Device) -> Device {
         let secret = new_secret().unwrap();
         self.users.invite(&self.david, &self.laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
         d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
         d.test_sign_up(pin()).unwrap();
         d
     }
+}
+
+// the way to the users service, which takes this many more changes to records
+struct Changes(Http, Arc<AtomicUsize>);
+impl Transport for Changes {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if path == "/v1/access" && self.1.fetch_sub(1, SeqCst) == 0 {
+            self.1.store(0, SeqCst);
+            return Err("no network".into());
+        }
+        self.0.call(method, path, body)
+    }
+}
+
+// Two said yes, and the way is gone after the first of them: that one is in,
+// and in what the box is handed, without waiting for the other
+#[test]
+fn who_came_in_before_it_stopped_is_handed_to_the_box() {
+    let w = World::new();
+    let left = Arc::new(AtomicUsize::new(100));
+    let ann = w.joined("ann", w.open_over("ann", Arc::new(Changes(Http::new(&w.url), left.clone()))));
+    let id = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap()["id"].as_str().unwrap().to_string();
+    let two = ["ravi", "mia"].map(|name| {
+        let d = w.member(name);
+        org(&ann, json!({ "do": "add", "id": id, "username": name, "role": "member", "pin": PIN })).unwrap();
+        d
+    });
+    for d in &two {
+        org(d, json!({ "do": "answer", "id": id, "yes": true })).unwrap();
+    }
+    let told = || ann.feed.offered().into_iter().filter(|r| matches!(Rec::decode(r), Some(Rec::Access { .. }))).collect::<Vec<_>>();
+    let before = told();
+    left.store(1, SeqCst);
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    assert_eq!(left.load(SeqCst), 0);
+    assert!(told() != before, "in, and not handed over");
 }
 
 // Each change to who is in an organisation is in what the device hands the box

@@ -56,12 +56,20 @@ pub enum Say {
     Decline,
 }
 
-/// The bytes a way signs for `say`. `op` is the change as its text, `since`
-/// the time of the invitation answered or withdrawn, so a yes is to one
-/// invitation and to nothing sent after it. In a new one it is how many
-/// changes the record had: it is good for nobody something was taken from since
+/// What is said is about
+#[derive(Clone, Copy, Debug)]
+pub enum About<'a> {
+    /// a new invitation, to the record as it is with this many changes: it is
+    /// good for nobody something was taken from since
+    Record(u64),
+    /// the invitation with this signature of its inviter's. An answer is to
+    /// that one and to none made before or after it, whatever is said of them
+    Invitation(&'a str),
+}
+
+/// The bytes a way signs for `say`. `op` is the change as its text
 #[allow(clippy::too_many_arguments)]
-pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &Key, at: u64) -> Vec<u8> {
+pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, about: About, account: &Key, by: &Key, at: u64) -> Vec<u8> {
     let mut b = STEP_DOMAIN.to_vec();
     b.extend_from_slice(owner);
     b.extend_from_slice(record);
@@ -73,7 +81,10 @@ pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, s
         Say::Decline => 3,
     });
     b.extend_from_slice(&Sha256::digest(op.as_bytes()));
-    b.extend_from_slice(&since.to_be_bytes());
+    match about {
+        About::Record(changes) => b.extend_from_slice(&changes.to_be_bytes()),
+        About::Invitation(signature) => b.extend_from_slice(&Sha256::digest(signature.as_bytes())),
+    }
     b.extend_from_slice(account);
     b.extend_from_slice(by);
     b.extend_from_slice(&at.to_be_bytes());
@@ -111,7 +122,7 @@ pub struct Invitation {
     pub said: Said,
     /// how many changes the record had then
     pub since: u64,
-    /// which one it is, for the answer: the Worker's time, later than any before
+    /// the Worker's time then: it runs out from it
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yes: Option<Said>,
@@ -136,19 +147,19 @@ impl Invitation {
     /// The invitation if its inviter signed it with a way that speaks for them
     /// in `st`, with the yes if the person signed that so
     pub fn checked(mut self, owner: &Key, st: &State, record: &Key, person: &Key) -> Option<Invitation> {
-        let signed = |say, account: &Key, s: &Said, since| {
+        let signed = |say, account: &Key, s: &Said, about| {
             let mut sig = [0u8; 64];
             let Ok(by) = hex32(&s.by) else { return false };
             hex::decode_to_slice(&s.signature, &mut sig).is_ok()
                 && signin::speaker_ok(&st.signin, &st.names, account, &by)
                 && VerifyingKey::from_bytes(&by).is_ok_and(|k| {
-                    k.verify_strict(&step_bytes(owner, record, person, say, &self.op, since, account, &by, s.at), &Signature::from_bytes(&sig)).is_ok()
+                    k.verify_strict(&step_bytes(owner, record, person, say, &self.op, about, account, &by, s.at), &Signature::from_bytes(&sig)).is_ok()
                 })
         };
-        if !hex32(&self.account).is_ok_and(|a| signed(Say::Invite, &a, &self.said, self.since)) {
+        if !hex32(&self.account).is_ok_and(|a| signed(Say::Invite, &a, &self.said, About::Record(self.since))) {
             return None;
         }
-        let yes = self.yes.as_ref().is_some_and(|y| signed(Say::Accept, person, y, self.at));
+        let yes = self.yes.as_ref().is_some_and(|y| signed(Say::Accept, person, y, About::Invitation(&self.said.signature)));
         self.yes = self.yes.filter(|_| yes);
         Some(self)
     }
@@ -389,7 +400,12 @@ impl Book {
             person: String,
             say: Say,
             op: String,
+            // of a new one, how many changes the record had
+            #[serde(default)]
             since: u64,
+            // of any other, the invitation's signature
+            #[serde(default)]
+            to: String,
             account: String,
             by: String,
             at: u64,
@@ -403,7 +419,8 @@ impl Book {
         let (record, person, account, by) = (key(&r.record)?, key(&r.person)?, key(&r.account)?, key(&r.by)?);
         let theirs = matches!(r.say, Say::Accept | Say::Decline);
         let power = if matches!(r.say, Say::Invite | Say::Accept) { signin::Power::Grant } else { signin::Power::Remove };
-        speaks(st, holds, &account, &by, &step_bytes(owner, &record, &person, r.say, &r.op, r.since, &account, &by, r.at), &r.signature, r.at, now, power)?;
+        let about = if r.say == Say::Invite { About::Record(r.since) } else { About::Invitation(&r.to) };
+        speaks(st, holds, &account, &by, &step_bytes(owner, &record, &person, r.say, &r.op, about, &account, &by, r.at), &r.signature, r.at, now, power)?;
         if theirs && account != person {
             return Err(no("NotAllowed"));
         }
@@ -447,10 +464,8 @@ impl Book {
                 self.listed = None;
                 return Err(no("Full"));
             }
-            // never dated as the one before, whose yes is not to this one
-            let at = was.map_or(now, |i| now.max(i.at + 1));
             let said = Said { by: r.by, at: r.at, signature: r.signature };
-            let i = Invitation { op: r.op, account: r.account, said, since: r.since, at, yes: None };
+            let i = Invitation { op: r.op, account: r.account, said, since: r.since, at: now, yes: None };
             out.writes.put.insert(slot, serde_json::to_string(&i).map_err(|_| bad())?);
             out.writes.put.insert(mark, "1".into());
             return Ok(self.wrote(out));
@@ -459,7 +474,7 @@ impl Book {
             Ok(mut v) => v.pop().flatten(),
             Err(ask) => return Ok(*ask),
         };
-        let mut i = was.filter(|i| i.at == r.since && i.op == r.op).ok_or_else(|| no("NoInvitation"))?;
+        let mut i = was.filter(|i| i.said.signature == r.to && i.op == r.op).ok_or_else(|| no("NoInvitation"))?;
         match r.say {
             Say::Accept => {
                 i.yes = Some(Said { by: r.by, at: r.at, signature: r.signature });

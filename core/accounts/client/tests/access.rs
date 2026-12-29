@@ -157,6 +157,13 @@ fn a_device_takes_nobody_in_on_the_services_word() {
     put(&real);
     assert_eq!(comes(), 0);
     local.service.lock().unwrap().access.cold.remove(&slot);
+    // invited again, his yes to the first one is not to this one, whenever the
+    // service says this one was made
+    u.access_invite(&rec, next + 1, &ravi, &member, &boss, &way).unwrap();
+    lie = Invitation { yes: real.yes.clone(), at: real.at, ..held() };
+    put(&lie);
+    assert_eq!(comes(), 0);
+    local.service.lock().unwrap().access.cold.remove(&slot);
     // nor any other way of taking what they had, in a team or by themselves
     let boss_does = |op: serde_json::Value| {
         let (_, next) = u.access_state(&rec, &boss, &way).unwrap();

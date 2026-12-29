@@ -7,7 +7,7 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{act, Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::invited::{read_bytes, step_bytes, taken_in, taken_since, Invitation, Say};
+use commonty_accounts_worker::invited::{read_bytes, step_bytes, About, taken_in, taken_since, Invitation, Say};
 use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, op_from, page_bytes, Parsed, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
@@ -113,20 +113,24 @@ impl Users {
     /// `account` invites `person` to
     /// what `op` gives, the record having had `next` changes
     pub fn access_invite(&self, record: &Key, next: u64, person: &Key, op: &Value, account: &Key, by: &dyn Speaker) -> Result<(), String> {
-        self.invitation(record, person, Say::Invite, &op.to_string(), next, account, by)
+        self.invitation(record, person, Say::Invite, &op.to_string(), About::Record(next), account, by)
     }
 
     /// The account answers an invitation of its own, or withdraws one of its record's
     pub fn access_answer(&self, i: &Invited, say: Say, account: &Key, by: &dyn Speaker) -> Result<(), String> {
-        self.invitation(&i.record, &i.person, say, &i.what.op, i.what.at, account, by)
+        self.invitation(&i.record, &i.person, say, &i.what.op, About::Invitation(&i.what.said.signature), account, by)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn invitation(&self, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+    fn invitation(&self, record: &Key, person: &Key, say: Say, op: &str, about: About, account: &Key, by: &dyn Speaker) -> Result<(), String> {
         let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
-        let sig = by.sign(&step_bytes(&self.owner(), record, person, say, op, since, account, &by.public(), at));
-        let body = json!({ "record": hex::encode(record), "person": hex::encode(person), "say": say, "op": op, "since": since,
+        let sig = by.sign(&step_bytes(&self.owner(), record, person, say, op, about, account, &by.public(), at));
+        let mut body = json!({ "record": hex::encode(record), "person": hex::encode(person), "say": say, "op": op,
             "account": hex::encode(account), "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+        match about {
+            About::Record(changes) => body["since"] = changes.into(),
+            About::Invitation(signature) => body["to"] = signature.into(),
+        }
         self.raw("POST", "/v1/access/invite", body.to_string().as_bytes()).map(|_| ())
     }
 

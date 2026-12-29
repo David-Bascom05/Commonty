@@ -244,7 +244,8 @@
   Whoever may make the change that takes a person in signs it as an
   invitation (`POST /v1/access/invite`, `say`: invite, withdraw, accept,
   decline); the person signs yes to that very change and that very
-  invitation; only then is the change taken (`NotAccepted`). Being in is
+  invitation, by its inviter's signature (`to`), so an old yes is none to a
+  new one; only then is the change taken (`NotAccepted`). Being in is
   having a role or reaching everything, so somebody given parts of it is not
   asked, and nobody who is in already is. `POST /v1/access/invited` lists a
   record's invitations, or one's own. Each is one row (`~i:<person>:<id>`)
