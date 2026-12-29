@@ -766,7 +766,14 @@ impl Api {
                 if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
-                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+                let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
+                // where a new one may go: the person's own folders, by name
+                if v["state"] == "new" {
+                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+                    v["folders"] = all.into();
+                }
+                return Ok(v);
             }
             Some("keep") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
@@ -786,7 +793,12 @@ impl Api {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
                             return Err("this login is saved already".into());
                         }
-                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                        let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
+                        // one deleted since it was named: saved all the same, in none
+                        if let Some(f) = action["folder"].as_str().filter(|f| o.vault.folders.contains_key(*f)) {
+                            r["folderId"] = f.into();
+                        }
+                        changed(o.vault.create(store.as_ref(), r))?
                     }
                 };
                 o.kept.push(now);

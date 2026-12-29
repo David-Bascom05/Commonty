@@ -18,12 +18,11 @@ Today. Each is in the tables below.
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
 5. **Easy-to-say passwords** from words.
-6. **The folder chosen when a login is saved.**
-7. **A code's QR picture** read from the page.
-8. **Warnings**: a saved password pasted on another site.
-9. **The browser's own password saving turned off.** Another permission.
-10. **Cards and addresses typed in a form, saved.**
-11. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
+6. **A code's QR picture** read from the page.
+7. **Warnings**: a saved password pasted on another site.
+8. **The browser's own password saving turned off.** Another permission.
+9. **Cards and addresses typed in a form, saved.**
+10. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
     on Linux, Mac and Windows, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -60,7 +59,7 @@ Today. Each is in the tables below.
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
 | Offers to save a new login and to update a changed one, on one or two pages | **Built**; the old password is kept | – | L | 1 |
-| Title and place changed before saving; no doubles | **Built** for the title and user name | The folder | S | 1 |
+| Title and place changed before saving; no doubles | **Built**, with the person's own folders | A shared folder | S | 1 |
 | Suggests a strong password in a new-password field | **Built** | – | S | 1 |
 | Generator in the popup: length, digits, symbols | **Built** | – | S | 1 |
 | Saves by hand from a form it missed | **Built** with a right-click | – | S | 1 |

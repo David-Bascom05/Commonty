@@ -845,18 +845,30 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert!(ask("keep", json!({})).is_err(), "closed: nothing");
     sign_in(&d, approve);
     assert_eq!(ask("known", json!({})).unwrap()["state"], "new");
-    let made = ask("keep", json!({ "name": "Shop" })).unwrap();
+    // the person's own folders are named for a new one, and it goes into the one picked
+    assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([]));
+    let folder = |name: &str| api.screen(&json!({ "do": "folder", "name": name })).unwrap()["id"].as_str().unwrap().to_string();
+    let (work, home) = (folder("Work"), folder("home"));
+    assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([{ "id": home, "name": "home" }, { "id": work, "name": "Work" }]));
+    let made = ask("keep", json!({ "name": "Shop", "folder": home })).unwrap();
     let id = made["id"].as_str().unwrap();
     assert_eq!(made, json!({ "id": id }), "nothing else is answered");
     assert_eq!(ask("known", json!({})).unwrap()["state"], "same");
     assert!(ask("keep", json!({})).is_err(), "no doubles");
-    assert_eq!(ask("known", json!({ "password": "two" })).unwrap()["logins"][0]["id"], id);
+    let two = ask("known", json!({ "password": "two" })).unwrap();
+    assert_eq!((&two["logins"][0]["id"], &two["folders"]), (&json!(id), &Value::Null), "no folder is named but for a new one");
     assert!(ask("keep", json!({ "password": "two", "id": id, "origin": "https://other.example" })).is_err());
     ask("keep", json!({ "password": "two", "id": id })).unwrap();
     let items = api.screen(&json!({ "do": "items" })).unwrap();
     let r = items["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
     assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], &r["name"]), (&json!("two"), &json!("one"), &json!("Shop")));
-    for i in 0..8 {
+    assert_eq!(r["folderId"], home.as_str());
+    // one deleted since it was named: the login is saved all the same
+    api.screen(&json!({ "do": "deleteFolder", "id": work })).unwrap();
+    let late = ask("keep", json!({ "user": "late", "folder": work })).unwrap();
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(items["items"].as_array().unwrap().iter().find(|r| r["id"] == late["id"]).unwrap()["folderId"], Value::Null);
+    for i in 0..7 {
         ask("keep", json!({ "user": format!("u{i}") })).unwrap();
     }
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
