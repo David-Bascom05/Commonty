@@ -170,6 +170,13 @@ fn a_save_on_a_moved_file_never_takes_a_newer_one_with_it() {
     run_passes(12000036722, true);
 }
 
+// A file moved out of a space onto a name where one of the same bytes lay, that
+// another device had replaced by then
+#[test]
+fn equal_bytes_never_make_two_files_one() {
+    run_passes(14000060747, true);
+}
+
 // Runs the judge was too strict on, by the rule it lacked
 // (docs/design/storage-sim.md, What the judge allows)
 #[test]

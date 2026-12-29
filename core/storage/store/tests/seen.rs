@@ -252,17 +252,21 @@ fn a_save_still_on_its_way_is_not_what_a_file_became() {
     }
 }
 
-// The very bytes that were saved on the same version before, and changed
-// since: this save is a new one and is listed, not taken for that one
+// The very bytes of an earlier save, changed since or still there: this one is
+// a file of its own, not taken for that one, and stays when that one goes
 #[test]
-fn threat_the_same_bytes_as_an_earlier_save_are_saved() {
+fn threat_equal_bytes_never_make_two_files_one() {
     let mut w = world();
     let v1 = w.c.put("a.txt", b"one").unwrap();
     let v2 = w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
-    assert_eq!(w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap(), v2, "given again: the same");
     w.c.put_seen("a.txt", &b"three"[..], Some(v2)).unwrap();
     w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
     assert_eq!(stored(&w.c), files(&[("a.txt", b"three"), ("a.txt", b"two")]));
+    let there = w.c.put_seen("b.txt", &b"same"[..], None).unwrap();
+    let own = w.c.put_seen("b.txt", &b"same"[..], None).unwrap();
+    assert_ne!(own, there);
+    assert!(w.c.delete_seen(there).unwrap());
+    assert_eq!(w.c.version_at("b.txt"), Some(own));
 }
 
 // This device's clock far behind the other's: what a person saves, renames or

@@ -57,7 +57,6 @@ impl Client {
     pub fn put_seen(&mut self, name: &str, reader: impl Read, seen: Option<VersionId>) -> Result<VersionId, Error> {
         let name = usable_name(name)?;
         let base = self.under_its_name(&name, seen)?;
-        // the same bytes saved before and changed since are no answer to it
         self.put_reader_at(name, reader, Base::Seen(base))
     }
 

@@ -181,10 +181,6 @@ impl Replica {
         let p = path.as_bytes();
         let parent = self.based(p, base);
         let hash = content.hash();
-        // given again: the one there (client's based.rs same_save)
-        if let Some(v) = self.live_at(p).into_iter().find(|v| v.content == hash && v.parent == parent) {
-            return v.id;
-        }
         self.add(p.to_vec(), hash, content.len, false, parent)
     }
 

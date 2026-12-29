@@ -10,8 +10,9 @@ pub(super) enum Base {
     /// the same, for a change to join later: one saved before is the answer
     /// only while nothing was made from it
     Beside(Option<VersionId>),
-    /// the same, for a change made in the folder (seen.rs): it has the name
-    /// from the others there, also where this device's clock is behind
+    /// a change made in the folder (seen.rs): always a version of its own, also
+    /// of bytes that are there already, and it has the name from the others
+    /// there, also where this device's clock is behind
     Seen(Option<VersionId>),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
@@ -66,7 +67,8 @@ impl Client {
     // again after a deletion it did not hear of brings the file back: seen
     // again rather than lost
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
-        if matches!(base, Base::Head) {
+        // (in the folder two files of the same bytes are two)
+        if matches!(base, Base::Head | Base::Seen(_)) {
             return None;
         }
         let all = self.cat.index.versions.of_path(path.as_bytes());
@@ -79,7 +81,7 @@ impl Client {
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
         let mut standing = BTreeSet::new();
         for head in self.heads_of(path) {
-            if matches!(base, Base::Beside(_) | Base::Seen(_)) {
+            if matches!(base, Base::Beside(_)) {
                 standing.insert(head.id);
                 continue;
             }
