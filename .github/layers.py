@@ -60,6 +60,8 @@ LAYERS = {
     "core/sheets": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     # what every app's Monty tools are written against
     "core/monty/api": CORE,
     # a viewer the apps share (docs/design/pdf.md, The viewer's door): below the apps, above core, never back
@@ -100,6 +102,7 @@ LAYERS = {
     "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/voice": "dictation",
     "core/translate": "translate",
 }
 

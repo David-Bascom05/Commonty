@@ -52,6 +52,7 @@
     "allow-open-git-pdf",
     "allow-file-token",
     "allow-projects",
+    "allow-dictation",
     "allow-passwords",
     "allow-people",
     "allow-explain",

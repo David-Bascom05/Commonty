@@ -41,7 +41,8 @@ const counts = {
 const part = (className, ...children) => el("span", { className, ariaHidden: "true" }, ...children);
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false })) {
+// `speak` makes the button that speaks into a field (screens/dictation/talk.js)
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null, has = () => ({ on: () => false }), speak = () => null) {
   if (document.getElementById("monty")) return null;
   asks(invoke);
   let st = empty();
@@ -67,7 +68,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const button = () => { sendBtn.textContent = st.working && !input.value.trim() ? "Stop" : "Send"; };
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
     el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, withEl, log,
-    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, sendBtn));
+    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, speak(input), sendBtn));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
   // the listeners on the window go with him at a lock
   const gone = new AbortController();

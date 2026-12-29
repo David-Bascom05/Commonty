@@ -62,6 +62,7 @@ mod tvtest;
 mod walk_monty;
 mod walk_movies;
 mod walk_music;
+mod walk_dictation;
 #[cfg(all(test, target_os = "linux"))]
 mod nsstest;
 
@@ -137,6 +138,7 @@ fn handler() -> Handler {
         commands::photos,
         commands::movies,
         commands::music,
+        commands::dictation,
         commands::pages,
         commands::pdf,
         commands::apps,

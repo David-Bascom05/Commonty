@@ -55,6 +55,7 @@ pub const COMMANDS: &[&str] = &[
     "git_keys",
     "git_save",
     "projects",
+    "dictation",
     "passwords",
     "people",
     "explain",
@@ -886,6 +887,7 @@ mod tests {
         assert!(COMMANDS.iter().enumerate().all(|(i, c)| !COMMANDS[..i].contains(c)));
         assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"opened_code"));
+        assert!(COMMANDS.contains(&"dictation"));
         assert!(COMMANDS.contains(&"ai"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));

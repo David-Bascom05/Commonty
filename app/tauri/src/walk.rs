@@ -258,7 +258,7 @@ fn walk_apps() -> Vec<&'static str> {
 /// but those the person turned off in Settings, Apps; and Friends. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 14] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Friends", "Computers", "Passwords", "Translate"];
+pub(crate) const HOME: [&str; 15] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Dictation", "AI", "Games", "Friends", "Computers", "Passwords", "Translate"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -473,6 +473,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         "music" => what == "open",
+        // what was said and written is in the device's own copy, the recorder in its memory
+        "dictation" => true,
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
@@ -560,6 +562,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
         "music" => crate::walk_music::music(&args["action"]),
+        "dictation" => crate::walk_dictation::dictation(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -2058,7 +2061,7 @@ fn desktop() -> Vec<Step> {
         // an old address with the tab leads to the app's own page, and no app has a tab in Commonty's Settings
         s("MusicOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'music' }))", "=!!document.querySelector('.aset[data-app=music]')"),
         s("MusicOldBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mu-page')"),
-        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
+        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords', 'Dictation'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // a person's first look: nothing in the library, and Home full of records all the same
@@ -2199,6 +2202,37 @@ fn desktop() -> Vec<Step> {
         s("MusicWideRecord", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r3' } }))", "=document.querySelectorAll('.mu-table tbody tr').length > 1"),
         still("MusicWideMeasured", "0", "=(window.__note = JSON.stringify(window.__wide)) && ['home', 'row'].every((k) => [1280, 1440, 1600, 1920, 2560].every((w) => window.__wide[k][w]) && Object.values(window.__wide[k]).every((x) => x.w >= 130 && x.fit && x.full && x.go && x.line))", "the steps before were measured at every size as they were walked"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Dictation (dictation.md, The app): the model it needs, a recording from the
+        // page and one the shortcut started, what was said found again, a text
+        // opened and changed, and Dictation in Settings with its way back
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Whisper small · 191 MB · from huggingface.co,Whisper base · 61 MB · from huggingface.co · optional,Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        // no speech model here: said before anything is recorded
+        s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
+        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && !document.querySelector('.dic-hint')"),
+        s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
+        s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),
+        // by the shortcut, with the page open: what was said is on it without a click
+        s("DictationSaidElsewhere", "(async () => { const ask = (a) => window.__TAURI__.core.invoke('dictation', { action: a }); await ask({ do: 'start', mode: 'dictate' }); await ask({ do: 'stop' }); })()", "=document.querySelectorAll('.dic-row').length === 4 && !document.querySelector('.dic-rec.live')"),
+        // typing goes on in the field while its answers come in
+        s("DictationSearch", "document.querySelector('.dic-column c-search input').focus(); __w.type('.dic-column c-search input', 'ferry')", "=document.querySelectorAll('.dic-row').length === 1 && document.activeElement === document.querySelector('.dic-column c-search input')"),
+        s("DictationShortcut", "window.__TAURI__.core.invoke('dictation', { action: { do: 'start', mode: 'dictate' } }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page') && !document.querySelector('.dic-float').hidden && document.querySelector('.dic-fheard').textContent === 'good morning' && document.querySelector('.dic-float c-button').textContent === 'Stop'"),
+        s("DictationShortcutStop", "__w.click('.dic-float c-button button', 'Stop')", "=document.querySelector('.dic-float').hidden"),
+        s("DictationNotes", "import('./app.js').then((m) => m.go('dictationNotes'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Travel,Shopping'"),
+        s("DictationFolder", "__w.click('.dic-file', 'Travel')", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Ferry' && document.querySelector('.dic-crumbs').textContent === 'NotesTravel'"),
+        s("DictationText", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value.startsWith('Seven') && document.querySelector('.dic-name-edit input').value === 'Ferry'"),
+        s("DictationTyped", "__w.type('.dic-edit', 'Eight now.')", "=document.querySelector('.dic-tools [role=status]').textContent === 'Saved'"),
+        s("DictationTextBack", "__w.click('.dic-tools c-button button', 'Notes')", "=!document.querySelector('.dic-edit') && document.querySelectorAll('.dic-file').length === 1"),
+        s("DictationKept", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value === 'Eight now.'"),
+        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Your notes of a meeting that was not saved,Harbour plan'"),
+        s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
+        s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
+        s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
+        // the faster of the two small speech models, chosen in the place of the other, and back
+        s("DictationFaster", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'base'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper base: faster, with more mistakes'))"),
+        s("DictationExact", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'small'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper small: speech, in 99 languages'))"),
+        s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
+        // Settings opens on its last tab: the first, for the steps after
+        s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
@@ -3349,6 +3383,14 @@ fn desktop() -> Vec<Step> {
         s("AiReadingBack", "__w.click('.home-page .app', 'AI')", "=!document.querySelector('.ai-reading').hidden && document.querySelector('.ai-composer textarea').value === 'Cancel it too. '.repeat(100)"),
         s("AiReadingDeleted", "__w.type('.ai-composer textarea', ''); window.__ended = document.querySelector('.ai-reading').hidden", "=window.__ended && document.querySelector('.ai-reading').hidden"),
         s("AiTyped", "__w.click('.ai-side c-sidenav button', 'New chat'); setTimeout(() => { __w.type('.ai-composer textarea', 'How do I hang'); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300); }, 400)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang' && document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-pick select').selectedOptions[0]?.textContent === 'Qwen3.5 2B · this device' && document.querySelector('.ai-attach').hidden"),
+        // spoken into the message, after what is typed, and not sent; Monty's own field too
+        s("AiSpeak", "window.__TAURI__.core.invoke('dictation', { action: { do: 'download' } }).then(() => __w.click('.ai-side c-sidenav button', 'Settings')); setTimeout(() => __w.click('.ai-side c-sidenav button', 'New chat'), 500); setTimeout(() => document.querySelector('.ai-composer .talk button').click(), 1200)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang good morning' && document.querySelector('.ai-composer .talk.live button').ariaLabel === 'Stop speaking' && document.querySelector('.dic-float').hidden"),
+        s("AiSpoken", "document.querySelector('.ai-composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang Good morning.' && !document.querySelector('.ai-composer .talk.live') && !document.querySelector('.ai-you')"),
+        s("AiMontySpeak", "document.querySelector('#monty .m-btn').click(); setTimeout(() => document.querySelector('#monty .talk button').click(), 300)", "=document.querySelector('#monty .m-in').value === 'good morning' && document.querySelector('#monty .talk.live')"),
+        s("AiMontySpoken", "document.querySelector('#monty .talk button').click(); setTimeout(() => { window.__spoken = document.querySelector('#monty .m-in').value; document.querySelector('#monty .m-in').value = ''; document.querySelector('#monty [aria-label=Close]').click(); }, 600)", "=window.__spoken === 'Good morning.' && document.querySelector('#monty .m-panel').hidden"),
+        // however his panel goes while he listens, the recording ends with it; and so when the AI page is left
+        s("AiMontyCloses", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), at = (q) => document.querySelector('#monty ' + q), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; window.__ends = []; const esc = () => at('.m-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); for (const close of [() => at('[aria-label=Close]').click(), esc, () => at('.m-btn').click(), () => at('.m-arrow').click()]) { if (at('.m-panel').hidden) at('.m-btn').click(); await rest(200); at('.talk button').click(); await rest(700); const on = await run(); close(); await rest(150); __ends.push(on === 1 && await run() === null && at('.m-panel').hidden && !at('.talk.live')); } at('.m-arrow').click(); at('.m-in').value = ''; await rest(1500); window.__endsDone = true; })()", "=window.__endsDone && window.__ends.join() === 'true,true,true,true' && !document.querySelector('#monty.m-tucked') && document.querySelector('#monty .m-panel').hidden"),
+        s("AiSpeakLeft", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; document.querySelector('.ai-composer .talk button').click(); await rest(700); const on = await run(); __w.click('.ai-side c-sidenav button', 'Settings'); await rest(300); window.__left = [on, await run()]; __w.click('.ai-side c-sidenav button', 'New chat'); })()", "=window.__left?.[0] === 1 && window.__left[1] === null && document.querySelector('.ai-composer textarea') && !document.querySelector('.talk.live')"),
         s("AiTypedLock", "__w.type('.ai-composer textarea', 'How do I hang a shelf?'); __w.menu('Lock')", "=document.querySelector('.locked c-pin#pin, .locked c-button') && !document.body.textContent.includes('Kettle')"),
         // nothing of the person's is left in the page meanwhile
         s("AiForgotten", "import('./screens/ai/state.js').then((m) => { window.__ai = [m.ai.state, m.ai.chats, m.ai.opened.size, m.ai.live.size]; })", "=window.__ai?.join() === ',,0,0'"),
@@ -4771,7 +4813,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -4779,6 +4821,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
+    ("Dictation", "dictation"),
     ("Movies", "movies"),
     ("VideoHevc", "photos"),
     ("Files", "files"),

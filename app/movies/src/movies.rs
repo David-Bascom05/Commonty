@@ -1123,6 +1123,12 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
             .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })
 }
 
+/// A recording's or film's sound as 16 kHz mono samples, decoded in the containment
+/// conversions run in: what the window hands to Dictation for the recordings it transcribes.
+pub fn decode_audio(extension: &str, total: u64, read: Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>) -> Option<Vec<f32>> {
+    commonty_movies_convert::audio::pcm_of(extension, total, read, std::time::Duration::from_secs(3600))
+}
+
 /// The library's first screen in one call, from this device alone.
 fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Value {
     let lib = m.library();
