@@ -1441,6 +1441,11 @@ a comment linking what failed. Fix it and add `queue` again.
 Agents open pull requests as drafts, push freely, and queue one when it is
 finished: complete, its tests passing locally, its security review clean.
 
+Before a group is cut by hand, `python3 .github/merges.py [<pull request>]...`
+says in seconds which heads no longer merge with main as it is now, and in which
+files. Without numbers it looks at every open pull request to main that is no
+draft.
+
 ### How a merge is allowed
 
 Main requires one check, `queue-tested`, from GitHub Actions. The driver sets
