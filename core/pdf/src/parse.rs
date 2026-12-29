@@ -129,7 +129,10 @@ impl<'a> Parser<'a> {
                                     let value = self.object_of(v, depth + 1)?;
                                     d.insert(Name(key), value);
                                 }
-                                None => break,
+                                None => {
+                                    self.warnings.push((self.lex.pos, "a dictionary is not closed"));
+                                    break;
+                                }
                             }
                         }
                         // `endobj`, `stream` or another word where a key should be: the dictionary ends

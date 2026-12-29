@@ -243,7 +243,7 @@ crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), Strin
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
 crate::pdf: pub const PICTURES: [&str; 3]
-crate::pdf: pub const WRITES: [&str; 14]
+crate::pdf: pub const WRITES: [&str; 15]
 crate::pdf: pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String>
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
