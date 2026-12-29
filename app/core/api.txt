@@ -65,6 +65,7 @@ crate::audit: pub fn expected_csp(fleet: &Value) -> Result<String, String>
 crate::audit: pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String>
 crate::audit: pub struct Vendored
 crate::audit: pub struct Vendored :: pub name: &'static str
+crate::audit: pub struct Vendored :: pub others: &'static[(&'static str, usize)]
 crate::audit: pub struct Vendored :: pub sha256: &'static str
 crate::audit: pub struct Vendored :: pub words: &'static[(&'static str, usize)]
 crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub struct MailFilter

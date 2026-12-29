@@ -3,7 +3,7 @@
 use commonty_app_core::audit::audit;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn place(var: &str, beside: &str) -> PathBuf {
     std::env::var_os(var)
@@ -179,12 +179,44 @@ fn the_vendored_maplibre_is_the_pinned_copy() {
     }
     let mut scripts: Vec<String> = pinned.iter().filter(|(_, n)| n.ends_with(".mjs")).map(|(_, n)| format!("vendor/maplibre/{n}")).collect();
     scripts.sort();
-    let mut held: Vec<String> = commonty_app_core::audit::VENDORED.iter().map(|v| v.name.to_string()).collect();
+    let mut held: Vec<String> = commonty_app_core::audit::VENDORED.iter().map(|v| v.name.to_string()).filter(|n| n.starts_with("vendor/maplibre/")).collect();
     held.sort();
     assert_eq!(scripts, held, "the audit holds exactly these");
-    for v in commonty_app_core::audit::VENDORED {
+    for v in commonty_app_core::audit::VENDORED.iter().filter(|v| v.name.starts_with("vendor/maplibre/")) {
         let name = v.name.rsplit('/').next().unwrap();
         assert!(pinned.contains(&(v.sha256, name)), "{name}: the audit's pin is VENDOR's");
+    }
+}
+
+// the vendored noVNC is the release its VENDOR file names, byte for byte,
+// with its licences: every file is named there, and only those
+#[test]
+fn the_vendored_novnc_is_the_pinned_copy() {
+    use sha2::{Digest, Sha256};
+    fn under(dir: &Path, from: &Path, all: &mut Vec<String>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                under(&e.path(), from, all);
+            } else {
+                all.push(e.path().strip_prefix(from).unwrap().components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
+            }
+        }
+    }
+    let dir = place("COMMONTY_APP_WEB", "../web").join("vendor/novnc");
+    let vendor = fs::read_to_string(dir.join("VENDOR")).expect("VENDOR");
+    let pinned: Vec<(&str, &str)> = vendor.lines().filter_map(|l| l.split_once("  ")).filter(|(h, _)| h.len() == 64).collect();
+    let mut files = vec![];
+    under(&dir, &dir, &mut files);
+    files.retain(|n| n != "VENDOR");
+    files.sort();
+    let mut named: Vec<String> = pinned.iter().map(|(_, n)| n.to_string()).collect();
+    named.sort();
+    assert_eq!(files, named, "every vendored file is pinned, and only those");
+    for (hash, name) in &pinned {
+        assert_eq!(hex::encode(Sha256::digest(fs::read(dir.join(name)).unwrap())), *hash, "{name}");
+    }
+    for v in commonty_app_core::audit::VENDORED.iter().filter(|v| v.name.starts_with("vendor/novnc/")) {
+        assert!(pinned.contains(&(v.sha256, &v.name["vendor/novnc/".len()..])), "{}: the audit's pin is VENDOR's", v.name);
     }
 }
 
