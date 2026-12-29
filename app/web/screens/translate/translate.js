@@ -19,7 +19,7 @@ let timer = 0;
 let drawn = "";
 let typing = null; // the typed text's box and what it means, while they show
 let late = 0;
-let far = ""; // the language typed text went into before Swap: Swap goes back to it
+let far = ""; // the other language of typed text, not the person's own: Swap goes back to it
 
 async function call(action) {
   const s = await ask({ talk: seen?.talk ?? 0, rev: seen?.rev ?? 0, ...action });
@@ -160,18 +160,20 @@ function typed() {
   const send = () => act({ do: "write", text: box.value });
   box.addEventListener("input", () => { clearTimeout(late); late = setTimeout(send, PAUSE); });
   const into = el("c-select", { label: "Translate into", bare: true, value: seen.typed.lang, options: seen.typed.tongues.map(named) });
+  const others = (lang) => { if (lang !== seen.choices.yours) far = lang; };
+  others(seen.typed.lang);
   // what was typed since the last pause goes first
-  into.addEventListener("change", async (e) => { clearTimeout(late); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
+  into.addEventListener("change", async (e) => { clearTimeout(late); others(e.detail); await act({ do: "write", text: box.value }); act({ do: "set", into: e.detail }); });
   const means = el("div", { className: "tr-means", dir: "auto" });
   // the other one answers: what was meant is now the text, marked to be typed
   // over, and goes back into the first one's language
   const swap = button("Swap", async () => {
     clearTimeout(late);
-    const { yours } = seen.choices, to = seen.typed.lang;
-    if (to !== yours) far = to;
+    const { yours } = seen.choices;
+    const back = seen.typed.lang !== yours ? yours : far || (yours === "en" ? "zh" : "en");
     if (seen.typed.said) box.value = seen.typed.said;
     await act({ do: "write", text: box.value });
-    await act({ do: "set", into: to !== yours ? yours : far || (yours === "en" ? "zh" : "en") });
+    await act({ do: "set", into: back });
     box.querySelector("textarea")?.select();
   }, { variant: "quiet", size: "small", className: "tr-swap" });
   // for the person opposite to read

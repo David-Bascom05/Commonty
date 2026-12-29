@@ -13,8 +13,8 @@
 .tr-switch { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: var(--t); }
 
 /* longer than the window: it scrolls, and nothing is squeezed */
-.tr-screen.typing { overflow-y: auto; }
-.tr-screen.typing > * { flex: none; }
+.tr-screen:not(.talking) { overflow-y: auto; }
+.tr-screen:not(.talking) > * { flex: none; }
 /* right to left where its language is */
 .tr-screen.typing textarea { unicode-bidi: plaintext; }
 .tr-into { display: flex; align-items: center; justify-content: center; gap: 8px; }
