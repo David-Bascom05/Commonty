@@ -1396,14 +1396,17 @@ mod registered {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             // a name put together at run time is one this scan cannot hold to
-            // the list: only these pass a name on, and what Monty's helper is
-            // asked for is held to it below
-            let passes_on: &[&str] = if f.ends_with("web/app.js") {
-                &["invoke(name, args) {", "invoke(name, args).catch("]
+            // the list: only these pass a name on, and the names the two
+            // screens' helpers are given are held to it here
+            let (passes_on, given): (&[&str], Vec<&str>) = if f.ends_with("web/app.js") {
+                (&["invoke(name, args) {", "invoke(name, args).catch("], vec![])
             } else if f.ends_with("web/monty/does.js") {
-                &["invoke(command, { action }); };"]
+                (&["invoke(command, { action }); };"], text.split("ask(").skip(1).collect())
+            } else if f.ends_with("files/store.js") {
+                let named = text.split("const NAMED = [").nth(1).and_then(|l| l.split("];").next()).expect("the apps whose names Files reads");
+                (&["invoke(app, { action: { do: d } })"], named.split(", ").collect())
             } else {
-                &[]
+                (&[], vec![])
             };
             for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
                 assert!(
@@ -1413,11 +1416,9 @@ mod registered {
                     part.lines().next().unwrap_or_default()
                 );
             }
-            if f.ends_with("web/monty/does.js") {
-                for part in text.split("ask(").skip(1) {
-                    let name = part.strip_prefix('"').and_then(|p| p.split('"').next());
-                    assert!(name.is_some_and(|n| commands.contains(&n)), "{} asks for no command: ask({}", f.display(), part.lines().next().unwrap_or_default());
-                }
+            for part in given {
+                let name = part.strip_prefix('"').and_then(|p| p.split('"').next());
+                assert!(name.is_some_and(|n| commands.contains(&n)), "{} asks for no command: {}", f.display(), part.lines().next().unwrap_or_default());
             }
             for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
