@@ -5,8 +5,8 @@
 //! box reads a save out as one zip archive, and puts one back as a new save,
 //! a piece at a time (control.rs, backup-read and backup-write).
 use crate::confined::Folder;
-use crate::{mods, shipped};
-use commonty_games_core::catalogue::Game;
+use crate::{exchange, mods, packs, shipped};
+use commonty_games_core::catalogue::{Game, Lies};
 use commonty_games_core::settings::Env;
 use commonty_games_core::spec::named_worlds;
 use serde::Serialize;
@@ -157,16 +157,65 @@ pub fn can_restore(game: &Game, env: &Env, saves: &Folder, n: u64) -> std::io::R
 /// The folders a backup leaves out though the server has files of its own in
 /// them, for its owner to be told
 pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>> {
+    let unread = game.mods.as_ref().is_some_and(|m| m.kind == Lies::Packs) && !packs::readable(server);
+    let mut out = if unread { vec!["behavior_packs", "resource_packs"] } else { vec![] };
     if !game.world.is_empty() {
-        return Ok(vec![]);
+        return Ok(out);
     }
     let own = shipped::own(server)?;
-    Ok(NOT_WORLD.iter().copied().filter(|n| own.iter().any(|(path, _)| within(path, n))).collect())
+    out.extend(NOT_WORLD.iter().copied().filter(|n| own.iter().any(|(path, _)| within(path, n))));
+    Ok(out)
 }
 
 /// The game's own settings files, as its recipe names them
 fn settings(game: &Game) -> impl Iterator<Item = &str> {
     game.recipe.files.as_object().into_iter().flat_map(|o| o.keys()).map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
+}
+
+// Where a game keeps its numbered saves though the catalogue names no world
+// folder for it. A roll back moves these aside whole, so that no newer save is
+// left for the game to pick. Its backups go on holding everything the server
+// has of its own: a folder named in the catalogue would be all they hold. So a
+// wrong place here loses nothing, and leaves the roll back as it was.
+// Known: Foundry's own page says a `save` folder, moved by the setting; hosts
+// name `saves` beside Stationeers' server on Linux. Not known, as no real
+// server was tried: which save either of the two starts with after a roll back
+fn numbered_saves(game: &Game, env: &Env) -> Vec<String> {
+    let of = |all: &[&str]| all.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let mut all = match game.id.as_str() {
+        "don-t-starve-together" => of(&["DoNotStarveTogether/config/server/Master/save", "DoNotStarveTogether/config/server/Caves/save"]),
+        "stationeers" | "stationeers-bepinex" => of(&["saves"]),
+        "foundry" => {
+            let set = env.get("SAVE_PATH").or(game.settings.iter().find(|s| s.var == "SAVE_PATH").map(|s| &s.default));
+            let inside = set.and_then(|s| s.strip_prefix("/home/container")).map(|s| s.trim_matches('/'));
+            inside.map(|i| if i.is_empty() { "save".to_string() } else { format!("{i}/save") }).into_iter().collect()
+        }
+        _ => vec![],
+    };
+    all.retain(|p| commonty_games_core::catalogue::is_inside(p));
+    all
+}
+
+// the folders that make way for a save of these files: those the catalogue
+// names, else those of the numbered saves, where the save has some and nothing
+// of the install lies there
+fn making_way(game: &Game, env: &Env, server: &Folder, saved: &[(String, u64)]) -> std::io::Result<Vec<String>> {
+    if !game.world.is_empty() {
+        return Ok(game.world.clone());
+    }
+    let mut all = numbered_saves(game, env);
+    if !saved.iter().any(|(p, _)| all.iter().any(|at| within(p, at))) {
+        return Ok(vec![]);
+    }
+    let own: BTreeSet<String> = shipped::own(server)?.into_iter().map(|f| f.0).collect();
+    all.retain(|at| server.is_dir(at));
+    let mut out = Vec::new();
+    for at in all {
+        if server.files_under(&at)?.iter().all(|(p, _)| own.contains(p)) {
+            out.push(at);
+        }
+    }
+    Ok(out)
 }
 
 /// The mods and the settings files in `at`, a server or one save of it
@@ -209,8 +258,7 @@ pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Re
     let dir = dir_of(n);
     let copied = (|| {
         for (path, _) in &files {
-            let bytes = server.read(path)?;
-            saves.write(&format!("{dir}/{path}"), &bytes)?;
+            server.copy_to(path, saves, &format!("{dir}/{path}"))?;
         }
         saves.write(&format!("{dir}/.complete"), now().to_string().as_bytes())
     })();
@@ -296,29 +344,36 @@ fn blocks<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> u64 {
     sum + folders.len() as u64 * 4096
 }
 
-// how much more of the disk the server takes with save n put back
-fn growth(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<u64> {
-    let mut gone = Vec::new();
-    // without a world yet its own folders are kept beside
-    if holds_world(game, server, &world_files(game, server)?)? {
-        for w in &game.world {
-            gone.extend(server.files_under(w)?);
-        }
-    }
-    let of_world = |p: &str| game.world.iter().any(|w| within(p, w));
-    let (mut comes, mut largest) = (Vec::new(), 0);
+// the files of save n that take their place in the server's folder, and its
+// mods' that are not here any more
+type Coming = (Vec<(String, u64)>, Vec<(String, u64)>);
+
+fn coming(game: &Game, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Coming> {
+    let saved = saves.sub(&dir_of(n))?;
+    let of_mods: BTreeSet<String> = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default().into_iter().collect();
+    let (mut world, mut back) = (Vec::new(), Vec::new());
     for (path, size) in files_of(saves, n)? {
-        if !of_world(&path) && server.exists(&path) {
-            // written anew beside the one it replaces
-            largest = largest.max(size);
-            let more = size.saturating_sub(server.size(&path)?);
-            comes.push((path, more));
-        } else {
-            comes.push((path, size));
+        let inside = game.world.iter().any(|w| within(&path, w));
+        if path == LEFT_OUT {
+            continue;
+        } else if of_mods.contains(&path) && !inside {
+            if !server.exists(&path) {
+                back.push((path, size));
+            }
+        } else if inside || anew || game.world.is_empty() || !server.exists(&path) {
+            // beside the world folders the catalogue names, what is here now is
+            // in no backup made today: it stays, whatever an older one holds
+            world.push((path, size));
         }
     }
-    let of = |files: &[(String, u64)]| blocks(files.iter().map(|f| (f.0.as_str(), f.1)));
-    Ok((of(&comes) + largest.div_ceil(4096) * 4096).saturating_sub(of(&gone)))
+    Ok((world, back))
+}
+
+// how much more of the disk the server takes with save n put back: what it
+// has stays until the game has started with the other
+fn growth(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<u64> {
+    let (world, back) = coming(game, server, saves, n, false)?;
+    Ok(blocks(world.iter().chain(&back).map(|f| (f.0.as_str(), f.1))))
 }
 
 /// Whether save n can be put back in full: it reads to its end, and the disk
@@ -638,56 +693,252 @@ pub struct Restored {
     pub aside: Vec<String>,
 }
 
-/// Put save n back: the world folders emptied first, so nothing of the newer
-/// world stays mixed in. Of a server with no world yet nothing was copied
-/// out, so its own folders (its rules) are kept beside. Mods and settings
-/// files come back only where they are missing now: a roll back takes none
-/// away and changes none. The server must be stopped.
+/// Save n put back and settled at once, for a server that no game is started
+/// on to prove it
 pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Restored> {
-    // before anything goes
+    let r = put_in(game, env, server, saves, n, false)?;
+    exchange::settle(server)?;
+    Ok(r)
+}
+
+/// `restore` on a server made anew on another box: the save's settings files
+/// take the place of the install's own, and what the install laid in the
+/// world's folders goes
+pub fn restore_whole(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
+    let r = put_in(game, env, server, saves, n, true)?;
+    exchange::settle(server)?;
+    Ok(r.files)
+}
+
+/// Save n put in the place of the world here, which is moved aside until the
+/// game has started with it (`exchange::settle`): every file is read back
+/// from the disk, and an error leaves the server as it was. Of a server with
+/// no world yet nothing was copied out, so its own folders (its rules) are
+/// kept beside for good, and so is a file that no backup made now holds.
+/// Mods and settings files come back only where they are missing now: a roll
+/// back takes none away and changes none. The server must be stopped.
+pub fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Restored> {
+    exchange::undo(server)?;
+    // before anything is moved
     can_restore(game, env, saves, n)?;
     fits(game, server, saves, n)?;
+    shipped::end(server)?;
     let dir = dir_of(n);
-    let saved = saves.sub(&dir)?;
-    let files = files_of(saves, n)?;
-    let of_mods = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default();
-    let plays = played_in(game, env, saves, &dir, &files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>())?;
+    let (files, back) = coming(game, server, saves, n, anew)?;
+    let all = files_of(saves, n)?;
+    let plays = played_in(game, env, saves, &dir, &all.iter().map(|f| f.0.as_str()).collect::<Vec<_>>())?;
     let had = holds_world(game, server, &world_files(game, server)?)?;
-    let mut aside = Vec::new();
-    shipped::play(server)?;
+    let free = |w: &str| (1..).map(|i| format!("{w}.before-{i}")).find(|p| !server.exists(p)).expect("a free name");
+    let mut beside = Vec::new();
     for w in &game.world {
         let own = |f: &(String, u64)| named_worlds(game).is_none_or(|n| f.0 != n.mark);
-        if !had && server.files_under(w)?.iter().any(own) {
-            let free = (1..).map(|i| format!("{w}.before-{i}")).find(|p| !server.exists(p)).expect("a free name");
-            server.rename(w, &free)?;
-            aside.push(free);
-        } else {
-            server.remove(w)?;
+        if !anew && !had && server.files_under(w)?.iter().any(own) {
+            beside.push((w.clone(), free(w)));
         }
     }
-    let mut count = 0;
-    for (path, _) in &files {
-        let world = game.world.iter().any(|w| within(path, w));
-        let beside = of_mods.contains(path) || (!game.world.is_empty() && settings(game).any(|s| s == path) && server.exists(path));
-        if (beside && !world) || path == LEFT_OUT {
-            continue;
+    let folders = making_way(game, env, server, &files)?;
+    let outside: Vec<String> = files.iter().map(|f| f.0.clone()).filter(|p| !folders.iter().any(|w| within(p, w))).collect();
+    if !anew {
+        // nothing goes that the backup of the present world does not hold:
+        // there is none without a world, and it leaves the install's out
+        let held: BTreeSet<String> = if had { all_files(game, server)?.into_iter().map(|f| f.0).collect() } else { BTreeSet::new() };
+        for p in outside.iter().filter(|p| !held.contains(*p) && server.exists(p) && !server.is_dir(p)) {
+            beside.push((p.clone(), free(p)));
         }
-        server.write(path, &saves.read(&format!("{dir}/{path}"))?)?;
-        count += 1;
     }
-    if let Some(m) = &game.mods {
-        mods::put_back(server, m, &saved)?;
+    let of_mods: Vec<String> = back.into_iter().map(|f| f.0).collect();
+    let list = game.mods.as_ref().and_then(|m| m.list.as_ref()).map(|l| l.file.as_str());
+    let plan = exchange::Plan { save: n, folders: &folders, beside: &beside, files: &outside, of_mods: &of_mods, list };
+    let put = exchange::begin(server, plan).and_then(|mut open| {
+        for (path, _) in &files {
+            saves.copy_to(&format!("{dir}/{path}"), server, path)?;
+        }
+        for (path, _) in &files {
+            if server.settled(path)? != saves.settled(&format!("{dir}/{path}"))? {
+                return Err(invalid(&format!("{path} is not on the disk as it came")));
+            }
+        }
+        if let Some(m) = &game.mods {
+            mods::put_back(server, m, &saves.sub(&dir)?)?;
+        }
+        if let (Some(named), Some(name)) = (named_worlds(game), plays) {
+            server.write(named.mark, name.as_bytes())?;
+        }
+        exchange::whole(server, &mut open)
+    });
+    if let Err(e) = put {
+        exchange::undo(server).map_err(|u| std::io::Error::new(u.kind(), format!("{e}; and what was here is not back yet: {u}")))?;
+        return Err(e);
     }
-    if let (Some(named), Some(name)) = (named_worlds(game), plays) {
-        server.write(named.mark, name.as_bytes())?;
+    Ok(Restored { files: files.len(), aside: beside.into_iter().map(|b| b.1).collect() })
+}
+
+/// The present world kept as a save and read to its end against it, before
+/// another takes its place; None where there is no world to keep
+pub fn keep_present(game: &Game, server: &Folder, saves: &Folder, n: u64, next: u64) -> std::io::Result<Option<u64>> {
+    let kept = match make_room(game, server, saves, Some(n)) {
+        // the same already, compared to its last byte
+        Ok(Some((same, _))) => return Ok(Some(same)),
+        Ok(None) => save(game, server, saves, next),
+        Err(e) => Err(e),
+    };
+    match kept {
+        Ok((b, _)) if holds(server, saves, b, &all_files(game, server)?)? => Ok(Some(b)),
+        Ok((b, _)) => {
+            let_go(saves, b)?;
+            Err(invalid("the world as it is now could not be kept, so it was left as it is"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
-    Ok(Restored { files: count, aside })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use commonty_games_core::catalogue::{bundled, ModSource};
+
+    // on another box the install has laid its own settings file already: the
+    // server's own takes its place there, and in no roll back
+    #[test]
+    fn a_moved_server_keeps_its_settings_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("minecraft").unwrap().clone();
+        server.write("world/level.dat", b"v1").unwrap();
+        server.write("server.properties", b"motd=theirs").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        let there = Folder::open(&tmp.path().join("there")).unwrap();
+        there.write("server.properties", b"motd=new").unwrap();
+        restore(&game, &Env::new(), &there, &saves, 1).unwrap();
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=new");
+        assert_eq!(restore_whole(&game, &Env::new(), &there, &saves, 1).unwrap(), 2);
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=theirs");
+    }
+
+    // the folder follows the setting, and one it can't follow, or that the
+    // install put something in, leaves the roll back as it was
+    #[test]
+    fn numbered_saves_make_way_where_they_are_known_to_lie() {
+        let game = bundled().game("foundry").unwrap().clone();
+        for (set, at, goes) in [(None, "serverfiles/save", true), (Some("/home/container/w"), "w/save", true), (Some("/home/container"), "save", true), (Some("/srv/x"), "serverfiles/save", false), (Some("/home/container/../x"), "serverfiles/save", false)] {
+            for installs in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let server = Folder::open(&tmp.path().join("server")).unwrap();
+                let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+                let env: Env = set.map(|s| ("SAVE_PATH".to_string(), s.to_string())).into_iter().collect();
+                shipped::begin(&server).unwrap();
+                if installs {
+                    server.write(&format!("{at}/read.me"), b"the game's").unwrap();
+                }
+                shipped::end(&server).unwrap();
+                server.write(&format!("{at}/My/1"), b"1").unwrap();
+                save(&game, &server, &saves, 1).unwrap();
+                server.write(&format!("{at}/My/2"), b"2").unwrap();
+                restore(&game, &env, &server, &saves, 1).unwrap();
+                assert!(server.exists(&format!("{at}/My/1")));
+                assert_eq!(server.exists(&format!("{at}/read.me")), installs);
+                assert_eq!(!server.exists(&format!("{at}/My/2")), goes && !installs, "{set:?} {installs}");
+            }
+        }
+    }
+
+    // the save written last is so after a roll back too
+    #[test]
+    fn files_come_back_with_the_times_they_had() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("stationeers").unwrap().clone();
+        let at = |p: &str| tmp.path().join("server").join(p);
+        let time = |s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        for (p, s) in [("saves/a/world.xml", 2_000_000), ("saves/a/zbackup.xml", 1_000_000)] {
+            server.write(p, b"x").unwrap();
+            std::fs::File::options().write(true).open(at(p)).unwrap().set_modified(time(s)).unwrap();
+        }
+        save(&game, &server, &saves, 1).unwrap();
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
+        assert_eq!(std::fs::metadata(at("saves/a/world.xml")).unwrap().modified().unwrap(), time(2_000_000));
+        assert_eq!(std::fs::metadata(at("saves/a/zbackup.xml")).unwrap().modified().unwrap(), time(1_000_000));
+    }
+
+    // what a person put on the server by hand is in its backups, and a roll
+    // back to an old one leaves today's in the backup made first
+    #[test]
+    fn a_roll_back_loses_nothing_put_in_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("don-t-starve-together").unwrap().clone();
+        const D: &str = "DoNotStarveTogether/config/server";
+        let by_hand = ["mods/dedicated_server_mods_setup.lua".to_string(), "mods/mine/modmain.lua".into(), format!("{D}/cluster_token.txt"), format!("{D}/adminlist.txt")];
+        let put = |what: &str| {
+            for p in &by_hand {
+                server.write(p, what.as_bytes()).unwrap();
+            }
+            server.write(&format!("{D}/Master/save/session/A/{what}"), b"w").unwrap();
+        };
+        shipped::begin(&server).unwrap();
+        server.write("mods/dedicated_server_mods_setup.lua", b"the game's").unwrap();
+        shipped::end(&server).unwrap();
+        put("old");
+        save(&game, &server, &saves, 1).unwrap();
+        put("today");
+        assert_eq!(keep_present(&game, &server, &saves, 1, 2).unwrap(), Some(2));
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
+        for p in &by_hand {
+            assert_eq!(server.read(p).unwrap(), b"old", "{p}");
+            assert_eq!(saves.read(&format!("{}/{p}", dir_of(2))).unwrap(), b"today", "{p}");
+        }
+        assert!(!server.exists(&format!("{D}/Master/save/session/A/today")));
+        // and that one brings all of it back, here and on another box
+        restore(&game, &Env::new(), &server, &saves, 2).unwrap();
+        let there = Folder::open(&tmp.path().join("there")).unwrap();
+        there.write("mods/dedicated_server_mods_setup.lua", b"the game's").unwrap();
+        restore_whole(&game, &Env::new(), &there, &saves, 2).unwrap();
+        for p in &by_hand {
+            assert_eq!((server.read(p).unwrap(), there.read(p).unwrap()), (b"today".to_vec(), b"today".to_vec()), "{p}");
+        }
+    }
+
+    // the backup made first holds neither what lies beside the folders the
+    // catalogue names nor the install's own files: the first stay as they are,
+    // the others are kept beside
+    #[test]
+    fn a_roll_back_writes_over_nothing_no_backup_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        // a backup of before the catalogue named the folders: all there was
+        let game = bundled().game("v-rising").unwrap().clone();
+        let mut then = game.clone();
+        then.world.clear();
+        server.write("save-data/Saves/v4/w/AutoSave_1.save", b"1").unwrap();
+        server.write("notes/mine.txt", b"old").unwrap();
+        server.write("notes/gone.txt", b"old").unwrap();
+        save(&then, &server, &saves, 1).unwrap();
+        server.write("save-data/Saves/v4/w/AutoSave_2.save", b"2").unwrap();
+        server.write("notes/mine.txt", b"today").unwrap();
+        server.remove("notes/gone.txt").unwrap();
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
+        assert_eq!(server.read("notes/mine.txt").unwrap(), b"today");
+        assert_eq!(server.read("notes/gone.txt").unwrap(), b"old");
+        assert!(!server.exists("save-data/Saves/v4/w/AutoSave_2.save"));
+        // an install's file where the backup has one of the server's own
+        let game = bundled().game("don-t-starve-together").unwrap().clone();
+        let there = Folder::open(&tmp.path().join("there")).unwrap();
+        let kept = Folder::open(&tmp.path().join("kept")).unwrap();
+        there.write("mods/a.lua", b"mine").unwrap();
+        save(&game, &there, &kept, 1).unwrap();
+        there.remove("mods/a.lua").unwrap();
+        shipped::begin(&there).unwrap();
+        there.write("mods/a.lua", b"the game's").unwrap();
+        shipped::end(&there).unwrap();
+        there.write("own", b"x").unwrap();
+        assert_eq!(restore(&game, &Env::new(), &there, &kept, 1).unwrap().aside, ["mods/a.lua.before-1"]);
+        assert_eq!((there.read("mods/a.lua").unwrap(), there.read("mods/a.lua.before-1").unwrap()), (b"mine".to_vec(), b"the game's".to_vec()));
+    }
 
     #[test]
     fn save_and_roll_back() {
@@ -1104,6 +1355,29 @@ mod tests {
         server.write(".cache/x", b"x").unwrap();
         server.write("Saves/a.sav", b"x").unwrap();
         assert_eq!(left_out(&game, &server).unwrap(), [".cache", "Engine"]);
+    }
+
+    // an install the power cut short, and a world put back before it is tried
+    // again: what it fetched stays the install's, the world put back is not
+    #[test]
+    fn a_world_put_back_over_an_install_cut_short_is_the_servers_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let mut game = bundled().game("barotrauma").unwrap().clone();
+        game.world.clear();
+        game.mods = None;
+        server.write("Saves/a.sav", b"day 1").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        shipped::begin(&server).unwrap();
+        server.write("Game/half.pak", b"x").unwrap();
+        server.remove("Saves/a.sav").unwrap();
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
+        shipped::begin(&server).unwrap();
+        server.write("Game/whole.pak", b"x").unwrap();
+        shipped::end(&server).unwrap();
+        let got: Vec<String> = world_files(&game, &server).unwrap().into_iter().map(|f| f.0).collect();
+        assert_eq!(got, ["Saves/a.sav"]);
     }
 
     // one installed before there was a note: all of it, as before, an update too
@@ -1706,9 +1980,10 @@ mod tests {
         assert_eq!(server.read("world/level.dat").unwrap(), b"old");
     }
 
-    // what counts: the world that goes makes room, one kept beside does not
+    // what is here stays until the game has started with the other: a world put
+    // back needs all its room, whatever is here
     #[test]
-    fn a_larger_world_needs_only_what_it_is_larger() {
+    fn a_world_put_back_needs_room_beside_the_one_here() {
         const K: u64 = 1 << 10;
         let tmp = tempfile::tempdir().unwrap();
         let server = Folder::open(&tmp.path().join("server")).unwrap();
@@ -1718,9 +1993,9 @@ mod tests {
         world(400);
         save(&game, &server, &saves, 1).unwrap();
         world(100);
-        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 300 * K);
+        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);
         world(500);
-        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 0);
+        assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);
         server.remove("world").unwrap();
         // the folder counts too
         assert_eq!(growth(&game, &server, &saves, 1).unwrap(), 404 * K);

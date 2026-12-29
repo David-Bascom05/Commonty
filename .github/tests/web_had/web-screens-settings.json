@@ -7,13 +7,15 @@
     "app/web/screens/settings/settings.js": 4
   },
   "made": {
-    "app/web/screens/settings/about.js": 2,
     "app/web/screens/settings/monty.js": 1,
-    "app/web/screens/settings/org.js": 2,
-    "app/web/screens/settings/settings.js": 4
+    "app/web/screens/settings/org.js": 1,
+    "app/web/screens/settings/settings.js": 3
   },
   "size": {
-    "app/web/screens/settings/org.css": 3,
-    "app/web/screens/settings/settings.css": 16
+    "app/web/screens/settings/org.css": 2,
+    "app/web/screens/settings/settings.css": 15
+  },
+  "worked": {
+    "app/web/screens/settings/org.js": 1
   }
 }

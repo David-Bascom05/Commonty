@@ -33,7 +33,7 @@ fn transcribes_when_a_whisper_model_is_loaded_and_chats_when_a_chat_model_is() {
         .unwrap();
     assert!(words(&text).contains("ask not what your country can do for you"), "{text}");
     assert_eq!(done.finish, Finish::Stop);
-    let chat = Job::Generate { messages: vec![Message::text(Role::User, "hi")], tools: vec![], limits: Limits::default(), slot: None };
+    let chat = Job::Generate { messages: vec![Message::text(Role::User, "hi")], tools: vec![], limits: Limits::default(), slot: None, shape: None, start: false };
     assert!(matches!(b.run(&chat, &mut |_| Flow::Go), Err(Error::Unsupported(_))));
 
     // the caller can stop a transcription after its first segment
@@ -48,7 +48,9 @@ fn transcribes_when_a_whisper_model_is_loaded_and_chats_when_a_chat_model_is() {
         tools: vec![],
         limits: Limits { max_output: 16, ..Limits::default() },
         slot: None,
-    };
+            shape: None,
+            start: false,
+        };
     b.run(&job, &mut |e| {
         if let Event::Text { text } = e { answer.push_str(&text) }
         Flow::Go
@@ -69,7 +71,8 @@ fn files_that_are_not_models_are_refused_at_load() {
     let d = std::env::temp_dir().join(format!("ce-notmodel-{}", std::process::id()));
     std::fs::write(&d, b"this is some text, not a model").unwrap();
     assert!(matches!(b.load(&spec("x", 0), &d, None), Err(Error::Engine(_))));
-    assert!(matches!(b.load(&spec("x", 0), &d, Some(&d)), Err(Error::Unsupported(_))));
+    // with an audio part it is the speech model that is asked for, and a file that is not one is refused the same way
+    assert!(matches!(b.load(&spec("x", 0), &d, Some(&d)), Err(Error::Engine(_))));
     assert!(matches!(b.load(&spec("x", 0), std::path::Path::new("/nonexistent"), None), Err(Error::Engine(_))));
     std::fs::remove_file(&d).unwrap();
     assert_eq!(b.describe().model, None);

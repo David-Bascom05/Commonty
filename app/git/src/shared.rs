@@ -41,10 +41,11 @@ impl SharedGitExt for Device {
         let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
         let scope = Where::Thing(Service::Git, thing);
         let need = match &action {
-            Action::Delete { .. } => Rung::Owner,
-            Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } | Action::SetAside { .. } => Rung::Manage,
+            Action::Delete { .. } | Action::DeleteEarlier { .. } => Rung::Owner,
+            Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
-            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
+            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. }
+            | Action::ReleaseAdd { .. } | Action::ReleaseRemove { .. } | Action::CacheDelete { .. }
             | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
@@ -106,7 +107,7 @@ impl SharedGitExt for Device {
             Action::Repo { repo } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
             | Action::Blob { repo, .. } | Action::Bytes { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. } | Action::Archive { repo, .. }
             | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
-            | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
+            | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo, .. } | Action::NewBranch { repo, .. }
             | Action::DeleteBranch { repo, .. } => repo,
             _ => return Err("not a shared repository action".into()),
         };

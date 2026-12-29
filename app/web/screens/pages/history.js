@@ -3,7 +3,7 @@
 
 import { cut, marked, runsOf } from "../../shared/editor/marks.js";
 
-const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
+const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon", "width", "align", "caption", "alt", "language"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
 
 // The lines of `now`, each with how it differs from `was`: "new", "changed", "gone"
 // (one of `was`, where it stood) or "". Without `was` nothing is said to differ
@@ -88,6 +88,6 @@ export function said(all, first = false) {
   if (!list.length) return first ? "The page was made" : "Lines moved";
   // what came says more than what went
   const by = ["new", "changed", "gone"].flatMap((how) => list.filter((x) => x.how === how)), { b, how } = by.find((x) => x.b.text?.trim()) ?? by[0];
-  const text = (b.text || b.title || b.name?.split("/").at(-1) || { table: "a table", photo: "a photo", divider: "a divider", page: "a page", toc: "the contents" }[b.type] || "a line").trim();
+  const text = (b.text || b.title || b.name?.split("/").at(-1) || { table: "a table", photo: "a photo", divider: "a divider", page: "a page", toc: "the contents", path: "a breadcrumb" }[b.type] || "a line").trim();
   return `${SAID[how]}: ${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}${list.length > 1 ? `, and ${list.length - 1} more` : ""}`;
 }

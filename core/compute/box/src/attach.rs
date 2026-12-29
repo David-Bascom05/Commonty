@@ -8,7 +8,7 @@
 
 use crate::computer::Nic;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -75,6 +75,26 @@ pub fn request(attach: &Path, nic: &Nic) -> Result<(Settings, OwnedFd), String> 
     }
 }
 
+fn open_line(nic: &Nic, tcp: &[u16], udp: &[u16]) -> String {
+    serde_json::json!({ "open": { "network": nic.network, "node": nic.node, "ports": { "tcp": tcp, "udp": udp } } }).to_string()
+}
+
+/// Which ports of a game server its guests reach, said to the network
+/// service (commonty_network::vm, `Opens`). False: it does not carry that
+/// node as a server on that network
+pub fn open(attach: &Path, nic: &Nic, tcp: &[u16], udp: &[u16]) -> Result<bool, String> {
+    let mut s = UnixStream::connect(attach).map_err(|e| format!("the box's private network: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let line = open_line(nic, tcp, udp);
+    s.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
+    let mut said = String::new();
+    s.take(256).read_to_string(&mut said).map_err(|e| e.to_string())?;
+    serde_json::from_str::<serde_json::Value>(said.trim())
+        .ok()
+        .and_then(|v| v["open"].as_bool())
+        .ok_or_else(|| "the box's private network does not know guests' ports yet".into())
+}
+
 fn recv_fd(sock: RawFd, buf: &mut [u8]) -> Result<(usize, Option<OwnedFd>), String> {
     // SAFETY: the message points at `buf` and a control buffer that live
     // through the call; a descriptor in it is taken once, as an OwnedFd
@@ -128,6 +148,29 @@ mod tests {
         ] {
             assert!(bad.check().is_err(), "{bad:?}");
         }
+    }
+
+    // the same line as core/network's test `the_ports_line` takes
+    #[test]
+    fn the_ports_line() {
+        let nic = Nic { network: "ab".repeat(32), node: "craft.alice".into() };
+        let line = open_line(&nic, &[25565], &[25565, 2457]);
+        assert_eq!(line, format!(r#"{{"open":{{"network":"{}","node":"craft.alice","ports":{{"tcp":[25565],"udp":[25565,2457]}}}}}}"#, "ab".repeat(32)));
+        let at = std::env::temp_dir().join(format!("commonty-ports-line-{}", std::process::id()));
+        for (answer, want) in [("{\"open\":true}\n", Ok(true)), ("{\"open\":false}\n", Ok(false)), ("", Err(()))] {
+            let _ = std::fs::remove_file(&at);
+            let l = std::os::unix::net::UnixListener::bind(&at).unwrap();
+            let t = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let mut got = String::new();
+                std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut got).unwrap();
+                s.write_all(answer.as_bytes()).unwrap();
+                got
+            });
+            assert_eq!(open(&at, &nic, &[25565], &[25565, 2457]).map_err(|_| ()), want);
+            assert_eq!(t.join().unwrap(), line.clone() + "\n");
+        }
+        std::fs::remove_file(&at).unwrap();
     }
 
     #[test]
