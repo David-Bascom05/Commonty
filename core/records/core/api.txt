@@ -182,7 +182,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn behind_itself(&se
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier, base: Option<Hash>) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn contested(&self) -> bool
@@ -221,6 +221,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn seen_by(&self, lo
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_id(&self) -> Option<Hash>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn shut_out(&self, log: &LogId) -> Option<u64>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn sound(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stands_before(&self, manifest: &[u8]) -> bool

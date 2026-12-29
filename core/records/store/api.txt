@@ -138,6 +138,7 @@ crate::seal: impl Keys :: pub fn open_as(&self, name: &str, bytes: &[u8]) -> Opt
 crate::seal: impl Keys :: pub fn page_dir(&self) -> String
 crate::seal: impl Keys :: pub fn page_name(&self, page: &commonty_records::Hash) -> String
 crate::seal: impl Keys :: pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>>
+crate::seal: impl Keys :: pub fn sealed_ahead(&self, name: &str, bytes: &[u8]) -> Option<[u8; 32]>
 crate::seal: impl Keys :: pub fn settled_name(&self, total: u64, log: &LogId) -> String
 crate::seal: impl Seal for Keys
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing

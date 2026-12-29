@@ -17,6 +17,9 @@ crate: #[derive(Clone, Copy)] pub struct Need
 crate: #[derive(Clone, Copy)] pub struct Need :: pub need: u64
 crate: #[derive(Clone, Copy)] pub struct Need :: pub seen: u64
 crate: #[derive(Clone, Copy)] pub struct Need :: pub upto: u64
+crate: #[derive(Clone, Copy)] pub struct Past
+crate: #[derive(Clone, Copy)] pub struct Past :: pub counts: u64
+crate: #[derive(Clone, Copy)] pub struct Past :: pub made: u64
 crate: #[derive(Clone, Copy)] pub struct Place
 crate: #[derive(Clone, Copy)] pub struct Place :: pub index: u32
 crate: #[derive(Clone, Copy)] pub struct Place :: pub log: u128
@@ -42,6 +45,8 @@ crate: pub const MOST_STEP: u64
 crate: pub fn counts_as(w: Ranked) -> Stamp
 crate: pub fn gives_way(a: Ranked, b: Ranked) -> bool
 crate: pub fn leave(l: Leaving) -> Left
+crate: pub fn made_now(p: Past) -> u64
+crate: pub fn make_again(p: Past, n: u64) -> bool
 crate: pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool
 crate: pub fn may_switch(lower: bool, votes: &[Vote]) -> bool
 crate: pub fn most_num(n: u64, seen: &[Need], closed: u64) -> u64
