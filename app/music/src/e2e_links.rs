@@ -1,9 +1,9 @@
 //! A playlist as a stranger gets it through a link, with the door's own
-//! program and two boxes (commonty_app_device::testing::links).
+//! program and two boxes (testing/links.rs of the device).
+use crate::turn_test::{links::*, world_of_links};
 use crate::music::{change_playlists, library_now, Families, Store};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::links::*;
 use commonty_music_core::tags::{Codec, Container, Read, Tags};
 use commonty_music_store::Mine;
 use serde_json::{json, Value};
@@ -32,7 +32,7 @@ fn list(d: &Device, op: Value) -> Value {
 #[test]
 fn a_playlist_opens_as_words_and_holds_nothing_of_the_music() {
     crate::register();
-    let w = world();
+    let w = world_of_links();
     let d = &w.ann;
     let (low, high, beside) = (put_song(d, "Low Tide", "The Choir", "Harbour"), put_song(d, "High\nTide", "", ""), put_song(d, "Not in it", "Nobody", "Other"));
     let made = list(d, json!({ "op": "new", "name": "Sunday", "tracks": [low, high, low] }));
@@ -65,5 +65,5 @@ fn a_playlist_opens_as_words_and_holds_nothing_of_the_music() {
         now["Sunday.txt"].ends_with(b"Nobody - Not in it\n").then_some(())
     });
     d.lock(Why::Asked);
-    w.rt.shutdown_background();
+    w.end(|w| w.rt.shutdown_background());
 }

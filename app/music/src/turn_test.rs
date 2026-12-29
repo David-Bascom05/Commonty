@@ -53,6 +53,10 @@ impl<T> Deref for Alone<T> {
 impl<T> DerefMut for Alone<T> {
     fn deref_mut(&mut self) -> &mut T { &mut self.it }
 }
+impl<T> Alone<T> {
+    /// What ends it, in the same turn
+    pub(crate) fn end(self, how: impl FnOnce(T)) { how(self.it) }
+}
 fn with_turn<T>(make: impl FnOnce() -> T) -> Alone<T> {
     let turn = Turn::take();
     Alone { it: make(), _turn: turn }
@@ -75,6 +79,8 @@ pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>
 }
 /// Several devices of one account
 pub(crate) fn world(make: impl FnOnce() -> World) -> Alone<World> { with_turn(make) }
+/// A member's two devices and the door that opens their links
+pub(crate) fn world_of_links() -> Alone<links::LinkWorld> { with_turn(links::world) }
 
 #[test]
 fn only_this_file_makes_the_tests_devices() {
