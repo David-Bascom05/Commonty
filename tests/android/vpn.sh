@@ -20,7 +20,6 @@ emulator android-33/google_apis/x86_64 720 1280 320
 # shellcheck disable=SC2154 # emu: emulator.sh's
 trap 'kill $world $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
 
-missing=0
 answer() { say "answer: $1: ${2:-nothing}"; }
 # no answer of the phone's may hold the others up
 phone() { timeout 60 "$adb" shell "$@" 2>&1 < /dev/null | tr -d '\r' || true; }
@@ -37,13 +36,18 @@ nth=0
 fresh() { nth=$((nth + 1)); name=n$nth.site.test; }
 # what any program gets, and by which way its question went
 names() {
-  local by
-  fresh
-  by=$(phone "ping -c1 -W3 $name" | head -1)
-  case $by in PING*) by=works ;; *) by="fails (${by:-no answer})" ;; esac
-  answer "$1, a program" "$by; asked at $(sed -n "s/ name $name\$//p" "$at/heard" | sort | uniq -c | tr -s ' \n' ' ')"
-  fresh
-  answer "$1, the app itself" "$(tell App name "$name")"
+  local got by='' all='' n=0 app=''
+  # three names, each new: one lost packet is no answer
+  for _ in 1 2 3; do
+    fresh
+    got=$(phone "ping -c1 -W3 $name" | head -1)
+    case $got in PING*) n=$((n + 1)) ;; *) by=" (${got:-no answer})" ;; esac
+    all+=" $(sed -n "s/ name $name\$//p" "$at/heard" | sort -u | tr '\n' ' ')"
+    fresh
+    app+=" $(tell App name "$name");"
+  done
+  answer "$1, a program" "$n of 3 found$by; asked at:$all"
+  answer "$1, the app itself" "$app"
 }
 pings() { local r; r=$(phone "ping -c1 -W3 $1"); if [[ $r == *" 0% packet loss"* ]]; then echo yes; else echo no; fi; }
 ways() {
@@ -88,25 +92,24 @@ settle() {
 }
 online() { fresh; [[ $(phone "ping -c1 -W3 $name" | head -1) == PING* ]]; }
 
-root "settings put global captive_portal_mode 0; settings put global captive_portal_use_https 0"
+root "settings put global private_dns_mode off; settings put global captive_portal_mode 0; settings put global captive_portal_use_https 0"
 root "settings put global captive_portal_http_url http://check.site.test/generate_204; settings put global captive_portal_fallback_url http://check.site.test/generate_204"
 settle
 install "$apk"
-phone "appops set $own ACTIVATE_VPN allow; pm grant $own android.permission.POST_NOTIFICATIONS" >&2
+phone "appops set $own ACTIVATE_VPN allow" >&2
 say "the phone's networks: $(phone 'ip -o -4 addr' | awk '{ print $2, $4 }' | tr '\n' ' ')"
 
 # without a VPN all of it must work, or nothing below says anything
-fresh
-[[ $(phone "ping -c1 -W3 $name" | head -1) == PING* ]] || missing=1
-[ "$(tell Net udp 81.2.69.142:7482:!hello)" = "the box" ] || missing=1
-[ "$(tell App udp 93.184.215.14:9009:app)" = direct ] || missing=1
-if [ $missing = 1 ]; then
+is() { local r; r=$(tell "$1" "$2" "$3"); say "$1 $2 $3: ${r:-nothing}"; [ "$r" = "$4" ]; }
+reached() { is Net udp '81.2.69.142:7482:!hello' "the box" && is App udp 93.184.215.14:9009:app direct && is App name n0.site.test 93.184.215.14; }
+most=90 until_ok "the made-up world" reached || {
   say "it could not be asked: without a VPN the made-up world is not reached"
-  tell Net state >&2; tell Net udp 81.2.69.142:7482:!hello >&2; tell App udp 93.184.215.14:9009:app >&2
-  root "iptables -t nat -L -n -v" >&2; phone "ip rule; ip route show table all" | head -60 >&2; tail -30 "$at/heard" "$at/log" >&2
-  why
+  reached || true
+  root "iptables -t nat -L trial -n -v" >&2
+  tail -n 30 "$at/heard" >&2; cat "$at/log" >&2
   exit 1
-fi
+}
+names "names without a VPN"
 
 say "1. names while the own network is on"
 make "names=ours"
@@ -137,6 +140,7 @@ answer "what left the phone meanwhile, by interface and place" "$(root "cat /dat
 root "head -3 /data/local/tmp/seen" >&2
 
 say "4. another network"
+# the emulator has no other than its Wi-Fi: away, and there again as a new one
 phone "svc wifi disable" > /dev/null
 sleep 8
 ways "Wi-Fi off"
