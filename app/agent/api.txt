@@ -13,13 +13,17 @@ crate: pub mod proto
 crate: pub mod server
 crate: pub mod sshagent
 crate: pub static MARK_BYTES: [u8; install::MARK.len()]
+crate::browser: #[cfg(not(windows))] pub fn tell(home: &Path, command: &Path) -> io::Result<usize>
+crate::browser: #[cfg(windows)] pub fn tell(_home: &Path, command: &Path) -> io::Result<usize>
 crate::browser: pub const CHROMIUM_ID: &str
+crate::browser: pub const FIREFOX_ID: &str
 crate::browser: pub const HOST: &str
 crate::browser: pub fn asked(args: &[String]) -> Option<bool>
 crate::browser: pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, String>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Value, String>
 crate::browser: pub fn host(r: &mut dyn Read, w: &mut dyn Write, address: &Path) -> io::Result<()>
-crate::browser: pub fn tell(home: &Path, command: &Path) -> io::Result<usize>
 crate::browser: pub fn untell(home: &Path)
+crate::browser::registry: pub fn tell(file: &dyn Fn(bool) -> std::path::PathBuf) -> io::Result<usize>
+crate::browser::registry: pub fn untell()
 crate::client: impl Client
 crate::client: impl Client :: pub fn call(&mut self, req: &Request) -> Result<Value, String>
 crate::client: impl Client :: pub fn call_with(&mut self, req: &Request, input: &mut dyn Read) -> Result<Value, String>
@@ -256,7 +260,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitDescribe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitFetch { repo: String, have: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitLfsDownload { repo: String, oid: String, size: u64 }
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitLfsUpload { repo: String, oid: String, size: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitLfsUpload { repo: String, oid: String, size: u64, draft: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitList { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitOnFailure { repo: String, choice: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitPackageDelete { repo: String, kind: String, name: String, version: String }
@@ -287,19 +291,24 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailSend { to: String, subject: String, body: String, confirm: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCode { origin: String, id: String, near: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCopy { origin: String, id: String, what: Part }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCopyField { origin: String, id: String, at: u32 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsDetail { origin: String, id: String, parts: Vec<String>, inside: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsDetails { origin: String, kind: Details }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsElsewhere { origin: String, password: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFill { origin: String, id: String, near: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFind { text: String, origin: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFits { origin: String }
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKeep { origin: String, user: String, password: String, name: String, id: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFolders { origin: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKeep { origin: String, user: String, password: String, name: String, id: Option<String>, folder: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKnown { origin: String, user: String, password: String }
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMake { length: u32, symbols: bool, digits: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMake { length: u32, symbols: bool, digits: bool, words: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMakePasskey { origin: String, rp: String, user: String, display: String, handle: String, have: Vec<String>, challenge: String, id: String, verify: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMore { origin: String, id: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsNewPasskey { origin: String, rp: String, user: String, have: Vec<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsOpen
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPasskey { origin: String, rp: String, allow: Vec<String>, challenge: String, id: String, passkey: String, verify: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPasskeys { origin: String, rp: String, allow: Vec<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPicture { origin: String, id: String, wide: u32, high: u32, dots: String, keep: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsUsed { password: String, copy: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }

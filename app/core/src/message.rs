@@ -13,7 +13,9 @@
 //! target), and the app's one script in the frame (`FRAME_SCRIPT`) tells the
 //! page that place on a click; the app opens the link it parsed, after the
 //! person says yes.
+use crate::commands::People;
 use ammonia::Builder;
+use mail_builder::mime::MimePart;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -23,6 +25,7 @@ use std::sync::{Arc, Mutex};
 /// The largest message, as the mail Worker and the sealed format take it
 /// (commonty_mail_core::stream::MOST)
 pub const MOST: usize = 25 * 1024 * 1024;
+pub const TOO_LARGE: &str = "too large: a message is at most 25 MB, files included, once encoded";
 // past these, a message is shown as text only
 const MOST_PARTS: usize = 1000;
 const MOST_HTML: usize = 4 << 20;
@@ -31,6 +34,12 @@ const MOST_HTML: usize = 4 << 20;
 // newsletter has a few thousand) the HTML is shown as text
 const MOST_TAGS: usize = 20_000;
 const MOST_INLINE: usize = 8 << 20;
+// its pictures as written into the frame, each time one is shown: a message
+// can show one picture any number of times
+const MOST_PLACED: usize = 32 << 20;
+// addresses of pictures elsewhere, and how large one of them may be drawn
+const MOST_REMOTE: usize = 100;
+const MOST_PIXELS: u64 = 40_000_000;
 // what the window is given of the text at most
 const MOST_TEXT: usize = 1 << 20;
 const MOST_LINKS: usize = 500;
@@ -78,20 +87,32 @@ pub struct Shown {
     pub attachments: Vec<Part>,
     /// images and other content from elsewhere, left out
     pub blocked: usize,
+    /// where the pictures from elsewhere are, each once: what a press can have
+    /// fetched
+    #[serde(skip)]
+    pub remote: Vec<String>,
     /// why the message is shown other than as sent
     pub note: Option<String>,
     /// a message shown as text, split where its links are: what the page
     /// draws, so it never finds a link of its own (empty with HTML)
     pub parts: Vec<TextPart>,
+    /// the pictures of the sender's own emoji in the text, as data URIs: what
+    /// a part's `emoji` names
+    pub emoji: Vec<String>,
+    /// which of `links` a mailing says it is left by: its own header's, that no
+    /// text of the message has to show
+    pub unsubscribe: Option<usize>,
 }
 
-/// A piece of a text message: plain, or the link `links[link]` (its text is
-/// that link exactly)
+/// A piece of a text message: plain, the link `links[link]` (its text is
+/// that link exactly), or the picture `emoji[emoji]` (its text is the name,
+/// `:cat:`)
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TextPart {
     pub text: String,
     pub link: Option<usize>,
+    pub emoji: Option<usize>,
 }
 
 fn parse(raw: &[u8]) -> Option<mail_parser::Message<'_>> {
@@ -147,6 +168,18 @@ pub fn headers(raw: &[u8]) -> Headers {
         date: m.date().map(|d| d.to_rfc822()).unwrap_or_default(),
     }
 }
+
+/// Everyone a message names in To, Cc and Bcc: addresses, as they stand there
+pub fn people(raw: &[u8]) -> People {
+    let Some(m) = parse(raw) else { return People::default() };
+    let all = |a: Option<&Address>| -> Vec<String> {
+        let each = a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address());
+        each.map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(MOST_PEOPLE).collect()
+    };
+    People { to: all(m.to()), cc: all(m.cc()), bcc: all(m.bcc()) }
+}
+/// The most a mail goes to
+pub const MOST_PEOPLE: usize = 50;
 
 /// The display name of a From header, decoded; empty when it has none
 pub fn display_name(from: &str) -> String {
@@ -272,6 +305,50 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// A fetched picture for `show_with`: only bytes that are one of the kinds
+/// drawn here, whatever its server calls them, and none that is small to
+/// send and vast to draw
+pub fn picture(bytes: &[u8]) -> Option<String> {
+    let kind = image_type(bytes)?;
+    let (w, h) = pixels(kind, bytes)?;
+    (u64::from(w) * u64::from(h) <= MOST_PIXELS).then(|| format!("data:{kind};base64,{}", base64(bytes)))
+}
+
+// its width and height, as its first bytes say
+fn pixels(kind: &str, b: &[u8]) -> Option<(u32, u32)> {
+    let be = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let be16 = |i: usize| Some(u32::from(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?)));
+    let le = |i: usize| Some(u32::from(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)));
+    let le24 = |i: usize| Some(le(i)? | u32::from(*b.get(i + 2)?) << 16);
+    match kind {
+        "image/png" => Some((be(16)?, be(20)?)),
+        "image/gif" => Some((le(6)?, le(8)?)),
+        "image/webp" => match b.get(12..16)? {
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            b"VP8L" => {
+                let v = le(21)? | le(23)? << 16;
+                Some(((v & 0x3fff) + 1, (v >> 14 & 0x3fff) + 1))
+            }
+            b"VP8 " => Some((le(26)? & 0x3fff, le(28)? & 0x3fff)),
+            _ => None,
+        },
+        _ => {
+            // a JPEG: the frame's header is behind any number of others
+            let mut i = 2;
+            loop {
+                while *b.get(i)? == 0xff && *b.get(i + 1)? == 0xff {
+                    i += 1;
+                }
+                let (mark, len) = ((*b.get(i)? == 0xff).then(|| b.get(i + 1))??, be16(i + 2)? as usize);
+                if (0xc0..=0xcf).contains(mark) && ![0xc4, 0xc8, 0xcc].contains(mark) {
+                    return Some((be16(i + 7)?, be16(i + 5)?));
+                }
+                i += 2 + len;
+            }
+        }
+    }
+}
+
 fn base64(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -293,12 +370,47 @@ struct Cleaned {
     html: String,
     links: Vec<String>,
     blocked: usize,
+    remote: Vec<String>,
     used: HashSet<String>,
+    /// how much of `html` is pictures
+    placed: usize,
+}
+
+/// What of a message's pictures goes into the frame, and what does not
+#[derive(Default)]
+struct Pictures {
+    placed: Vec<String>,
+    size: usize,
+    used: HashSet<String>,
+    blocked: usize,
+    remote: Vec<String>,
+}
+
+// the address a picture elsewhere is asked for at: https, also where the
+// message says http
+fn picture_address(src: &str) -> Option<String> {
+    let lower = src.get(..8.min(src.len())).unwrap_or_default().to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &src[8..]
+    } else if lower.starts_with("http://") {
+        &src[7..]
+    } else {
+        src.strip_prefix("//")?
+    };
+    let rest = rest.split('#').next()?;
+    if rest.is_empty() || rest.len() > 4096 || rest.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = String::from("https://");
+    for b in rest.bytes() {
+        if b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b) { url.push(b as char) } else { url.push_str(&format!("%{b:02X}")) }
+    }
+    Some(url)
 }
 
 /// HTML cleaned for the frame: `images` are the message's own, by content
-/// id, as data URIs
-fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
+/// id, as data URIs; `fetched` those from elsewhere, by address
+fn clean_html(html: &str, images: &HashMap<String, String>, fetched: &HashMap<String, String>) -> Cleaned {
     let mut nonce = [0u8; 8];
     // the links' placeholders cannot be guessed by the message
     if getrandom::getrandom(&mut nonce).is_err() {
@@ -306,9 +418,8 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
     }
     let marker = format!("#m{}-", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>());
     let links = Arc::new(Mutex::new(Vec::<String>::new()));
-    let blocked = Arc::new(Mutex::new(0usize));
-    let used = Arc::new(Mutex::new(HashSet::<String>::new()));
-    let (l, b, u, imgs, m) = (links.clone(), blocked.clone(), used.clone(), images.clone(), marker.clone());
+    let pictures = Arc::new(Mutex::new(Pictures::default()));
+    let (l, p, imgs, came, m) = (links.clone(), pictures.clone(), images.clone(), fetched.clone(), marker.clone());
 
     let tags: HashSet<&str> = [
         "a", "abbr", "b", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del",
@@ -365,20 +476,27 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
             }
             ("img", "src") => {
                 let v = value.trim();
-                let found = v
-                    .get(..4)
-                    .filter(|s| s.eq_ignore_ascii_case("cid:"))
-                    .and_then(|_| {
-                        let key = cid_key(&v[4..]);
-                        imgs.get(&key).map(|d| (key, d.clone()))
-                    });
-                match found {
-                    Some((key, data)) => {
-                        u.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
-                        Some(Cow::Owned(data))
+                let mut p = p.lock().unwrap_or_else(|e| e.into_inner());
+                let own = v.get(..4).filter(|s| s.eq_ignore_ascii_case("cid:")).map(|_| cid_key(&v[4..]));
+                let data = match &own {
+                    Some(key) => imgs.get(key),
+                    None => picture_address(v).and_then(|url| {
+                        if p.remote.len() < MOST_REMOTE && !p.remote.contains(&url) {
+                            p.remote.push(url.clone());
+                        }
+                        came.get(&url)
+                    }),
+                };
+                // its place, as a link's: the picture itself comes last
+                match data.filter(|d| p.size + d.len() <= MOST_PLACED) {
+                    Some(data) => {
+                        p.size += data.len();
+                        p.placed.push(data.clone());
+                        p.used.extend(own);
+                        Some(Cow::Owned(format!("{m}p{}", p.placed.len() - 1)))
                     }
                     None => {
-                        *b.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                        p.blocked += 1;
                         None
                     }
                 }
@@ -396,9 +514,22 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
         let at = format!("href=\"{marker}{i}\"");
         html = html.replace(&at, &format!("href=\"#\" data-link=\"{i}\" title=\"{}\"", escape(target)));
     }
-    let blocked = *blocked.lock().unwrap_or_else(|e| e.into_inner());
-    let used = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Cleaned { html, links, blocked, used }
+    let Pictures { placed, size, used, blocked, remote } = std::mem::take(&mut *pictures.lock().unwrap_or_else(|e| e.into_inner()));
+    if !placed.is_empty() {
+        let mark = format!("{marker}p");
+        let mut whole = String::with_capacity(html.len() + size);
+        let mut pieces = html.split(mark.as_str());
+        whole.push_str(pieces.next().unwrap_or_default());
+        for piece in pieces {
+            let end = piece.find(|c: char| !c.is_ascii_digit()).unwrap_or(piece.len());
+            if let Some(data) = piece[..end].parse::<usize>().ok().and_then(|i| placed.get(i)) {
+                whole.push_str(data);
+            }
+            whole.push_str(&piece[end..]);
+        }
+        html = whole;
+    }
+    Cleaned { html, links, blocked, remote, used, placed: size }
 }
 
 /// The frame's whole document around a cleaned body: its policy first, then
@@ -408,6 +539,40 @@ pub fn frame_document(body: &str) -> String {
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_POLICY}\">\
          <meta name=\"referrer\" content=\"no-referrer\"><script>{FRAME_SCRIPT}</script></head><body>{body}</body></html>"
+    )
+}
+
+/// The one style of a printed message, the app's own
+const PRINT_STYLE: &str = "@page{margin:16mm}html{font:11pt/1.45 sans-serif;color:#000;background:#fff}body{margin:0}h1{font-size:15pt;line-height:1.25;margin:0 0 8pt;overflow-wrap:anywhere}dl{margin:0 0 14pt;padding:0 0 10pt;border-bottom:1pt solid #000;display:grid;grid-template-columns:auto 1fr;gap:2pt 10pt;font-size:9.5pt}dt{font-weight:700}dd{margin:0;overflow-wrap:anywhere}h1,dl{break-inside:avoid;break-after:avoid}p,li,blockquote,pre,main{orphans:3;widows:3}h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid}img{max-width:100%;break-inside:avoid}img:not([height]){height:auto}table{max-width:100%}tr:not(:has(p,div,table,h1,h2,h3,ul,ol)){break-inside:avoid}pre,.text{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.own{height:1.4em;vertical-align:-0.3em}";
+
+/// The policy of a printed message's page (`print_page`): the pictures written
+/// into it and that one style, and no script at all
+pub const PRINT_POLICY: &str =
+    "default-src 'none'; img-src data:; style-src 'sha256-4x9jOMUED8CQrCrreoU5+11SF72FlQyZ6SAV46QlcsA='; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+/// A message as a page of its own for paper: `heading` (what each line is
+/// called, and what it says) under the subject, then what `show` cleaned. No
+/// script, and nothing from elsewhere
+pub fn print_page(subject: &str, heading: &[(&str, String)], shown: &Shown) -> String {
+    let lines: String = heading.iter().map(|(name, said)| format!("<dt>{}</dt><dd>{}</dd>", escape(name), escape(said))).collect();
+    let cleaned = shown.html.as_deref().and_then(|h| h.split_once("<body>")).and_then(|(_, b)| b.strip_suffix("</body></html>"));
+    let body = match cleaned {
+        Some(b) => format!("<main>{b}</main>"),
+        None => {
+            let said = |p: &TextPart| match p.emoji.and_then(|i| shown.emoji.get(i)) {
+                Some(data) => format!("<img class=\"own\" alt=\"{}\" src=\"{}\">", escape(&p.text), escape(data)),
+                None => escape(&p.text),
+            };
+            let text = if shown.parts.is_empty() { escape(&shown.text) } else { shown.parts.iter().map(said).collect() };
+            format!("<main class=\"text\">{text}</main>")
+        }
+    };
+    let subject = escape(subject);
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\
+         <title>{subject}</title><style>{PRINT_STYLE}</style></head><body><h1>{subject}</h1><dl>{lines}</dl>{body}</body></html>",
+        // (a meta cannot say who may frame it)
+        PRINT_POLICY.trim_end_matches("; frame-ancestors 'none'")
     )
 }
 
@@ -439,9 +604,9 @@ pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>) {
         let link = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
         if link.len() > link.find("://").map_or(0, |i| i + 3) {
             if !plain.is_empty() {
-                parts.push(TextPart { text: std::mem::take(&mut plain), link: None });
+                parts.push(TextPart { text: std::mem::take(&mut plain), ..TextPart::default() });
             }
-            parts.push(TextPart { text: link.to_string(), link: Some(links.len()) });
+            parts.push(TextPart { text: link.to_string(), link: Some(links.len()), emoji: None });
             links.push(link.to_string());
             plain.push_str(&tail[link.len()..end]);
         } else {
@@ -451,7 +616,7 @@ pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>) {
     }
     plain.push_str(rest);
     if !plain.is_empty() {
-        parts.push(TextPart { text: plain, link: None });
+        parts.push(TextPart { text: plain, ..TextPart::default() });
     }
     (parts, links)
 }
@@ -460,8 +625,22 @@ pub fn text_links(text: &str) -> Vec<String> {
     text_parts(text).1
 }
 
+// Where a mailing is left (RFC 2369): the first web address in its header. It
+// may be folded over several lines, so nothing in it is a space
+fn unsubscribe(m: &mail_parser::Message) -> Option<String> {
+    let all: String = m.header_raw("List-Unsubscribe")?.chars().filter(|c| !c.is_whitespace()).take(8192).collect();
+    let one = |s: &str| s.split_once('>').map(|(link, _)| link.to_string()).filter(|link| link.len() <= 2048 && !link.chars().any(char::is_control) && text_links(link) == [link.as_str()]);
+    all.split('<').skip(1).find_map(one)
+}
+
 /// What the inbox shows of a message
 pub fn show(raw: &[u8]) -> Shown {
+    show_with(raw, &HashMap::new())
+}
+
+/// The same with pictures from elsewhere, by their addresses in
+/// `Shown::remote`, as `picture` made them
+pub fn show_with(raw: &[u8], fetched: &HashMap<String, String>) -> Shown {
     let Some(m) = parse(raw) else {
         let (text, cut_off) = cut(String::from_utf8_lossy(raw).into_owned(), MOST_TEXT);
         return Shown {
@@ -500,7 +679,10 @@ pub fn show(raw: &[u8]) -> Shown {
         images.insert(cid_key(cid), format!("data:{kind};base64,{}", base64(part.contents())));
     }
 
-    let has_html = m
+    // written here with the sender's own emoji: shown as any text of a
+    // member is, the pictures in their lines
+    let own = own_emoji(&m);
+    let has_html = own.is_empty() && m
         .html_body
         .iter()
         .any(|&id| matches!(m.part(id).map(|p| &p.body), Some(PartType::Html(_))));
@@ -518,14 +700,15 @@ pub fn show(raw: &[u8]) -> Shown {
             .collect();
         let tags = html.as_bytes().windows(2).filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic()).count();
         let c = if tags <= MOST_TAGS && html.len() <= MOST_HTML {
-            clean_html(&html, &images)
+            clean_html(&html, &images, fetched)
         } else {
-            Cleaned { html: String::new(), links: vec![], blocked: 0, used: HashSet::new() }
+            Cleaned { html: String::new(), links: vec![], blocked: 0, remote: vec![], used: HashSet::new(), placed: 0 }
         };
-        if tags <= MOST_TAGS && c.html.len() <= MOST_HTML {
+        if tags <= MOST_TAGS && c.html.len() - c.placed.min(c.html.len()) <= MOST_HTML {
             shown.html = Some(frame_document(&c.html));
             shown.links = c.links;
             shown.blocked = c.blocked;
+            shown.remote = c.remote;
             used = c.used;
         } else {
             shown.note = Some("This message's HTML is too large to show safely: it is shown as text.".into());
@@ -535,7 +718,16 @@ pub fn show(raw: &[u8]) -> Shown {
         shown.note = Some("Only the start of this message is shown.".into());
     }
     if shown.html.is_none() {
-        (shown.parts, shown.links) = text_parts(&shown.text);
+        let names: Vec<&str> = own.iter().map(|(name, _, _)| name.as_str()).collect();
+        (shown.parts, shown.links) = with_emoji(&shown.text, &names);
+    }
+    if let Some(link) = unsubscribe(&m) {
+        shown.unsubscribe = Some(shown.links.len());
+        shown.links.push(link);
+    }
+    for (_, cid, data) in own {
+        shown.emoji.push(data);
+        used.insert(cid);
     }
     // attachments: everything that is not a body part shown, inline images
     // the HTML used left out
@@ -591,6 +783,13 @@ pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
     Some((attachment_name(part, index), mime_of(part), part.contents().to_vec()))
 }
 
+/// Every attachment, by the name it is saved under
+pub fn attachments(raw: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Some(m) = parse(raw).filter(|m| m.parts.len() <= MOST_PARTS) else { return Vec::new() };
+    let all = m.attachments.iter().enumerate();
+    all.filter_map(|(i, at)| m.part(*at).map(|p| (attachment_name(p, i), p.contents().to_vec()))).collect()
+}
+
 /// A file attached to member mail
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attached {
@@ -639,33 +838,215 @@ pub fn fits(files: &[Attached], body: &str) -> bool {
     encoded + body.len() * 3 + 16 * 1024 <= MOST
 }
 
-/// Member mail as sent: plain text, the files attached; headers encoded
-/// where they need to be. `id` makes the Message-ID (no host name in it)
+/// One of the sender's own emoji (docs/design/app.md, Emoji): its name, and
+/// the small PNG that goes with the message
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub name: String,
+    pub png: Vec<u8>,
+}
+
+// what tells such a picture's content id, and ends the Message-ID of a mail
+// written here. The id holds the name, in hex
+const EMOJI_CID: &str = ".emoji@commonty";
+pub const WRITTEN_HERE: &str = "@commonty";
+
+// (name, content id, data URI) of each, in a message written here; none of
+// any other
+fn own_emoji(m: &mail_parser::Message) -> Vec<(String, String, String)> {
+    if !m.message_id().is_some_and(|id| id.ends_with(WRITTEN_HERE)) {
+        return vec![];
+    }
+    m.attachments
+        .iter()
+        .filter_map(|&id| m.part(id))
+        .filter_map(|p| {
+            let cid = cid_key(p.content_id()?);
+            let name = name_in(cid.strip_suffix(EMOJI_CID)?)?;
+            let name = crate::emoji::a_name(&name).ok()?;
+            crate::emoji::a_picture(p.contents()).then(|| (name, cid, format!("data:image/png;base64,{}", base64(p.contents()))))
+        })
+        .collect()
+}
+
+/// `text_parts`, split also at the names between colons, `:cat:`, that are in
+/// `names`: the one rule for sending and showing (the window has the same,
+/// screens/mail/mail.js). A name right behind a letter or a number is none,
+/// nor is one in a link or a quoted line
+pub fn with_emoji(text: &str, names: &[&str]) -> (Vec<TextPart>, Vec<String>) {
+    let (parts, links) = text_parts(text);
+    if names.is_empty() {
+        return (parts, links);
+    }
+    // whether the line that a part begins in is a quoted one
+    let mut quoted = text.starts_with('>');
+    let parts = parts.into_iter().flat_map(|p| {
+        let was = quoted;
+        if let Some((_, last)) = p.text.rsplit_once('\n') {
+            quoted = last.starts_with('>');
+        }
+        if p.link.is_some() { vec![p] } else { named_in(&p.text, names, was) }
+    });
+    (parts.collect(), links)
+}
+
+// `quoted`: the line that it begins in is
+fn named_in(text: &str, names: &[&str], quoted: bool) -> Vec<TextPart> {
+    let mut parts = Vec::new();
+    let mut plain = String::new();
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        let quoted = if i == 0 { quoted } else { line.starts_with('>') };
+        let mut rest = line;
+        let mut before = None;
+        while let Some(at) = rest.find(':').filter(|_| !quoted) {
+            let (head, tail) = rest.split_at(at);
+            let free = !head.chars().next_back().or(before).is_some_and(char::is_alphanumeric);
+            plain.push_str(head);
+            before = Some(':');
+            let end = tail[1..].find(':').map(|e| e + 1);
+            let found = end.filter(|_| free).and_then(|e| Some((e, names.iter().position(|n| *n == &tail[1..e])?)));
+            let Some((end, which)) = found else {
+                plain.push(':');
+                rest = &tail[1..];
+                continue;
+            };
+            if !plain.is_empty() {
+                parts.push(TextPart { text: std::mem::take(&mut plain), ..TextPart::default() });
+            }
+            parts.push(TextPart { text: tail[..=end].to_string(), link: None, emoji: Some(which) });
+            rest = &tail[end + 1..];
+        }
+        plain.push_str(rest);
+    }
+    if !plain.is_empty() {
+        parts.push(TextPart { text: plain, ..TextPart::default() });
+    }
+    parts
+}
+
+// the text for programs that show HTML, each emoji a picture of the message's own
+fn html_with(body: &str, emoji: &[Picture]) -> String {
+    let names: Vec<&str> = emoji.iter().map(|e| e.name.as_str()).collect();
+    let said = with_emoji(body, &names).0.into_iter().map(|p| match p.emoji {
+        Some(i) => format!("<img src=\"cid:{}\" alt=\"{t}\" title=\"{t}\" width=\"20\" height=\"20\">", emoji_cid(names[i]), t = escape(&p.text)),
+        // spaces that HTML would run together, and the ends of lines
+        None => escape(&p.text).replace("\r\n", "\n").replace("  ", "&nbsp; ").replace('\n', "<br>\n"),
+    });
+    format!("<div style=\"font-family:sans-serif\">{}</div>", said.collect::<String>())
+}
+
+fn emoji_cid(name: &str) -> String {
+    format!("{}{EMOJI_CID}", name.bytes().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+fn name_in(hex: &str) -> Option<String> {
+    let bytes = hex.as_bytes().chunks(2).map(|b| u8::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok());
+    String::from_utf8(bytes.collect::<Option<Vec<u8>>>()?).ok()
+}
+
+/// What a message is called, and what it answers
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Called {
+    /// the Message-ID, without its brackets
+    pub id: String,
+    /// the Message-IDs of the conversation it answers, the one answered last
+    pub after: Vec<String>,
+    /// in the sender's own copy: who of outside it went to, and under which
+    /// id the mail service knows it
+    pub outside: Vec<(String, String)>,
+}
+
+const OUTSIDE: &str = "X-Commonty-Outside";
+
+/// The same, read from the sender's own copy: ids and addresses
+pub fn outside(raw: &[u8]) -> Vec<(String, String)> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let one = |h: &mail_parser::Header| {
+        let (id, to) = h.value().as_text()?.trim().split_once(' ')?;
+        (h.name().eq_ignore_ascii_case(OUTSIDE) && id.len() == 32).then(|| (id.to_string(), plain(to).trim().to_string()))
+    };
+    m.headers().iter().filter_map(one).take(MOST_PEOPLE).collect()
+}
+
+/// What an answer to a message names: those it names itself, then its own
+pub fn after(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let ids = |v: &mail_parser::HeaderValue| v.as_text_list().map(|l| l.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut all = ids(m.references());
+    all.extend(m.message_id().map(str::to_string));
+    all.retain(|id| id.len() <= 250 && id.bytes().all(|b| b.is_ascii_graphic() && !b"<>".contains(&b)));
+    // the first, and the newest: as others cut a long conversation
+    if all.len() > 20 {
+        all.drain(1..all.len() - 19);
+    }
+    all
+}
+
+/// Where its sender wants an answer to go: Reply-To, else From
+pub fn answer_to(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let of = |a: Option<&Address>| -> Vec<String> { a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address()).map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(5).collect() };
+    let wanted = of(m.reply_to());
+    if wanted.is_empty() { of(m.from()) } else { wanted }
+}
+
+/// Mail as sent: plain text, the files attached; headers encoded
+/// where they need to be.
+/// The sender's own emoji that the text names go inside the message, beside
+/// the text a second time as HTML: any mail program shows them
+#[allow(clippy::too_many_arguments)]
 pub fn compose(
     from: &str,
-    to: &str,
+    people: &People,
     subject: &str,
     date: u64,
     body: &str,
     files: &[Attached],
-    id: &str,
+    emoji: &[Picture],
+    called: &Called,
 ) -> Result<Vec<u8>, String> {
     if subject.chars().any(char::is_control) {
         return Err("the subject is one line".into());
     }
     let mut b = mail_builder::MessageBuilder::new()
         .from(from)
-        .to(to)
         .subject(subject)
         .date(date)
-        .message_id(format!("{id}@commonty"))
-        .text_body(body);
-    for f in files {
-        b = b.attachment(f.mime.as_str(), safe_file_name(&f.name), f.bytes.as_slice());
+        .message_id(called.id.as_str());
+    if let Some(last) = called.after.last() {
+        b = b.in_reply_to(last.as_str()).references(called.after.clone());
+    }
+    for (id, to) in &called.outside {
+        b = b.header(OUTSIDE, mail_builder::headers::raw::Raw::new(format!("{id} {to}")));
+    }
+    let line = |l: &[String]| l.to_vec();
+    if !people.to.is_empty() {
+        b = b.to(line(&people.to));
+    }
+    if !people.cc.is_empty() {
+        b = b.cc(line(&people.cc));
+    }
+    if !people.bcc.is_empty() {
+        b = b.bcc(line(&people.bcc));
+    }
+    if emoji.is_empty() {
+        b = b.text_body(body);
+        for f in files {
+            b = b.attachment(f.mime.as_str(), safe_file_name(&f.name), f.bytes.as_slice());
+        }
+    } else {
+        let mut pictured = vec![MimePart::new("text/html", html_with(body, emoji))];
+        pictured.extend(emoji.iter().map(|e| MimePart::new("image/png", e.png.as_slice()).inline().cid(emoji_cid(&e.name))));
+        let said = MimePart::new("multipart/alternative", vec![MimePart::new("text/plain", body), MimePart::new("multipart/related", pictured)]);
+        b = b.body(if files.is_empty() { said } else {
+            let mut all = vec![said];
+            all.extend(files.iter().map(|f| MimePart::new(f.mime.as_str(), f.bytes.as_slice()).attachment(safe_file_name(&f.name))));
+            MimePart::new("multipart/mixed", all)
+        });
     }
     let raw = b.write_to_vec().map_err(|e| e.to_string())?;
     if raw.len() > MOST {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+        return Err(TOO_LARGE.into());
     }
     Ok(raw)
 }

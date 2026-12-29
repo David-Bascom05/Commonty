@@ -452,7 +452,7 @@ fn stock_git_end_to_end() {
     w.ask("laptop", described).unwrap();
     w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
     let asked = w.agents.borrow()["laptop"].asked();
-    assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone with its history, issues and pull requests", program())), "going public is asked");
+    assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone", program())), "going public is asked");
     assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
     w.git("desktop", "b", &["fsck", "--full"]);
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
@@ -504,7 +504,10 @@ fn stock_git_end_to_end() {
     // writes nothing in the clear
     w.git("desktop", "b", &["fetch", "-q", "origin"]);
     std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
-    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    // it may hold what no other box has: only when told to go on without it
+    let said = w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap_err();
+    assert!(said.contains("nothing was changed") && said.contains("1 of your boxes does not answer"), "{said}");
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: true }).unwrap();
     // no users service orders records here, and not every box answered: no
     // word that the private record is current, so the purge is written down
     // and waits (ordered.rs has the service, and box1 purging at once)
@@ -568,7 +571,10 @@ fn stock_git_end_to_end() {
     // and box1, keep the public copy the repository lives in now
     w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
     std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
-    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    // it may hold what no other box has: only when told to go on without it
+    let said = w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap_err();
+    assert!(said.contains("nothing was changed") && said.contains("1 of your boxes does not answer"), "{said}");
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: true }).unwrap();
     std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
     assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().any(|e| e.path().is_file()));
     w.git("desktop", "d", &["fetch", "-q", "origin"]);

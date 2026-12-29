@@ -6,9 +6,11 @@
 //! that could start markup
 use serde_json::{json, Value};
 
-/// The most lines and the longest line an import takes
+/// The most lines an import takes
 pub const MAX_LINES: usize = 50_000;
-pub const MAX_LINE: usize = 20_000;
+
+/// A photo where its picture does not go along
+pub(crate) const PHOTO: &str = "Photo";
 
 fn s<'a>(b: &'a Value, k: &str) -> &'a str {
     b[k].as_str().unwrap_or_default()
@@ -39,6 +41,7 @@ fn md_run(r: &Value) -> String {
     format!("{}{t}{}", &text[..lead], &text[lead + words.len()..])
 }
 fn html_run(r: &Value) -> String {
+    if let Some(src) = r["src"].as_str() { return format!("<img src=\"{}\" alt=\"{}\" style=\"height:1.2em;vertical-align:-0.2em\">", escape(src), escape(s(r, "text"))); }
     let mut t = escape(s(r, "text"));
     for (mark, tag) in [("code", "code"), ("strike", "s"), ("underline", "u"), ("italic", "i"), ("bold", "b")] {
         if marked(r, mark) { t = format!("<{tag}>{t}</{tag}>"); }
@@ -92,15 +95,17 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "bullet" | "toggle" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
+            "path" => text.to_string(),
             "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
             "callout" => format!("{} {text}", s(b, "icon")).trim_start().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
-            "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
+            "code" => format!("```{}\n{}\n```", b["language"].as_str().filter(|l| crate::pages::a_language(l)).unwrap_or_default(), text.replace("```", "``\u{200b}`")),
             // words another device wrote in the line it was made of
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
             "table" => md_table(b, text),
-            "file" => format!("File: {}", s(b, "name")),
+            "file" => format!("File: {}{}", s(b, "name"), caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
+            "photo" => format!("{PHOTO}{}", caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
@@ -183,8 +188,19 @@ pub fn escape(t: &str) -> String {
     o
 }
 
+/// The words under a picture or a file
+pub(crate) fn caption(b: &Value) -> Option<&str> { b["caption"].as_str().filter(|c| !c.is_empty()) }
+// what a picture is called where it is not seen
+fn said(b: &Value) -> &str { b["alt"].as_str().filter(|a| !a.is_empty()).unwrap_or(s(b, "name")) }
+
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
+    let picture = |b: &Value| {
+        let side = match s(b, "align") { "" => String::new(), a => format!(" style=\"text-align:{}\"", escape(a)) };
+        let wide = b["width"].as_u64().map(|w| format!(";width:{w}%")).unwrap_or_default();
+        let under = caption(b).map(|c| format!("<br><small>{}</small>", escape(c))).unwrap_or_default();
+        format!("<p{side}><img src=\"{}\" alt=\"{}\" style=\"max-width:{}{wide}\">{under}</p>\n", escape(s(b, "src")), escape(said(b)), if b["type"] == "preview" { "240px" } else { "100%" })
+    };
     let mut body = String::new();
     let mut open = ("", 0);
     for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
@@ -208,6 +224,8 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
                 let behind = tone(s(b, "tone")).or_else(|| tone("grey")).map_or("", |t| t.1);
                 format!("<p style=\"background:{behind};padding:10px 12px\">{} {text}</p>\n", escape(s(b, "icon")))
             }
+            // (where the page is among the person's own is nothing for its reader)
+            "path" => if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") },
             "toc" => {
                 let list: String = headings(blocks).iter().map(|(d, t)| format!("<li style=\"margin-left:{}px\">{}</li>\n", d * 20, escape(t))).collect();
                 format!("<ul>\n{list}</ul>\n{}", if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") })
@@ -216,14 +234,17 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
             "table" => html_table(b, &text),
-            "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
+            "file" | "photo" if b["src"].is_string() => picture(b),
+            "preview" if b["src"].is_string() => format!("{}<p>{text}</p>\n", picture(b)),
+            "photo" => format!("<p>{PHOTO}</p>\n{}", caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
+            "file" => format!("<p>File: {}</p>\n{}", escape(s(b, "name")), caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
             "toggle" => format!("<p>&#9662; {text}</p>\n"),
             _ => format!("<p>{text}</p>\n"),
         };
         body.push_str(&if depth > 0 && list.is_empty() { format!("<div{deep}>{line}</div>\n") } else { line });
     }
     if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
-    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title))
+    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'{pictures}\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title), pictures = if body.contains("<img src=\"data:") { "; img-src data:" } else { "" })
 }
 
 /// Markdown read into a title and blocks `{type, text, checked?}`. The first
@@ -234,7 +255,11 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
     let mut blocks: Vec<Value> = vec![];
     let mut para = String::new();
     let mut fence: Option<String> = None;
+    // the language of the code read now, as its fence says
+    let mut language: Option<String> = None;
+    let coded = |code: String, language: Option<String>| { let mut b = json!({ "type": "code", "text": code.trim_end_matches('\n') }); if let Some(l) = language { b["language"] = json!(l); } b };
     let mut count = 0;
+    let text = marks(text, "").0;
     let flush = |para: &mut String, blocks: &mut Vec<Value>| {
         if !para.is_empty() {
             blocks.push(json!({ "type": "text", "text": std::mem::take(para) }));
@@ -242,13 +267,13 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
     };
     for line in text.lines() {
         count += 1;
-        if count > MAX_LINES || line.len() > MAX_LINE {
+        if count > MAX_LINES {
             return Err("that file is too large for a page".into());
         }
         let line = line.trim_end_matches('\r');
         if let Some(code) = fence.as_mut() {
             if line.trim_start().starts_with("```") {
-                blocks.push(json!({ "type": "code", "text": std::mem::take(code).trim_end_matches('\n') }));
+                blocks.push(coded(std::mem::take(code), language.take()));
                 fence = None;
             } else {
                 code.push_str(line);
@@ -260,6 +285,7 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
         if t.starts_with("```") {
             flush(&mut para, &mut blocks);
             fence = Some(String::new());
+            language = line.trim_start().trim_start_matches('`').split([' ', ',', '{']).next().map(str::to_lowercase).filter(|l| crate::pages::a_language(l));
             continue;
         }
         if t.is_empty() {
@@ -292,16 +318,187 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
         }
     }
     if let Some(code) = fence {
-        blocks.push(json!({ "type": "code", "text": code.trim_end_matches('\n') }));
+        blocks.push(coded(code, language));
     }
     flush(&mut para, &mut blocks);
-    Ok((title, blocks))
+    Ok(named(title, short(blocks)))
+}
+
+// lines longer than a page takes, in parts that end after a space where there is one
+fn short(blocks: Vec<Value>) -> Vec<Value> {
+    let most = crate::pages::MAX_TEXT;
+    let mut out = vec![];
+    for b in blocks {
+        let mut rest = s(&b, "text");
+        // (code stays one piece)
+        while rest.len() > most && b["type"] != "code" {
+            let mut n = most;
+            while !rest.is_char_boundary(n) { n -= 1; }
+            let n = rest[..n].rfind(char::is_whitespace).filter(|i| *i > most / 2).map_or(n, |i| i + rest[i..].chars().next().map_or(1, |c| c.len_utf8()));
+            let mut part = b.clone();
+            part["text"] = json!(rest[..n]);
+            out.push(part);
+            rest = &rest[n..];
+        }
+        let mut last = b.clone();
+        last["text"] = json!(rest);
+        out.push(last);
+    }
+    out
+}
+
+// ---- pictures and files in a text ----
+
+// where one stands while the text is read: its number between two of these, which no
+// text has (they are taken out first)
+const MARK: char = '\u{FFFC}';
+
+// an address as a file's place, when it is one beside the text and no page
+fn beside(target: &str) -> Option<String> {
+    let t = target.split(['#', '?']).next().unwrap_or_default();
+    if t.is_empty() || t.contains("://") || t.starts_with("mailto:") || t.starts_with("data:") || t.starts_with('/') { return None; }
+    let mut bytes = vec![];
+    let raw = t.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        match (raw[i], raw.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(b)) => { bytes.push(b); i += 3; }
+            (b, _) => { bytes.push(b); i += 1; }
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+// a picture written into the text itself: its kind and its bytes in base64
+fn inside(target: &str) -> Option<(&'static str, String)> {
+    let (kind, data) = target.strip_prefix("data:image/")?.split_once(";base64,")?;
+    let end = match kind { "png" => "png", "jpeg" | "jpg" => "jpg", "gif" => "gif", "webp" => "webp", "svg+xml" => "svg", _ => return None };
+    Some((end, data.chars().filter(|c| !c.is_whitespace()).collect()))
+}
+
+// one found: said by `name` where it does not come in
+fn one(name: &str, target: &str, picture: bool, list: &mut Vec<Value>) -> Option<String> {
+    let target = target.trim().trim_start_matches('<').trim_end_matches('>');
+    let v = if let Some((end, data)) = inside(target) {
+        let n: String = name.chars().filter(|c| !matches!(*c, '/' | '\\' | MARK) && !c.is_control()).take(60).collect();
+        json!({ "name": format!("{}.{end}", if n.trim().is_empty() { "Picture" } else { n.trim() }), "base64": data })
+    } else {
+        let path = beside(target)?;
+        let file = path.rsplit('/').next().unwrap_or_default().to_string();
+        let end = file.rsplit_once('.').map(|(_, e)| e.to_lowercase())?;
+        if !picture && matches!(end.as_str(), "md" | "markdown" | "txt" | "html" | "htm" | "csv") { return None; }
+        json!({ "name": file, "path": path })
+    };
+    let at = list.len();
+    list.push(v);
+    let last = &mut list[at];
+    let said = if name.trim().is_empty() { s(last, "name").to_string() } else { name.trim().to_string() };
+    last["at"] = json!(at);
+    last["said"] = json!(said);
+    last["picture"] = json!(picture);
+    Some(format!("{MARK}{at}{MARK}"))
+}
+
+// a text with its pictures and files as marks, and what they are. Code stays as it is
+fn marks(text: &str, path: &str) -> (String, Vec<Value>) {
+    let text = text.replace(MARK, "");
+    let mut list = vec![];
+    if path.ends_with(".html") || path.ends_with(".htm") {
+        let (mut out, mut rest) = (String::new(), text.as_str());
+        while let Some(i) = rest.to_ascii_lowercase().find("<img") {
+            let Some(end) = rest[i..].find('>') else { break };
+            let tag = &rest[i..i + end + 1];
+            let of = |k: &str| {
+                let at = tag.to_ascii_lowercase().find(&format!(" {k}="))? + k.len() + 2;
+                let q = tag[at..].chars().next().filter(|c| matches!(c, '"' | '\''))?;
+                tag[at + 1..].split(q).next().map(unescape)
+            };
+            out.push_str(&rest[..i]);
+            let name = of("alt").unwrap_or_default();
+            match of("src").and_then(|t| one(&name, &t, true, &mut list)) { Some(m) => out.push_str(&m), None => out.push_str(&name.replace('<', "&lt;")) }
+            rest = &rest[i + end + 1..];
+        }
+        out.push_str(rest);
+        return (out, list);
+    }
+    let mut code = false;
+    let mut out = String::with_capacity(text.len().min(1 << 20));
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") { code = !code; }
+        if code { out.push_str(line); continue; }
+        let mut rest = line;
+        while let Some(i) = rest.find('[') {
+            let picture = rest[..i].ends_with('!');
+            let before = &rest[..if picture { i - 1 } else { i }];
+            // Obsidian's ![[picture.png|300]]
+            let got = if let Some(r) = rest[i..].strip_prefix("[[").filter(|_| picture) {
+                r.find("]]").and_then(|e| Some((one("", r[..e].split('|').next()?, true, &mut list)?, i + 2 + e + 2)))
+            } else {
+                rest[i..].find("](").and_then(|m| {
+                    let (name, from) = (&rest[i + 1..i + m], i + m + 2);
+                    if name.contains('[') { return None; }
+                    let end = from + if rest[from..].starts_with('<') { rest[from..].find(">)")? + 1 } else { closes(&rest[from..])? };
+                    let target = rest[from..end].split(" \"").next()?;
+                    Some((one(name, target, picture, &mut list)?, end + 1))
+                })
+            };
+            match got {
+                Some((m, to)) => { out.push_str(before); out.push_str(&m); rest = &rest[to..]; }
+                None => { out.push_str(&rest[..i + 1]); rest = &rest[i + 1..]; }
+            }
+        }
+        out.push_str(rest);
+    }
+    (out, list)
+}
+
+// where the bracket of an address closes, past those in it
+fn closes(t: &str) -> Option<usize> {
+    let mut deep = 0;
+    t.char_indices().find_map(|(i, c)| match c { '(' => { deep += 1; None } ')' if deep == 0 => Some(i), ')' => { deep -= 1; None } _ => None })
+}
+
+/// The pictures and files a text has: `{ at, name, said, picture }` with `path`, its place
+/// beside the text, or `base64`, itself
+pub fn found(text: &str, path: &str) -> Vec<Value> { marks(text, path).1 }
+
+/// The lines with each picture and file on one of its own: `files` has where it is kept,
+/// `{ name, size }` by its number. One that is not there is said by its words
+pub fn placed(blocks: Vec<Value>, found: &[Value], files: &Value) -> Vec<Value> {
+    let mut out = vec![];
+    for b in blocks {
+        let text = s(&b, "text");
+        if !text.contains(MARK) { out.push(b); continue; }
+        let mut words = String::new();
+        let mut first = true;
+        let mut line = |words: &mut String, out: &mut Vec<Value>| {
+            let t = words.trim().to_string();
+            words.clear();
+            if t.is_empty() { return; }
+            let mut l = if first { b.clone() } else { json!({ "type": "text" }) };
+            l["text"] = json!(t);
+            first = false;
+            out.push(l);
+        };
+        for (i, part) in text.split(MARK).enumerate() {
+            let of = part.parse::<usize>().ok().filter(|_| i % 2 == 1).and_then(|n| found.get(n));
+            match of {
+                Some(f) => match &files[f["at"].to_string()] {
+                    k if k["name"].is_string() => { line(&mut words, &mut out); out.push(json!({ "type": "file", "text": "", "name": k["name"], "size": k["size"] })); }
+                    _ => words.push_str(s(f, "said")),
+                },
+                None => words.push_str(part),
+            }
+        }
+        line(&mut words, &mut out);
+    }
+    out
 }
 
 /// The most notes one Evernote export may hold
 pub const MAX_NOTES: usize = 5_000;
 
-fn unescape(t: &str) -> String {
+pub(crate) fn unescape(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     let mut rest = t;
     while let Some(i) = rest.find('&') {
@@ -379,7 +576,8 @@ pub fn enml_blocks(enml: &str) -> Vec<Value> {
 /// blocks: the text of its body, tags read and dropped, scripts and styles
 /// left out whole
 pub fn import_html(html: &str) -> (String, Vec<Value>) {
-    let lower = html.to_lowercase();
+    let html = &marks(html, ".html").0;
+    let lower = html.to_ascii_lowercase();
     // what is not content: whole elements removed before anything is read
     let mut clean = String::with_capacity(html.len());
     let mut at = 0;
@@ -394,7 +592,7 @@ pub fn import_html(html: &str) -> (String, Vec<Value>) {
     let body = between(&clean, "body").unwrap_or(&clean);
     let mut blocks = enml_blocks(body);
     let title = if title.is_empty() && blocks.first().is_some_and(|b| b["type"] == "h1") { blocks.remove(0)["text"].as_str().unwrap_or_default().to_string() } else { title };
-    named(title, blocks)
+    named(title, short(blocks))
 }
 
 // a title goes in one object whole: one longer than a text may be is the
@@ -467,6 +665,14 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_its_language() {
+        let (_, l) = import_markdown("```Rust,ignore\nlet x = 1;\n```\n```\nplain\n```\n```py\nopen").unwrap();
+        assert_eq!(l, [json!({ "type": "code", "text": "let x = 1;", "language": "rust" }), b("code", "plain"), json!({ "type": "code", "text": "open", "language": "py" })]);
+        assert!(export_markdown("t", &l).contains("```rust\nlet x = 1;\n```"));
+        assert!(export_markdown("t", &[json!({ "type": "code", "text": "x", "language": "a`b\n" })]).contains("```\nx\n```"));
+    }
+
+    #[test]
     fn a_fence_in_code_cannot_end_the_fence() {
         let md = export_markdown("t", &[b("code", "a\n```\nb"), b("text", "after")]);
         let (_, back) = import_markdown(&md).unwrap();
@@ -527,7 +733,7 @@ mod tests {
 
     #[test]
     fn limits_hold() {
-        assert!(import_markdown(&"x".repeat(MAX_LINE + 1)).is_err());
+        assert_eq!(import_markdown(&"x".repeat(crate::pages::MAX_TEXT + 1)).unwrap().1.len(), 2, "a long line is lines of a page");
         assert!(import_markdown(&"a\n".repeat(MAX_LINES + 1)).is_err());
         assert!(import_markdown("").unwrap().1.is_empty());
         // an unclosed fence keeps what it has
