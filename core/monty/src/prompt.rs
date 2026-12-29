@@ -13,6 +13,26 @@ pub struct Turn {
     pub text: String,
 }
 
+/// How the page open now is told
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// a small model takes it for the answer
+    Untold,
+    Told,
+    /// for a message about it only (`about_here`)
+    Aside,
+}
+
+/// Words that point at what is open. A language left out costs little: he does not know which page is meant
+const HERE: &[&str] = &[
+    "this", "these", "here", "page", "screen", "hier", "dies", "diese", "dieser", "dieses", "diesem", "diesen", "seite", "bildschirm", "ici", "ce", "cet", "cette", "ces", "écran", "aquí", "aqui", "esta", "este",
+    "esto", "página", "pantalla", "tela", "isto", "isso", "qui", "questa", "questo", "pagina", "schermo", "deze", "dit", "scherm",
+];
+
+fn about_here(message: &str) -> bool {
+    message.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| HERE.contains(&w))
+}
+
 #[derive(Clone, Debug)]
 pub struct RoutineLine {
     pub id: String,
@@ -30,6 +50,11 @@ pub struct PromptInput<'a> {
     /// an extra line for this answer only (see extras)
     pub hint: Option<&'a str>,
     pub message: &'a str,
+    /// the short form's start (short.rs) in place of the decision's
+    pub short: Option<String>,
+    pub page: Page,
+    /// the most turns told of, and the most of each
+    pub most: (usize, usize),
 }
 
 #[derive(Debug)]
@@ -69,13 +94,13 @@ fn clip(s: &str, chars: usize) -> String {
     s.chars().take(chars).collect()
 }
 
-const HISTORY_TURNS: usize = 3;
-const HISTORY_CHARS: usize = 800; // about 200 tokens
+/// turns, and characters of each: about 200 tokens
+pub const HISTORY: (usize, usize) = (3, 800);
 const MEMORY_NOTES: usize = 5;
 const MEMORY_CHARS: usize = 1200; // about 300 tokens
 
-pub fn build(i: &PromptInput) -> Built {
-    let mut p = String::new();
+/// The decision's start: who he is, the form, and all there is to choose from
+fn lists(p: &mut String, i: &PromptInput) {
     p.push_str(PERSONA);
     p.push_str("\n\n");
     p.push_str(FORMAT);
@@ -92,8 +117,14 @@ pub fn build(i: &PromptInput) -> Built {
         let x = &i.registry.actions[*ix];
         let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
     }
-    let cached_prefix = p.len();
+}
 
+pub fn build(i: &PromptInput) -> Built {
+    let mut p = i.short.clone().unwrap_or_default();
+    if i.short.is_none() {
+        lists(&mut p, i);
+    }
+    let cached_prefix = p.len();
     let mut tainted = false;
 
     if !i.memory.is_empty() {
@@ -110,9 +141,26 @@ pub fn build(i: &PromptInput) -> Built {
         p.push_str("</data>\n");
     }
 
-    p.push_str("\nSCREEN\n");
-    let _ = writeln!(p, "app {} / place {} / {}", escape(&i.state.app), escape(&i.state.place), escape(&i.state.title));
-    let _ = writeln!(p, "{}", escape(&i.state.summary));
+    if i.short.is_some() {
+        // each word is read before the first is written
+        let on = if i.state.summary.is_empty() { &i.state.title } else { &i.state.summary };
+        let told = match i.page {
+            Page::Untold => false,
+            Page::Told => true,
+            // named by itself, it is taken for the answer to a plain question
+            Page::Aside => about_here(i.message),
+        };
+        if told && !on.is_empty() {
+            let _ = match i.page {
+                Page::Aside => writeln!(p, "(If the message says \"this page\" or \"here\", it means {}. Else leave it out.)", escape(on)),
+                _ => writeln!(p, "(The page open now: {})", escape(on)),
+            };
+        }
+    } else {
+        p.push_str("\nSCREEN\n");
+        let _ = writeln!(p, "app {} / place {} / {}", escape(&i.state.app), escape(&i.state.place), escape(&i.state.title));
+        let _ = writeln!(p, "{}", escape(&i.state.summary));
+    }
     let mut data = String::new();
     let put = |data: &mut String, label: &str, it: &ItemRef| {
         let _ = writeln!(data, "{label} {} [{}] {}", escape(&it.id), escape(&it.kind), escape(&it.title));
@@ -146,12 +194,12 @@ pub fn build(i: &PromptInput) -> Built {
         p.push_str("</data>\n");
     }
 
-    let start = i.history.len().saturating_sub(HISTORY_TURNS);
+    let start = i.history.len().saturating_sub(i.most.0);
     if !i.history[start..].is_empty() {
         p.push_str("\nEARLIER\n<data origin=\"history\">\n");
         for t in &i.history[start..] {
             let who = if t.from_member { "member" } else { "monty" };
-            let _ = writeln!(p, "{who}: {}", escape(&clip(&t.text, HISTORY_CHARS)));
+            let _ = writeln!(p, "{who}: {}", escape(&clip(&t.text, i.most.1)));
         }
         p.push_str("</data>\n");
     }
@@ -168,6 +216,10 @@ pub fn build(i: &PromptInput) -> Built {
     if let Some(h) = i.hint {
         let _ = writeln!(p, "\n{h}");
     }
-    let _ = write!(p, "\nMESSAGE\n{}\n", escape(i.message));
+    if i.short.is_some() {
+        let _ = write!(p, "{}", escape(i.message));
+    } else {
+        let _ = write!(p, "\nMESSAGE\n{}\n", escape(i.message));
+    }
     Built { text: p, cached_prefix, tainted }
 }

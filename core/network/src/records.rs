@@ -55,6 +55,10 @@ pub struct Hosted {
 #[derive(Clone, Debug)]
 pub struct Org {
     pub key: Key,
+    /// the member who founded it, by the names log
+    pub founder: Key,
+    /// its access record's id
+    pub record: Key,
     pub name: String,
     pub access: Access,
 }
@@ -290,7 +294,7 @@ mod tests {
         act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
         let mut f = facts();
         f.people.push(person(5, "olga", false));
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
         f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: NodeKey([53; 32]), thing: arena.clone() });
         let nets = networks(&f);
@@ -308,7 +312,7 @@ mod tests {
         act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
         let mut f = facts();
         f.people.push(person(5, "olga", false));
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         f.hosted.push(Hosted { owner: [9; 32], name: "ci".into(), kind: HostedKind::Computer, carrier: NodeKey([52; 32]), thing: String::new() });
         let nets = networks(&f);
         let org = nets.iter().find(|n| n.kind == Kind::Org).unwrap();
@@ -340,7 +344,7 @@ mod tests {
         let mut a = new_access([1; 32], AKind::Work, 0);
         act(&mut a, &[1; 32], &Op::Add([2; 32], ORole::Member), 1, &[]).unwrap();
         let mut f = facts();
-        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.orgs.push(Org { key: [9; 32], founder: [1; 32], record: [8; 32], name: "Acme".into(), access: a });
         let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
         f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: box_, thing: arena });
         let at = |dev: u8| game_place(&f, &box_, "arena.acme", &NodeKey([dev; 32]));

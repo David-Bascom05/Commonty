@@ -7000,6 +7000,29 @@ int whisper_full_with_state(
         }
     }
 
+    // Commonty: giving up also ends an encoding or a decoding that runs, not only what would come after it: on a processor one
+    // takes a second
+    struct giving_up {
+        whisper_state & state;
+        void set(ggml_abort_callback f, void * data) {
+            for (ggml_backend_t backend : state.backends) {
+                ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+                ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+                auto * fn = reg ? (ggml_backend_set_abort_callback_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_abort_callback") : nullptr;
+                if (fn) {
+                    fn(backend, f, data);
+                }
+            }
+        }
+        ~giving_up() { set(nullptr, nullptr); }
+    } gives_up { *state };
+    gives_up.set(params.abort_callback, params.abort_callback_user_data);
+
+    // Commonty: the language is looked for in the window that is asked for, not always in thirty seconds, and what was
+    // encoded for it is what the words begin with
+    state->exp_n_audio_ctx = params.audio_ctx;
+    bool encoded = false;
+
     // auto-detect language if not specified
     if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
         std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
@@ -7018,6 +7041,7 @@ int whisper_full_with_state(
         }
         state->lang_id = lang_id;
         params.language = whisper_lang_str(lang_id);
+        encoded = true;
 
         WHISPER_LOG_INFO("%s: auto-detected language: %s (p = %f)\n", __func__, params.language, probs[whisper_lang_id(params.language)]);
         if (params.detect_language) {
@@ -7225,7 +7249,9 @@ int whisper_full_with_state(
         }
 
         // encode audio features starting at offset seek
-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
+        const bool again = encoded && seek == 0;
+        encoded = false;
+        if (!again && !whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
             WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
             return -6;
         }

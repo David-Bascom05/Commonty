@@ -1,4 +1,4 @@
-//! Files saved in the walk: by save.rs, into a folder of the walk's own. On
+//! Files saved and picked in the walk: by save.rs, in a folder of the walk's own. On
 //! Linux in the system's real dialog, answered as a person would
 //! (walk_dialog.rs); nobody presses anything in another system's
 use serde_json::{json, Value};
@@ -37,4 +37,19 @@ pub fn save(name: &str, bytes: &[u8], picture: &'static str) -> Result<Value, St
     let r = { let _ = picture; if cancel { json!({ "saved": false }) } else { crate::save::write(&dir.join(name), |f| crate::save::all(f, bytes))? } };
     if let Some(n) = r["name"].as_str() { how(|h| h.2 = Some(dir.join(n))); }
     Ok(r)
+}
+
+/// A file `name` of `bytes` in the walk's folder, picked there; `picture`: the dialog's own
+pub fn pick(name: &str, bytes: &[u8], picture: &'static str) -> Result<Vec<(String, PathBuf)>, String> {
+    let dir = std::env::temp_dir().join("walk-picks");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(name);
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        crate::walk_dialog::answer(Some(file), picture);
+        crate::save::pick(crate::walk::APP.get().ok_or("no window")?, "Add files to the release")
+    }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = picture; Ok(vec![(name.into(), file)]) }
 }
