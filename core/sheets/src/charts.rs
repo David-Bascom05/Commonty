@@ -6,6 +6,7 @@ use crate::follow::before;
 use crate::formula::{letters, Area};
 use crate::load::{links, of_kind};
 use crate::package::Package;
+use crate::recast::{recast, titled};
 use crate::save::{without, TYPES};
 use crate::shift::HELD;
 use crate::tabs::{reached, rels_of, within};
@@ -16,7 +17,7 @@ use std::collections::BTreeMap;
 
 const LOST: Refused = Refused("This can't be done safely here: read again, a cell was not the same. Nothing was changed.");
 const LOCKED: Refused = Refused("The sheet is protected in Excel, so its charts can't be changed here.");
-const NONE: Refused = Refused("This chart can't be changed here. Open the file in Excel to change it.");
+pub(crate) const NONE: Refused = Refused("This chart can't be changed here. Open the file in Excel to change it.");
 const NOTHING: Refused = Refused("There are no numbers here to draw. Choose the cells with the numbers first.");
 /// of one series, and series: as many as are drawn here, and as Excel takes
 const ROWS: u32 = 20_000;
@@ -59,6 +60,10 @@ pub enum Chart {
     Add { area: Area, kind: Kind, place: Place },
     Put { chart: String, place: Place },
     Delete { chart: String },
+    /// other words above it; none: no title
+    Title { chart: String, text: String },
+    /// drawn otherwise, from the same cells
+    Kind { chart: String, kind: Kind },
 }
 
 fn cells(a: Area) -> impl Iterator<Item = (u32, u32)> {
@@ -113,7 +118,7 @@ impl Files<'_> {
 }
 
 /// XML of ours in the names of the strict kind of file, which has others
-fn spaces(xml: &str, strict: bool) -> String {
+pub(crate) fn spaces(xml: &str, strict: bool) -> String {
     if strict { xml.replace(DRAWN, "http://purl.oclc.org/ooxml/drawingml/").replace(OF, "http://purl.oclc.org/ooxml/officeDocument/relationships") } else { xml.into() }
 }
 
@@ -195,6 +200,20 @@ impl Book {
                 let at = anchor_of(&xml, chart)?;
                 f.put(&d, put(&xml, at, *place)?);
                 ((sheet, place.from.2, place.from.0), None)
+            }
+            Chart::Title { chart, .. } | Chart::Kind { chart, .. } => {
+                let d = drawing.ok_or(NONE)?;
+                let at = spot(&f.p.text(&d)?, chart)?;
+                let name = links(f.p, &d)?.get(chart).filter(|(k, n)| k == "chart" && f.p.has(n)).ok_or(NONE)?.1.clone();
+                let xml = f.p.text(&name)?;
+                let new = match what {
+                    Chart::Title { text, .. } => titled(&xml, text)?,
+                    Chart::Kind { kind, .. } => recast(&xml, *kind)?,
+                    _ => None,
+                };
+                let Some(new) = new else { return Ok((self.told(&[]), None)) };
+                f.put(&name, new);
+                ((sheet, at.0, at.1), None)
             }
             Chart::Delete { chart } => {
                 let d = drawing.ok_or(NONE)?;
@@ -317,56 +336,85 @@ impl Book {
         let mut series = String::new();
         for (i, (a, named)) in d.series.iter().zip(&d.names).enumerate() {
             let named = named.map(|(r, c)| format!("<c:tx>{}</c:tx>", refers(Area { top: r, left: c, bottom: r, right: c }, true))).unwrap_or_default();
-            // the theme's six colors by name, as Excel does; those after them and a pie's it picks itself
-            let ink = (i < 6 && !round).then(|| format!("<a:solidFill><a:schemeClr val=\"accent{}\"/></a:solidFill>", i + 1));
-            let look = match (kind, &ink) {
-                (Kind::Lines, Some(c)) => format!("<c:spPr><a:ln w=\"28575\" cap=\"rnd\">{c}<a:round/></a:ln></c:spPr>"),
-                (Kind::Dots, c) => format!("<c:spPr><a:ln w=\"25400\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"5\"/>{}</c:marker>", c.as_ref().map(|c| format!("<c:spPr>{c}<a:ln w=\"9525\">{c}</a:ln></c:spPr>")).unwrap_or_default()),
-                (_, Some(c)) => format!("<c:spPr>{c}</c:spPr>"),
-                _ => String::new(),
-            };
-            let more = match kind {
-                Kind::Columns | Kind::Bars => "<c:invertIfNegative val=\"0\"/>",
-                Kind::Lines => "<c:marker><c:symbol val=\"none\"/></c:marker>",
-                _ => "",
-            };
+            let look = look(kind, usual(kind, i).as_deref());
             let (x, y) = if kind == Kind::Dots { ("xVal", "yVal") } else { ("cat", "val") };
             let across = along.as_ref().map(|w| format!("<c:{x}>{w}</c:{x}>")).unwrap_or_default();
-            let smooth = if matches!(kind, Kind::Lines | Kind::Dots) { "<c:smooth val=\"0\"/>" } else { "" };
-            series += &format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/>{named}{look}{more}{across}<c:{y}>{}</c:{y}>{smooth}</c:ser>", refers(*a, false));
+            series += &format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/>{named}{look}{across}<c:{y}>{}</c:{y}>{}</c:ser>", refers(*a, false), smooth(kind));
         }
-        const IDS: &str = "<c:axId val=\"111111111\"/><c:axId val=\"222222222\"/>";
-        let own = "<c:varyColors val=\"0\"/>";
-        let bars = |way: &str| format!("<c:barChart><c:barDir val=\"{way}\"/><c:grouping val=\"clustered\"/>{own}{series}<c:gapWidth val=\"150\"/>{IDS}</c:barChart>");
-        let body = match kind {
-            Kind::Columns => bars("col"),
-            Kind::Bars => bars("bar"),
-            Kind::Lines => format!("<c:lineChart><c:grouping val=\"standard\"/>{own}{series}<c:marker val=\"1\"/>{IDS}</c:lineChart>"),
-            Kind::Areas => format!("<c:areaChart><c:grouping val=\"stacked\"/>{own}{series}{IDS}</c:areaChart>"),
-            Kind::Pie => format!("<c:pieChart><c:varyColors val=\"1\"/>{series}<c:firstSliceAng val=\"0\"/></c:pieChart>"),
-            Kind::Ring => format!("<c:doughnutChart><c:varyColors val=\"1\"/>{series}<c:firstSliceAng val=\"0\"/><c:holeSize val=\"50\"/></c:doughnutChart>"),
-            Kind::Dots => format!("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/>{own}{series}{IDS}</c:scatterChart>"),
-        };
-        let gray = |light: u32| format!("<a:ln w=\"9525\"><a:solidFill><a:schemeClr val=\"tx1\"><a:lumMod val=\"{}\"/><a:lumOff val=\"{light}\"/></a:schemeClr></a:solidFill></a:ln>", 100_000 - light);
-        let axis = |name: &str, id: &str, other: &str, side: &str, lines: bool, line: bool, end: &str| {
-            let lines = if lines { format!("<c:majorGridlines><c:spPr>{}</c:spPr></c:majorGridlines>", gray(85_000)) } else { String::new() };
-            let line = if line { gray(75_000) } else { "<a:ln><a:noFill/></a:ln>".into() };
-            format!("<c:{name}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{side}\"/>{lines}<c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"{}\"/><c:spPr>{line}</c:spPr><c:crossAx val=\"{other}\"/><c:crosses val=\"autoZero\"/>{end}</c:{name}>", if side == "b" || name == "catAx" { "low" } else { "nextTo" })
-        };
         let (one, two) = ("111111111", "222222222");
-        let (first, second) = if kind == Kind::Bars { ("l", "b") } else { ("b", "l") };
-        let axes = match kind {
-            Kind::Pie | Kind::Ring => String::new(),
-            Kind::Dots => axis("valAx", one, two, first, true, true, "<c:crossBetween val=\"midCat\"/>") + &axis("valAx", two, one, second, true, true, "<c:crossBetween val=\"midCat\"/>"),
-            _ => axis("catAx", one, two, first, false, true, "<c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/>")
-                + &axis("valAx", two, one, second, true, false, if kind == Kind::Areas { "<c:crossBetween val=\"midCat\"/>" } else { "<c:crossBetween val=\"between\"/>" }),
-        };
+        let body = group(kind, &series, (one, two));
+        let axes = if round { String::new() } else { first_axis(kind, one, two, "") + &second_axis(kind, two, one) };
         // one series is what the chart is called; several are told apart below it
         let title = if d.series.len() == 1 && d.names[0].is_some() { "<c:title><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>" } else { "<c:autoTitleDeleted val=\"1\"/>" };
-        let legend = if d.series.len() > 1 || round { "<c:legend><c:legendPos val=\"b\"/><c:overlay val=\"0\"/></c:legend>" } else { "" };
+        let legend = if d.series.len() > 1 || round { LEGEND } else { "" };
         let day = if self.from_1904 { "<c:date1904 val=\"1\"/>" } else { "" };
         format!("{HEAD}<c:chartSpace xmlns:c=\"{DRAWN}chart\" xmlns:a=\"{DRAWN}main\" xmlns:r=\"{OF}\">{day}<c:roundedCorners val=\"0\"/><c:chart>{title}<c:plotArea><c:layout/>{body}{axes}</c:plotArea>{legend}<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill>{}</c:spPr></c:chartSpace>", gray(85_000))
     }
+}
+
+/// The theme's six colors by name, as Excel does; those after them and a pie's it picks itself
+pub(crate) fn usual(kind: Kind, i: usize) -> Option<String> {
+    (i < 6 && !matches!(kind, Kind::Pie | Kind::Ring)).then(|| format!("<a:solidFill><a:schemeClr val=\"accent{}\"/></a:solidFill>", i + 1))
+}
+/// How a series looks, in this color
+pub(crate) fn look(kind: Kind, ink: Option<&str>) -> String {
+    let look = match (kind, ink) {
+        (Kind::Lines, Some(c)) => format!("<c:spPr><a:ln w=\"28575\" cap=\"rnd\">{c}<a:round/></a:ln></c:spPr>"),
+        (Kind::Dots, c) => format!("<c:spPr><a:ln w=\"25400\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"5\"/>{}</c:marker>", c.map(|c| format!("<c:spPr>{c}<a:ln w=\"9525\">{c}</a:ln></c:spPr>")).unwrap_or_default()),
+        (_, Some(c)) => format!("<c:spPr>{c}</c:spPr>"),
+        _ => String::new(),
+    };
+    look + match kind {
+        Kind::Columns | Kind::Bars => "<c:invertIfNegative val=\"0\"/>",
+        Kind::Lines => "<c:marker><c:symbol val=\"none\"/></c:marker>",
+        _ => "",
+    }
+}
+pub(crate) fn smooth(kind: Kind) -> &'static str {
+    if matches!(kind, Kind::Lines | Kind::Dots) { "<c:smooth val=\"0\"/>" } else { "" }
+}
+/// The series of a kind, over these two axes
+pub(crate) fn group(kind: Kind, series: &str, (one, two): (&str, &str)) -> String {
+    let ids = format!("<c:axId val=\"{one}\"/><c:axId val=\"{two}\"/>");
+    let own = "<c:varyColors val=\"0\"/>";
+    let bars = |way: &str| format!("<c:barChart><c:barDir val=\"{way}\"/><c:grouping val=\"clustered\"/>{own}{series}<c:gapWidth val=\"150\"/>{ids}</c:barChart>");
+    match kind {
+        Kind::Columns => bars("col"),
+        Kind::Bars => bars("bar"),
+        Kind::Lines => format!("<c:lineChart><c:grouping val=\"standard\"/>{own}{series}<c:marker val=\"1\"/>{ids}</c:lineChart>"),
+        Kind::Areas => format!("<c:areaChart><c:grouping val=\"stacked\"/>{own}{series}{ids}</c:areaChart>"),
+        Kind::Pie => format!("<c:pieChart><c:varyColors val=\"1\"/>{series}<c:firstSliceAng val=\"0\"/></c:pieChart>"),
+        Kind::Ring => format!("<c:doughnutChart><c:varyColors val=\"1\"/>{series}<c:firstSliceAng val=\"0\"/><c:holeSize val=\"50\"/></c:doughnutChart>"),
+        Kind::Dots => format!("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/>{own}{series}{ids}</c:scatterChart>"),
+    }
+}
+fn gray(light: u32) -> String {
+    format!("<a:ln w=\"9525\"><a:solidFill><a:schemeClr val=\"tx1\"><a:lumMod val=\"{}\"/><a:lumOff val=\"{light}\"/></a:schemeClr></a:solidFill></a:ln>", 100_000 - light)
+}
+pub(crate) const LEGEND: &str = "<c:legend><c:legendPos val=\"b\"/><c:overlay val=\"0\"/></c:legend>";
+/// Where the numbers of an axis cross the other: between two names, or on them
+pub(crate) fn crossing(kind: Kind) -> &'static str {
+    if matches!(kind, Kind::Areas | Kind::Dots) { "midCat" } else { "between" }
+}
+struct Axis<'a> { name: &'a str, side: &'a str, lines: bool, line: bool, title: &'a str }
+fn axis(a: Axis, id: &str, other: &str, end: &str) -> String {
+    let Axis { name, side, title, .. } = a;
+    let lines = if a.lines { format!("<c:majorGridlines><c:spPr>{}</c:spPr></c:majorGridlines>", gray(85_000)) } else { String::new() };
+    let line = if a.line { gray(75_000) } else { "<a:ln><a:noFill/></a:ln>".into() };
+    format!("<c:{name}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{side}\"/>{lines}{title}<c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"{}\"/><c:spPr>{line}</c:spPr><c:crossAx val=\"{other}\"/><c:crosses val=\"autoZero\"/>{end}</c:{name}>", if side == "b" || name == "catAx" { "low" } else { "nextTo" })
+}
+/// The axis the names stand along, or of dots the numbers across
+pub(crate) fn first_axis(kind: Kind, id: &str, other: &str, title: &str) -> String {
+    let side = if kind == Kind::Bars { "l" } else { "b" };
+    match kind {
+        Kind::Dots => axis(Axis { name: "valAx", side, lines: true, line: true, title }, id, other, "<c:crossBetween val=\"midCat\"/>"),
+        _ => axis(Axis { name: "catAx", side, lines: false, line: true, title }, id, other, "<c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/>"),
+    }
+}
+/// That of the numbers
+pub(crate) fn second_axis(kind: Kind, id: &str, other: &str) -> String {
+    let side = if kind == Kind::Bars { "b" } else { "l" };
+    axis(Axis { name: "valAx", side, lines: true, line: kind == Kind::Dots, title: "" }, id, other, &format!("<c:crossBetween val=\"{}\"/>", crossing(kind)))
 }
 
 /// A chart's file over a sheet; what it is called there
@@ -435,18 +483,21 @@ fn put(xml: &str, at: usize, place: Place) -> Result<String, Refused> {
     })?.ok_or(NONE)
 }
 
+/// The cell a chart begins in
+fn spot(xml: &str, chart: &str) -> Result<(u32, u32), Refused> {
+    let (all, mut found, at) = (Node::read(xml, "")?, Vec::new(), anchor_of(xml, chart)?);
+    anchors(&all, &mut found);
+    let from = found.iter().find(|n| n.tag.from == at).and_then(|n| n.kid("from"));
+    let cell = |k: &str| from.and_then(|x| x.kid(k)).and_then(|x| x.words(xml).ok()).and_then(|w| w.trim().parse::<u32>().ok()).unwrap_or(0);
+    Ok((cell("row").min(1_048_575), cell("col").min(16_383)))
+}
+
 /// A chart taken out, with every file only it used; where it was
 fn gone(f: &mut Files, drawing: &str, chart: &str) -> Result<(u32, u32), Refused> {
     let xml = f.p.text(drawing)?;
     let at = anchor_of(&xml, chart)?;
-    let mut was = (0, 0);
-    let new = changed(&xml, "", &mut |n| {
-        if n.tag.from == at {
-            let cell = |k: &str| n.kid("from").and_then(|x| x.kid(k)).and_then(|x| x.words(&xml).ok()).and_then(|w| w.trim().parse::<u32>().ok()).unwrap_or(0);
-            was = (cell("row").min(1_048_575), cell("col").min(16_383));
-        }
-        Ok(Do { gone: n.tag.from == at, ..Do::default() })
-    })?.ok_or(NONE)?;
+    let was = spot(&xml, chart)?;
+    let new = changed(&xml, "", &mut |n| Ok(Do { gone: n.tag.from == at, ..Do::default() }))?.ok_or(NONE)?;
     f.put(drawing, new);
     let of = links(f.p, drawing)?;
     let file = of.get(chart).filter(|(k, _)| k == "chart").ok_or(NONE)?.1.to_lowercase();

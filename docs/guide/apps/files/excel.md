@@ -81,7 +81,9 @@ To make a chart, choose the cells with your numbers, their headings too. Press *
 
 Press a chart to choose it. Then drag it to move it, or pull a corner to size it. The arrow keys move it too, and with Shift they size it. **Delete chart**, or the Delete key, takes it out. You can undo all of this.
 
-Titles, colors and the kind of a chart can't be changed here yet.
+With a chart chosen, **Chart** also changes it: pick another kind, or **Chart title…** to give it other words. Without words it has no title. A right click on the chart offers the same. Another kind keeps the cells, colors and labels; trend lines and single bars or points in a color of their own are lost, and undo brings them back. A chart that draws several kinds at once keeps its kind here, and so do radar, bubble, stock and surface charts.
+
+A chart's colors and cells can't be changed here yet.
 
 ## Merge cells
 

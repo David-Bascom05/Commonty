@@ -140,6 +140,10 @@ pub enum Sheet {
     /// one that is there, by its name in the file, to another place or size
     ChartPut { session: u64, sheet: String, chart: String, place: [f64; 8], now: f64 },
     ChartDelete { session: u64, sheet: String, chart: String, now: f64 },
+    /// other words above it; none: no title
+    ChartTitle { session: u64, sheet: String, chart: String, text: String, now: f64 },
+    /// `kind`: as in Chart
+    ChartKind { session: u64, sheet: String, chart: String, kind: String, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

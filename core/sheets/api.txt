@@ -82,7 +82,9 @@ crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Rin
 crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart
 crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Add { area: Area, kind: Kind, place: Place }
 crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Delete { chart: String }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Kind { chart: String, kind: Kind }
 crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Put { chart: String, place: Place }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Title { chart: String, text: String }
 crate::charts: impl Book
 crate::charts: impl Book :: pub fn chart(&mut self, sheet: usize, what: &Chart, now: f64) -> Result<(Changed, Option<String>), Refused>
 crate::charts: impl Files<'_>

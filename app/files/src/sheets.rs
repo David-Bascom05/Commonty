@@ -63,7 +63,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
             let typing = text.as_ref().map(|text| Typing { sheet: sheet.clone(), row: *row, column: *column, text: text.clone() });
             Ok(json!({ "unkept": one.journal.typed(d, typing).err() }))
         }),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Add { session, .. } | Sheet::Rename { session, .. } | Sheet::Move { session, .. } | Sheet::Delete { session, .. } | Sheet::Merge { session, .. } | Sheet::Freeze { session, .. } | Sheet::Chart { session, .. } | Sheet::ChartPut { session, .. } | Sheet::ChartDelete { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Series { session, .. } | Sheet::Find { session, .. } | Sheet::Replace { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Size { session, .. } | Sheet::Add { session, .. } | Sheet::Rename { session, .. } | Sheet::Move { session, .. } | Sheet::Delete { session, .. } | Sheet::Merge { session, .. } | Sheet::Freeze { session, .. } | Sheet::Chart { session, .. } | Sheet::ChartPut { session, .. } | Sheet::ChartDelete { session, .. } | Sheet::ChartTitle { session, .. } | Sheet::ChartKind { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| {
             let mut out = of_book(&mut one.book, ask)?;
             if changes(ask) {
                 one.journal.add(&Line::Did(ask.clone()));
@@ -160,6 +160,8 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
         }
         Sheet::ChartPut { sheet, chart, place: at, now, .. } => book.chart(place(book, sheet)?, &Chart::Put { chart: chart.clone(), place: corners(at)? }, *now).map_err(|e| e.0)?.0,
         Sheet::ChartDelete { sheet, chart, now, .. } => book.chart(place(book, sheet)?, &Chart::Delete { chart: chart.clone() }, *now).map_err(|e| e.0)?.0,
+        Sheet::ChartTitle { sheet, chart, text, now, .. } => book.chart(place(book, sheet)?, &Chart::Title { chart: chart.clone(), text: text.clone() }, *now).map_err(|e| e.0)?.0,
+        Sheet::ChartKind { sheet, chart, kind, now, .. } => book.chart(place(book, sheet)?, &Chart::Kind { chart: chart.clone(), kind: kind_of(kind)? }, *now).map_err(|e| e.0)?.0,
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
         Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } | Sheet::Kept { .. } | Sheet::Typing { .. } | Sheet::Discard { .. } => return Err("not of a book".into()),

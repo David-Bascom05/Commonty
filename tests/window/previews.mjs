@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "merged.xlsx": office.budget({ merged: "C3:D4" }), "frozen.xlsx": office.budget({ frozen: [3, 2] }), "loose.xlsx": office.budget({ frozen: null }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "charted.xlsx": office.budget({ chart: true }), "merged.xlsx": office.budget({ merged: "C3:D4" }), "frozen.xlsx": office.budget({ frozen: [3, 2] }), "loose.xlsx": office.budget({ frozen: null }), "charted2.xlsx": office.budget({ chart: [[8, 5], [14, 19]] }), "lined.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true }), "titled.xlsx": office.budget({ chart: [[8, 5], [14, 19]], lines: true, title: "Rent &amp; food" }),
   // the same with a sheet more, named, moved: by the names of its tabs
   ...Object.fromEntries([[["Budget", 0], ["Merged", 1], ["Sheet1"]], [["Budget", 0], ["Merged", 1], ["Plan"]], [["Budget", 0], ["Plan"], ["Merged", 1]], [["Budget", 0], ["Merged", 1]], [["Merged", 1]]].map((t) => [`tabs ${t.map(([n]) => n)}`, office.budget({ tabs: [...t, ["Secret", 2]] })])),
   "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
@@ -164,7 +164,7 @@ const APP = `() => {
     }
     if (ask.do.startsWith("chart")) {
       if (window.fails) throw "The sheet is protected in Excel, so its charts can't be changed here.";
-      const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = { chart: "charted.xlsx", chartPut: "charted2.xlsx", chartDelete: "budget.xlsx" }[ask.do];
+      const was = steps[done - 1]?.file ?? window.has ?? "budget.xlsx", file = { chart: "charted.xlsx", chartPut: "charted2.xlsx", chartDelete: "budget.xlsx", chartKind: "lined.xlsx", chartTitle: "titled.xlsx" }[ask.do];
       steps.length = done; steps.push({ at: [ask.sheet, 1, 8], file, was }); done++;
       return { ...said({}, [ask.sheet, 1, 8]), file: window.made[file], chart: ask.do === "chart" ? "c0" : undefined };
     }
@@ -659,8 +659,36 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("window.fails = false");
   await p.rest();
   hold(await within() === stood, `it is where it was ${at}: ${await within()}, ${stood}`);
+  // its kind is ticked, and picking it again asks for nothing; another is asked for
+  const kinds = () => p.run("JSON.stringify([...document.querySelectorAll('[role=menuitemradio]')].map((e) => [e.innerText.trim(), e.ariaChecked]))").then(JSON.parse), ticked = async () => { await menu(); return (await kinds()).filter(([, on]) => on === "true").map(([k]) => k).join(); };
+  const kind_ = (name) => p.run(`[...document.querySelectorAll('[role=menuitemradio]')].find((e) => e.innerText.trim() === '${name}').click()`), asks = await many();
+  hold(await ticked() === "Columns" && (await kinds()).map(([k]) => k).join() === "Columns,Bars,Lines,Area,Pie,Doughnut,Scatter", `what it is drawn as is ticked ${at}`);
+  await kind_("Columns");
+  await p.rest();
+  hold(await many() === asks && await on(), `the kind it is asks for nothing ${at}`);
+  await menu();
+  await kind_("Lines");
+  await p.until(`window.asked.filter((a) => a.do === 'chartKind').length === 1`, `another kind ${at}`);
+  await still();
+  await p.rest();
+  const other = await asked();
+  hold(other.chart === "c0" && other.kind === "lines" && await on() && await ticked() === "Lines", `it is drawn so and stays chosen ${at}`);
+  // its title: the one it has is there to be changed
+  await p.run("[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Chart title…').click()");
+  await p.until("document.querySelector('c-field[label=Title] input, .c-popover input') && document.activeElement.value === 'Where it goes'", `the title it has ${at}`);
+  await p.rest();
+  await p.keep(`sheet-chart-title-${width}`);
+  await p.key("Enter", 13);
+  await p.rest();
+  hold(await many() === asks + 1 && await on(), `the same title asks for nothing ${at}`);
+  await menu("Chart title…");
+  await p.until("document.activeElement.value === 'Where it goes'", `once more ${at}`);
+  await p.run("(() => { const f = document.activeElement; f.value = ' Rent & food '; f.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await p.key("Enter", 13);
+  await p.until("p.view.still && p.querySelector('.chart')?.ariaLabel.includes('Rent & food')", `it is above the chart ${at}`);
+  hold((await asked()).text === "Rent & food" && await on(), `as it was typed ${at}`);
   // taken out, and undone
-  hold(await menu("Delete chart") === "Select next chart,Delete chart", `with a chart chosen there is no cell to draw ${at}`);
+  hold(await menu("Delete chart") === "Select next chart,Chart title…,Delete chart", `with a chart chosen there is no cell to draw ${at}`);
   await p.until("p.view.still && !p.querySelector('.chart')", `it is gone ${at}`);
   hold((await asked()).chart === "c0" && await p.run("p.querySelector('.pv-line .name').textContent") === "", `by its name ${at}`);
   await p.run("p.querySelector('[aria-label=Undo]').click()");

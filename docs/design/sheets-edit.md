@@ -201,7 +201,15 @@ The page draws it from the file (previews.md).
   place, is refused, as is every one of a protected sheet. 20,000 cells to a series
   and 255 series are the most.
 - Taken out, its files go too, unless something else in the workbook uses them.
-- A chart's kind, cells, title and colors can't be changed yet.
+- With one chosen, the menu ticks its kind and offers the others, and its title
+  (`recast.rs`). A title is written in the look and place of the one before; one that
+  was a cell's or the series' name becomes plain words; none takes it off.
+- Another kind is written anew from the same series: their cells, names, labels and
+  colors stay, and the axes where both kinds have them, with their titles, bounds and
+  formats. What only the kind before had goes, undo brings it back: depth, single
+  points in a color of their own, trend lines, where exactly a label stands. A chart
+  that draws several kinds, or has two scales, is refused, as is a kind not offered.
+- A chart's cells and colors can't be changed yet.
 
 ## Filling
 
@@ -368,10 +376,11 @@ as any other.
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | a sheet named anew, moved or taken out leaves a formula, name, chart or rule at another | all that names a sheet goes by one rule; every cell of the others is compared | `real_workbooks_keep_their_results_when_their_sheets_change`, app/files `sheets_are_put_in_named_moved_taken_out_and_saved` |
 | a chart made or moved changes a cell, or leaves a file Excel calls broken | only the parts that say a chart are written, in the format's order; every cell is compared; LibreOffice draws every kind | `a_chart_is_made_of_the_cells_chosen_and_nothing_else_differs`, `libreoffice_draws_every_kind_from_its_cells`, `real_workbooks_take_charts` |
+| a chart changed to another kind is one Excel calls broken | what is written stands in the format's order, which a test keeps for every kind to every other, and for real charts | `a_chart_is_drawn_as_every_other_kind_from_the_same_cells`, `real_charts_are_drawn_as_every_other_kind`, `libreoffice_draws_a_chart_of_another_kind_with_its_title` |
 | a chart taken out takes something else along, or its numbers stay in the file | the one place that holds it alone goes, with the files only it used | `a_chart_goes_where_it_is_put_and_keeps_all_else`, `real_workbooks_take_charts` |
 | merged cells lose more than is said, or leave a formula at an empty cell | the ones emptied are counted; one that moves takes its formulas along; every cell is compared | `merged_cells_keep_the_first_and_say_how_many_others_are_gone`, `where_the_first_is_empty_the_next_goes_there_and_formulas_go_on_meaning_it` |
 | merged or frozen cells make a file Excel calls broken: areas over each other, over a table, out of order | what they meet is replaced or refused, and the lists go in their places; LibreOffice reads them | `cells_that_can_t_be_merged_say_why_and_nothing_changes`, `rows_and_columns_are_frozen_as_excel_writes_it`, `libreoffice_reads_what_was_merged_and_frozen`, `real_workbooks_are_merged_frozen_and_as_they_were` |
-| the window, or a cell's words, write XML of their own into a chart | kinds are names of a list, places are numbers within the sheet, words are escaped | `a_chart_that_can_t_be_is_refused_and_changes_nothing`, `a_chart_is_made_put_elsewhere_taken_out_and_saved` (app/files) |
+| the window, or a cell's words, or a title, write XML of their own into a chart | kinds are names of a list, places are numbers within the sheet, words are escaped | `a_chart_that_can_t_be_is_refused_and_changes_nothing`, `a_title_is_given_in_the_look_of_the_one_before_and_taken_off`, `a_chart_is_made_put_elsewhere_taken_out_and_saved` (app/files) |
 | Delete takes a chart for a cell, or a cell for a chart | one of them alone is chosen | tests/window/previews.mjs |
 | a sheet taken out is still in the file that is given on | its parts go, and the words only it used | `nothing_of_a_sheet_taken_out_is_left_in_the_file` |
 | the window gives a sheet a name that breaks the file, or that another has | it is held to Excel's rules and escaped | `a_name_that_excel_would_not_open_is_refused` |

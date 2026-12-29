@@ -298,8 +298,31 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   let picked = null, held = null, nudged = 0, fresh = null;
   const draws = el("c-button", { label: "Chart", variant: "quiet", size: "small", disabled: true });
   menuButton(draws, () => [...(at ? CHARTS.map(([label, kind]) => ({ label, onpick: () => chart(kind) })) : []), ...(at && view.charts().length ? ["-"] : []),
-    ...(view.charts().length ? [{ label: "Select next chart", onpick: () => { const all = view.charts().filter((c) => c.id); picks(all[(all.findIndex((c) => c.id === picked?.id) + 1) % all.length]?.id, true); over.focus({ preventScroll: true }); } }] : []), ...(picked ? CHART() : [])]);
-  const CHART = () => [{ label: "Delete chart", danger: true, onpick: () => { ungrab(false); changes({ do: "chartDelete", chart: picked.id }, null, false); over.focus({ preventScroll: true }); } }];
+    ...(view.charts().length ? [{ label: "Select next chart", onpick: () => { const all = view.charts().filter((c) => c.id); picks(all[(all.findIndex((c) => c.id === picked?.id) + 1) % all.length]?.id, true); over.focus({ preventScroll: true }); } }] : []), ...(picked ? ["-", ...CHART()] : [])]);
+  const marked = () => view.charts().find((c) => c.id === picked?.id);
+  // of the chart chosen: the kind it is drawn as, none where several are drawn in one
+  function kinded({ is }) {
+    const [g] = is.groups;
+    return is.groups.length > 1 ? "" : g.kind === "bar" ? (g.lying ? "bars" : "columns") : { line: "lines", area: "areas" }[g.kind] ?? g.kind;
+  }
+  function CHART() {
+    const one = marked(), is = one && kinded(one);
+    return [...(one ? [...CHARTS.map(([label, kind]) => ({ label, checked: kind === is, onpick: () => { if (kind !== is) charts({ do: "chartKind", kind }); } })), "-", { label: "Chart title…", onpick: titles }] : []), { label: "Delete chart", danger: true, onpick: () => { ungrab(false); charts({ do: "chartDelete" }); } }];
+  }
+  function charts(what) {
+    if (!picked || moving()) return;
+    ungrab(true);
+    changes({ ...what, chart: picked.id }, null, false);
+    over.focus({ preventScroll: true });
+  }
+  function titles() {
+    const one = marked(), was = one?.is.title ?? "", field = el("c-field", { label: "Title", value: was, maxlength: 255 });
+    let shown = null;
+    const give = () => { shown.close(); if (field.value.trim() !== was.trim()) charts({ do: "chartTitle", text: field.value.trim() }); };
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); give(); } });
+    shown = popover(draws, { label: "Chart title", body: [field, el("c-button", { label: "Apply", variant: "primary", size: "small", onclick: give })] });
+    field.input?.select();
+  }
   function chart(kind) {
     if (!at || moving()) return;
     end(true);
@@ -883,7 +906,7 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
     if (e.target !== over) return;
     if (at && mod && !e.altKey && !e.shiftKey && /^[biu]$/i.test(key)) { done(); const k = { b: "bold", i: "italic", u: "under" }[key.toLowerCase()]; dress({ [k]: !has.look[k] }); return; }
     if (picked) {
-      if (key === "Delete" || key === "Backspace") { done(); CHART()[0].onpick(); } else if (key === "Escape") { done(); if (held || nudged) ungrab(false); else { picked = null; name.textContent = ""; downs(); view.redraw(); } } else if (ARROWS[key] && !mod) { done(); nudge(ARROWS[key], e.shiftKey); }
+      if (key === "Delete" || key === "Backspace") { done(); CHART().at(-1).onpick(); } else if (key === "Escape") { done(); if (held || nudged) ungrab(false); else { picked = null; name.textContent = ""; downs(); view.redraw(); } } else if (ARROWS[key] && !mod) { done(); nudge(ARROWS[key], e.shiftKey); }
       return;
     }
     if (!at) { if (ARROWS[key] && !mod) { done(); choose(...view.first()); } return; }

@@ -192,12 +192,16 @@ fn a_chart_is_made_put_elsewhere_taken_out_and_saved() {
     does(json!({ "do": "chartPut", "chart": made, "place": [1, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] })).unwrap();
     // what the window makes up is refused
     for bad in [json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "</c:chart>", "place": place }), json!({ "do": "chart", "area": [0, 0, 4, 2], "kind": "pie", "place": [1.5, 0.0, 2, 0.0, 5, 0.0, 9, 0.0] }),
-        json!({ "do": "chart", "area": [4, 0, 0, 2], "kind": "pie", "place": place }), json!({ "do": "chartPut", "chart": "rId99", "place": place }), json!({ "do": "chartPut", "chart": made, "place": [5, 0.0, 2, 0.0, 1, 0.0, 9, 0.0] }), json!({ "do": "chartDelete", "chart": "\"/>" })] {
+        json!({ "do": "chart", "area": [4, 0, 0, 2], "kind": "pie", "place": place }), json!({ "do": "chartPut", "chart": "rId99", "place": place }), json!({ "do": "chartPut", "chart": made, "place": [5, 0.0, 2, 0.0, 1, 0.0, 9, 0.0] }), json!({ "do": "chartDelete", "chart": "\"/>" }),
+        json!({ "do": "chartKind", "chart": made, "kind": "radar" }), json!({ "do": "chartKind", "chart": "rId99", "kind": "pie" }), json!({ "do": "chartTitle", "chart": made, "text": "x".repeat(300) })] {
         assert!(does(bad.clone()).is_err(), "{bad}");
     }
     ask(&d, json!({ "do": "save", "session": s })).unwrap();
     let mut b = Book::open(d.get_file(N).unwrap()).unwrap();
     b.chart(0, &commonty_sheets::Chart::Delete { chart: made.clone() }, 0.0).unwrap();
+    // another title and kind
+    assert!(does(json!({ "do": "chartKind", "chart": made, "kind": "pie" })).unwrap()["file"].is_string());
+    assert!(does(json!({ "do": "chartTitle", "chart": made, "text": "Spent </a:t>" })).unwrap()["file"].is_string());
     // taken out, and back over the save
     does(json!({ "do": "chartDelete", "chart": made })).unwrap();
     assert!(does(json!({ "do": "chartDelete", "chart": made })).is_err());
