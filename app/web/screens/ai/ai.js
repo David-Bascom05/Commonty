@@ -63,7 +63,7 @@ function thingsOf(of) {
 }
 // the projects whose instructions or files it was given
 const projectsOf = (of) => (of.projects ?? []).map((p) => (nameOf(p.id)
-  ? el("div", { className: "ai-sources" }, el("c-button", { label: `Used ${givenOf(p, short)}`, icon: "folder", variant: "secondary", size: "tiny", title: p.name, onclick: () => go("ai", { project: p.id }) }))
+  ? el("div", { className: "ai-sources ai-given" }, el("span", { text: `Used ${givenOf(p, "")}` }), el("c-button", { label: short(p.name), icon: "folder", variant: "secondary", size: "tiny", title: p.name, onclick: () => go("ai", { project: p.id }) }))
   : el("p", { className: "ai-none", text: `Used ${givenOf(p)}` })));
 const nameOfChat = (id) => ai.opened.get(id)?.meta?.title;
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };

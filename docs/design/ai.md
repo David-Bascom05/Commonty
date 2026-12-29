@@ -563,7 +563,7 @@ same instructions and files.
   before it is kept; one not here yet, its chat being quicker, is passed over.
 - An answer keeps which project it was given and whether its instructions, its
   files or both, by the name it had then (`projects` of its record). Under the
-  answer stands "Used the instructions of Shelf", which opens the project while
+  answer stands "Used the instructions of Shelf", its name opening the project while
   it is there, and the share window says it too. It is not among the apps that
   decide where an answer may go: a project is for whoever answers its chats.
 - Monty is given none of it.
