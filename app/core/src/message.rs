@@ -853,6 +853,11 @@ pub fn fits(files: &[Attached], body: &str) -> bool {
     encoded + body.len() * 3 + 16 * 1024 <= MOST
 }
 
+/// The same by their sizes alone: `bytes` of them in all, in `files` files
+pub fn room_for(bytes: u64, files: usize) -> bool {
+    bytes.div_ceil(57) * 78 + files as u64 * (512 + 78) + 16 * 1024 <= MOST as u64
+}
+
 /// One of the sender's own emoji (docs/design/app.md, Emoji): its name, and
 /// the small PNG that goes with the message
 #[derive(Debug, Clone, PartialEq)]

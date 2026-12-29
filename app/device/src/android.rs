@@ -151,6 +151,17 @@ pub fn pick_files() -> Result<Vec<Picked>, String> { picked_by("pickFiles") }
 /// The same out of the phone's gallery
 pub fn pick_photos() -> Result<Vec<Picked>, String> { picked_by("pickPhotos") }
 
+/// A photo taken now with the phone's camera app, or none. Its file is gone
+/// from the phone when this returns
+pub fn take_photo() -> Result<Vec<(String, Vec<u8>)>, String> {
+    let said = call("takePhoto", "")?;
+    let taken = commonty_shared_take::picked::read_whole(&picked_of(&said), 80 << 20, "the photo is too large");
+    if let Err(e) = call("photoTaken", "") {
+        eprintln!("the camera's photo stays: {e}");
+    }
+    taken
+}
+
 /// What another app shared to be sent as a mail, once
 pub fn opened_share() -> Option<commonty_app_core::commands::Shared> {
     let said = call("openedShare", "").inspect_err(|e| eprintln!("what was shared: {e}")).ok()?;

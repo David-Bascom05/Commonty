@@ -278,11 +278,21 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
         not_sent(d, id);
         waits_no_more(d, id);
     }
+    files_go(d, &had)
+}
+
+/// Files a draft had and has no more
+pub(crate) fn let_go(d: &Device, files: &[DraftFile]) -> Result<(), String> {
+    files_go(d, &files.iter().map(stored).collect::<Result<_, _>>()?)
+}
+
+// Files of a draft go, unless a draft still names them, or cannot be read now
+// and so may name them
+fn files_go(d: &Device, had: &BTreeSet<String>) -> Result<(), String> {
     if had.is_empty() {
         return Ok(());
     }
-    // its files go too, unless a draft still names them, or cannot be read now
-    // and so may name them
+    let s = saves(d);
     if let Some(e) = s.set_aside_damaged(None).1 {
         eprintln!("mail: the files of a draft let go stay: {e}");
         return Ok(());

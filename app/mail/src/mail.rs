@@ -19,13 +19,13 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
-use commonty_shared_take::picked::{read_whole, Picked};
+use commonty_shared_take::picked::Picked;
 use commonty_app_device::trust;
 use base64::Engine as _;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_device::played::Played;
-use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
+use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn, PhotoSize};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::arrived::{self, One};
@@ -416,7 +416,9 @@ pub trait MailExt {
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>;
     fn to_say(&self) -> Option<(u64, Value)>;
-    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String>;
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked], size: PhotoSize) -> Result<Value, String>;
+    #[cfg(any(test, target_os = "android"))]
+    fn attach_taken(&self, files: &[DraftFile], taken: Vec<(String, Vec<u8>)>, size: PhotoSize) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
@@ -845,7 +847,11 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
+            Mail::DraftSave { id, text, on } => {
+                let kept = crate::drafts::save(self, id, text, on.as_deref())?;
+                crate::photos::saved(self);
+                return Ok(kept);
+            }
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }
@@ -1090,7 +1096,9 @@ impl MailExt for Device {
                 let given: Option<commonty_app_core::commands::Shared> = None;
                 json!(given)
             }
-            Mail::AttachShared { files } => self.attach_picked(files, &commonty_app_device::shared_in::files())?,
+            Mail::PhotoSizes { files } => json!(crate::photos::sizes(self, files)?),
+            Mail::PhotoSize { files, size } => json!(crate::photos::resize(self, files, *size)?),
+            Mail::AttachShared { files, size } => self.attach_picked(files, &commonty_app_device::shared_in::files(), *size)?,
             Mail::AttachPasted { files, pasted } => {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?
@@ -1161,9 +1169,18 @@ impl MailExt for Device {
     }
 
     /// A draft's files and those the person picked, each kept on this device
-    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String> {
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked], size: PhotoSize) -> Result<Value, String> {
         self.account_key()?;
-        self.attach_files(files, read_whole(picked, message::MOST as u64, message::TOO_LARGE)?)
+        let picked: Vec<_> = picked.iter().cloned().map(crate::photos::From::Picked).collect();
+        Ok(json!(crate::photos::attach(self, files, &picked, size)?))
+    }
+
+    /// Photos just taken, whose files are gone
+    #[cfg(any(test, target_os = "android"))]
+    fn attach_taken(&self, files: &[DraftFile], taken: Vec<(String, Vec<u8>)>, size: PhotoSize) -> Result<Value, String> {
+        self.account_key()?;
+        let taken: Vec<_> = taken.into_iter().map(|(name, b)| crate::photos::From::Bytes(name, Arc::new(b))).collect();
+        Ok(json!(crate::photos::attach(self, files, &taken, size)?))
     }
 
     /// Files to attach as (name, bytes), however they were picked
