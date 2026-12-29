@@ -176,8 +176,9 @@ fn dictation(
     // Chinese is typed as heard unless the account asked for it cleaned: no wait, and nothing for the model to translate
     let skip = !account.clean_up_chinese && crate::text::is_chinese(lang.as_deref(), &raw);
     let cleaning = mode == Mode::Clean && brain.is_some() && !skip;
-    // what the person took back is not typed; history has it, as it was heard
-    let said = if account.amends(app, mode) { crate::amend::amend(&raw) } else { raw.clone() };
+    // what the person took back is not typed; history has it, as it was heard. Never in a terminal, nor where the app may be one
+    // (Wayland names none: clean-up is off there)
+    let said = if mode == Mode::Clean { crate::amend::amend(&raw) } else { raw.clone() };
     let mut outcome = pipeline::process(&said, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
     outcome.raw = raw;
     // what is left for the model to do once the text has gone out
@@ -283,12 +284,9 @@ mod tests {
         let kept = d.record.unwrap();
         assert_eq!((kept.text.as_str(), kept.raw.as_str()), ("Let's meet on Thursday.", said));
         assert!(d.tidy.is_none(), "nothing is left for the model");
-        // Wayland does not say which app it is: no model, and still what the person meant
-        let nobody = Account { as_heard: true, ..Account::default() };
-        assert_eq!(now(None, &nobody).outcome.text, "Let's meet on Thursday.");
-        // a terminal, and a person who wants it as heard
+        // a terminal, a person who wants it as heard, and Wayland, which does not say which app it is
         let off = Account { clean_up: false, ..Account::default() };
-        for (app, account) in [(Some("kitty"), &Account::default()), (Some("Firefox"), &off), (None, &Account { as_heard: true, ..off.clone() })] {
+        for (app, account) in [(Some("kitty"), &Account::default()), (Some("Firefox"), &off), (None, &off)] {
             assert_eq!(now(app, account).outcome.text, said, "{app:?}");
         }
     }

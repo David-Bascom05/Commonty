@@ -421,7 +421,6 @@ crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize,
 crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script :: Simplified
 crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script :: Traditional
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account
-crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub as_heard: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up_chinese: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub edited: u64
@@ -441,7 +440,6 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub microphone: Option<String>
 crate::settings: impl Account
-crate::settings: impl Account :: pub fn amends(&self, app: Option<&str>, mode: Mode) -> bool
 crate::settings: impl Account :: pub fn join_line_breaks(&mut self)
 crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
 crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>
