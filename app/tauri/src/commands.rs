@@ -462,16 +462,17 @@ pub fn scan_code() -> Result<String, String> {
     }
 }
 
-/// The code of a `commonty.org/add` link the app was opened with, once
+/// The link the app was opened with, checked, once (core's `opened`)
 #[tauri::command(async)]
-pub fn opened_code() -> Option<String> {
+pub fn opened_link(device: State<'_, Device>) -> Option<commonty_app_core::commands::Opened> {
     #[cfg(target_os = "android")]
     {
-        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+        let _ = device;
+        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::opened(&l))
     }
     #[cfg(not(target_os = "android"))]
     {
-        None
+        device.opened.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 

@@ -151,6 +151,16 @@ pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) ->
     }) else {
         return Place::Nobody;
     };
+    device_place(f, h, device)
+}
+
+/// The same by the server's thing, as its guests' record names it.
+pub fn thing_place(f: &Facts, carrier: &NodeKey, thing: &str, device: &NodeKey) -> Place {
+    let h = f.hosted.iter().find(|h| h.kind == HostedKind::GameServer && h.carrier == *carrier && h.thing == thing);
+    h.map_or(Place::Nobody, |h| device_place(f, h, device))
+}
+
+fn device_place(f: &Facts, h: &Hosted, device: &NodeKey) -> Place {
     let Some(p) = f.people.iter().find(|p| p.devices.iter().any(|(n, k)| k == device && !label(n).is_empty())) else {
         return Place::Nobody;
     };
@@ -188,7 +198,7 @@ pub fn networks(f: &Facts) -> Vec<Network> {
         let mut nodes = vec![hosted(h, &me, Role::Hub)];
         for p in &f.people {
             if may(place_at(f, h, p), Action::Join) {
-                nodes.extend(devices(p, Role::Spoke));
+                nodes.extend(devices(p, if p.guest { Role::Guest } else { Role::Spoke }));
             }
         }
         out.push(Network::new(NetId::of("game", h.thing.as_bytes()), Kind::Game, &me, nodes));
@@ -240,6 +250,8 @@ mod tests {
         let al = game.nodes.iter().position(|n| n.carrier == NodeKey([101; 32])).unwrap();
         let srv = game.nodes.iter().position(|n| n.name == "craft").unwrap();
         assert!(may_send(game, gus, srv) && !may_send(game, gus, al));
+        // held to the open ports as a guest; the member is not
+        assert_eq!((game.nodes[gus].role, game.nodes[al].role), (Role::Guest, Role::Spoke));
         // guests have no network of their own
         assert!(!nets.iter().any(|n| n.id == NetId::of("member", &[3; 32])));
     }

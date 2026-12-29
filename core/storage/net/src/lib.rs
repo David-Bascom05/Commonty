@@ -25,6 +25,7 @@ pub mod relay_budget;
 pub mod relay_check;
 pub mod relay_gate;
 pub mod mine;
+pub mod my_servers;
 pub mod network;
 pub mod noise;
 pub mod observe;

@@ -280,6 +280,8 @@ storage.md):
   code under it. The QR code is `https://commonty.org/add#<code>`: the code is
   after the `#`, which no server is sent, so a phone's camera app opens
   Commonty where it is installed and the download page where it is not. The
+  link fills the code in; nothing is asked until the person presses Continue,
+  and a join already running goes on. The
   new phone's first screen offers **Scan a code from your computer**; no
   username is typed.
 - **The new device shows the code** (a computer with no camera). No username
@@ -1089,7 +1091,7 @@ Built:
   them). The guests' things ledger (`core/accounts/guests`) at the users
   Worker (`guestbook.rs`, `POST /v1/guests`, `POST /v1/guests/read`): each
   open invite and each grant in a row of its own, gone rows deleted, the
-  ledger signed whole by the names key; only an accept waits for room.
+  ledger signed by the names key, whole and a record a server; only an accept waits for room.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place

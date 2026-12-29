@@ -345,6 +345,13 @@ pub struct Parts {
     content_ok: std::sync::atomic::AtomicBool,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub privnet: crate::privnet::Privnet,
+    /// a guest's game servers (my_servers.rs)
+    pub my_servers: crate::my_servers::MyServers,
+    /// the link the app was opened with, until the window takes it: it may
+    /// come while locked, and waits for the unlock
+    pub opened: Mutex<Option<commonty_app_core::commands::Opened>>,
+    /// guests taken off a server whose box has not heard (taken_off.rs)
+    pub taken_off: crate::taken_off::TakenOff,
     /// signing in another way to set this device up again (a forgotten PIN,
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
@@ -735,6 +742,9 @@ impl Device {
             page: Default::default(),
             telling: Default::default(),
             privnet: Default::default(),
+            my_servers: Default::default(),
+            taken_off: Default::default(),
+            opened: Default::default(),
             again: Default::default(),
             setting_up: Default::default(),
             sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
@@ -1674,8 +1684,8 @@ impl Device {
             // the boxes' copy of the users log, read beside the Worker and
             // alone while it cannot be reached
             users.set_copy(keeper.clone());
-            // a guest's ledger comes with its steps and from its box: the
-            // users Worker reads it to members' devices only
+            // a guest's records come with its steps: the users Worker reads
+            // the ledger to members' devices only
             if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),
@@ -1683,6 +1693,7 @@ impl Device {
                 }
             }
         }
+        self.guest_turn();
         self.offer_records();
         if let Ok(me) = self.account_key() {
             self.privnet.mine(me);

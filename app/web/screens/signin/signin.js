@@ -99,7 +99,7 @@ function backTo(p) {
 
 // a new device asks to be let in: with another device's code, or (none) by
 // showing its own; no username either way
-export async function addThis(code, pin, again) {
+async function addThis(code, pin, again) {
   await invoke("sign_in", { way: { way: "add", code, pin: pin || null } });
   await refresh();
   go("approve", { again });
@@ -170,6 +170,7 @@ export const typeCode = {
   frame: "gate",
   render(p = {}) {
     const code = el("c-field", { id: "device-code", label: "Code", placeholder: "XXXX-XXXX-XXXX-XXXX", mono: true, autofocus: true });
+    code.value = p.code ?? "";
     const f = form(async () => {
       const typed = $("device-code").value.trim();
       if (!typed) throw new Error("Type the code shown on your other device.");

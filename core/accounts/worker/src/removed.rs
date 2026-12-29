@@ -25,9 +25,25 @@ pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key> {
     st.signin
         .accounts
         .iter()
-        .filter(|w| !account_of(&st.names.accounts, &w.account).is_some_and(|i| is_guest_account(&st.names.accounts[i])))
+        .filter(|w| !is_guest(st, &w.account))
         // a removed account's root is no key at all: nothing is taken for it
         .map(|w| (w.storage, if is_removed(&st.names, &w.account) { [0; 32] } else { w.root }))
+        .collect()
+}
+
+fn is_guest(st: &State, account: &Key) -> bool {
+    account_of(&st.names.accounts, account).is_some_and(|i| is_guest_account(&st.names.accounts[i]))
+}
+
+// The same of the guests there are now, apart: the storage Worker's relay
+// passes the one ask of a guest's device no box knows yet (games.md, My
+// servers) by it, and nothing else reads it.
+pub fn guest_roots(st: &State) -> std::collections::BTreeMap<Key, Key> {
+    st.signin
+        .accounts
+        .iter()
+        .filter(|w| is_guest(st, &w.account) && !is_removed(&st.names, &w.account))
+        .map(|w| (w.storage, w.root))
         .collect()
 }
 
@@ -100,17 +116,16 @@ impl Service {
     }
 
     // GET /v1/roots: {"table": text, "signature": hex}, the text {"roots":
-    // {storage hex: root hex}, "count": log length} signed under
-    // ROOTS_CONTEXT with the names key
+    // {storage hex: root hex}, "guests": the guests' the same, "count": log
+    // length} signed under ROOTS_CONTEXT with the names key
     pub fn roots_table(&self) -> Reply {
         let Some(m) = &self.mail else {
             return Reply::error(503, "no names key");
         };
-        let roots: serde_json::Map<String, serde_json::Value> = roots_by_storage(self.state())
-            .iter()
-            .map(|(s, r)| (hex::encode(s), json!(hex::encode(r))))
-            .collect();
-        let table = json!({ "roots": roots, "count": self.len() }).to_string();
+        let hexed = |m: std::collections::BTreeMap<Key, Key>| -> serde_json::Map<String, serde_json::Value> {
+            m.iter().map(|(s, r)| (hex::encode(s), json!(hex::encode(r)))).collect()
+        };
+        let table = json!({ "roots": hexed(roots_by_storage(self.state())), "guests": hexed(guest_roots(self.state())), "count": self.len() }).to_string();
         let sig = m.names.sign(format!("{ROOTS_CONTEXT}{table}").as_bytes());
         Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
     }

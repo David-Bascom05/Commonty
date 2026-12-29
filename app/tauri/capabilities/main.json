@@ -29,7 +29,7 @@
     "allow-control",
     "allow-git",
     "allow-scan-code",
-    "allow-opened-code",
+    "allow-opened-link",
     "allow-org",
     "allow-agent",
     "allow-photos",

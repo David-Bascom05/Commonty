@@ -304,6 +304,9 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenIn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite :: pub email: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite :: pub key: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite :: pub sent: Option<u64>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Opened
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Opened :: pub kind: &'static str
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Opened :: pub text: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RemovalView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RemovalView :: pub asker: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct RemovalView :: pub by: String
@@ -378,6 +381,7 @@ crate::commands: pub const ADD_LINK: &str
 crate::commands: pub const COMMANDS: &[&str]
 crate::commands: pub const VIEW_LIMIT: usize
 crate::commands: pub const WHILE_LOCKED: &[&str]
+crate::commands: pub fn opened(text: &str) -> Option<Opened>
 crate::commands: pub fn permission(command: &str) -> String
 crate::commands: pub fn scanned_code(text: &str) -> Option<String>
 crate::commands: pub fn view(name: &str, bytes: &[u8]) -> View
