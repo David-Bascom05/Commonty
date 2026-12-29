@@ -13,6 +13,8 @@ use std::io::{Read, Seek};
 const OFF: &str = ".commonty/mods-off";
 pub(crate) const NEW: &str = ".commonty/mods-new";
 pub(crate) const OLD: &str = ".commonty/mods-old";
+/// how it was before a change: there while the change is under way
+const BEFORE: &str = ".commonty/mods-old/before.json";
 // what was put in as files, in the order it loads
 const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
@@ -230,22 +232,83 @@ fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> 
     }
 }
 
+/// What a change of the mods is undone by
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Before {
+    /// where each old one was; it lies aside by its number
+    old: Vec<String>,
+    /// where the new ones go
+    new: Vec<String>,
+    /// the add-ons' list as it was; none: not one of a change of add-ons, or
+    /// it could not be read
+    list: Option<String>,
+}
+
+fn aside(i: usize) -> String {
+    format!("{OLD}/{i}")
+}
+
+/// New mods in the place of old ones, whole or not at all: each `from`
+/// renamed to its place, then `done` (the list written). What fails is undone
+/// here, what a power cut stops at the runner's next start (`undo`)
+pub(crate) fn swap(server: &Folder, old: &[String], new: &[(String, String)], list: Option<String>, done: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    undo(server)?;
+    server.remove(OLD)?;
+    let old: Vec<String> = old.iter().filter(|at| server.exists(at)).cloned().collect();
+    let before = Before { old: old.clone(), new: new.iter().map(|(_, to)| to.clone()).collect(), list };
+    server.write(BEFORE, &serde_json::to_vec(&before)?)?;
+    let made = (|| {
+        for (i, at) in old.iter().enumerate() {
+            server.rename(at, &aside(i))?;
+        }
+        for (from, to) in new {
+            server.rename(from, to)?;
+        }
+        done()?;
+        // from here on the new ones are the server's
+        server.remove(BEFORE)
+    })();
+    if made.is_err() {
+        undo(server)?;
+    } else {
+        // what stays of the old is in nobody's way
+        let _ = server.remove(OLD);
+    }
+    made
+}
+
+/// A change that did not come to its end, undone. True if there was one. It
+/// may be cut off itself, and starts over
+pub fn undo(server: &Folder) -> std::io::Result<bool> {
+    let bytes = server.read(BEFORE)?;
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    let b: Before = serde_json::from_slice(&bytes)?;
+    for to in b.new.iter().filter(|to| !b.old.contains(to)) {
+        server.remove(to)?;
+    }
+    for (i, at) in b.old.iter().enumerate().filter(|(i, _)| server.exists(&aside(*i))) {
+        server.remove(at)?;
+        server.rename(&aside(i), at)?;
+    }
+    match b.list.as_deref() {
+        Some("") => server.remove(packs::RECORD)?,
+        Some(l) => server.write(packs::RECORD, l.as_bytes())?,
+        None => {}
+    }
+    server.remove(BEFORE)?;
+    let _ = server.remove(OLD);
+    Ok(true)
+}
+
 fn put(server: &Folder, m: &Mods, s: Staged) -> std::io::Result<Installed> {
     let had = place(server, m, &s.name);
     let on = had.as_ref().is_none_or(|(_, on)| *on);
     let base = if on { m.folder.clone() } else { off_dir(m) };
     let to = if s.deeper { format!("{base}/{FEATURES}/{}", s.name) } else { format!("{base}/{}", s.name) };
-    server.remove(OLD)?;
-    if let Some((at, _)) = &had {
-        server.rename(at, &format!("{OLD}/mod"))?;
-    }
-    if let Err(e) = server.rename(&s.from, &to) {
-        if let Some((at, _)) = &had {
-            server.rename(&format!("{OLD}/mod"), at)?;
-        }
-        return Err(e);
-    }
-    let _ = server.remove(OLD);
+    let old: Vec<String> = had.into_iter().map(|(at, _)| at).collect();
+    swap(server, &old, &[(s.from, to.clone())], None, || Ok(()))?;
     let version = version_of(server, m, &to, &s.name);
     Ok(Installed::file(s.name, on, version))
 }
