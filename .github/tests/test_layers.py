@@ -245,7 +245,10 @@ WRITES = {
     "app/people/src/post.rs": (2, 0, "no: which links are open, given to the boxes from the person's own list"),
     "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
-    "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
+    "core/git/remote/src/repo.rs": (8, 0, "yes: a purge asked for and not finished, and that a delete is of both repositories of a name; the rest: no, records and packs the boxes have"),
+    # not in core's saves: those go to every device, and only the one it was asked on is to sign it, once
+    "core/git/remote/src/later.rs": (1, 0, "yes: a repository's new description, name or going public, until another device's record of it is here; twice on this disk before the person is told, whatever has the client"),
+    "app/git/src/left.rs": (0, 2, "no: no text, but which records of a device that left count, a mark storage itself keeps; asked again until it has it"),
     "core/git/remote/src/dispatch.rs": (4, 0, "yes: a CI job not handed on yet; the allowance: no"),
     "core/git/remote/src/runs.rs": (6, 0, "yes: how far a CI run is, and the failures to tell of"),
     "core/git/remote/src/pulls.rs": (2, 0, "yes: which pull requests had their jobs run"),
