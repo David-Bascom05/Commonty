@@ -391,7 +391,9 @@ mod tests {
             assert_eq!((read.ports, read.wine, read.steam.app), (g.ports, g.wine, g.steam.app), "{}", g.id);
             assert_eq!(read.settings.len(), g.settings.len(), "{}", g.id);
             for (a, b) in read.settings.iter().zip(&g.settings) {
-                assert_eq!(a, b, "{}", g.id);
+                // an admin password the maker adds itself (resolve.py) is no egg's
+                let b = Setting { editable: b.editable && !HIDE.contains(&b.var.as_str()), ..b.clone() };
+                assert_eq!(*a, b, "{}", g.id);
             }
         }
     }
