@@ -346,6 +346,17 @@ fn set_shortcut(device: &Device, set: bool, key: Option<&str>, of: Pressed) -> R
     Ok(json!({ "ok": true }))
 }
 
+/// GNOME, where many apps say which field is for a password (`wayland::Alone`)
+fn some_say(l: &Live) -> bool {
+    #[cfg(target_os = "linux")]
+    return l.own_key.is_some();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = l;
+        false
+    }
+}
+
 /// What Settings shows of it: none where the desktop lets the app set its shortcut.
 fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -1314,7 +1325,7 @@ impl DictationExt for Device {
             Some("dropShortcut") => set_shortcut(self, false, None, of_action(action)),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said, own_key, command, some) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone(), l.own_key.is_some())).unwrap_or_default();
+                let (state, notice, trigger, said, own_key, command, some) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone(), some_say(l))).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
                 Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command,
                     // neither X nor a portal says which field has the keyboard, and what it is for
