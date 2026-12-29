@@ -161,6 +161,7 @@ crate::library: impl Photos :: pub fn settle(&self)
 crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
 crate::library: impl Photos :: pub fn take(&mut self, l: Look) -> Option<bool>
+crate::library: impl Photos :: pub fn timeline(&self) -> Vec<&Item>
 crate::library: impl Photos :: pub fn trash_days(&self) -> u32
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
@@ -214,6 +215,15 @@ crate::library: pub struct Upload :: pub name: String
 crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::
+crate::library: pub use here::Kept
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Photo([u8; 32])
+crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: View(View)
+crate::library::here: impl Kept
+crate::library::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
+crate::library::here: impl Photos
+crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>
