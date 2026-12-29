@@ -220,8 +220,8 @@ MAY = {
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
-        OWN: "put",
-        "a save never finished, and complete ones past the number kept": "prune",
+        OWN: "clear_unfinished put save",
+        "a backup whose files the good one before it holds too, byte for byte, or one past the number or the room kept; where only one can stay beside a new one, that one was read to its end first": "let_go",
     },
     "core/git/box/src/bin/commonty-git-box.rs": {OWN: "bundle"},
     "core/git/box/src/scan.rs": {
@@ -247,12 +247,12 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/releases.rs": {ASKED: "drop_files drop_records", OWN: "copy_files reads_back"},
     "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
-    "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "in_packs move_to_with pack_reached transfer_lfs",
-        ASKED: "delete rename_with",
-        SPENT: "send try_history try_purge",
+        ASKED: "delete_now delete_with rename_with",
+        SPENT: "finish_delete send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",

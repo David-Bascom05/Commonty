@@ -77,7 +77,7 @@ def moved(root=ROOT):
 
 # Names one screen styles wherever they stand and others use too, meaning the
 # same by them, from before this was looked at: fewer, never more
-SHARED = {"bucket-line", "check-number", "files", "grow", "locked", "quiet", "settings", "state-word"}
+SHARED = {"bucket-line", "check-number", "files", "grow", "locked", "quiet", "state-word"}
 ALONE = re.compile(r"\.([\w-]+)(?:::?[\w-]+(?:\([^)]*\))?|\[[^\]]*\])*")
 
 IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)

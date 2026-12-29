@@ -312,6 +312,15 @@ leaves it under Drafts. Sending or discarding removes it on every device; a disc
 removed 10 seconds later or at the lock, so that its Undo brings back all of
 it.
 
+The first versions with drafts know a To, a subject, a text and files, and
+save a draft again with those alone. So one that holds more (Cc, Bcc, what it
+answers, a forward whose files are not in it yet, who already has it), or that
+waits or goes by itself at a time, is saved in a form they refuse: `to` is
+null there, and the draft stands beside it under `draft` (`form` 1). They say
+that a draft cannot be read by that version and leave it, and its files, as
+they are. A draft without any of this is saved as they save it. A later field
+that an older version must not lose takes the next `form`.
+
 Two devices that typed on one draft keep both texts: the newest is the draft,
 the other is shown beside it until the person deletes it or opens it as a
 draft of its own. Sending or discarding takes away only what was seen: text
@@ -341,6 +350,8 @@ Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 - there is no network: saved here, sent when there is one;
 - two devices, or two windows, type on one draft: neither text is lost;
 - a device that missed the send brings the draft back: it does not;
+- a device on an older version saves a draft that holds more than it knows:
+  it cannot open it, and what it typed before stands beside it;
 - the window names something outside the drafts: refused;
 - someone reads this device's disk: what is kept is sealed.
 

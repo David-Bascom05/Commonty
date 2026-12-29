@@ -112,6 +112,15 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 3. To move a line, put it under another or remove it, choose the three dots beside it. The lines under it go with it.
 4. Choose **Save**.
 
+## Add or change links
+
+1. Open the PDF in Files, choose **More** and then **Add or change links**. The links it has are shown as boxes.
+2. Drag over what is to be a link. Under **Goes to**, choose **An address** and write a web or mail address, or choose **A page of this PDF** and write its number.
+3. To change a link, click it and choose **Change**. **Delete** takes it off. Drag it to move it, or drag its corner to change its size.
+4. Choose **Save**. Until then, **Undo** takes the last change back.
+
+The words under a link stay as they are. A signed PDF is left alone. A link that opens a program, a script or another file is not shown here, and Commonty never follows it.
+
 ## Put page numbers, words or a watermark on the pages
 
 1. Open the PDF in Files, then choose **More** and **Page numbers**, **Words on every page** or **Watermark**.
@@ -229,6 +238,7 @@ Both use the PDF as you last saved it. For more than 50 pages, Commonty asks whi
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
 - A picture you deleted. The same holds for it.
+- The address of a link you deleted or changed. The same holds for it.
 - A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.

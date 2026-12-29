@@ -69,3 +69,50 @@ test("a press opens its place, an app that is not there opens nothing", async ()
   n = null; await p.openNote();
   assert.equal(p.went.length, 1);
 });
+
+// mails' notices, one after the other (app.js, openedByNote)
+const mails = text.slice(text.indexOf("let noting = false"), text.lastIndexOf("refresh().then(agentChanged)"));
+const phone = (status, notes, mail) => {
+  const window = new EventTarget(), done = [];
+  const invoke = async (_, { done: d }) => {
+    if (!status.unlocked) throw new Error("locked");
+    if (d) { done.push(d.id); notes.splice(notes.findIndex((n) => n.id === d.id), 1); }
+    return notes[0] ?? null;
+  };
+  const go = (_, p) => mail(p, window);
+  return { window, done, ...new Function("status", "invoke", "go", "window", `${mails}; return { openedByNote };`)(status, invoke, go, window) };
+};
+const wait = () => new Promise((r) => setTimeout(r, 5));
+
+test("two notices pressed before the page asks are both done, and one pressed meanwhile", async () => {
+  const notes = [{ id: "a", act: "archive" }, { id: "b", act: "archive" }], did = [];
+  const p = phone({ unlocked: true }, notes, async (m) => {
+    did.push(m.open);
+    await wait();
+    if (m.open === "b") { notes.push({ id: "c", act: "open" }); p.openedByNote(); }
+    m.did();
+  });
+  p.openedByNote();
+  await p.openedByNote();
+  for (let i = 0; i < 20 && notes.length; i++) await wait();
+  assert.deepEqual([did, p.done, notes], [["a", "b", "c"], ["a", "b", "c"], []]);
+});
+
+test("a notice handed over just before a lock comes again after it", async () => {
+  const status = { unlocked: true }, notes = [{ id: "a", act: "reply" }], did = [];
+  let locks = true;
+  const p = phone(status, notes, async (m, w) => {
+    did.push(m.open);
+    if (!locks) { m.did(); return; }
+    locks = false;
+    status.unlocked = false;
+    w.dispatchEvent(new Event("commonty-locked"));
+  });
+  await p.openedByNote();
+  assert.deepEqual([did, notes.length, p.done], [["a"], 1, []]);
+  await p.openedByNote();
+  assert.equal(did.length, 1, "asked while locked");
+  status.unlocked = true;
+  await p.openedByNote();
+  assert.deepEqual([did, notes, p.done], [["a", "a"], [], ["a"]]);
+});
