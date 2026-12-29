@@ -237,6 +237,11 @@ await look({
         await pull(200, "pulled");
         await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("the list pulled down does not look for new mail"); });
         await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
+        // so does one the browser does not let the page hold, as after a busy moment
+        was = await looks();
+        await p.run(`(() => { const box = document.querySelector(".items"), send = (type, y) => box.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: false, touches: y === null ? [] : [new Touch({ identifier: 1, target: box, clientX: 180, clientY: y })] })); send("touchstart", 400); for (const y of [425, 500, 600]) send("touchmove", y); send("touchend", null); })()`);
+        await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("a pull that cannot be held does not look for new mail"); });
+        await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
         await p.run(`document.querySelector(".items").scrollTop = 200`);
         was = await looks();
         await pull(200);
