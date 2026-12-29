@@ -341,6 +341,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "look", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
+        json!({ "do": "pictures", "id": id }),
         json!({ "do": "aliases" }),
         json!({ "do": "makeAlias", "name": "shop.k7d2" }),
         json!({ "do": "switchAlias", "name": "shop.k7d2", "on": false }),

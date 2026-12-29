@@ -1076,12 +1076,13 @@ function drawMessage() {
   if (m.attachments.length) parts.push(filesOf(m));
   // HTML only in the mail frame, as the app cleaned it; else the text
   if (m.html !== null) {
+    if (m.pictures) parts.push(picturesOf(m));
     parts.push(el("div", { className: "html-body" }));
   } else {
     parts.push(textOf(m));
   }
   const notes = [];
-  if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
+  parts.push(...notLoaded(m));
   if (m.note) notes.push(m.note);
   // why Reply is off, said on the page and not only in the button's tip
   if (!canAnswer(m) && !e.sent && m.noReply) notes.push(m.noReply);
@@ -1112,6 +1113,27 @@ function drawMessage() {
     r.querySelector(".html-body").append(frame);
   }
 }
+
+// pictures on other servers come only by this press, for this message as it is
+// open: who has them there sees it (app/mail/src/pictures.rs)
+function picturesOf(m) {
+  const mine = screen, show = el("c-button", { label: "Show pictures", variant: "secondary", size: "small", onclick: async () => {
+    show.busy = true;
+    try {
+      const got = await invoke("mail", { action: { do: "pictures", id: m.entry.id } });
+      if (!got.came) { toast("The pictures did not load"); return; }
+      // the message as it is by then: it may have been drawn again meanwhile
+      if (!still(mine, m.entry)) return;
+      Object.assign(mine.message, { html: got.html, blocked: got.blocked, pictures: 0 });
+      $("mail-html").srcdoc = got.html;
+      const on = mine.reader.querySelector(".mail-pictures"), left = mine.reader.querySelector(".pictures-left");
+      on?.remove();
+      if (left) left.replaceWith(...notLoaded(mine.message));
+    } catch (e) { fail(e); } finally { show.busy = false; }
+  } });
+  return el("div", { className: "mail-pictures" }, show, el("span", { className: "quiet", text: "The sender can see that you opened it." }));
+}
+const notLoaded = (m) => (m.blocked ? [el("span", { className: "quiet pictures-left", text: `${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded` })] : []);
 
 // what is done about who sent it. On a phone it stands in the one menu there
 function about(e) {

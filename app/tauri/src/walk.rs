@@ -375,7 +375,7 @@ fn sent_outside() -> Value {
 
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
-    let mut unsubscribe = None;
+    let (mut unsubscribe, mut pictures) = (None, 0);
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
@@ -391,6 +391,7 @@ fn opened(id: &str) -> Result<Value, String> {
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
             unsubscribe = shown.unsubscribe;
+            pictures = shown.remote.len();
             (shown.text, shown.html, shown.links, shown.blocked, json!([]))
         }
         "m3" => {
@@ -414,7 +415,7 @@ fn opened(id: &str) -> Result<Value, String> {
     }
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "unsubscribe": unsubscribe, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "token": "walk", "blocked": blocked, "pictures": pictures, "conversation": earlier,
         "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
         "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
@@ -920,6 +921,15 @@ fn mail(action: Value) -> Result<Value, String> {
             rule["id"] = json!("r1");
             *ruled() = vec![rule];
             Ok(json!({ "id": "r1" }))
+        }
+        // (each is the sun)
+        "pictures" => {
+            use base64::Engine;
+            let raw = shop_mail();
+            let sun = message::picture(&base64::engine::general_purpose::STANDARD.decode(SUN).unwrap()).unwrap();
+            let came = message::show(raw.as_bytes()).remote.into_iter().map(|url| (url, sun.clone())).collect();
+            let shown = message::show_with(raw.as_bytes(), &came);
+            Ok(json!({ "html": shown.html, "blocked": shown.blocked, "came": came.len() }))
         }
         "ruleRemove" => {
             ruled().clear();
@@ -2081,6 +2091,7 @@ fn desktop() -> Vec<Step> {
         s("MailLeave", "__w.click('.sender c-button button', 'Unsubscribe')", "=document.querySelector('.ask-open .host')?.textContent === 'store.example'"),
         s("MailBlock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Block sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('orders@store.example is blocked'))"),
         s("MailUnblock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Unblock sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('is no longer blocked'))"),
+        s("MailPictures", "__w.click('.mail-pictures button', 'Show pictures')", "=!document.querySelector('.mail-pictures') && document.querySelector('#mail-html').srcdoc.includes('data:image/png;base64,')"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
