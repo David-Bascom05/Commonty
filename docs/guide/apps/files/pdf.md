@@ -61,6 +61,8 @@ To take a password off, open the PDF with it, choose **More** and then **Save wi
 
 To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours, and a picture the first two. Drag a shape or a picture to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
+A mark from another program that Commonty would draw differently, such as a filled shape or a stamp, keeps its look. Click it, then drag it to move it, or choose **Comment** or **Delete**. A stamp also has corners that change its size. Its colours and the words on it stay. A mark that is locked, belongs together with another one or holds a file stays as it is, and says so when you click it.
+
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
@@ -286,7 +288,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
 - The PDF cannot be changed. A damaged PDF can be read, and changed once you have [a mended copy](#mend-a-damaged-pdf). A PDF you open from a mail or a page can only be read.
-- A mark from another program cannot be changed. Stamps, shapes and styled text only show, so far.
+- The colours, lines and words of some marks from other programs cannot be changed. You can move or delete those marks.
 
 ## Related
 

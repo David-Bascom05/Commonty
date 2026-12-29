@@ -13,7 +13,7 @@ bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 PORTAL, AT = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
 REMOTE = "org.freedesktop.portal.RemoteDesktop"
 # as the keyboard numbers them
-CTRL, ALT, SPACE, RETURN, TAB = 29, 56, 57, 28, 15
+CTRL, ALT, SPACE, RETURN, TAB, SHIFT, A, V, END = 29, 56, 57, 28, 15, 42, 30, 47, 107
 
 
 class Keyboard:
@@ -51,8 +51,14 @@ class Keyboard:
         self.key(code, False)
         time.sleep(0.05)
 
-    def shortcut(self, down):
-        for code in (CTRL, ALT, SPACE) if down else (SPACE, ALT, CTRL):
+    def with_ctrl(self, code):
+        self.key(CTRL, True)
+        self.tap(code)
+        self.key(CTRL, False)
+        time.sleep(0.4)
+
+    def shortcut(self, down, *more):
+        for code in (CTRL, ALT, *more, SPACE) if down else (SPACE, *more, ALT, CTRL):
             self.key(code, down)
             time.sleep(0.03)
 
@@ -116,6 +122,110 @@ def sayer(me, d):
             me.key(CTRL, False)
         return at - last
     return said
+
+
+def selected(me, d):
+    """Commands on the text selected in another app: Ctrl+Alt+Shift+Space, held."""
+    subprocess.Popen(["python3", "/root/field.py"])
+    time.sleep(2)
+
+    def command(say="shorter"):
+        last = (d.ask(do="taken") or {"id": 0})["id"]
+        me.shortcut(True, SHIFT)
+        # where there is nothing to say a command of, the recording ends at once
+        end = time.monotonic() + 4
+        while d.now["level"] and (d.ask(do="taken") or {"id": 0})["id"] == last and time.monotonic() < end:
+            time.sleep(0.05)
+        if not d.now["level"]:
+            speak(say)
+        me.shortcut(False, SHIFT)
+        end = time.monotonic() + 15
+        while ((now := d.ask(do="taken")) or {"id": last})["id"] == last and time.monotonic() < end:
+            time.sleep(0.1)
+        return now
+
+    def there(kind):
+        """Another program in front, with all of its text selected"""
+        p = subprocess.Popen(["python3", "/root/field.py", kind])
+        time.sleep(2.5)
+        me.with_ctrl(A)
+        return p
+
+    def press():
+        """The shortcut, pressed and let go in the other app"""
+        me.shortcut(True, SHIFT)
+        time.sleep(0.3)
+        me.shortcut(False, SHIFT)
+        time.sleep(2)
+
+    check(d.now["status"]["command"] == "on", f"KDE gives the second shortcut too: {d.now['status']['command']!r}")
+    # something of the person's is on the clipboard: "ere", and then they write on: "ere yes"
+    for code in (18, 19, 18):
+        me.tap(code)
+    me.with_ctrl(A)
+    me.with_ctrl(46)
+    me.tap(END)
+    for code in (57, 21, 18, 31):
+        me.tap(code)
+    time.sleep(0.3)
+    was = read("/tmp/field")
+    for n, name in ((0, "English"), (1, "German"), (2, "Russian")):
+        layout("setLayout", n)
+        me.with_ctrl(A)
+        taken = command()
+        check(taken["text"] == was and "shorter" in taken["say"].lower() and not taken["send"] and taken["key"] == "Ctrl+Alt+Shift+Space", f"{name} in use: the selected text and what was said of it are shown, sent nowhere: {taken}")
+        d.ask(do="armTaken", id=taken["id"], then={"text": "Lazy zebras, 会."})
+        press()
+        now = d.ask(do="taken")
+        check(read("/tmp/field") == "Lazy zebras, 会." and now["written"] and not now["told"], f"the answer stands in its place after a press there: {read('/tmp/field')!r}, {now['told']}")
+        d.ask(do="armTaken", id=taken["id"], then="back")
+        press()
+        now = d.ask(do="taken")
+        check(read("/tmp/field") == was and not now["written"], f"and the old words again: {read('/tmp/field')!r}, {now['told']}")
+        check(layout("getLayout") == n, "the layout is as it was")
+    layout("setLayout", 0)
+
+    # other words are selected by now: the press is a new command
+    me.with_ctrl(A)
+    taken = command()
+    d.ask(do="armTaken", id=taken["id"], then={"text": "Not this"})
+    me.key(CTRL, True)
+    me.tap(END)
+    me.key(CTRL, False)
+    me.key(SHIFT, True)
+    me.tap(105)
+    me.key(SHIFT, False)
+    time.sleep(0.4)
+    other = command()
+    check(other["id"] != taken["id"] and other["text"] == was[-1] and read("/tmp/field") == was, f"with other words selected it is a new command, and nothing is written: {other['text']!r}")
+
+    # what the person had copied is there again
+    me.with_ctrl(A)
+    me.with_ctrl(V)
+    check(was == "ere yes" and read("/tmp/field") == "ere", f"what was on the clipboard is there again: {read('/tmp/field')!r}")
+
+    # nothing is selected, and in a password nothing is given
+    me.tap(END)
+    time.sleep(0.4)
+    nothing = command()
+    check(nothing["text"] == "" and nothing["why"], f"nothing selected: {nothing['why']!r}")
+    secret = there("secret")
+    nothing = command()
+    check(nothing["text"] == "" and nothing["why"], f"a password is not read: {nothing['why']!r}")
+    secret.terminate()
+    time.sleep(1)
+
+    # a mail that can only be read, where letters do something
+    mail = there("mail")
+    taken = command()
+    d.ask(do="armTaken", id=taken["id"], then={"text": "It is late"})
+    press()
+    now = d.ask(do="taken")
+    check(taken["text"] == "it are late" and now["copy"] and not os.path.exists("/tmp/mail-did"), f"a mail that can only be read gets no letters, and that is said: {now['told']!r}")
+    mail.terminate()
+    time.sleep(1)
+    said = [r["text"] for r in d.now["history"]["records"]]
+    check(not any("shorter" in s.lower() for s in said), "no command is in the history")
 
 
 def button():
@@ -183,6 +293,9 @@ def main():
     me = Keyboard()
     d = Dictation()
     questions(d)
+    if os.environ.get("ONLY") == "command":
+        selected(me, d)
+        sys.exit(1 if failed else 0)
     subprocess.Popen(["python3", "/root/field.py"])
     time.sleep(2)
     said = sayer(me, d)

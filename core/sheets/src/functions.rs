@@ -630,9 +630,10 @@ impl Eval<'_> {
                 for a in &args[1..] {
                     let Got::Area(s, a) = self.eval(a, false)? else { return Err(VALUE) };
                     let sheet = &self.around.sheets[s];
-                    let hidden = sheet.hidden.range(a.top..=a.bottom).next().is_some();
-                    // rows a filter hides are not counted, those hidden by hand are: which it was isn't known
-                    if hidden && all {
+                    // rows a filter hides are not counted, those hidden by hand are: in what is filtered
+                    // all are the filter's, and elsewhere which it was isn't known
+                    let filtered: Vec<_> = self.around.tables.iter().filter(|t| t.sheet == s).map(|t| t.filter).chain([sheet.filter]).flatten().filter(|f| f.1).collect();
+                    if all && sheet.hidden.range(a.top..=a.bottom).any(|r| !filtered.iter().any(|(f, _)| f.top < *r && *r <= f.bottom)) {
                         return Err(Stop::Dunno);
                     }
                     for (r, c, v) in self.cells(s, a)? {
