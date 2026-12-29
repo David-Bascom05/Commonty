@@ -390,6 +390,9 @@ mod tests {
             d.inner().again = crate::device::Again::TakesOver;
             assert!(unlock(&d, OLD_PIN).unwrap_err().contains("being set up again"));
             assert!(!d.inner().lock.is_unlocked());
+            // nor one that began before it was done and would end after
+            let done = |_| { d.inner().again = crate::device::Again::No; Ok(()) };
+            assert!(d.unlock_now(Some(OLD_PIN), &done).unwrap_err().contains("being set up again"));
             d.inner().again = crate::device::Again::No;
         }
     }

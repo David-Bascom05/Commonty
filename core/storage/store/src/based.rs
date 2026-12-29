@@ -116,7 +116,7 @@ impl Client {
     /// The versions of `path` that stand and can be what a save became of which
     /// nobody knows whether storage had it: made by this device on one of
     /// `on`, and no older than the save
-    pub fn became(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId> {
+    pub fn saved_as(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId> {
         let own = self.heads_of(path).into_iter().filter(|v| on.contains(&v.parent) && saved.may_be(v, self.cat.device));
         own.map(|v| v.id).collect()
     }

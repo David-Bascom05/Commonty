@@ -732,7 +732,7 @@ fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zero
     Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty music fingerprint v1", &gen0.data)))
 }
 
-fn opened(device: &Device) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
@@ -953,6 +953,8 @@ impl MusicExt for Device {
     /// from (`from`: the page's own words and view); it is kept with that queue.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         let mut v = self.music_does(app, action, pin)?;
+        // what these change may be kept on this device: it is looked at with the change in
+        if matches!(action["do"].as_str(), Some("playlist" | "remove" | "restore" | "emptyTrash" | "refresh")) { self.here_soon(); }
         let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let (Some(p), Some(sitting)) = (player, self.this_sitting()) { started_from(&p, &sitting, &action["from"], &mut v); }
         Ok(v)
@@ -1600,7 +1602,7 @@ pub(crate) mod tests {
     }
 
     // a one-second mono tone as a WAV file
-    fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
+    pub(crate) fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
         let n = rate * seconds;
         let mut d = Vec::new();
         for i in 0..n { d.extend_from_slice(&(((i as f64 * pitch).sin() * 8000.0) as i16).to_le_bytes()); }

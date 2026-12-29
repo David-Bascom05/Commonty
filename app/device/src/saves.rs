@@ -839,7 +839,7 @@ impl Folder {
             return vec![];
         }
         let on: Vec<_> = k.gone.iter().map(|v| Some(*v)).chain([k.base]).collect();
-        c.became(name, &on, Saved { at: k.since / 1000, after: k.given.map(|g| g.1) })
+        c.saved_as(name, &on, Saved { at: k.since / 1000, after: k.given.map(|g| g.1) })
     }
 
     // They are let go too: with what was let go, or for the text typed over them
