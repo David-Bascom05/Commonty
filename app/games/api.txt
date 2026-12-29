@@ -131,12 +131,16 @@ crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploa
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Enshrouded
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Factorio
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Java
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Keeper
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Modded
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Palworld
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Rust
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: SevenDays
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Sons
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Starve
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Terraria
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Valheim
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Vintage
 crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays
 crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays :: pub own: Vec<String>
 crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays :: pub set: Vec<String>
