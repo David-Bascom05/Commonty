@@ -303,6 +303,69 @@ fn a_run_is_read_stopped_and_run_again() {
     assert_eq!(page["jobs"][0]["legs"][0]["state"], "success", "{page}");
 }
 
+// one job run again takes what needs it and what these need; the rest stands
+// as it was, while it goes on and afterwards
+#[test]
+fn one_job_of_a_run_is_run_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    w.push_example("garden").unwrap();
+    let workflow = ".commonty/workflows/one.yml";
+    w.push_file("garden", "main", workflow, "on: push\njobs:\n  build: {runs-on: nixos, steps: [{run: b}]}\n  ship: {needs: build, runs-on: nixos, steps: [{run: s}]}\n  docs: {needs: build, runs-on: nixos, steps: [{run: d}]}\n  lint:\n    strategy: {matrix: {os: [a, b]}}\n    runs-on: nixos\n    steps: [{run: l}]\n").unwrap();
+    ask(&w, json!({ "do": "refresh", "repo": "garden" }));
+    let commit = ask(&w, json!({ "do": "commits", "repo": "garden", "ref": "main" }))["commits"][0]["id"].as_str().unwrap().to_string();
+    let of = |what: &str| json!({ "do": what, "repo": "garden", "commit": commit, "workflow": workflow });
+    let states = |v: &Value| -> Vec<String> {
+        v["jobs"].as_array().unwrap().iter().flat_map(|j| match j["legs"].as_array().unwrap() {
+            legs if legs.is_empty() => vec![format!("{}: {}", j["id"].as_str().unwrap(), j["state"].as_str().unwrap())],
+            legs => legs.iter().map(|l| format!("{}: {}", l["name"].as_str().unwrap(), l["state"].as_str().unwrap())).collect(),
+        }).collect()
+    };
+    let again = |job: &str| {
+        // a run's number is of its second, which no real run ends within
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let mut a = of("runAgain");
+        a["all"] = json!(false);
+        a["job"] = json!(job);
+        a
+    };
+    let mut all = of("runAgain");
+    all["all"] = json!(true);
+    ask(&w, all);
+    w.job_done("garden", "build", true, "").unwrap();
+    for (job, passed) in [("ship", true), ("docs", false), ("lint (a)", false), ("lint (b)", true)] {
+        w.job_done("garden", job, passed, "").unwrap();
+    }
+    assert_eq!(states(&ask(&w, of("runPage"))), ["build: success", "ship: success", "docs: failure", "lint (a): failure", "lint (b): success"]);
+    refused(&w, again("nothing"));
+
+    // one leg, which nothing needs: alone, though it passed
+    ask(&w, again("lint (b)"));
+    assert_eq!(waiting(tmp.path(), &commit), ["lint"]);
+    let page = ask(&w, of("runPage"));
+    assert_eq!(page["state"], "running", "what failed before is not this attempt's");
+    assert_eq!(states(&page), ["build: success", "ship: success", "docs: failure", "lint (a): failure", "lint (b): queued"]);
+    assert!(page["jobs"][2]["legs"][0]["record"]["run"].is_string(), "{page}");
+    w.job_done("garden", "lint (b)", true, "").unwrap();
+    let page = ask(&w, of("runPage"));
+    assert_eq!((page["going"].as_bool(), page["state"].as_str()), (Some(false), Some("failure")), "{page}");
+    assert_eq!(page["jobs"][3]["legs"][1]["earlier"].as_array().unwrap().len(), 1, "{page}");
+
+    // one that needs another: that one first, and the others stay
+    ask(&w, again("ship"));
+    assert_eq!(waiting(tmp.path(), &commit), ["build"]);
+    w.job_done("garden", "build", true, "").unwrap();
+    assert_eq!(waiting(tmp.path(), &commit), ["ship"]);
+    w.job_done("garden", "ship", false, "").unwrap();
+    assert_eq!(states(&ask(&w, of("runPage"))), ["build: success", "ship: failure", "docs: failure", "lint (a): failure", "lint (b): success"]);
+
+    // one that others need takes them along
+    ask(&w, again("build"));
+    w.job_done("garden", "build", true, "").unwrap();
+    assert_eq!(waiting(tmp.path(), &commit), ["docs", "ship"]);
+}
+
 // the pass over pull requests finds them and queues their workflows
 #[test]
 fn an_open_pull_requests_workflows_are_queued() {

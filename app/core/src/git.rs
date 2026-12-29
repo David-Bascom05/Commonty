@@ -142,7 +142,15 @@ pub enum Git {
     RunPage { repo: String, commit: String, workflow: String },
     RunSteps { repo: String, run: String },
     RunStop { repo: String, commit: String, workflow: String },
-    RunAgain { repo: String, commit: String, workflow: String, all: bool },
+    RunAgain {
+        repo: String,
+        commit: String,
+        workflow: String,
+        all: bool,
+        /// one job, by its leg's name
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
+    },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -595,9 +603,10 @@ impl Git {
                 },
             ),
             Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunSteps { repo: r, run } => repo(r).and(run_ok(run)),
-            Git::RunPage { repo: r, commit, workflow } | Git::RunStop { repo: r, commit, workflow } | Git::RunAgain { repo: r, commit, workflow, .. } => repo(r).and(
+            Git::RunPage { repo: r, commit, workflow } | Git::RunStop { repo: r, commit, workflow } | Git::RunAgain { repo: r, commit, workflow, .. } if !matches!(self, Git::RunAgain { job: Some(job), .. } if job.is_empty() || job.len() > 1024 || job.chars().any(char::is_control)) => repo(r).and(
                 if commit.len() == 40 && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && path_ok(workflow) { Ok(()) } else { Err("a commit and a workflow's file".into()) },
             ),
+            Git::RunPage { .. } | Git::RunStop { .. } | Git::RunAgain { .. } => Err("not a job's name".into()),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
             Git::SecretSet { repo: r, name, value, branches, workflows, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)).and(
@@ -774,6 +783,9 @@ mod tests {
         for (commit, workflow) in [("main", "ci.yml"), ("--all", "ci.yml"), (&*commit, ""), (&*commit, "../ci.yml")] {
             assert!(!at("runAgain", commit, workflow), "{commit} {workflow}");
         }
+        let job = |job: &str| ok(&format!(r#"{{"do":"runAgain","repo":"a","commit":"{commit}","workflow":"ci.yml","all":false,"job":"{job}"}}"#));
+        assert!(job("test (linux)"));
+        assert!(!job("") && !job("a\\nb"));
     }
 
     #[test]

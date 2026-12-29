@@ -18,7 +18,7 @@ export function ciData(call, wrote) {
     runPage: (r, commit, workflow) => call({ do: "runPage", repo: r, commit, workflow }),
     runSteps: (r, run) => call({ do: "runSteps", repo: r, run }),
     runStop: (r, commit, workflow) => wrote(call({ do: "runStop", repo: r, commit, workflow })),
-    runAgain: (r, commit, workflow, all) => wrote(call({ do: "runAgain", repo: r, commit, workflow, all })),
+    runAgain: (r, commit, workflow, all, job = null) => wrote(call({ do: "runAgain", repo: r, commit, workflow, all, job })),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
     deleteSecret: (r, name, environment) => wrote(call({ do: "secretDelete", repo: r, name, environment: environment ?? null })),

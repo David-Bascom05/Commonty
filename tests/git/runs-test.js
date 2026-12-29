@@ -26,7 +26,7 @@ const answers = {
   runPage: async () => structuredClone(page),
   runSteps: async (r, run) => { asked.push(["steps", run]); if (run === "r1") return [{ name: "Compile", conclusion: "success", ms: 80000, text: "one\n::warning file=build.rs,line=2::slow\n", cut: false }]; return steps; },
   runStop: async (r, c, w) => { asked.push(["stop", c, w]); page = { ...page, going: false, again: true, state: "failure" }; return { over: 2 }; },
-  runAgain: async (r, c, w, all) => { asked.push(["again", c, w, all]); return { queued: 2 }; },
+  runAgain: async (r, c, w, all, job) => { asked.push(["again", c, w, all, ...(job ? [job] : [])]); return { queued: 2 }; },
 };
 const host = {
   web: false, readOnly: false, me: () => "david", go() {}, toast() {}, fail: (e) => bad.push(`failed: ${e}`),
@@ -121,6 +121,8 @@ try {
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, false]), "only what failed");
   await press("Run all again");
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, true]), "all of it");
+  await press("Run this job again");
+  is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, false, work.querySelector('.leg[aria-pressed="true"]').title]), "the job shown");
   is(asked.filter((a) => a[0] === "steps").map((a) => a[1]).sort().join(), "r1,r2", "a log is read once");
   // an address with a line opens there, at its attempt; one that is not there opens the job
   const lined = async (line) => { work.replaceChildren(render(to.run("david", "garden", "cd".repeat(20), workflow, "test (linux)", "r0", line), host)); await settle(); return work.querySelector("mark.current")?.textContent; };

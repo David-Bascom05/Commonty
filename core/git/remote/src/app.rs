@@ -162,7 +162,15 @@ pub enum Action {
     RunPage { repo: String, commit: String, workflow: String },
     RunSteps { repo: String, run: String },
     RunStop { repo: String, commit: String, workflow: String },
-    RunAgain { repo: String, commit: String, workflow: String, all: bool },
+    RunAgain {
+        repo: String,
+        commit: String,
+        workflow: String,
+        all: bool,
+        /// one job by its leg's name, with what it takes
+        #[serde(default)]
+        job: Option<String>,
+    },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -2004,7 +2012,7 @@ impl Local {
             Action::RunPage { repo, commit, workflow } => crate::runpage::page(c, self, &repo, &commit, &workflow),
             Action::RunSteps { repo, run } => crate::runpage::steps(c, self, &repo, &run),
             Action::RunStop { repo, commit, workflow } => crate::runpage::stop(c, self, &repo, &commit, &workflow),
-            Action::RunAgain { repo, commit, workflow, all } => crate::runpage::again(c, self, &repo, &commit, &workflow, all),
+            Action::RunAgain { repo, commit, workflow, all, job } => crate::runpage::again(c, self, &repo, &commit, &workflow, all, job.as_deref()),
             Action::RunSummary { repo, run } => {
                 let dest = self.dir.join(format!("summary-{}.tmp", std::process::id()));
                 let read = crate::ci::read(c, &repo, &run, "summary.md", &dest);

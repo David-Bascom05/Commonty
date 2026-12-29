@@ -499,7 +499,7 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     const own = leg.record?.run ?? "";
     const shown = attempts.find((r) => r.run === kept.run) ?? leg.record;
     // the same job in the same state is left as it is: someone reads it
-    const key = JSON.stringify([picked, leg.state, own, shown?.run, attempts.length, host.readOnly]);
+    const key = JSON.stringify([picked, leg.state, own, shown?.run, attempts.length, host.readOnly, page.again]);
     if (job.dataset.key === key) { const t = job.querySelector(".job-took"); if (t && !shown) t.textContent = span(leg); return; }
     job.dataset.key = key;
     const says_ = shown ? shown.conclusion : leg.state;
@@ -516,6 +516,7 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
         onchange: (e) => { if (typeof e.detail !== "string") return; kept.run = e.detail; kept.open = null; drawJob(mine.page); } });
       top.append(pick);
     }
+    if (page.again && !host.readOnly) top.append(act("Run this job again", "secondary", () => host.data.runAgain(p.repo, p.id, p.workflow, false, leg.name), queued));
     if (shown && !host.readOnly) top.append(askDelete("Delete", "this job's results", async () => {
       try { await host.data.deleteRun(p.repo, shown.run); host.toast("Deleted"); delete kept.run; await look(); } catch (e) { host.fail(e); }
     }));

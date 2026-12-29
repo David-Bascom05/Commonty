@@ -140,7 +140,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RulesetDelete { repo: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RulesetSave { repo: String, set: crate::rulesets::Set }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rulesets { repo: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunAgain { repo: String, commit: String, workflow: String, all: bool }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunAgain { repo: String, commit: String, workflow: String, all: bool, job: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunPage { repo: String, commit: String, workflow: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
@@ -443,6 +443,7 @@ crate::dispatch: pub struct Dispatch<'a>
 crate::dispatch: pub struct Dispatch<'a> :: pub account_mode: SecretMode
 crate::dispatch: pub struct Dispatch<'a> :: pub actions: Option<&'a commonty_ci_workflow::actions::Lock>
 crate::dispatch: pub struct Dispatch<'a> :: pub allowance_left: bool
+crate::dispatch: pub struct Dispatch<'a> :: pub job: Option<&'a str>
 crate::dispatch: pub struct Dispatch<'a> :: pub now: u64
 crate::dispatch: pub struct Dispatch<'a> :: pub once: Option<&'a str>
 crate::dispatch: pub struct Dispatch<'a> :: pub pull: Option<PullSource>
@@ -681,6 +682,7 @@ crate::protect: pub struct Judged :: pub bypassed: Vec<(String, u8)>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub again: Option<bool>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub content: String
+crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub job: Option<String>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub only: Option<String>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub ran: bool
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub rev: u64
@@ -704,19 +706,22 @@ crate::pulls: impl Seen
 crate::pulls: impl Seen :: pub fn due(&self, pulls: &[Pull]) -> Vec<(Pull, &'static str)>
 crate::pulls: impl Seen :: pub fn load(local: &Local, repo: &str) -> Seen
 crate::pulls: impl Seen :: pub fn save(&self, local: &Local, repo: &str) -> Result<(), String>
-crate::pulls: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<&str>) -> Result<Vec<u64>, String>
+crate::pulls: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<crate::queue::Only>) -> Result<Vec<u64>, String>
 crate::pulls: pub fn content(head: &[u8], base: &[u8], patch: &[u8]) -> String
 crate::pulls: pub fn fork_copy(local: &Local, repo: &str, number: u64) -> std::path::PathBuf
 crate::pulls: pub fn fork_head_is(local: &Local, repo: &str, number: u64, commit: &str) -> bool
 crate::pulls: pub fn open_pulls(acc: &Access, fold: &Fold, recs: &[Rec], seen: &Seen) -> Vec<Pull>
 crate::pulls: pub fn pull_head(dir: &std::path::Path) -> Option<String>
 crate::pulls: pub fn queue(c: &mut dyn Storage, local: &Local, repo: &str, names: &dyn Fn(&Key) -> Option<String>, allowance_left: bool, now: u64) -> Result<Vec<JobSpec>, String>
+crate::queue: #[derive(Clone, Copy, Debug)] pub struct Only<'a>
+crate::queue: #[derive(Clone, Copy, Debug)] pub struct Only<'a> :: pub job: Option<&'a str>
+crate::queue: #[derive(Clone, Copy, Debug)] pub struct Only<'a> :: pub workflow: &'a str
 crate::queue: #[derive(Default)] pub struct Passed
 crate::queue: #[derive(Default)] pub struct Passed :: pub built: Vec<(String, u64, String, String)>
 crate::queue: #[derive(Default)] pub struct Passed :: pub merged: Vec<(String, String, String)>
 crate::queue: #[derive(Default)] pub struct Passed :: pub steps: Vec<Value>
 crate::queue: pub const SETTING: &str
-crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<&str>) -> Result<Value, String>
+crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<Only>) -> Result<Value, String>
 crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
@@ -967,7 +972,7 @@ crate::runpage: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Step ::
 crate::runpage: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Step :: pub ms: u64
 crate::runpage: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Step :: pub name: String
 crate::runpage: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Step :: pub text: String
-crate::runpage: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str, all: bool) -> Result<Value, String>
+crate::runpage: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str, all: bool, job: Option<&str>) -> Result<Value, String>
 crate::runpage: pub fn page(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str) -> Result<Value, String>
 crate::runpage: pub fn read_steps(mut log: impl BufRead) -> Result<Vec<Step>, String>
 crate::runpage: pub fn steps(c: &mut dyn Storage, local: &Local, repo: &str, run: &str) -> Result<Value, String>
@@ -1017,7 +1022,7 @@ crate::runs: impl Runs :: pub fn mistakes(&self) -> Result<Vec<Mistake>, String>
 crate::runs: impl Runs :: pub fn notices(&self) -> Vec<Notice>
 crate::runs: impl Runs :: pub fn prove(&self, spec: &JobSpec, names: BTreeSet<String>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String>
-crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String>
+crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, only: Option<&str>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>>
 crate::runs: impl Runs :: pub fn waits(&self, spec: &JobSpec) -> bool
 crate::runs: pub const INVALID: &str
@@ -1030,6 +1035,7 @@ crate::runs: pub struct Going :: pub by: crate::starts::By
 crate::runs: pub struct Going :: pub cancelled: bool
 crate::runs: pub struct Going :: pub failed: bool
 crate::runs: pub struct Going :: pub jobs: Vec<GoingJob>
+crate::runs: pub struct Going :: pub part: bool
 crate::runs: pub struct Going :: pub source: String
 crate::runs: pub struct GoingJob
 crate::runs: pub struct GoingJob :: pub id: String

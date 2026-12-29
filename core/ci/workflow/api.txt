@@ -296,6 +296,7 @@ crate::graph: impl Conclusion
 crate::graph: impl Conclusion :: pub fn word(self) -> &'static str
 crate::graph: impl Graph
 crate::graph: impl Graph :: pub fn advance(&self, progress: &mut Progress, base: &Contexts) -> Result<Vec<Ready>, String>
+crate::graph: impl Graph :: pub fn again(&self, leg: &str) -> Result<Option<(String, BTreeSet<String>)>, String>
 crate::graph: impl Graph :: pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String>
 crate::graph: impl Graph :: pub fn concurrency(&self, base: &Contexts) -> Result<Option<Concurrency>, String>
 crate::graph: impl Graph :: pub fn counts(&self, job: &str) -> bool

@@ -514,6 +514,30 @@ impl Graph {
         self.nodes().map_or(true, |n| n.iter().any(|n| n.needs.iter().any(|d| d == job)))
     }
 
+    /// What running the job of the finished leg `leg` again takes: its id, and
+    /// with it the jobs that need it and all that these need (their outputs
+    /// and artifacts went with the run before). None: no job has such a leg
+    pub fn again(&self, leg: &str) -> Result<Option<(String, BTreeSet<String>)>, String> {
+        let nodes = self.nodes()?;
+        let best = self.shape()?.into_iter().enumerate().filter_map(|(i, s)| Some((s.fits(leg)?, std::cmp::Reverse(i), s.id))).max();
+        let Some((_, _, job)) = best else { return Ok(None) };
+        let mut all = BTreeSet::from([job.clone()]);
+        loop {
+            let more: Vec<String> = nodes.iter().filter(|n| !all.contains(&n.id) && n.needs.iter().any(|d| all.contains(d))).map(|n| n.id.clone()).collect();
+            if more.is_empty() {
+                break;
+            }
+            all.extend(more);
+        }
+        loop {
+            let more: Vec<String> = nodes.iter().filter(|n| all.contains(&n.id)).flat_map(|n| n.needs.clone()).filter(|d| !all.contains(d)).collect();
+            if more.is_empty() {
+                return Ok(Some((job, all)));
+            }
+            all.extend(more);
+        }
+    }
+
     fn continues(&self, node: &Node) -> bool {
         get(node.body, "continue-on-error").and_then(Yaml::as_bool).unwrap_or(false)
     }

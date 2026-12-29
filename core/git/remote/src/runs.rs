@@ -36,6 +36,10 @@ struct Run {
     /// legs, as their checks name them, that already passed on this commit
     #[serde(default)]
     proven: BTreeSet<String>,
+    /// the one leg run again, by its name: of its job only that leg runs,
+    /// unless others need the job
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    only: Option<String>,
     /// the workflow's `concurrency`, and when the run took its place in it
     #[serde(default)]
     group: Option<Concurrency>,
@@ -245,6 +249,8 @@ pub struct Going {
     /// when it was dispatched: a record from before is an earlier attempt's
     pub began: u64,
     pub by: crate::starts::By,
+    /// one job run again: what it does not take is as the records say
+    pub part: bool,
     pub jobs: Vec<GoingJob>,
 }
 
@@ -401,6 +407,14 @@ impl Runs {
                     passed = true;
                     continue;
                 }
+                if let Some(only) = &run.only {
+                    let one = graph.again(only)?.is_some_and(|(job, _)| job == ready.job) && !graph.needed(&ready.job);
+                    if one && ready.name != *only {
+                        run.progress.report(&ready.job, ready.leg, Conclusion::Skipped, BTreeMap::new())?;
+                        passed = true;
+                        continue;
+                    }
+                }
                 let mut spec = leg_spec(&run, key, &ready, now)?;
                 // a job after others may download what they uploaded; which
                 // commit holds it is the sender's to say
@@ -457,19 +471,28 @@ impl Runs {
     }
 
     /// One workflow's jobs for one event (`specs`, as the dispatcher made
-    /// them): the ones that need nothing are queued
-    pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
+    /// them): the ones that need nothing are queued. `only`: one leg run
+    /// again, with what `Graph::again` says it takes
+    pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, only: Option<&str>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
         let first = specs.first().ok_or("a run of no job")?;
         let key = first.once.clone().unwrap_or_else(|| job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id));
         let graph = Graph::parse(source)?;
+        let mut progress = Progress { stop_on_failure: on_failure == OnFailure::Stop, ..graph.start()? };
+        if let Some(leg) = only {
+            let (_, takes) = graph.again(leg)?.ok_or("no such job in this workflow")?;
+            for (_, state) in progress.jobs.iter_mut().filter(|(id, _)| !takes.contains(*id)) {
+                *state = JobState::Skipped;
+            }
+        }
         let run = Run {
             source: String::from_utf8(source.to_vec()).map_err(|_| "the workflow is not text")?,
-            progress: Progress { stop_on_failure: on_failure == OnFailure::Stop, ..graph.start()? },
+            progress,
             jobs: specs.into_iter().map(|s| (s.job_name.clone(), s)).collect(),
             out: BTreeMap::new(),
             failed_name: None,
             failing: None,
             proven: BTreeSet::new(),
+            only: only.map(String::from),
             group: None,
             since: self.next()?,
             groups: BTreeMap::new(),
@@ -760,7 +783,7 @@ impl Runs {
         }
         let began = run.jobs.values().map(|s| s.queued).min().unwrap_or(0);
         let by = run.jobs.values().next().map(crate::starts::By::of).unwrap_or_default();
-        Ok(Some(Going { began, by, source: run.source, failed: run.progress.failed.is_some(), cancelled: run.progress.cancelled, jobs }))
+        Ok(Some(Going { began, by, part: run.only.is_some(), source: run.source, failed: run.progress.failed.is_some(), cancelled: run.progress.cancelled, jobs }))
     }
 
     /// The owner stops every run of `workflow` for `commit`: what still waits
@@ -1064,6 +1087,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None, once: None,
+            job: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), WORKFLOW.to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
@@ -1099,6 +1123,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None, once: None,
+            job: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event_of, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
@@ -1350,6 +1375,7 @@ jobs:
                 repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
                 allowance_left: false, now: 10, actions: None, pull: None,
                 once: None,
+            job: None,
             };
             let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow(cancel).into_bytes())], &event, &queue).unwrap();
             assert!(invalid.is_empty(), "{invalid:?}");
@@ -1408,6 +1434,7 @@ jobs:
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
             once: None,
+            job: None,
         };
         dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), true)]);
@@ -1424,6 +1451,7 @@ jobs:
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
             once: None,
+            job: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
