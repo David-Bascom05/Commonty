@@ -16,7 +16,8 @@ use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::{NotSaved, Stamp};
 use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
-use commonty_ai::chat::{self, Chat, Meta, Record};
+use commonty_ai::chat::{self, Chat, Meta, Record, Without};
+use commonty_ai::context::NOTHING;
 use commonty_ai::files::{File, HERE, MOST_FILES};
 use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
@@ -40,6 +41,7 @@ pub mod boxes;
 pub mod files;
 mod keys;
 mod local;
+pub mod things;
 pub use local::{engine_process, ENGINE_FLAG};
 
 const APP: &str = "ai";
@@ -698,6 +700,12 @@ impl AiDevice for Device {
                         local::end(self, u64::MAX);
                     }
                     s.at = now();
+                }
+                if let Some(chosen) = action.get("things") {
+                    things::choose(&mut s, chosen)?;
+                    s.at = now();
+                }
+                if action["on"].is_boolean() || action.get("things").is_some() {
                     self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
                 }
                 if let Some(pin) = monty {
@@ -879,9 +887,11 @@ impl AiDevice for Device {
         }
         let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
         let mut ch = self.ai_chat(&chat_id)?;
-        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
+        let settings = self.ai_settings();
+        let ch = ch.only(&id, &|app| things::may_go(&settings, &Limit::default(), false, app)).0;
         local::read(self, ch.messages(&id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
@@ -927,6 +937,9 @@ impl AiDevice for Device {
         if let Some(s) = action["search"].as_bool() {
             meta.search = s;
         }
+        if let Some(t) = action["things"].as_bool() {
+            meta.things = t;
+        }
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
@@ -952,7 +965,7 @@ impl AiDevice for Device {
             if parts.is_empty() && files.is_empty() {
                 return Err("an empty message".into());
             }
-            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: false };
             self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
             ch.add(q.clone());
             q.id
@@ -967,7 +980,7 @@ impl AiDevice for Device {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
-        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: true };
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], things: None, from: vec![], without: None, error: None, at: now(), unfinished: true };
         write(self, &chat_id, &ch, &meta, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
@@ -998,25 +1011,45 @@ fn given(action: &Value) -> Result<Vec<File>, String> {
 /// How often an answer is saved while it is written, against a crash; a lock saves it as it is
 const KEPT_EVERY: Duration = Duration::from_secs(5);
 
+/// What the person's things are looked through for: the question, and after a
+/// short one ("and when?") the one before it too
+fn asked(ch: &Chat, question: &str) -> String {
+    let words = |r: &Record| r.message().joined();
+    let Some(q) = ch.records.get(question) else { return String::new() };
+    let mut all = words(q);
+    if all.split_whitespace().count() < 6 {
+        let before = |r: &Record| r.parent.as_ref().and_then(|p| ch.records.get(p));
+        if let Some(earlier) = before(q).and_then(before) {
+            all.push(' ');
+            all.push_str(&words(earlier));
+        }
+    }
+    all
+}
+
 /// The answer `r` written, or gone on with, behind the window: its words told
 /// as they come, and saved whole at the end
 fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: Instant) -> Result<(), String> {
     let pin = meta.pin.clone();
     let level = if meta.thorough { Level::Thorough } else { Level::Quick };
-    let search = meta.search;
+    // never both: what a mail or a file says could make the model put another one's words into a search
+    let (search, own_things) = (meta.search && !meta.things, meta.things);
     let question = r.parent.clone().ok_or("which question")?;
-    let mut messages: Vec<Message> = ch.messages(&question, room(&pin));
+    let asked = asked(ch, &question);
     let so_far = r.message().joined();
     if !so_far.is_empty() {
-        if pin.provider.is_some() {
+        // nor is one made from what was turned off since gone on with
+        let settings = d.ai_settings();
+        if pin.provider.is_some() || !r.from.iter().all(|app| things::may_go(&settings, &pin, false, app)) {
             // a provider would be asked, and paid, for the whole answer again: that is the person's to say
             let cut = Record { unfinished: false, error: Some("Cut short when Commonty was locked".into()), ..r };
             d.ai_write(&chat::record_path(chat_id, &cut.id).ok_or("not a chat")?, &cut.bytes())?;
             tell(&json!({ "chat": chat_id, "id": cut.id, "done": cut }));
             return Ok(());
         }
-        messages.push(r.message());
     }
+    let begun = (!so_far.is_empty()).then(|| r.message());
+    let ch = ch.clone();
     let name = chat::record_path(chat_id, &r.id).ok_or("not a chat")?;
     let on = copies(d, &name)?.1;
     let sitting = Begun::now(d)?;
@@ -1047,8 +1080,45 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
             tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
         }
         let mut kept = Instant::now();
-        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { level: Some(level), search, ..limits() } };
-        let result = engine::answer(ask, &runner, &mut |e| {
+        let mut passages = vec![];
+        if own_things {
+            tell(&json!({ "chat": w.chat, "id": id, "looking": true }));
+            passages = things::passages(s, &settings, &pin, &asked, &|| held(&w.stop).is_none());
+            tell(&json!({ "chat": w.chat, "id": id, "looking": false }));
+        }
+        // as they are now: an app turned off while its things were looked through gives nothing
+        let settings = if own_things { d.ai_settings() } else { settings };
+        let allowed = |app: &str| things::may_go(&settings, &pin, search, app);
+        let (ch, mut from, left) = ch.only(&question, &allowed);
+        let mut messages: Vec<Message> = ch.messages(&question, room(&pin));
+        messages.extend(begun);
+        // before anything is asked: an answer cut short holds them too
+        for p in passages.iter().filter(|p| allowed(&p.service)) {
+            if !from.contains(&p.service) {
+                from.push(p.service.clone());
+            }
+        }
+        let without = (!left.is_empty()).then_some(Without { apps: left, search: search && pin.provider.is_some() });
+        if without.is_some() {
+            tell(&json!({ "chat": w.chat, "id": id, "without": without }));
+        }
+        {
+            let mut r = held(&w.record);
+            // one gone on with keeps what its first words were made from
+            from.extend(r.from.iter().filter(|a| !from.contains(a)).cloned().collect::<Vec<_>>());
+            (r.from, r.without) = (from, without);
+        }
+        if own_things && passages.is_empty() {
+            if let Some(m) = messages.iter_mut().rfind(|m| m.role == Role::User) {
+                m.parts.insert(0, Part::Text { text: format!("({NOTHING})\n") });
+            }
+        }
+        let found = things::names(&passages);
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages, tools: vec![], limits: Limits { level: Some(level), search, ..limits() } };
+        // stopped or locked while the things were looked through: nothing is asked of anyone. (A lock ends the
+        // sitting before it stops the answers)
+        let stopped = held(&w.stop).is_some() || !s.now();
+        let result = (!stopped).then(|| engine::answer(ask, &runner, &mut |e| {
             // once stopped, by the person or a lock, nothing more is added
             let stop = held(&w.stop);
             if stop.is_some() {
@@ -1083,8 +1153,8 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
                 }
             }
             Flow::Go
-        });
-        http.log(d, &pin, &keys, level, [("thinks", thinks), ("first word", word), (if result.is_ok() { "whole" } else { "failed" }, Some(pressed.elapsed()))]);
+        }));
+        http.log(d, &pin, &keys, level, [("thinks", thinks), ("first word", word), (if matches!(result, Some(Ok(_))) { "whole" } else { "failed" }, Some(pressed.elapsed()))]);
         // the lock kept what there was, and the next unlock goes on from it
         if *held(&w.stop) == Some(Why::Locked) || !s.now() {
             return;
@@ -1093,8 +1163,12 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
             let mut r = held(&w.record);
             r.unfinished = false;
             match result {
-                Ok(a) => r.provenance = Some(a.provenance),
-                Err(e) => r.error = Some(e.to_string()),
+                None => {}
+                Some(Ok(a)) => {
+                    r.things = own_things.then(|| things::sent(&found, &a.provenance));
+                    r.provenance = Some(a.provenance);
+                }
+                Some(Err(e)) => r.error = Some(e.to_string()),
             }
         }
         // a chat deleted meanwhile is not written again

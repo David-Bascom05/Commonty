@@ -24,6 +24,8 @@ use crate::keys::{base32, grouped, DeviceKey, Key};
 use crate::Error;
 use std::path::Path;
 
+pub mod tv;
+
 /// The bytes of a short code's secret: 72 bits, too many to search in the few
 /// minutes a code is good for
 pub(crate) const SHORT: usize = 9;
@@ -68,6 +70,8 @@ pub enum Kind {
     Linux,
     Windows,
     Mac,
+    /// Never a device: it is let in by `tv` alone
+    Tv,
 }
 
 impl Kind {
@@ -77,6 +81,7 @@ impl Kind {
             2 => Kind::Linux,
             3 => Kind::Windows,
             4 => Kind::Mac,
+            5 => Kind::Tv,
             _ => Kind::Unknown,
         }
     }
@@ -92,6 +97,7 @@ impl Kind {
             Kind::Linux => "Linux computer",
             Kind::Windows => "Windows computer",
             Kind::Mac => "Mac",
+            Kind::Tv => "TV",
         }
     }
 }
@@ -297,6 +303,8 @@ pub struct Asking {
     pub name: String,
     pub kind: Kind,
     pub sign: Key,
+    /// what an answer is sealed to
+    pub(crate) seal: Key,
     about: Vec<u8>,
     commit: Option<[u8; 32]>,
     number: [u8; 16],
@@ -320,6 +328,10 @@ fn shown(name: &str) -> String {
 /// The request under a code, checked against the code's secret. An older
 /// app's request (no commitment beside it) is returned as such
 pub fn look(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Asking>, Error> {
+    look_for(code, mailbox, false)
+}
+
+fn look_for(code: &str, mailbox: &dyn PieceStore, tvs: bool) -> Result<Option<Asking>, Error> {
     let secret = parse_join_code(code)?;
     let tag = join_key(&secret, JOIN_TAG);
     let Some(bytes) = fetch(mailbox, &join_name(&tag))? else {
@@ -344,10 +356,15 @@ pub fn look(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Asking>, Erro
         }
         None => (Kind::Unknown, None),
     };
+    // a TV asks under its own codes and is never made a device
+    if kind == Kind::Tv && !tvs {
+        return Err(Error::Refused("that is a TV: let it in as a TV, not as a device".into()));
+    }
     Ok(Some(Asking {
         name: shown(&req.name),
         kind,
         sign: req.sign,
+        seal: req.public,
         about: about(&req, kind),
         commit,
         number: random_bytes()?,

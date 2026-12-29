@@ -4,8 +4,9 @@
 
 import { el } from "../../kit/dom.js";
 import { fail, go, invoke, size } from "../../app.js";
+import { sizeOf } from "../../here.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
-import { base, bytesOf, download, known, list, look, pictureOf, remove, shapesOf, spaceKey, upload, uploads, watch } from "./store.js";
+import { base, bytesOf, download, known, list, look, pictureOf, read, remove, shapesOf, spaceKey, upload, uploads, watch } from "./store.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 
 // where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
@@ -15,7 +16,7 @@ const pdfBase = () => { try { return window.__TAURI__.core.convertFileSrc("", "p
 function had(t) {
   const { name, namespace } = t, other = (path) => list()?.things.find((x) => x.name === path);
   return {
-    name, id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
+    name, title: base(name), id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
     text: async () => {
       const v = await invoke("open_thing", { name, namespace: namespace ?? null });
       if (v.text === null) throw new Error("not text");
@@ -23,8 +24,17 @@ function had(t) {
     },
     url: async () => bytesOf(await known(t)), shapes: async () => shapesOf(await known(t)), picture: async () => pictureOf(await known(t)),
     found: t.found,
+    // one that is not here and that no box gave: no fault of the file's
+    away: () => (namespace || spaceKey() ? Promise.resolve(false) : sizeOf([{ app: "files", id: name, title: base(name) }]).then((s) => s.have < s.bytes, () => false)),
     // files are named by others beside them in the person's own folders alone
     beside: t.page ? undefined : async (path) => { const o = other(path); return o ? bytesOf(o) : null; },
+    // the person's own Excel files are changed and saved here
+    sheet: namespace || t.page || t.app || !/\.xls[xm]$/i.test(name) ? undefined : async (ask) => {
+      const out = await invoke("files", { action: { do: "sheet", ask: ask.do === "open" ? { ...ask, name } : ask } });
+      // opened again, it is the new one that is shown
+      if (ask.do === "save") { await read(); const now = list()?.things.find((x) => x.name === name); Object.assign(t.of ?? t, { time: now?.time, size: now?.size }); }
+      return out;
+    },
     // a shared space's PDF has no viewer yet
     pdf: namespace ? undefined : async (room) => {
       const session = await invoke("open_pdf", { name, room });
@@ -46,7 +56,7 @@ export const file = {
     let at = Math.max(0, among.findIndex((t) => t.name === p.name && (t.namespace ?? null) === (p.namespace ?? null)));
     const folder = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : "";
     // a file of a page goes back to the page
-    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.name }));
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.namespace ? `${among[at].namespace}/${among[at].name}` : among[at]?.name }));
     const step = (d) => {
       const t = among[at + d];
       // with changes not saved the app asks first
@@ -87,7 +97,7 @@ export const file = {
     const letGo = new AbortController();
     this.leave = () => { v.stop(); unsaid?.(); unsaid = null; letGo.abort(); };
     const show = () => {
-      const t = { ...among[at], page: p.page };
+      const t = { ...among[at], page: p.page, of: among[at] };
       prev.disabled = at <= 0; next.disabled = at >= among.length - 1;
       v.show({ ...had(t), size: t.size ?? list()?.things.find((x) => x.name === t.name)?.size, note: among.length > 1 ? `${at + 1} of ${among.length}` : "", save: saveOf(t), saving: saving(t) });
     };

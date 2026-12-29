@@ -76,7 +76,7 @@ export async function openChat(id) {
     // the words since are in its events; never fewer than are shown
     const text = words(w);
     const at = ai.live.get(w.id);
-    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, sources: w.sources, ...at, chat: id, id: w.id, parent: w.parent, text });
+    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, sources: w.sources, without: w.without, ...at, chat: id, id: w.id, parent: w.parent, text });
     records.delete(w.id);
     leaf = w.parent;
   }
@@ -117,6 +117,8 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   at.thinking ||= Boolean(d.thinking);
   // until its next words
   at.searching = Boolean(d.searching) || (Boolean(at.searching) && !d.text);
+  if ("looking" in d) at.looking = d.looking;
+  if (d.without) at.without = d.without;
   if (d.source) at.sources = [...(at.sources ?? []), d.source];
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
@@ -190,3 +192,14 @@ export function forgetSession() {
   drafts.clear();
   Object.assign(ai, { state: null, chats: null, opened: new Map(), live: new Map(), names: new Map(), draw: null });
 }
+
+// The person's own apps a question can be asked of: how a thing of each is opened, and its name where it has none
+export const APPS = {
+  files: { name: "Files", icon: "file", none: "File", open: (id) => ["file", { name: id }] },
+  pages: { name: "Pages", icon: "text", none: "Untitled", open: (id) => ["pages", { page: id }] },
+  mail: { name: "Mail", icon: "mail", none: "(no subject)", open: (id) => ["mail", { open: id }] },
+};
+// what may be looked through of them: where the person's own hardware answers, or a provider does
+export const mayGo = (app) => { const r = ai.state?.settings.services?.[app]; return !r?.on ? "off" : r.providers ? "all" : "own"; };
+export const asked = (provider) => Object.keys(APPS).filter((a) => (provider ? mayGo(a) === "all" : mayGo(a) !== "off"));
+export const setThings = (app, to) => ask({ do: "set", things: { [app]: to } }).then((r) => { ai.state.settings = r.settings; });

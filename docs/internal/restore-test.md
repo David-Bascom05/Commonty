@@ -14,9 +14,13 @@ restore was made, which is also a failure.
 
 ## Set up
 
-David does this once, never an agent, after the account's sign-up has written
-its recovery key. The environment first, so the key is never readable from
-another branch:
+David does this once, never an agent, and last: after `live.sh signup` and then
+`live.sh reset` ended with every check passed ([the order](test-account.md#declaring-ending-and-removing-it)).
+Sign-up writes the recovery key before it is done, so the file alone does not
+mean there is an account. Setting the key switches the daily test on; until
+then it reaches no live service.
+
+The environment first, so the key is never readable from another branch:
 
 ```
 R=repos/David-Bascom05/Commonty/environments/restore-test

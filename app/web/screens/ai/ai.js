@@ -8,8 +8,10 @@
 import { el, icon } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
+import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
-import { CHATGPT, ai, answerers, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, ai, answerers, asked, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -21,7 +23,7 @@ export function provenanceLine(p) {
   const model = p.model ? modelName(p.model.id) : p.providerModel ?? "";
   const bits = [place, model];
   if (p.proof === "promised") bits.push("signed image, not proven");
-  if (p.leftOut?.length) bits.push(`${p.leftOut.join(", ")} left out`);
+  if (p.leftOut?.length) bits.push(`${p.leftOut.map((s) => APPS[s]?.name ?? s).join(", ")} left out: not allowed there`);
   return bits.filter(Boolean).join(" · ");
 }
 
@@ -39,6 +41,21 @@ function sourcesOf(of) {
   const row = el("div", { className: "ai-sources", role: "group", ariaLabel: "Sources" }, ...all.slice(0, FEW).map(one));
   if (all.length > FEW) row.append(el("c-button", { label: `${all.length - FEW} more`, variant: "quiet", size: "tiny", onclick: () => row.replaceChildren(...all.map(one)) }));
   return row;
+}
+const short = (title) => (title.length > 32 ? `${title.slice(0, 31).trimEnd()}…` : title);
+// the earlier answers that did not go with a question, by the apps they were made from
+function withoutOf(of) {
+  if (!of.without) return null;
+  const apps = of.without.apps.map((a) => APPS[a]?.name ?? a).join(", ");
+  return el("p", { className: "ai-none ai-without", text: `Earlier answers made from your ${apps} are left out: ${of.without.search ? "never sent with a web search" : "not allowed there"}` });
+}
+// the person's own things an answer was given, each opened by its app
+function thingsOf(of) {
+  if (!of.things) return null;
+  if (!of.things.length) return el("p", { className: "ai-none", text: "Nothing found in your own things" });
+  const open = async (t) => { await pickSpace(null); go(...APPS[t.service].open(t.item)); };
+  return el("div", { className: "ai-sources", role: "group", ariaLabel: "Used for this answer" }, ...of.things.filter((t) => APPS[t.service]).map((t) =>
+    el("c-button", { label: short(t.title) || APPS[t.service].none, icon: APPS[t.service].icon, variant: "secondary", size: "tiny", title: `${APPS[t.service].name}: ${t.title || APPS[t.service].none}`, onclick: () => open(t).catch(fail) })));
 }
 const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
 const body = (text, of = {}) => {
@@ -83,14 +100,14 @@ const providerOf = (id) => ai.state?.providers.find((p) => p.id === keyOf(id)?.p
 const whom = (pin) => { const p = providerOf(pin?.provider); return pin?.provider === CHATGPT ? "ChatGPT" : p?.custom ? keyOf(pin.provider).name : p?.name; };
 // until the first word: who is waited for, how long already, and whether it thinks
 function waiting(live) {
-  if (!live.whom) return el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" });
+  if (!live.whom && !live.looking) return el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" });
   const secs = el("span", { className: "ai-secs", ariaHidden: "true" });
   const tick = () => { secs.textContent = `${Math.max(0, Math.floor((Date.now() - live.since) / 1000))} s`; };
   tick();
   const timer = setInterval(() => (secs.isConnected ? tick() : clearInterval(timer)), 1000);
-  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.searching ? "Searching the web" : live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
+  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.looking ? "Looking through your things" : live.searching ? "Searching the web" : live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
 }
-const answered = (live) => live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live);
+const answered = (live) => el("div", {}, withoutOf(live), live.text ? el("div", {}, body(live.text, live), live.searching ? waiting(live) : null) : live.far ? reading(live.far) : waiting(live));
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
@@ -180,10 +197,16 @@ function composer(chatId, meta) {
   const pace = el("c-select", { className: "ai-pick ai-pace", label: "Thinking", bare: true, size: "small", hidden: true,
     options: [{ value: "quick", label: "Quick" }, { value: "thorough", label: "Thorough" }], value: meta?.thorough ? "thorough" : "quick" });
   // each search is paid with the person's key: off until pressed, and then the chat's
-  const seek = el("c-iconbutton", { icon: "globe", label: "Search the web, paid with your key", className: "ai-seek", hidden: true, pressed: Boolean(meta?.search), onclick: () => { seek.pressed = !seek.pressed; } });
+  const seek = el("c-iconbutton", { icon: "globe", label: "Search the web, paid with your key", className: "ai-seek", hidden: true, pressed: Boolean(meta?.search), onclick: () => { seek.pressed = !seek.pressed; if (seek.pressed) things.pressed = false; } });
+  // what it finds goes to who answers: off until pressed too. Never both, so that nothing a mail says gets into a search
+  const things = el("c-iconbutton", { icon: "folder", label: "Look in your own things", className: "ai-seek ai-things", hidden: true, pressed: Boolean(meta?.things), onclick: () => { things.pressed = !things.pressed; if (things.pressed) { seek.pressed = false; stopAhead(); } } });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
   const bar = el("div", { className: "ai-bar" });
-  const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; bar.classList.toggle("seeks", !seek.hidden); ahead(); });
+  const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; 
+    const may = asked(Boolean(pin.provider));
+    things.hidden = !may.length;
+    things.label = `Look in your own things: ${may.map((a) => APPS[a].name).join(", ")}`;
+    bar.classList.toggle("seeks", !seek.hidden || !things.hidden); ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
   const read = { text: "", files: [], parent: null, refused: null, done: false, timer: 0 };
@@ -213,7 +236,7 @@ function composer(chatId, meta) {
       const goesOn = reads() && same() && text.startsWith(read.text) && parent === read.parent;
       // of a file too long for it, the parts that fit the question are read: once it is sent
       const whole = given.reduce((n, f) => n + f.text.length, 0) <= HERE_READS;
-      if (long < LONG || !whole || elsewhere() || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
+      if (long < LONG || !whole || elsewhere() || (things.pressed && !things.hidden) || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
       if (goesOn && text.length - read.text.length < LONG) return;
       Object.assign(read, { text, parent, files: given, done: false });
       try {
@@ -238,7 +261,7 @@ function composer(chatId, meta) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed), chat: chatId ?? kept.chat, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -272,7 +295,7 @@ function composer(chatId, meta) {
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
-  bar.append(attach, seek, where.el, pace, el("span", { className: "grow" }), act);
+  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), talkButton(box), act);
   const button = () => {
     where.refresh();
     ahead();
@@ -330,8 +353,10 @@ function message(chat, c, r, comp, redraw, edit) {
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
+    withoutOf(r),
     words(r) ? body(words(r), { ...r, chat }) : null,
     sourcesOf({ ...r, chat }),
+    thingsOf(r),
     r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("div", { className: "ai-failed" }, el("c-notice", { tone: "warn", text: r.error }),
       el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: () => comp.send({ again: r }) })) : null,
     el("div", { className: "ai-foot" },
