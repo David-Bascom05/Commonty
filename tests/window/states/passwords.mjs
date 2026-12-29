@@ -254,7 +254,7 @@ await step("a save that landed beside another device's change opens the choice",
   await p.run(`window.__beside = "d"`);
   await press("Save");
   await p.until(`document.querySelector(".pw-it h1")?.textContent.includes("conflict") && [...document.querySelectorAll(".pw-item c-row button")].some((x) => x.textContent.trim() === "Choose")`, "the two versions");
-  assert.ok((await p.run(`document.querySelector("c-toast, .c-toast, .toast")?.textContent ?? ""`)).includes("Another device changed this entry too"));
+  assert.ok((await p.run(`document.querySelector(".c-toasts")?.textContent ?? ""`)).includes("Another device changed this entry too"));
 });
 
 await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {
