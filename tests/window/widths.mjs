@@ -35,7 +35,7 @@ const APP = `(() => {
     monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
     network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "desktop.ann.internal", hosted: false, v6: "fd7a::2", v4: "100.64.0.3", connected: true }, { name: "db.blog.internal", hosted: true, v6: "fd7a::3", v4: null, connected: false }] }] }),
     buckets: () => ({ address: "http://127.0.0.1:41731", buckets: ["my-backups", "website"], public: {}, waiting: [], not_sent: null }),
-    mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [],
+    mail: (a) => ({ aliases: [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }], list: { folders: [], addresses: ["ann"], entries: [] }, rules: [], groups: [{ id: "g", name: "Family", people: ["bo", "cy@example.com"] }],
       signature: { text: "Ann", copies: [] }, oldState: { running: false, new: 0 }, openedSize: { size: 48.3e6 } })[a.do] ?? null,
     movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : a.do === "trashed" ? { titles: [] } : { downloads: { videos: {} }, subtitles: {} }),
     music: (a) => ({ prefs: { songs: 1204, trash: 0, folders: true }, sound: { fade: 0, fadeMost: 12, on: false, bands: Array(10).fill(0), hz: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], most: 120 },
