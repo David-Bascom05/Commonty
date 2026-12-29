@@ -86,7 +86,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 
 .git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; }
 .git-home .left-behind { display: grid; gap: 10px; padding: 16px; margin-bottom: 16px; }
-.git-home .left-behind :is(h2, p, ul) { margin: 0; overflow-wrap: anywhere; }
+.git-home .left-behind h2, .git-home .left-behind p, .git-home .left-behind ul { margin: 0; overflow-wrap: anywhere; }
 .git-home .left-behind .with { display: flex; gap: 8px; }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
 .side-col h2 { height: 36px; display: flex; align-items: center; font-size: 17px; font-weight: 700; }
