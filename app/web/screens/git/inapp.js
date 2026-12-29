@@ -65,7 +65,7 @@ function opened(place, { id, repo, at, name, size, plain, link }) {
     open = { which, v };
     v.show({
       name, size, id, plain, link,
-      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "gx"), beside: (path) => address(repo, at, path),
+      url: () => address(repo, at, name), shapes: () => address(repo, at, name, "gs"), beside: (path) => address(repo, at, path),
       save: async () => {
         try { const r = await invoke("git_save", { action: { do: "bytes", repo, ref: at, path: name } }); if (r.saved) toast(`Saved ${r.name}`); } catch (e) { fail(e); }
       },
