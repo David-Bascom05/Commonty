@@ -406,7 +406,8 @@ fn working(sitting: &Sitting) -> bool {
     sitting.now() && on(sitting.device())
 }
 
-/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off
+/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off. It may see that
+/// seconds late, in the next sitting: it ends no recording then. The lock does (`Watched`), and `end`
 #[cfg(not(target_os = "android"))]
 fn shortcut(device: &Device, run: fn(&Sitting)) {
     let Ok(s) = sitting(device) else { return };
