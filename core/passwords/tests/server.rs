@@ -65,6 +65,9 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         if f.rung != commonty_passwords::sharing::Rung::Write {
             return Err("the storage edge refuses a write below Write".into());
         }
+        if record["notes"] == "refused" {
+            return Err("too large".into());
+        }
         let mut record = record.clone();
         if f.items.iter().any(|r| r["id"] == record["id"] && opened != Some(&r["revisionDate"])) {
             record["id"] = commonty_passwords::keys::uuid().into();
@@ -1961,6 +1964,27 @@ fn shared_folders() {
     assert!(sync["ciphers"].as_array().unwrap().iter().all(|c| c["id"] != "bbbbbbbb-0000-4000-8000-000000000002"));
     assert_eq!(sync["profile"]["organizations"].as_array().unwrap().len(), 2);
     assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
+}
+
+// what a shared folder does not take stays the person's own
+#[test]
+fn a_refused_move_loses_nothing() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let folder = d.host.shared.0.lock().unwrap()[0].id.clone();
+    let mut item = json!({ "type": 1, "name": "Mine", "notes": "refused", "login": { "username": "ana", "password": "made-up" } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].clone();
+    let go = || api.screen(&json!({ "do": "sharedMove", "folder": folder, "id": id }));
+    let mine = || api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned();
+    assert_eq!(go().unwrap_err(), "too large");
+    assert_eq!(mine().unwrap()["login"]["password"], "made-up");
+    item = mine().unwrap();
+    item["notes"] = "short".into();
+    api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    go().unwrap();
+    assert!(mine().is_none(), "moved once it is taken");
 }
 
 // An app moves an entry into a shared folder with its own copy of it, and the person's own then goes:
