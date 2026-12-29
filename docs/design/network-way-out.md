@@ -98,13 +98,15 @@ was measured. Mbit/s to the device, one connection and eight:
 |---|---|---|---|---|
 | the tunnel alone, the box's system behind it | 878, 821 | 400, 361 | 486, 771 | 362, 93 |
 | our own stack, which opens the connections | 367, 297 | 326, 265 | **12, 53** | **7, 66** |
-| the same with longer queues (an experiment) | not run | not run | 99, 519 | 99, 183 |
+| the same with the queues mended | not run | not run | 99, 200 to 510 | 99, 99 to 237 |
 
 - **The tunnel is fast enough** for a home's upload, on half a core too.
-- **Our own stack is not, at a distance.** Two short queues between it and the
-  network drop its packets: 64 packets in the router, 64 KiB of datagrams in
-  the transport. Making only one longer did not help. Both longer did. This has
-  to be mended first; forwards and Devices at home use the same stack.
+- **Our own stack was not, at a distance.** Two short queues between it and the
+  network dropped its packets: 64 packets in the router, 64 KiB of datagrams in
+  the transport. Making only one longer did not help. Both now hold one
+  connection's whole window, 256 KiB. Eight at once vary much from run to run,
+  probably as they can still overfill them. Forwards and Devices at home use
+  the same stack.
 - One connection then stops at about 100 Mbit/s with 20 ms, as its window is
   256 KiB; about 40 with 50 ms.
 
@@ -156,8 +158,8 @@ to a nearer place than the device's, which favours it.
 
 ## Order
 
-Measured. Next the two queues, then the limit. Then Linux, where a machine can
-test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
+Measured, and the two queues mended. Next the limit, then Linux, where a machine
+can test every leak, then the phone, where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.
 

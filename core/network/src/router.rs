@@ -31,7 +31,13 @@ pub fn only_network(peer: &Peer, alpn: &[u8]) -> bool {
     peer.owner == NET_ONLY && alpn != ALPN
 }
 
-const QUEUE: usize = 512;
+// packets on their way to all peers, at most
+const QUEUE: usize = 2048;
+// packets waiting for one local node
+const PORT: usize = 512;
+// and to one peer: a connection of our own stack sends its whole window
+// (userspace, WINDOW) at once, and what finds no room here is lost
+const LINK: usize = 256;
 // packets held for a peer while it is dialed
 const PENDING: usize = 64;
 const DIAL: Duration = Duration::from_secs(15);
@@ -212,7 +218,7 @@ impl Router {
         let mut locals = self.locals.lock().unwrap_or_else(|e| e.into_inner());
         let key = (net.tag(), node.to_string());
         if locals.len() >= LOCAL_PORTS && !locals.contains_key(&key) { return None; }
-        let (tx, rx) = mpsc::channel(QUEUE);
+        let (tx, rx) = mpsc::channel(PORT);
         locals.insert(key, tx);
         Some(Port { net: *net, node: node.to_string(), rx })
     }
@@ -389,7 +395,7 @@ impl Router {
             self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
             conn.close("network connection budget exhausted"); self.refuse(); return;
         };
-        let (out, queue) = mpsc::channel(PENDING);
+        let (out, queue) = mpsc::channel(LINK);
         let link = Arc::new(Link { conn: conn.clone(), out, _permit: connection_permit });
         {
             let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
@@ -596,6 +602,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_whole_window_sent_at_once_finds_room() {
+        let (router, _peer, conn, remote) = connected_pair().await;
+        let key = remote.key();
+        router.take(conn);
+        let peer = if key == router.key() { NodeKey([2; 32]) } else { key };
+        // no yielding: nothing is written meanwhile
+        for _ in 0..crate::userspace::WINDOW.div_ceil(packet::MTU - 60) {
+            router.to_peer(peer, vec![0; packet::MTU + 8].into());
+        }
+        assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
     async fn stream_writer_is_fifo_and_queue_reservations_are_bounded() {
         let (router, _peer, conn, remote) = connected_pair().await;
         router.take(conn);
@@ -604,15 +623,15 @@ mod tests {
         let peer_key = NodeKey([2;32]);
         // No yielding: the real writer cannot consume anything yet. Excess
         // packets must be rejected synchronously, without creating tasks.
-        for i in 0..PENDING + 100 {
+        for i in 0..LINK + 100 {
             let mut f = vec![0; packet::MTU + 8];
             f[..8].copy_from_slice(&(i as u64).to_be_bytes());
             router.to_peer(peer_key, f.into());
         }
-        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        assert_eq!(router.packets.available_permits(), QUEUE - LINK);
         assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 100);
         let mut incoming = remote.accept().await.unwrap();
-        for i in 0..PENDING {
+        for i in 0..LINK {
             let n = incoming.recv.read_u16().await.unwrap() as usize;
             let mut data = vec![0; n];
             incoming.recv.read_exact(&mut data).await.unwrap();
@@ -620,8 +639,8 @@ mod tests {
         }
         until(|| router.packets.available_permits() == QUEUE).await;
         // Queue a fresh batch and cancel before the writer can consume it.
-        for _ in 0..PENDING { router.to_peer(peer_key, vec![0; packet::MTU + 8].into()); }
-        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        for _ in 0..LINK { router.to_peer(peer_key, vec![0; packet::MTU + 8].into()); }
+        assert_eq!(router.packets.available_permits(), QUEUE - LINK);
         router.shutdown();
         until(|| router.packets.available_permits() == QUEUE && router.connections.available_permits() == CONNECTIONS).await;
     }

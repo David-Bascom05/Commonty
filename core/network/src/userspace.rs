@@ -33,6 +33,9 @@ pub const UDP_IDLE: Duration = Duration::from_secs(5 * 60);
 // any network drops them
 const DATAGRAMS: usize = 64;
 
+/// bytes of one connection on their way at once, each way, at most
+pub(crate) const WINDOW: usize = 1 << 18;
+
 /// connections one served node takes at once, at most
 pub const SERVED: usize = 32;
 // a served connection whose other side fell silent is asked after this long,
@@ -166,7 +169,7 @@ impl Stack {
             // datagrams in two packets: those sent are numbered, those that
             // come are joined, and only from where a forward goes
             let (mut split, mut join) = (0u32, packet::Join::default());
-            let buffers = || tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 1 << 18]), tcp::SocketBuffer::new(vec![0; 1 << 18]));
+            let buffers = || tcp::Socket::new(tcp::SocketBuffer::new(vec![0; WINDOW]), tcp::SocketBuffer::new(vec![0; WINDOW]));
             let mut waiting: HashMap<u16, SocketHandle> = HashMap::new();
             loop {
                 for (taken, dial) in answers.iter().flat_map(|(ports, dial)| ports.iter().map(move |p| (*p, dial))) {

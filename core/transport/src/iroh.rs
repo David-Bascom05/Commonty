@@ -304,8 +304,10 @@ impl IrohTransport {
             .stream_receive_window(VarInt::from_u32(128 << 10))
             .receive_window(VarInt::from_u32(512 << 10))
             .send_window(512 << 10)
-            .datagram_receive_buffer_size(Some(64 << 10))
-            .datagram_send_buffer_size(64 << 10)
+            // a private network's connection sends 256 KiB at once
+            // (commonty-network, userspace)
+            .datagram_receive_buffer_size(Some(256 << 10))
+            .datagram_send_buffer_size(256 << 10)
             .keep_alive_interval(Duration::from_secs(15))
             .build();
         let mut b = Endpoint::builder(presets::Minimal)
