@@ -89,14 +89,24 @@ fn title(source: &[u8], workflow: &str) -> String {
 fn live(going: crate::runs::Going, records: &[&RunRecord], workflow: &str) -> Value {
     let shape = Graph::parse(going.source.as_bytes()).and_then(|g| g.shape()).unwrap_or_default();
     let needs: BTreeMap<&str, &Vec<String>> = shape.iter().map(|s| (s.id.as_str(), &s.needs)).collect();
+    // one job run again: the others stand as their records say
+    let before = if going.part { finished(Some(going.source.as_bytes()), records, workflow) } else { Value::Null };
+    let stood = |id: &str| before["jobs"].as_array().into_iter().flatten().find(|j| j["id"] == id);
     let jobs: Vec<Value> = going
         .jobs
         .iter()
         .map(|j| {
+            if let Some(as_it_was) = stood(&j.id).filter(|_| j.state == "skipped") {
+                return as_it_was.clone();
+            }
             let legs: Vec<Value> = j
                 .legs
                 .iter()
                 .map(|l| {
+                    let was = stood(&j.id).and_then(|b| b["legs"].as_array()?.iter().find(|b| b["name"] == l.name));
+                    if let Some(as_it_was) = was.filter(|_| l.state == "skipped") {
+                        return as_it_was.clone();
+                    }
                     let over = !matches!(l.state, "waiting" | "queued" | "running");
                     let its: Vec<&RunRecord> = records.iter().filter(|r| r.job == l.name).copied().collect();
                     // over with no record of its own: counted as passed by an
@@ -343,9 +353,14 @@ pub fn stop(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workfl
     Ok(json!({ "stopped": over.len() }))
 }
 
-pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str, all: bool) -> Result<Value, String> {
+pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, workflow: &str, all: bool, job: Option<&str>) -> Result<Value, String> {
     hex40(commit)?;
-    let did = crate::queue::again(c, local, repo, commit, all, Some(workflow))?;
+    if let Some(leg) = job {
+        let text = source(c, local, repo, commit, workflow)?.ok_or("the workflow is not here")?;
+        Graph::parse(&text)?.again(leg)?.ok_or("no such job in this workflow")?;
+    }
+    // one job is run whatever became of it
+    let did = crate::queue::again(c, local, repo, commit, all || job.is_some(), Some(crate::queue::Only { workflow, job }))?;
     if did["queued"] == 0 && did["pulls"].as_array().is_none_or(|p| p.is_empty()) {
         return Err(if all { "no push or pull request starts this workflow: use Run a workflow" } else { "nothing of it is left to run" }.into());
     }

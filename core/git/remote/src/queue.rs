@@ -38,14 +38,21 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     jobs(c, local, repo, pushed, built, None, None).map(drop)
 }
 
+/// What is asked for again: one workflow, or of it one job by its leg's name
+#[derive(Clone, Copy, Debug)]
+pub struct Only<'a> {
+    pub workflow: &'a str,
+    pub job: Option<&'a str>,
+}
+
 /// The workflows of `commit` once more (git.md, Programs): for the branches
 /// and tags at it, queued here and now; for open pull requests with it as
 /// head, at the next pass over them. What already passed on the commit is not
 /// run again, unless `all`. A new run's checks replace the old run's. `only`:
-/// the one workflow asked for
-pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<&str>) -> Result<Value, String> {
+/// the one workflow or job asked for
+pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<Only>) -> Result<Value, String> {
     let runs = crate::dispatch::Queue::at(&local.dir).runs();
-    if runs.live(repo).iter().any(|r| r.commit == commit && only.is_none_or(|w| r.workflow == w)) {
+    if runs.live(repo).iter().any(|r| r.commit == commit && only.is_none_or(|o| r.workflow == o.workflow)) {
         return Err("a run of this commit is still going".into());
     }
     let pulls = crate::pulls::again(c, local, repo, commit, all, only)?;
@@ -89,7 +96,7 @@ pub(crate) fn prove(held: &[commonty_git_core::protect::CheckRun], specs: &[crat
 /// The jobs of these events, queued; how many are left to run. `rerun`: asked
 /// for once more, `true` for all of them; `only`: of this workflow
 #[allow(clippy::too_many_arguments)]
-fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)], rerun: Option<bool>, only: Option<&str>) -> Result<usize, String> {
+fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)], rerun: Option<bool>, only: Option<Only>) -> Result<usize, String> {
     use commonty_ci_workflow::event::{Event, Repo};
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
@@ -110,7 +117,7 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
 
 /// The jobs `events` make, queued; how many are left to run (`jobs`)
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>, only: Option<&str>) -> Result<usize, String> {
+pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>, only: Option<Only>) -> Result<usize, String> {
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -119,7 +126,7 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
     let mut queued = BTreeSet::new();
     for event in events {
         let mut files = crate::dispatch::workflow_files(bare, &event.sha, &settings.folder)?;
-        files.retain(|(path, _)| only.is_none_or(|w| path == w));
+        files.retain(|(path, _)| only.is_none_or(|o| path == o.workflow));
         // every action the workflows use pinned, imported on first use; a
         // workflow whose actions cannot be is listed with why, as invalid
         let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
@@ -128,6 +135,7 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
         let d = crate::dispatch::Dispatch {
             pull: None,
             once,
+            job: only.and_then(|o| o.job),
             repo: r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,

@@ -300,6 +300,8 @@ pub struct Dispatch<'a> {
     /// a run due once however many devices raise it (a schedule's time):
     /// its name, the same on each of them
     pub once: Option<&'a str>,
+    /// one leg run again, by its name (runs.rs, `start`)
+    pub job: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -355,7 +357,7 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
             continue;
         }
         let on_failure = commonty_ci_workflow::graph::on_failure(bytes, d.settings.on_failure, &event.name);
-        match queue.runs().start(bytes, jobs, on_failure, queue, d.now) {
+        match queue.runs().start(bytes, jobs, d.job, on_failure, queue, d.now) {
             Ok(moved) => specs.extend(moved.queued),
             Err(e) => invalid.push((path.clone(), e)),
         }
@@ -501,7 +503,7 @@ mod tests {
         let files = workflow_files(&bare, &two, ".commonty").unwrap();
         assert_eq!(files.len(), 1);
         let settings = Settings::default();
-        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None, pull: None, once: None };
+        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None, pull: None, once: None, job: None };
         let queue = Queue::at(tmp.path());
         // README only: the paths filter skips it
         let events = push_events(&repo, &[("refs/heads/main".into(), one.clone(), one.clone())], &bare, "ann");

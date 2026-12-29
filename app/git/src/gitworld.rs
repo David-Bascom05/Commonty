@@ -388,7 +388,7 @@ impl World {
         let _ = self.run(Action::Refresh { repo: Some(repo.into()) })?;
         let said = self.run(Action::Commits { repo: repo.into(), reference: None, path: None, limit: Some(1), after: None })?;
         let commit = said["commits"][0]["id"].as_str().ok_or("no commit")?.to_string();
-        self.run(Action::RunAgain { repo: repo.into(), commit: commit.clone(), workflow: RUN_WORKFLOW.into(), all: true })?;
+        self.run(Action::RunAgain { repo: repo.into(), commit: commit.clone(), workflow: RUN_WORKFLOW.into(), all: true, job: None })?;
         self.job_done(repo, "build", true, &step("Build", "success", "make", "Compiling garden\n"))?;
         let lines: String = (1..=900).map(|i| if i == 700 { "row 700: beans are late\n".into() } else { format!("row {i}: ok\n") }).collect::<String>()
             + "::error file=README.md,line=1,title=Garden::the beds are dry\n";

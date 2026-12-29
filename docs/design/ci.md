@@ -150,7 +150,9 @@ One page for a workflow's run on a commit, in the app
   as cancelled, and a job with `if: always()` still runs, as on GitHub.
 - Run again takes all of the workflow, or only what did not pass and the jobs
   it needs (their outputs and artifacts are gone by then). The attempts before
-  stay readable. A run a person or the clock started is not run again
+  stay readable. One job is run again with the jobs that need it and all that
+  these need; of a matrix only that leg, unless others need the job. The rest
+  stands as its records say. A run a person or the clock started is not run again
   from here yet: its inputs are not kept.
 - A log is there once its job ends. Reading it while it grows is not built.
 - Another member's repository shows its runs as a list, without this page.
