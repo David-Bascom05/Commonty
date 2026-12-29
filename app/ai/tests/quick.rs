@@ -94,13 +94,14 @@ fn a_request_leaves_at_once_though_a_sync_has_the_storage() {
 /// Only a page the answer itself cites is given to the browser
 #[test]
 fn a_source_opens_and_no_other_address_does() {
+    commonty_app_ai::register();
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
     let (chat, id, other) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
     let record = |id: &str, sources: serde_json::Value| json!({ "id": id, "role": "assistant", "parts": [{ "type": "text", "text": "x https://evil.example/" }], "at": 1, "sources": sources }).to_string();
-    d.saves("ai").save_now(&format!("ai/chats/{chat}/{id}"), record(&id, json!([{ "url": "https://a.example/1", "title": "One" }])).as_bytes(), None).unwrap();
-    d.saves("ai").save_now(&format!("ai/chats/{chat}/{other}"), record(&other, json!([])).as_bytes(), None).unwrap();
+    d.saves("ai").save(&format!("ai/chats/{chat}/{id}"), record(&id, json!([{ "url": "https://a.example/1", "title": "One" }])).as_bytes(), None).unwrap();
+    d.saves("ai").save(&format!("ai/chats/{chat}/{other}"), record(&other, json!([])).as_bytes(), None).unwrap();
     let open = |id: &str, url: &str| handle(&d, &json!({ "do": "openSource", "chat": chat, "id": id, "url": url }));
     assert_eq!(open(&id, "https://a.example/1").unwrap(), json!({ "open": "https://a.example/1" }));
     for (id, url) in [(&id, "https://evil.example/"), (&id, "https://a.example/1?q=secret"), (&other, "https://a.example/1")] {

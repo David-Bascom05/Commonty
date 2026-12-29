@@ -178,11 +178,17 @@ impl Client {
     /// Whether the boxes have this version and the other devices can hear of
     /// it: its text need not be kept beside the catalog any more
     pub fn told_of(&mut self, path: &str, id: VersionId) -> bool {
+        self.on_boxes(path) && self.heard_of(id)
+    }
+
+    /// Whether the other devices can hear of this version: by its number
+    /// alone, so asked before anything is read for it
+    pub fn heard_of(&mut self, id: VersionId) -> bool {
         let told = match self.known_alone(self.cat.seq + 1) {
             Known::Files { told, .. } => told,
             Known::Not => u64::MAX,
         };
-        self.on_boxes(path) && (id.device != self.cat.device || id.seq <= told)
+        id.device != self.cat.device || id.seq <= told
     }
 
     // files gone for good

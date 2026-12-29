@@ -6,6 +6,7 @@
 // synced files. What a later version adds is kept as it is by this one.
 
 use serde::{Deserialize, Serialize};
+use commonty_storage::merged;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -37,6 +38,9 @@ pub struct DeviceInfo {
     pub schedule: Schedule,
     // the slot of the last scheduled backup that ran, seconds since 1970
     pub last_scheduled: u64,
+    // the ids this computer had before it was set up again (again.rs)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -52,6 +56,7 @@ impl Default for DeviceInfo {
             folders: vec![],
             schedule: Schedule::default(),
             last_scheduled: 0,
+            was: vec![],
             other: Map::new(),
         }
     }
@@ -184,11 +189,13 @@ mod tests {
 // one that refused, a file that does not parse: nothing is written, and the
 // page says the settings could not be read. A write goes only over the
 // version that was read: another device's change in between is not lost, the
-// write is refused and the change made again on what is there now.
+// write is refused and the change made again on what is there now. What two
+// devices wrote without knowing of each other is joined (storage's merged.rs):
+// neither hides the other's folders or schedule.
 
 /// The file's two ends, as the storage client gives them (and a test fake)
 pub trait SettingsFile {
-    type Ver: Copy;
+    type Ver;
     /// the bytes and the version they are
     fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error>;
     /// `data` as the file's next version, over `base` (none: the file is new)
@@ -223,12 +230,66 @@ pub fn update<F: SettingsFile>(f: &mut F, change: impl FnOnce(&mut Shared) -> st
 }
 
 impl SettingsFile for commonty_storage::client::Client {
-    type Ver = commonty_storage::VersionId;
+    type Ver = merged::Merged<Shared>;
     fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error> {
-        self.get_versioned(PATH)
+        let m = merged::read::<Shared>(self, PATH)?;
+        let bytes = m.value.as_ref().map(Shared::bytes).ok_or_else(|| commonty_storage::Error::NotFound(PATH.into()))?;
+        Ok((bytes, m))
     }
     fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error> {
-        self.put_over(PATH, data, base, &[]).map(|_| ())
+        let value = Shared::parse_strict(data).map_err(commonty_storage::Error::Refused)?;
+        match base {
+            Some(m) => merged::write(self, PATH, &m, &value).map(|_| ()),
+            None => self.put_over(PATH, data, None, &[]).map(|_| ()),
+        }
+    }
+}
+
+impl merged::Mergeable for Shared {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        Shared::parse_strict(bytes).ok()
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.bytes()
+    }
+    fn merge(base: Option<&Self>, a: &Self, b: &Self) -> Self {
+        let v = |s: &Self| serde_json::to_value(s).unwrap_or_default();
+        serde_json::from_value(join(base.map(v).as_ref(), &v(a), &v(b))).unwrap_or_else(|_| a.clone())
+    }
+}
+
+// Two sides of one value, `base` what both were made from: the side that changed
+// it, and where both did, entry by entry in lists and maps, else the later number
+// or one of the two, the same on every device
+fn join(base: Option<&Value>, a: &Value, b: &Value) -> Value {
+    if a == b || base == Some(b) {
+        return a.clone();
+    }
+    if base == Some(a) {
+        return b.clone();
+    }
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let was = |k: &str| base.and_then(|v| v.get(k));
+            let keys: std::collections::BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+            let one = |k: &String| match (x.get(k), y.get(k)) {
+                (Some(p), Some(q)) => Some(join(was(k), p, q)),
+                // taken away on the other side, unless this one changed it
+                (Some(p), None) | (None, Some(p)) => (was(k) != Some(p)).then(|| p.clone()),
+                (None, None) => None,
+            };
+            Value::Object(keys.into_iter().filter_map(|k| Some((k.clone(), one(k)?))).collect())
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            let was = base.and_then(|v| v.as_array());
+            let kept = |v: &&Value| (x.contains(v) && y.contains(v)) || !was.is_some_and(|w| w.contains(v));
+            let mut all: Vec<Value> = x.iter().chain(y).filter(kept).cloned().collect();
+            all.sort_by_key(|v| v.to_string());
+            all.dedup();
+            Value::Array(all)
+        }
+        (Value::Number(x), Value::Number(y)) if x.as_f64() != y.as_f64() => if x.as_f64() > y.as_f64() { a.clone() } else { b.clone() },
+        _ => std::cmp::max_by_key(a, b, |v| v.to_string()).clone(),
     }
 }
 
@@ -355,5 +416,28 @@ mod shared_file_tests {
         })
         .unwrap();
         assert!(s.other.contains_key("c") && s.other.contains_key("b"));
+    }
+
+    #[test]
+    fn what_two_devices_wrote_apart_is_joined() {
+        use merged::Mergeable;
+        let base = mine();
+        let (mut a, mut b) = (base.clone(), base.clone());
+        a.devices.get_mut("a1").unwrap().schedule.on = true;
+        a.devices.get_mut("a1").unwrap().folders = vec!["/x".into()];
+        b.devices.insert("b2".into(), DeviceInfo { name: "Desk".into(), folders: vec!["/y".into()], ..DeviceInfo::default() });
+        b.devices.get_mut("a1").unwrap().last_scheduled = 9;
+        let both = Shared::merge(Some(&base), &a, &b);
+        assert_eq!(both, Shared::merge(Some(&base), &b, &a));
+        assert!(both.devices["a1"].schedule.on && both.devices["a1"].last_scheduled == 9);
+        assert_eq!((both.devices["a1"].folders.len(), both.devices["b2"].folders.len()), (1, 1));
+        assert_eq!(Shared::merge(Some(&base), &a, &a), a);
+        // a folder taken away on one side stays away
+        let mut less = a.clone();
+        less.devices.get_mut("a1").unwrap().folders.clear();
+        assert!(Shared::merge(Some(&a), &less, &both).devices["a1"].folders.is_empty());
+        // nothing known of what both came from: neither is lost
+        let all = Shared::merge(None, &a, &b);
+        assert!(all.devices["a1"].schedule.on && all.devices.contains_key("b2"));
     }
 }

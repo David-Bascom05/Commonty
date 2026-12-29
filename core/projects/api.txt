@@ -184,6 +184,7 @@ crate::inbox: impl Workspace
 crate::inbox: impl Workspace :: pub fn alarms(&self, now: i64) -> Value
 crate::inbox: impl Workspace :: pub fn database_rows(&self, team: &str) -> Vec<Value>
 crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now: i64) -> Vec<(String, Say)>
+crate::inbox: impl Workspace :: pub fn given(&mut self, teams: impl IntoIterator<Item = String>)
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)

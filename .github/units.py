@@ -43,6 +43,8 @@ WALKED = {
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # how files come in: watched folders (Photos) and picked files
+    "commonty-shared-take": ["files", "mail", "pages", "photos"],
     # casting: the player's TV button
     "commonty-shared-cast": ["movies"],
     # nothing of it shows in the walk: its own tests and the device's hold it
@@ -85,6 +87,7 @@ SCREENS = {
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
     "app/web/shared/notify": ["shell", "projects"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
+    "app/web/shared/take": ["photos"],
     "app/web/shared/file": ["files", "mail", "git"],
     "app/web/shared/video": ["files", "photos", "movies"],
 }
@@ -97,6 +100,7 @@ PAGES = ["app/web", "app/isolation"]
 WALK_FILES = {
     "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
+    "app/tauri/src/walk_jumps.js": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_pdf.rs": ["files"],

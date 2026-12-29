@@ -14,7 +14,7 @@ fn chat(d: &Device, id: &str, says: &[(&str, &str)]) {
         let r = json!({ "id": msg(n + 1), "parent": (n > 0).then(|| msg(n)), "role": role, "parts": [{ "type": "text", "text": text }], "at": n + 1,
             "from": if *role == "assistant" { json!(["mail"]) } else { json!([]) } });
         let name = format!("ai/chats/{id}/{}", msg(n + 1));
-        if saves.read(&name).unwrap().is_none() { saves.save_now(&name, r.to_string().as_bytes(), None).unwrap(); }
+        if saves.read(&name).unwrap().is_none() { saves.save(&name, r.to_string().as_bytes(), None).unwrap(); }
     }
 }
 
@@ -43,8 +43,8 @@ fn a_shared_chat_is_a_copy_the_space_reads_and_nobody_is_written_over() {
     let mut says = vec![("user", "Trip to Lisbon"), ("assistant", "42 euros")];
     // its title is a first question that was edited since, which stands on a branch of its own
     let old = json!({ "id": "f".repeat(32), "role": "user", "parts": [{ "type": "text", "text": "TAKEN-BACK" }], "at": 0 });
-    ann.saves("ai").save_now(&format!("ai/chats/{c}/{}", "f".repeat(32)), old.to_string().as_bytes(), None).unwrap();
-    ann.saves("ai").save_now(&format!("ai/chats/{c}/meta"), json!({ "title": "TAKEN-BACK", "at": 1 }).to_string().as_bytes(), None).unwrap();
+    ann.saves("ai").save(&format!("ai/chats/{c}/{}", "f".repeat(32)), old.to_string().as_bytes(), None).unwrap();
+    ann.saves("ai").save(&format!("ai/chats/{c}/meta"), json!({ "title": "TAKEN-BACK", "at": 1 }).to_string().as_bytes(), None).unwrap();
     chat(&ann, &c, &says);
 
     // said first: who, and what; nothing is there yet, and a word that came since is not shared unseen

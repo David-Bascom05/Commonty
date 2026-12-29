@@ -372,6 +372,63 @@ fn import_reads_a_matroska_files_text_tracks() {
         assert_eq!(t.cues[0].end_ms, 2500);
         assert!(vtt(&t.cues).contains("00:00:01.000 --> 00:00:02.500\nFirst line"));
     }
+    // by the file's index the same, with little of the film read, and nothing passed off as
+    // all of it when a part does not answer
+    struct Counted<'a>(&'a [u8], std::cell::Cell<usize>, usize);
+    impl commonty_movies_core::probe::At for Counted<'_> {
+        fn size(&self) -> u64 { self.0.len() as u64 }
+        fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+            self.1.set(self.1.get() + 1);
+            (self.1.get() != self.2).then(|| self.0[at as usize..self.0.len().min(at as usize + len)].to_vec())
+        }
+    }
+    let quick = commonty_movies_core::subtitles::mkv_text_by_index;
+    let f = Counted(&bytes, Default::default(), 0);
+    let found = quick(&f);
+    assert_eq!(found.iter().map(|t| (&t.language, &t.cues)).collect::<Vec<_>>(), tracks.iter().map(|t| (&t.language, &t.cues)).collect::<Vec<_>>());
+    for silent in 1..=f.1.get() {
+        for t in quick(&Counted(&bytes, Default::default(), silent)) {
+            assert!(t.cues.is_empty() && t.unread.is_some() || t.cues.len() == 2, "read {silent} not answered: {t:?}");
+        }
+    }
+}
+
+// the timed text tracks of an MP4 ffmpeg wrote, its index at either end, and
+// of one whose picture begins later than its file: each cue at its time, its
+// styles dropped, and no damaged file ends in a panic
+#[test]
+fn import_reads_an_mp4s_text_tracks() {
+    use commonty_movies_core::subtitles::{texts, vtt};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-mp4-subs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let srt = dir.join("a.srt");
+    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,500\nFirst line\nand its second\n\n2\n00:00:04,000 --> 00:00:05,000\n<i>Zweite</i> für dich\n").unwrap();
+    for (name, more) in [("end", &[][..]), ("front", &["-movflags", "+faststart"][..]), ("pieces", &["-movflags", "+frag_keyframe+empty_moov"][..])] {
+        let out = dir.join(format!("{name}.mp4"));
+        let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=10:duration=6"])
+            .arg("-i").arg(&srt).arg("-i").arg(&srt)
+            .args(["-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "mpeg4", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=deu"])
+            .args(more).arg(&out).status();
+        assert!(made.is_ok_and(|s| s.success()), "ffmpeg makes {name}");
+        let mut bytes = std::fs::read(&out).unwrap();
+        let tracks = texts("mp4", &bytes);
+        assert_eq!(tracks.iter().map(|t| t.language.as_str()).collect::<Vec<_>>(), ["eng", "deu"], "{name}");
+        for t in &tracks {
+            if name == "pieces" { assert!(t.unread.is_some() && t.cues.is_empty(), "said, not left out: {t:?}"); continue; }
+            let cues: Vec<(u64, u64, &str)> = t.cues.iter().map(|c| (c.start_ms, c.end_ms, c.text.as_str())).collect();
+            assert_eq!(cues, [(1000, 2500, "First line\nand its second"), (4000, 5000, "Zweite für dich")], "{name}");
+            assert!(vtt(&t.cues).contains("00:00:01.000 --> 00:00:02.500\nFirst line\nand its second"));
+        }
+        // each byte of the index damaged in turn
+        let at = bytes.windows(4).position(|w| w == b"moov").unwrap();
+        for i in at..bytes.len().min(at + 4000) {
+            let was = std::mem::replace(&mut bytes[i], 0xff);
+            let _ = texts("mp4", &bytes);
+            bytes[i] = was;
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 // a real DVD picture subtitle (tests/fixtures/vobsub.sh: spumux, mencoder
@@ -597,4 +654,44 @@ fn ffmpeg_keeps_its_connection_open() {
         assert_eq!(a[at("-multiple_requests") + 1], "1");
         assert!(at("-multiple_requests") < at("-i"), "an option of the input's");
     }
+}
+
+// The soundtrack asked for is the one that comes out, rewrapped and encoded,
+// from Matroska and from MP4: the first is silent, the second is not.
+#[test]
+fn the_soundtrack_asked_for_plays() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-sounds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for kind in ["mkv", "mp4"] {
+        let film = dir.join(format!("two.{kind}"));
+        let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=4",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-t", "4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"]).arg(&film).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let bytes = std::fs::read(&film).unwrap();
+        for copy in [Copy { video: true, audio: true, hevc: false }, Copy { video: true, audio: false, hevc: false }, Copy::default()] {
+            for (sound, heard) in [(0, false), (1, true)] {
+                let (b2, total) = (bytes.clone(), bytes.len() as u64);
+                let pid = Arc::new(OnceLock::new());
+                let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+                    Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+                let a = args_copying(&s.url, kind, Encoder::Software, Target { height: 480, kbps: 1000 }, 0.0, Some(sound), None, copy).unwrap();
+                let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+                pid.set(child.id()).unwrap();
+                let mut out = Vec::new();
+                child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+                assert!(child.wait().unwrap().success());
+                let f = dir.join("out.mp4");
+                std::fs::write(&f, &out).unwrap();
+                let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-i"]).arg(&f).args(["-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"]).output().unwrap();
+                assert!(o.status.success() && o.stdout.len() > 100_000, "{kind} {copy:?}: no sound track came out");
+                let peak = o.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+                assert_eq!(peak > 1000, heard, "{kind} {copy:?}, soundtrack {sound}: loudest {peak}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

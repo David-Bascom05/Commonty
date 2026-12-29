@@ -9,7 +9,7 @@ description: Send mail to one or several members.
 2. In **To**, type the member's username. For several, put a comma between them, at most 50.
 3. For copies, click **Cc Bcc**. Nobody else sees who is in **Bcc**.
 4. Write the **Subject** and your message.
-5. To add a file, click **Attach**, drop it on the window or paste it. A picture of the screen can be pasted too.
+5. To add a file, click **Attach**, drop it on the window or paste it. A picture of the screen can be pasted too. If you write that a file is attached and there is none, Mail asks before it sends.
 6. Click **Send**. To send it at another time, click **Send later** and choose one.
 
 **Reply** on an open message answers its sender, **Reply all** everyone it names.
