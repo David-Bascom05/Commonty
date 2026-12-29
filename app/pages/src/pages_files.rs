@@ -64,6 +64,34 @@ impl Pages {
         }).collect::<Vec<_>>()).collect())
     }
 
+    /// The pages kept as `id`: a page and all inside it, or every one of the
+    /// person's own. None: no such page, or it is deleted
+    pub(crate) fn kept_pages(&self, id: &str) -> Option<Vec<PageNode>> {
+        fn walk(n: &PageNode, out: &mut Vec<PageNode>) {
+            out.push(PageNode { children: vec![], ..n.clone() });
+            n.children.iter().for_each(|c| walk(c, out));
+        }
+        let mut out = vec![];
+        if id == "all" {
+            out.extend(self.all_nodes().into_iter().filter(|(s, ..)| s == PRIVATE).map(|(_, n, _)| PageNode { children: vec![], ..n }));
+        } else {
+            walk(&self.find(id).filter(|(s, _)| s == PRIVATE)?.1, &mut out);
+        }
+        Some(out)
+    }
+
+    /// Every file a page shows: those its lines and a table's cells name, its pictures of
+    /// the person's own emoji, its icon and its cover
+    pub(crate) fn all_files_of(&self, n: &PageNode) -> Vec<String> {
+        let signs = [n.icon.clone(), n.own.clone(), look::file(&n.look).unwrap_or_default()];
+        let mut out: Vec<String> = signs.into_iter().filter(|f| file_parts(f).is_some()).collect();
+        if let Some(d) = unhex(&n.page).and_then(|id| self.pages.get(&id)) {
+            out.extend(named_in(d));
+            out.extend(own::pictures(d).into_iter().map(|p| p.1));
+        }
+        out
+    }
+
     /// Whether a file may be put into this page now
     pub fn takes_files(&mut self, page: &str) -> Result<(), String> {
         if self.behind() { return Err(self.why_behind()); }

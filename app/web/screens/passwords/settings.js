@@ -11,6 +11,7 @@ import "../../kit/codebox.js";
 import "../../kit/pin.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
+import * as device from "../../here.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
@@ -103,7 +104,7 @@ export const passwordsSettings = {
   service: "Passwords",
   render(p = {}) {
     const body = el("div", { className: "pw-set" });
-    let page = ["apps", "import"].includes(p.page) ? p.page : "main";
+    let page = ["apps", "import", "emergency"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
     const act = async (action, done) => {
@@ -160,7 +161,8 @@ export const passwordsSettings = {
       em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
       list.push(em);
       const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list))];
-      const here = [];
+      // the entries and the files attached to them, opened here or not
+      const here = [el("c-row", { icon: "laptop", title: "All entries and their files", end: device.button([{ app: "passwords", id: "all", title: "Passwords" }]) })];
       if (s.open) {
         const close = el("c-row", { icon: "padlock", title: "Close now", action: "Close" });
         close.onaction = async () => { if (await settleEdits()) act({ do: "close" }, "Closed"); };
@@ -338,7 +340,7 @@ export const passwordsSettings = {
     const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
     const read = () => {
       start();
-      ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
+      ask({ do: "status" }).then(async (s) => { if (page === "emergency" && s.on) emergency = await ask({ do: "emergency" }); draw(s); }).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
     };
     read();
     return body;
