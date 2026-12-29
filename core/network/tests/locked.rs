@@ -179,8 +179,10 @@ async fn one_removed_before_it_could_be_told_reaches_nothing() {
     let one = a_box(&switch, &w, BOX1, &with_key(&w));
     w.alice.keep_only(&["laptop"]);
     assert!(one.keeper.take(&[kept::chain_record(&w.alice.chain)], now()).1.is_empty());
-    until("the box refuses it", || one.router.knows(&nk(&key(NET))).is_none()).await;
-    let member = one.router.networks().into_iter().find(|n| n.kind == Kind::Member && n.label == "alice").unwrap();
+    // one that only begins has no networks yet, and knows no key either
+    let hers = || one.router.networks().into_iter().find(|n| n.kind == Kind::Member && n.label == "alice");
+    until("the box refuses it", || hers().is_some() && one.router.knows(&nk(&key(NET))).is_none()).await;
+    let member = hers().unwrap();
     let mut db = one.router.attach(&member.id, "db.alice").unwrap();
     let t = start(&switch, &w, &file, &[BOX1]).unwrap();
     until("on her network, as it thinks", || !t.router.networks().is_empty()).await;
