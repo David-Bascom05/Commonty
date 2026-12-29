@@ -40,7 +40,8 @@ use commonty_storage::kept;
 use commonty_storage::{inbox, Error, VersionId};
 use commonty_storage::merged::{self, Change, Join, Mergeable, Rules};
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, BTreeMap, BTreeSet, HashMap};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -1389,13 +1390,15 @@ impl Folder {
         let changed = c.changed_in.clone();
         // the apps with a text on its way, and whether the boxes have all
         let mut there: HashMap<String, bool> = HashMap::new();
-        // what is due first, then what is on its way to the boxes
-        let mut heads = self.heads(None);
-        heads.retain(|(_, k)| which(k));
-        heads.sort_by_key(|(_, k)| k.kind == Kind::Sent);
+        let heads: Vec<(Arc<str>, Arc<Kept>)> = self.held(&mut guard(&self.state)).apps.values().flat_map(|of| &of.files).filter(|(_, k)| which(k)).map(|(f, k)| (f.clone(), k.clone())).collect();
+        // what is due first, then what is on its way to the boxes, the oldest
+        // of each before the others. One round gives few of many: they are
+        // put in order only as far as it gets
+        let mut order: BinaryHeap<_> = heads.iter().enumerate().map(|(i, (_, k))| Reverse((k.kind == Kind::Sent, k.at, i))).collect();
         // the list of many takes a while itself
         let began = Instant::now();
-        for (file, seen) in heads {
+        while let Some(Reverse((.., i))) = order.pop() {
+            let (file, seen) = &heads[i];
             if began.elapsed() > self.round && (!out.is_empty() || seen.kind == Kind::Sent) {
                 break;
             }
@@ -1403,9 +1406,9 @@ impl Folder {
             if seen.kind == Kind::Sent && seen.given.is_some_and(|g| !c.heard_of(g.1)) {
                 continue;
             }
-            let Some(busy) = self.busy_now(&file) else { continue };
+            let Some(busy) = self.busy_now(file) else { continue };
             // as it is now, no save between
-            let k = match self.kept(&file) {
+            let k = match self.kept(file) {
                 Ok(Some(k)) => k,
                 Ok(None) => continue,
                 Err(e) => {
@@ -1419,9 +1422,9 @@ impl Folder {
                 Kind::Sent if k.given.is_some_and(|g| !c.heard_of(g.1)) => Ok(()),
                 Kind::Sent => {
                     let all = *there.entry(seen.app.clone()).or_insert_with_key(|app| c.on_boxes(&format!("{app}/")) && c.on_boxes(&format!("{}{app}/", commonty_app_core::apps::FOLDER)));
-                    self.sent(c, &file, k, all)
+                    self.sent(c, file, k, all)
                 }
-                _ => self.give_one(c, &file, k).map(|(name, k)| out.push((busy, name, k))),
+                _ => self.give_one(c, file, k).map(|(name, k)| out.push((busy, name, k))),
             };
             if let Err(e) = done {
                 eprintln!("a save waits: {e}");
@@ -2609,6 +2612,26 @@ mod tests {
         assert_eq!(f.give(&mut a, true), 3);
         assert_eq!(a.get("mail/drafts/2").unwrap(), b"typed");
         assert!(!f.waits(None));
+    }
+
+    #[test]
+    fn a_round_without_time_gives_the_oldest_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = Folder { round: Duration::ZERO, ..Folder::new(a.dir()) };
+        let names: Vec<String> = (0..5).map(|i| format!("mail/drafts/{}", 9 - i)).collect();
+        for name in &names {
+            let before = now_ms();
+            f.save("mail", name, b"typed", None).unwrap();
+            while now_ms() == before {
+                std::thread::yield_now();
+            }
+        }
+        for name in &names {
+            let round = f.give_round(&mut a, |_| true);
+            assert_eq!(round.0.iter().map(|(_, n, _)| n).collect::<Vec<_>>(), [name]);
+            f.given(round, &mut vec![]);
+        }
     }
 
     // the name's file held as a write under way holds it
