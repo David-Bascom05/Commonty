@@ -10,6 +10,7 @@ crate: pub mod field
 crate: pub mod history
 crate: pub mod keys
 crate: pub mod library
+crate: pub mod marks
 crate: pub mod meeting
 crate: pub mod models
 crate: pub mod pauses
@@ -255,6 +256,7 @@ crate::library: impl Library :: pub fn put(&mut self, e: Entry)
 crate::library: impl Library :: pub fn remove(&mut self, id: &str) -> Option<Entry>
 crate::library: impl Library :: pub fn search(&self, query: &str, kinds: &[Kind], sort: Sort) -> Vec<&Entry>
 crate::library: pub fn keys(text: &str) -> BTreeSet<String>
+crate::marks: pub fn without(text: &str) -> String
 crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech
 crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech :: pub end: f32
 crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech :: pub start: f32
@@ -289,6 +291,7 @@ crate::meeting: pub fn settled(speech: &[Speech], heard_to: f32) -> Vec<Speech>
 crate::meeting: pub fn whole_job(m: &Meeting, part_notes: &[String]) -> Vec<Message>
 crate::meeting: pub fn windows(speech: &[Speech]) -> Vec<Speech>
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Base
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Brain
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Ears
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Projector
@@ -296,6 +299,7 @@ crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Sma
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Voice
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Whisper
 crate::models: pub fn built_in() -> Vec<Wanted>
+crate::models: pub fn choose(store: &Store, role: Role) -> std::io::Result<()>
 crate::models: pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)>
 crate::models: pub fn files(role: Role) -> Vec<Wanted>
 crate::models: pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
