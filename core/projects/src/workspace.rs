@@ -88,6 +88,10 @@ pub struct Workspace {
     pub(crate) seen: HashMap<String, crate::notify::Seen>,
     /// the inbox's notes said outside the app already; None before the first look
     pub(crate) said: Option<std::collections::HashSet<String>>,
+    // when each issue was last told of outside the app, and the notes that
+    // wait to be told with what else comes of it
+    pub(crate) told_at: HashMap<String, i64>,
+    pub(crate) untold: std::collections::HashSet<String>,
     /// preview notes this device's changes call for, for the feed to seal
     pub outbox: Vec<crate::notify::Preview>,
     /// the extras' device-only state: money stores, the timer, imports
@@ -121,7 +125,7 @@ impl Workspace {
             me: me.into(), device: device.into(), teams: vec![], past: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
             new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())), in_space: Box::new(|_| None),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
-            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), said: None, outbox: vec![], extras: State::default(), undo: Default::default(),
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), said: None, told_at: HashMap::new(), untold: Default::default(), outbox: vec![], extras: State::default(), undo: Default::default(),
         }
     }
 

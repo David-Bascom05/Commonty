@@ -795,7 +795,10 @@ nothing about it is stored where others read.
   device still seals its preview note for an assignment or a mention, the
   recipient's phone dropping it when its person turned that off. Unless they
   chose otherwise, an assignment, a mention, a due date, and a comment or a
-  status on an issue they follow pop up; the rest stays in the inbox.
+  status on an issue they made, have or wrote on pop up; the rest stays in the
+  inbox. Of one issue one pop-up is said: comments and statuses that follow
+  within five minutes of it wait, and are said as one ("2 more"); what was
+  read meanwhile is not. An assignment or a mention never waits.
 - Whoever made an issue is told when the one who has it hands it back or on to
   another (a note of the kind `status`, `what: "passed"`). An issue opened from
   the inbox is opened at the first unread comment, and the new ones are marked.
