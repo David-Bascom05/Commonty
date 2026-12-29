@@ -72,14 +72,16 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   better. Put back, all 4 showed; 3 right ones came back a little off (wallet as
   briefcase). It takes about 1 s a sentence on a computer, begins once the
   translation is there and nothing was typed for 0.8 s, and holds up neither.
-- **Phrases.** 25 short phrases in the 16 languages of typed text, built in:
+- **Phrases.** 40 short phrases, 15 of them about allergies, in the 16 languages of typed text, built in:
   there before the download and while it runs, and beside Type text after it.
   The other person's language is picked above them, and Swap turns the two
   round for their answer. One tapped is large and turned to the person opposite;
   Say it says it with the phone's own offline voice, slowly; without one it says
   so, with Voice settings. **Not read by a native speaker yet, in any of the
   16**: they were written for this list
-  (`app/web/screens/translate/phrases.js`). Portuguese is as in Brazil, and its
+  (`app/web/screens/translate/phrases.js`); one table of all of them, to go through in
+  ten minutes a language, is [translator-phrases.md](translator-phrases.md), and
+  the guide says so too. Portuguese is as in Brazil, and its
   thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
   All were translated back into English by the app's own model (2026-12-29): no line
   meant something else, apart from slips of the model itself; four were reworded.

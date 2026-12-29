@@ -7,7 +7,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, go, size, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
-import { phrasesFor } from "./phrases.js";
+import { GROUPS, phrasesFor } from "./phrases.js";
 import { wordsOf } from "./words.js";
 
 const ask = (action) => invoke("translate", { action });
@@ -429,8 +429,9 @@ function phraseList() {
   const into = el("c-select", { label: "Their language", bare: true, value: to, options: seen.typed.tongues.map(named) });
   const fill = () => {
     into.value = to;
-    list.replaceChildren(...phrasesFor(from, to).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
-      el("span", { dir: "auto", lang: from, text: p[0] }), el("span", { dir: "auto", lang: to, text: p[1] }))));
+    const rows = phrasesFor(from, to).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
+      el("span", { dir: "auto", lang: from, text: p[0] }), el("span", { dir: "auto", lang: to, text: p[1] })));
+    list.replaceChildren(...GROUPS.flatMap(([about, n]) => [el("h2", { className: "tr-about", text: about }), ...rows.splice(0, n)]));
   };
   const swap = () => { [from, to] = [to, from]; fill(); };
   into.addEventListener("change", (e) => { if (e.detail === from) swap(); else { to = e.detail; fill(); } });
