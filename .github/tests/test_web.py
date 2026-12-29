@@ -192,6 +192,7 @@ class Web(unittest.TestCase):
     def test_the_extensions_finder_of_login_fields(self):
         self.run_node("tests/extension/find.test.mjs")
         self.run_node("tests/extension/details.test.mjs")
+        self.run_node("tests/extension/ownframe.test.mjs")
 
 
 if __name__ == "__main__":

@@ -70,6 +70,9 @@ const PAGES = {
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
+  "/above": page(`<iframe id="f" src="https://library.test/" width="700" height="700"></iframe>`),
+  "/above-go": page(`<iframe id="f" src="https://library.test/go" width="700" height="700"></iframe>`),
+  "/shared": page(`<iframe id="f" src="https://ana.github.io/" width="700" height="700"></iframe>`),
   "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
   "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
   "/code": page(`<form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form>`),
@@ -279,6 +282,71 @@ test("hidden_and_foreign_frames", async () => {
   await p.frameLocator("#f").locator("#u").click();
   await noMenu(p);
   assert.deepEqual(seen, [], "the app was not asked");
+  await p.close();
+  // a page of a name under the site, or beside it, is not the site; the page's own address is
+  for (const [host, up] of [["ana.library.test", false], ["library.test.evil.test", false], ["www.library.test", true]]) {
+    seen = [];
+    const q = await visit("/above", host);
+    await q.frameLocator("#f").locator("#u").click();
+    if (up) await menuUp(q); else { await noMenu(q); assert.deepEqual(seen, [], host); }
+    await q.close();
+  }
+  // a host where people get names of their own: neither its page, by www or
+  // not, nor another person's is ana's (all of them this test's own server).
+  // Ana's own page is, so that it is the host that says no
+  for (const [host, up] of [["github.io", false], ["www.github.io", false], ["bob.github.io", false], ["ana.github.io", true]]) {
+    seen = [];
+    const q = await visit("/shared", host);
+    await q.frameLocator("#f").locator("#u").click();
+    await wait(700);
+    assert.equal(seen.some((l) => /^fits/.test(l)), up, `${host}: ${seen}`);
+    if (!up) assert.deepEqual(seen, [], host);
+    await q.close();
+  }
+  // left alone there by the person: its frame too
+  const w = ctx.serviceWorkers()[0];
+  await w.evaluate(() => chrome.storage.local.set({ notOn: ["www.library.test"] }));
+  const q = await visit("/above", "www.library.test");
+  await q.frameLocator("#f").locator("#u").click();
+  await noMenu(q);
+  await w.evaluate(() => chrome.storage.local.remove("notOn"));
+});
+
+test("a frame of another address says whose it is, and only clicks fill it", async () => {
+  await freshCounts();
+  const w = ctx.serviceWorkers()[0], says = "This part of the page belongs to library.test";
+  const open = async () => {
+    const p = await visit("/above-go", "www.library.test"), f = p.frameLocator("#f");
+    await f.locator("#u").click();
+    const m = await menuUp(p); await wait(400);
+    return { p, m, f, row: m.locator(".row", { hasText: "Library, Ana" }), sub: m.locator(".row", { hasText: "Library, Ana" }).locator(".sub"), got: async () => [await f.locator("#u").inputValue(), await f.locator("#p").inputValue()] };
+  };
+  const asked = () => seen.filter((l) => l.startsWith("fill "));
+  // sent by itself is chosen: not here
+  await w.evaluate(() => chrome.storage.local.set({ signIn: true }));
+  const a = await open(); seen = [];
+  assert.equal(await a.sub.textContent(), `ana.moreno · ${says}`);
+  await a.row.click(); await wait(400);
+  assert.equal(await a.sub.textContent(), `Press again. ${says}`);
+  assert.deepEqual([await a.got(), asked()], [["", ""], []], "one press only says so");
+  assert.ok(await a.sub.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight), "said whole");
+  await shot(a.p, "frame-of-another-address");
+  await a.row.click();
+  await until(async () => (await a.got())[1], "filled on the second");
+  const at = a.p.frames().find((f) => f.url().startsWith("https://library.test")).url();
+  await wait(1200);
+  assert.ok(a.p.frames().some((f) => f.url() === at), "not sent");
+  await a.p.close();
+  await w.evaluate(() => chrome.storage.local.remove("signIn"));
+  // by the keys, from the field and in the menu itself, however often
+  const b = await open(); seen = [];
+  await b.p.keyboard.press("ArrowDown"); await wait(100);
+  for (let i = 0; i < 3; i++) { await b.p.keyboard.press("Enter"); await wait(350); }
+  assert.match(await b.m.locator("#list").textContent(), /Click to fill\. This part of the page belongs to library\.test/);
+  await b.row.focus();
+  for (let i = 0; i < 3; i++) { await b.p.keyboard.press("Enter"); await wait(350); }
+  assert.deepEqual([await b.got(), asked()], [["", ""], []], "no key fills");
+  await b.p.close();
 });
 
 test("other_site_gets_nothing", async () => {
@@ -1684,8 +1752,8 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
   const did = {}; made.push([n, r.name, did]);
   const step = async (k, f) => { try { await f(); did[k] = "yes"; } catch (e) { did[k] = "NO"; did.why ??= `${k}: ${String(e.message).split("\n")[0].slice(0, 150)}`; } };
   await say("unlock"); // a page's counts begin anew
-  const host = r.kind === "code" ? "library.test" : `${n}.test`, path = r.kind === "code" ? `/${n}` : "/";
-  const go = async (to = `https://${host}`) => {
+  const page = r.kind === "code" ? "library.test" : `${n}.test`, host = r.host?.replace("SELF", n) ?? page, path = r.kind === "code" ? `/${n}` : "/";
+  const go = async (to = `https://${page}`) => {
     const p = await visit(path, to);
     const at = async (sel) => {
       if (sel.startsWith("R.")) return (await p.evaluateHandle(`R.${sel.slice(2)}`)).asElement();
@@ -1713,6 +1781,8 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
     const m = await menuUp(g.p); await wait(300);
     if (who) assert.deepEqual(await m.locator(".row .name").allTextContents(), who, "offered");
     await m.locator(".row").first().click({ timeout: 4000 });
+    // a frame of another address than the page's: said first
+    if (host !== page) { await wait(300); assert.equal(await g.value(sel), "", "one press only says so"); await m.locator(".row").first().click({ timeout: 4000 }); }
     await until(() => g.value(sel), `${sel} filled`);
   };
   const fields = Object.entries(r.more ?? {});
@@ -1726,7 +1796,7 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
     return asked;
   };
   const nowhere = async (sel, open = go) => {
-    for (const [k, to] of [["other site", `https://${n}-evil.test`], ["http", `http://${host}`]]) await step(k, async () => {
+    for (const [k, to] of [["other site", `https://${n}-evil.test`], ["http", `http://${page}`]]) await step(k, async () => {
       seen = [];
       const g = await open(to);
       if (sel) await g.press(sel);
@@ -1776,6 +1846,7 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
       const g = await go();
       for (const [sel, v] of fields) await g.write(sel, v);
       if (r.u) await g.write(r.u, user);
+      await g.next();
       await choose(g, r.p);
       const password = await g.value(r.p);
       assert.match(password, /^[!-~]{20}$/);
@@ -1796,18 +1867,36 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
       const g = await go();
       await choose(g, "#o", [host]);
       did.offered = "yes";
-      assert.deepEqual([await g.value("#o"), await g.value(r.p), await g.value("#q")], ["made-up-1", "", ""]);
+      if (r.next) { assert.equal(await g.value("#o"), "made-up-1"); await g.next(); } else assert.deepEqual([await g.value("#o"), await g.value(r.p), await g.value("#q")], ["made-up-1", "", ""]);
       await choose(g, r.p); did.made = "yes";
       const password = await g.value(r.p);
       assert.equal(await g.value("#q"), password);
       await g.send();
       const o = await g.got();
-      assert.deepEqual([o.old, o.password, o.again], ["made-up-1", password, password]);
+      assert.deepEqual([r.next ? "made-up-1" : o.old, o.password, o.again], ["made-up-1", password, password]);
       await ask(g, "Save the new password?", ".go");
       assert.ok(kept()[0].includes(` ${password} `)); did.updated = "yes";
       await g.p.close();
     });
     await nowhere("#o");
+  } else if (r.kind === "again") {
+    const p = await visit("/none"); await seed({ p }); await p.close();
+    await step("filled", async () => {
+      const g = await go();
+      await choose(g, r.p, [host]); did.offered = "yes";
+      assert.equal(await g.value(r.p), "made-up-1");
+      await g.send();
+      assert.equal((await g.got()).password, "made-up-1");
+      await noBar(g.p);
+      await g.p.close();
+    });
+    await step("updated", async () => {
+      const g = await go(); await g.write(r.p, "made-up-2"); await g.send();
+      await ask(g, "Save the new password?", ".go");
+      assert.match(kept()[0], new RegExp(`^keep https://${host} .*made-up-2 .*Some`));
+      await g.p.close();
+    });
+    await nowhere(r.p);
   } else if (r.kind === "code") {
     await step("filled", async () => {
       const g = await go();
@@ -1860,7 +1949,7 @@ test("what is stored", async () => {
   assert.ok(files.length, "its folder is there");
   // the names chosen under "Not on this site" may be there, those taken back
   // too: the browser clears its file later. Whole and in quotes, nothing around
-  const chosen = ["library.test", "shop.test", "left-alone.test"].map((s) => JSON.stringify(s));
+  const chosen = ["library.test", "www.library.test", "shop.test", "left-alone.test"].map((s) => JSON.stringify(s));
   for (const f of files) {
     const b = Buffer.from(chosen.reduce((t, s) => t.replaceAll(s, ""), readFileSync(f, "latin1")), "latin1");
     for (const word of ["made-up", "moreno", "family", "4471", "bank", "library", ".test", "Slow"]) {
@@ -1879,7 +1968,7 @@ try {
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: "chromium" }), headless: true, env, ignoreHTTPSErrors: true, viewport: null,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
@@ -1892,7 +1981,7 @@ try {
   for (const [name, f] of mine) {
     const began = performance.now();
     try { const more = await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s${more ? ` (${more})` : ""}`); }
-    catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
+    catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 40).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
   console.log(`${mine.length - failed} of ${mine.length}, Chromium ${ctx.browser()?.version() ?? ""}`);

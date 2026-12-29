@@ -69,7 +69,7 @@ Each has a test of that name before the part ships: in
 | A login that asks for its PIN is given without it | It is listed and marked. A press brings Commonty's own window with the PIN question, which names the login and the site; the PIN gives that login to that site, once. The browser never sees a PIN, and is never told whether a password it sends is that login's | `a_pin_login_asks_in_the_app`, `a_pin_login_is_given_once_after_the_pin`, `a_pin_logins_password_is_never_compared` |
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
-| Hidden fields and frames | A login, a code or a new password goes only into a field that a person can see or scroll to: not faded (less than two fifths left), clipped, masked, moved away or cut off by what it is in, as it is at that moment. Not looked at: what lies over the field, as many a site draws its label there, and its colours; so a field under something else, or in the colour of what is behind it, is filled. In a frame of another site no login | `a password goes into no field that nobody sees`, `hidden_and_foreign_frames` |
+| Hidden fields and frames | A login, a code or a new password goes only into a field that a person can see or scroll to: not faded (less than two fifths left), clipped, masked, moved away or cut off by what it is in, as it is at that moment. Not looked at: what lies over the field, as many a site draws its label there, and its colours; so a field under something else, or in the colour of what is behind it, is filled. In a frame of another site no login. A frame is the page's own (`ownframe.js`) at the same address, or by https at a name under the page's (`login.shop.example` in `shop.example`); never the other way round nor beside it, as whoever is given a name under a site is not that site. Where its address is not the page's, the first press says whose it is ("This part of the page belongs to login.shop.example") and a second fills; no key fills there, and nothing is sent by itself. A host where people get names of their own (github.io, and every other in the public suffix list, `suffixes.js`) is nobody's: a frame there is never that host's page's. The app compares the login with the frame's own address all the same. "Not on this site" said of the page holds in its frames | `a password goes into no field that nobody sees`, `hidden_and_foreign_frames` |
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
@@ -145,10 +145,10 @@ so anyone can compare them.
   the message; a sandboxed frame has no site, and one inside another frame is
   not looked at: both get nothing. Such a frame is often as low as its one
   field, so the menu is drawn in the window's page. The frame says a word made
-  for this once to that page, and the browser says which frame it came from; a
-  frame that is hidden or covered there gets nothing. After one yes each frame
-  of that very site on the page gets what its own fields show, and no other
-  frame gets anything.
+  for this once to that page, and the browser says which frame it came from (a
+  message the page made itself is not heard); a frame that is hidden or
+  covered there gets nothing. After one yes each frame of that very site on
+  the page gets what its own fields show, and no other frame gets anything.
 - **What that sight is worth**: it keeps a card out of a frame that is hidden
   by chance or forgotten, not out of one the shop means to hide. The shop's
   page hears the word too, can keep it from us and have a frame in sight say
@@ -257,7 +257,10 @@ nothing came up over the menu after it (a popover, a dialog, a part gone to
 full screen, also one that was there before), the page has not faded, clipped or turned
 it, and five points of it are it. Something raised since puts ours up again, and
 no press counts for a quarter of a second. A frame cannot tell what lies over
-itself: no menu comes up in one, and the popup fills it.
+itself: the menu for a field in one is drawn and watched by the script in the
+window's page, as a payment company's is, and before the form is filled that
+script says that the frame is still in sight. A frame within a frame has no
+menu there: the popup's parts can be copied.
 
 ## Parts
 
@@ -315,7 +318,7 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   81), and 94 ms (most 95) when the browser had put the extension to sleep.
   With a stand-in app: the real one adds its own time.
 - A login's whole life (saved, offered, filled, sent, its password changed) on
-  thirty-two pages of our own shaped like real ones (`real.mjs`), and nothing
+  forty-eight pages of our own shaped like real ones (`real.mjs`), and nothing
   offered or filled there on another site or without encryption. A field in a
   closed shadow root is found as well; the menu goes into a window the page
   has opened over itself, as nothing outside it can be pressed. A field that

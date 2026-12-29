@@ -30,7 +30,7 @@
   ],
   "background": {
     "service_worker": "worker.js",
-    "scripts": ["settings.js", "worker.js"]
+    "scripts": ["settings.js", "suffixes.js", "ownframe.js", "worker.js"]
   },
   "action": {
     "default_title": "Commonty Passwords",
