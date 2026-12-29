@@ -61,6 +61,7 @@ crate::together: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kn
 crate::together: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Theirs
 crate::together: impl Access for Seats
 crate::together: impl Known
+crate::together: impl Known :: pub fn any(&self) -> bool
 crate::together: impl Known :: pub fn judged(&self, name: &Name, changes: Vec<Change>) -> Vec<Change>
 crate::together: impl Known :: pub fn read(device: &Device) -> Known
 crate::together: impl Known :: pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)>

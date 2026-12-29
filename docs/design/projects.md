@@ -716,6 +716,12 @@ nothing about it is stored where others read.
   issue's dates moved by scheduling; a blocking issue closed; a project
   they lead or subscribe to has an update; a guest's issue in triage (for
   those who triage); their due dates (local alarms).
+- What a device last saw is in its memory only. So what it already holds of the
+  shared teams is looked at before anything new is fetched, also when no
+  window of Projects is open: what others did while the app was shut comes
+  after that look, and is told. The first look at a team tells nothing (a new
+  device repeats no old news), but in a team just shared with the person it
+  tells the open issues they were given in it and where they are mentioned.
 - Subscriptions are the person's own: a sealed file in their personal
   storage, synced between their devices, never in the team's documents. A
   person is subscribed to issues they created, are assigned, commented on

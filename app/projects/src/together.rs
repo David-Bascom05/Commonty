@@ -190,6 +190,11 @@ impl Known {
         self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.seated())))))
     }
 
+    /// Whether any team is shared
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// What was shared with this person and not told of yet
     pub fn untold(&self) -> Vec<Untold> {
         let one = |t: &String, s: &Shared, project, by| Untold { team: t.clone(), me: s.me.clone(), project, by };
