@@ -483,8 +483,9 @@ pub fn run() {
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games_covers.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs); a UI
+                // test's are made up, as Home asks for them in every one
+                let found = if kind == "gc" { if commonty_app_device::outside::is_shut() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
