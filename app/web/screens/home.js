@@ -223,7 +223,7 @@ export const search = {
       }));
     }
     // films and shows of theirs and of the families they are in; an episode by its name
-    for (const space of selected.filter((s) => looks(s, "movies"))) {
+    for (const space of selected.filter((s) => (s.id ? looks(s, "movies") : appOn("movies", null)))) {
       jobs.push(invoke("movies", { action: { do: "find", space: space.id ?? null, query: q } }).then((answer) => {
         show("Movies", answer.hits.map((h) => {
           const v = h.video;
