@@ -1,6 +1,6 @@
 # Internet through home
 
-Design, 2026-12-29. No code. David decides the points at the end first.
+Design, 2026-12-29. No code yet. David decided the points at the end.
 It builds on [compute.md](compute.md), Networking, and on
 [network-locked.md](network-locked.md).
 
@@ -100,7 +100,8 @@ box has not been measured with a whole device's traffic. Both come first.
 - Connections from the internet to the device: no port is opened at home.
 - A path through another member's box. Relays stand in members' homes, and a
   device's whole traffic would use up their upload. Without a direct connection
-  it does not start, and says so.
+  it does not start, and the page says: "This network allows no direct
+  connection to <box>. Internet through home does not work here."
 - Any promise to get round a country's or a service's rules.
 
 ## Threats, each with its test (none written)
@@ -123,13 +124,13 @@ where it is needed most. Windows needs more than its service may do today: it
 [never sets a default route](network-windows.md). A Mac needs its first
 interface at all. The box's side needs a box release.
 
-## For David
+## Decided (David, 2026-12-29)
 
-1. **Stop, or carry on without it, when the box is off?** Proposed: stop.
-   Carrying on would leak just when somebody relies on it.
-2. **Stay on while locked?** Proposed: yes, as the network does, with the risk
-   above.
-3. **Only with a direct connection?** Proposed: yes. On some mobile networks it
-   will then not work at all; how many, we do not know until we measure.
-4. **Say on the page whose contract carries it?** Proposed: yes, once per box,
-   before it is switched on.
+1. With the box out of reach the device's internet stops, with the button "Use
+   this connection instead".
+2. It stays on while the device is locked.
+3. Direct connections only. Where this network allows none, the page says so.
+4. Before a box is switched on, the page says in one sentence whose contract
+   carries it.
+
+It is built switched off.
