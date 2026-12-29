@@ -337,7 +337,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::Servers | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
         Op::List | Op::ListPage => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -905,7 +905,7 @@ impl PieceServer {
                         | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
+                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::Servers => Purpose::CredentialMaintenance,
                     Op::Put | Op::Place | Op::People | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
@@ -1171,7 +1171,7 @@ impl PieceServer {
             }
             Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People | Op::Servers => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),

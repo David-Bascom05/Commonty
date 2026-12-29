@@ -1089,7 +1089,7 @@ Built:
   them). The guests' things ledger (`core/accounts/guests`) at the users
   Worker (`guestbook.rs`, `POST /v1/guests`, `POST /v1/guests/read`): each
   open invite and each grant in a row of its own, gone rows deleted, the
-  ledger signed whole by the names key; only an accept waits for room.
+  ledger signed by the names key, whole and a record a server; only an accept waits for room.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place

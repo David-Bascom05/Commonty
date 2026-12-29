@@ -426,26 +426,43 @@ crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub joined: u64
 crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub key: String
 crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub name: String
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGrant
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGrant :: pub at: u64
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGrant :: pub by: String
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGrant :: pub guest: String
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGrant :: pub name: String
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGuests
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGuests :: pub grants: Vec<ServerGrant>
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGuests :: pub thing: String
+crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ServerGuests :: pub version: u64
 crate::guestbook: #[derive(Default, Debug)] pub struct Book
 crate::guestbook: impl Book
 crate::guestbook: impl Book :: pub fn supply(&mut self, key: &str, value: Option<String>)
 crate::guestbook: impl Book :: pub fn supply_rows(&mut self, rows: Vec<(String, String)>)
 crate::guestbook: impl Service
+crate::guestbook: impl Service :: pub fn guests_box(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl Service :: pub fn guests_read(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl Service :: pub fn guests_step(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl rules::Facts for Facts<'_>
+crate::guestbook: pub const BOX_DOMAIN: &[u8]
+crate::guestbook: pub const BOX_READS: u32
 crate::guestbook: pub const GRANTS: &str
 crate::guestbook: pub const INVITES: &str
 crate::guestbook: pub const KEY: &str
 crate::guestbook: pub const LEDGER_DOMAIN: &[u8]
 crate::guestbook: pub const MOST_KEPT_BYTES: usize
+crate::guestbook: pub const MOST_SERVER_BYTES: usize
 crate::guestbook: pub const RATE: u32
 crate::guestbook: pub const READ_DOMAIN: &[u8]
 crate::guestbook: pub const READ_EVERY: u64
 crate::guestbook: pub const ROWS: &str
+crate::guestbook: pub const SERVER_DOMAIN: &[u8]
 crate::guestbook: pub const SKEW: u64
 crate::guestbook: pub const STEP_DOMAIN: &[u8]
+crate::guestbook: pub fn box_bytes(fleet: &Key, box_key: &Key, time: u64) -> Vec<u8>
 crate::guestbook: pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8>
+crate::guestbook: pub fn short_key(k: &Key) -> String
+crate::guestbook: pub fn short_key_of(s: &str) -> Option<Key>
 crate::guestbook: pub fn step_bytes(fleet: &Key, account: &Key, by: &Key, act: &Act, time: u64) -> Vec<u8>
 crate::held: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ask
 crate::held: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ask :: pub account: Key
@@ -788,6 +805,7 @@ crate::removed: impl Service :: pub fn roots_table(&self) -> Reply
 crate::removed: pub const POLICY_CONTEXT: &str
 crate::removed: pub const REMOVED_CONTEXT: &str
 crate::removed: pub const ROOTS_CONTEXT: &str
+crate::removed: pub fn guest_roots(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::removed: pub fn removed_roots(st: &State) -> Vec<Key>
 crate::removed: pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::service: #[derive(Clone, Debug)] pub struct State
