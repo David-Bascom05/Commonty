@@ -20,6 +20,8 @@ To start from ready-made lines, such as a week plan or meeting notes, type `/tem
 
 To make new pages from one of yours, open that page's menu and choose **Use as a template**. Every empty page then offers it below the title. The template itself has a button, **New page from it**.
 
+To have the same lines in several places, type `/synced`, press Enter and write them there. Click **Synced block** above them, choose **Copy and sync**, and paste in any page of the same space. What you change in one place changes in all of them. **Unsync** makes the lines at that place ordinary lines again.
+
 To show where a page stands, type `/breadcrumb` and press Enter. The line names the pages it is in, and each name opens its page.
 
 ## Choose several lines

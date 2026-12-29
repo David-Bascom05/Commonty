@@ -130,6 +130,16 @@ mod tests {
             let b = &lines[0];
             assert_eq!((&b["type"], &b["width"], &b["align"], &b["caption"], &b["alt"]), (&json!("file"), &json!(40), &json!("center"), &json!("The sea"), &json!("Waves")));
             assert_eq!((&l["cover"]["y"], &l["font"], &l["small"], &l["wide"], &l["lock"]), (&json!(30), &json!("serif"), &json!(true), &json!(true), &json!(true)));
+            // synced still, with what was written there before the words; the comment answered there is on its words
+            let page = |t: &Value, title: &str| t["tree"].as_array().unwrap().iter().find(|n| n["title"] == title).unwrap()["id"].clone();
+            let (rules, shows) = (page(&t, "Rules"), page(&t, "Shows"));
+            let lines = |p: &mut Pages, page: &Value| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().clone();
+            let (of, at) = (lines(&mut p, &rules), lines(&mut p, &shows));
+            assert_eq!((&of[0]["type"], &of[1]["text"], &of[1]["depth"]), (&json!("synced"), &json!("So: Be kind always"), &json!(1)));
+            assert_eq!((&at[0]["type"], &at[0]["synced"]), (&json!("synced"), &json!(format!("{}/{}", rules.as_str().unwrap(), of[0]["id"].as_str().unwrap()))));
+            assert!(at.iter().any(|b| b["text"] == "theirs too"), "{at:?}");
+            let c = p.handle(&json!({ "do": "comment_list", "page": rules })).unwrap()["threads"][0].clone();
+            assert_eq!((&c["words"], &c["at"], &c["block"], c["replies"].as_array().unwrap().len()), (&json!("kind"), &json!([7, 11]), &of[1]["id"], 2), "{c}");
         }
     }
 
@@ -147,6 +157,13 @@ mod tests {
         for (k, v) in [("font", "serif"), ("small", "1"), ("wide", "1"), ("lock", "1")] { set(&mut p, &home, k, v); }
         set(&mut p, &home, "cover", &json!({ "file": file_path(&home, "sea.jpg").unwrap(), "y": 30 }).to_string());
         p.handle(&json!({ "do": "star", "page": home })).unwrap();
+        // lines that stand in two pages, and a comment on words of one
+        let (rules, b) = first(&mut p);
+        edit(&mut p, &rules, json!([{ "do": "set_title", "title": "Rules" }, { "do": "set_prop", "block": b, "key": "synced", "value": "" }, { "do": "add_block", "after": b, "new": "r", "type": "text" },
+            { "do": "set_text", "block": "r", "text": "Be kind always" }, { "do": "set_prop", "block": "r", "key": "depth", "value": 1 }]));
+        p.handle(&json!({ "do": "comment_add", "page": rules, "block": "r", "from": 3, "to": 7, "text": "Or calm?" })).unwrap();
+        let (shows, l) = first(&mut p);
+        edit(&mut p, &shows, json!([{ "do": "set_title", "title": "Shows" }, { "do": "set_prop", "block": l, "key": "synced", "value": format!("{rules}/{b}") }]));
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("LOOKS").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
