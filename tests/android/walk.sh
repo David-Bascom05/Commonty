@@ -2,20 +2,17 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local> <phone.sh>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local> <emulator.sh> <phone.sh>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
 distributor=$3 workers=$4 pushmjs=$5 notemjs=$6
 mailworker=$workers/mail
-export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
-export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
-mkdir -p "$ANDROID_AVD_HOME/walk.avd"
-adb=$sdk/platform-tools/adb
-pkg=org.commonty.app
-
-. "${10}" # phone.sh: the emulator started, the app installed
+# shellcheck disable=SC1090
+. "${10}"
+# shellcheck disable=SC1090
+. "${11}" # phone.sh: the emulator started, the app installed
 
 # Started as a person starts it: the app shows its sign-in screen, from the
 # real device's status. The screen's text, through the accessibility tree

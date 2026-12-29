@@ -32,23 +32,41 @@ impl Resolver for PublicOnly {
 
 pub struct Web;
 
+// no proxy, no redirect, no cookies, public addresses only
+fn agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .user_agent("Mozilla/5.0 (compatible; Commonty)")
+        .build();
+    ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default())
+}
+
 impl Fetch for Web {
     fn get(&self, url: &str, max: usize) -> Result<Fetched, String> {
-        let config = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .https_only(true)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .user_agent("Mozilla/5.0 (compatible; Commonty)")
-            .build();
-        let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default());
-        let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
+        let mut resp = agent().get(url).call().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
         // one byte over the limit shows it was too big
         let body = if status == 200 { resp.body_mut().with_config().limit(max as u64 + 1).read_to_vec().map_err(|e| e.to_string())? } else { Vec::new() };
         Ok(Fetched { status, location, body })
+    }
+}
+
+/// The service that knows the leaked passwords, given five characters of a
+/// hash (core leaks.rs). Its answer is padded, so that its length says nothing
+/// to whoever watches the line
+pub fn leaks_with(prefix: &str) -> Result<String, String> {
+    if prefix.len() != 5 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("five characters of a hash, no more".into());
+    }
+    let mut resp = agent().get(format!("https://api.pwnedpasswords.com/range/{prefix}")).header("Add-Padding", "true").call().map_err(|e| e.to_string())?;
+    match resp.status().as_u16() {
+        200 => resp.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string()),
+        other => Err(format!("the service answered {other}")),
     }
 }
 

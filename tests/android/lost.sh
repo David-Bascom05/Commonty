@@ -8,11 +8,11 @@ set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
 at=$3
-export HOME=$at/phone ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
-export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
-mkdir -p "$ANDROID_AVD_HOME/walk.avd"
-adb=$sdk/platform-tools/adb
-pkg=org.commonty.app
+# the emulator's own folder, beside the fleet's
+export TMPDIR=$at/phone
+mkdir -p "$TMPDIR"
+# shellcheck source=tests/android/emulator.sh
+. "$(dirname "$0")/emulator.sh"
 # shellcheck source=tests/android/phone.sh
 . "$(dirname "$0")/phone.sh"
 

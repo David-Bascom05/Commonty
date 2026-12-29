@@ -17,7 +17,8 @@ if (!globalThis.commonty?.box) {
   // over it. So: nothing did (else ours goes up again, and has its moment to be
   // seen anew), the page has not faded, clipped or turned it, and what is under
   // five points of it is it. What is in a shadow root is not told of when it goes
-  // up again: over ours, it counts as covering it
+  // up again: over ours, it counts as covering it. Only in the window's own page:
+  // a frame cannot tell what lies over itself, and has its menu drawn there
   const TOP = ":popover-open, :modal, :fullscreen";
   const inside = (e) => e.shadowRoot ?? e.openOrClosedShadowRoot ?? null;
   const tops = (root = document, deep = false, all = []) => {
