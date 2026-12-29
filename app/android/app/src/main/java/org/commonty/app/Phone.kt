@@ -17,7 +17,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
