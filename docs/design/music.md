@@ -753,8 +753,8 @@ As Movies' TMDB, from the device only:
   on the episode's own page. Home has "New episodes": up to three of each
   podcast followed, none older than 30 days or heard to its end. It is drawn
   from what the device kept, sealed; a feed is asked behind it when that is
-  three hours old, and one that does not answer at the next visit
-  (`podcast_news.rs`).
+  three hours old, and one that does not answer at a visit ten minutes
+  later (`podcast_news.rs`).
 - **Free catalogues.** Jamendo (stream only, credit and link per track;
   the client id handed by the users Worker), the Internet Archive with the
   Live Music Archive (search and metadata, honouring stream-only files),

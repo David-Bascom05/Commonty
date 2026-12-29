@@ -1,8 +1,8 @@
 //! New episodes of the podcasts a person follows, for Home
 //! (docs/design/music.md, Podcasts): drawn from what the last look left on the
 //! device, sealed, and each feed asked behind it when that is some hours old.
-//! A feed that does not answer keeps what it had and is asked at the next
-//! visit; nothing says so on the page. A box never learns what is followed.
+//! A feed that does not answer keeps what it had and is asked at a visit ten
+//! minutes later; nothing says so on the page. A box never learns what is followed.
 use crate::catalogue::shelf::Shelf;
 use crate::music_podcast::{read, Feeds};
 use commonty_music_core::podcast::newest_first;
@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 
 /// A feed is asked again when what is here is this old.
 const OLD: u64 = 3 * 3600;
+/// One that did not answer, or that is being asked, is left alone this long.
+const AGAIN: u64 = 600;
 /// What counts as new, and how much of it Home shows.
 const NEW: i64 = 30 * 24 * 3600;
 const MOST_OF_ONE: usize = 3;
@@ -37,13 +39,15 @@ pub(crate) fn home(shelf: &Shelf, followed: &[Followed], now: u64) -> (Vec<Value
         .flat_map(|(s, played)| s.episodes.iter().map(move |e| (s, e, played.get(&e.id))).filter(|(_, e, p)| now as i64 - e.published < NEW && !p.is_some_and(|p| p.done)).take(MOST_OF_ONE)).collect();
     all.sort_by_key(|(_, e, _)| std::cmp::Reverse(e.published));
     let row = all.into_iter().take(MOST).map(|(s, e, p)| json!({ "feed": s.feed, "show": s.title, "image": s.image, "id": e.id, "title": e.title, "published": e.published, "seconds": e.seconds, "ms": p.map(|p| p.ms) })).collect();
-    (row, followed.iter().any(|(feed, _)| is_old(&seen, feed, now)))
+    (row, followed.iter().any(|(feed, _)| is_old(&seen, feed, now) && !shelf.feed_asked(feed, now, AGAIN)))
 }
 
 /// Each feed that is old asked for, one after the other; `told` after one that has something else than before.
 pub(crate) fn refresh(shelf: &Shelf, feeds: &dyn Feeds, followed: &[String], now: u64, still: &dyn Fn() -> bool, told: &dyn Fn()) {
     for feed in followed.iter().filter(|f| is_old(&shelf.podcasts(), f, now)) {
         if !still() { return; }
+        // the page drawn anew for one feed's news begins no second round for the others
+        if !shelf.ask_feed(feed, now, AGAIN) { continue; }
         let Ok(mut show) = read(feeds, feed) else { continue };
         if !still() { return; }
         newest_first(&mut show);
@@ -87,8 +91,13 @@ mod tests {
         assert_eq!(titles(&home(&shelf, &heard(&[]), T).0), ["b1", "a1", "a2", "a3"], "three of one podcast, the newest first");
         assert_eq!(titles(&home(&shelf, &heard(&["a1", "a2"]), T).0), ["b1", "a2", "a3", "a4"], "heard to its end: not there; begun: there");
         assert_eq!(titles(&home(&shelf, &heard(&[])[1..], T).0), ["b1"], "not followed any more");
-        // within the hours only the one that did not answer is asked; then all, and it is told only what is new
+        // the page drawn again at once asks nobody, not even the one that did not answer
+        assert!(!home(&shelf, &heard(&[]), T + 60).1);
         look(&t, T + 60);
+        assert_eq!(t.asked.borrow().len(), 3);
+        // within the hours only that one is asked; then all, and it is told only what is new
+        assert!(home(&shelf, &heard(&[]), T + AGAIN).1);
+        look(&t, T + AGAIN);
         assert_eq!((t.asked.borrow().len(), told.get()), (4, 2));
         t.feeds.insert("a".into(), feed("a", &[("a0", 10, "Jun")]));
         look(&t, T + OLD + 1);
