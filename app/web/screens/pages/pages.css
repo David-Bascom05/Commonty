@@ -421,6 +421,8 @@
   .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .dbx,
   .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .fsave { opacity: 0; }
 }
+.pages-screen .filecard:has(> .funstored) { flex-wrap: wrap; }
+.pages-screen .filecard > .funstored { flex: 1 0 100%; margin: 0; padding: 4px 8px; border-radius: var(--r-sm); background: var(--warn-bg); font-size: var(--t-sm); color: var(--warn-ink); }
 .pages-screen .fcard .fmore { flex: none; font-size: var(--t-xs); color: var(--ink-3); }
 .pages-screen .fpick,
 .pages-pop .fpick { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
