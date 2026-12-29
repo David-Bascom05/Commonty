@@ -121,6 +121,7 @@ crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_play
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
 crate::android: pub fn app_settings() -> Result<(), String>
 crate::android: pub fn background_test()
+crate::android: pub fn battery() -> Option<u8>
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>

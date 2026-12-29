@@ -15,7 +15,7 @@ use commonty_translate::standin::Plan;
 use commonty_translate::{Engine, Error};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 struct Phone {
     memory: u64,
     patience: Option<Duration>,
+    battery: AtomicU8,
     short: AtomicBool,
     metered: AtomicBool,
     refuse: AtomicBool,
@@ -60,6 +61,9 @@ struct Phone {
 struct Shared(Arc<Phone>);
 
 impl Host for Shared {
+    fn battery(&self) -> Option<u8> {
+        Some(self.0.battery.load(Ordering::SeqCst)).filter(|left| *left > 0)
+    }
     fn patience(&self) -> Duration {
         self.0.patience.unwrap_or(Duration::from_secs(300))
     }
@@ -1309,4 +1313,34 @@ fn a_lock_wipes_what_is_typed_into_a_talk_and_none_is_taken_after_it() {
     assert_eq!(t.handle(&json!({ "do": "tell", "text": "no" })).unwrap_err(), "locked");
     std::thread::sleep(Duration::from_millis(500));
     assert!(lines(&t).is_empty());
+}
+
+#[test]
+fn a_low_battery_is_said_once_in_a_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    // looked at every 200 ms, said for 400
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { patience: Some(Duration::from_secs(2)), ..phone() });
+    let said = |t: &Arc<Translate>| state(t)["battery"].clone();
+    p.battery.store(11, Ordering::SeqCst);
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    assert_eq!(said(&t), json!(null));
+    p.battery.store(10, Ordering::SeqCst);
+    // while words come, too
+    hear_until(&t, "low", || said(&t) == 10);
+    p.battery.store(5, Ordering::SeqCst);
+    hear_until(&t, "said long enough", || said(&t) == json!(null));
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "start" }));
+    for _ in 0..12 {
+        t.hear(&[0; 3840]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(said(&t), json!(null), "the same talk goes on: said already");
+    }
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "clear" }));
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "a new talk says it again", || said(&t) == 5);
+    ask(&t, json!({ "do": "stop" }));
 }

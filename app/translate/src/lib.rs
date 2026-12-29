@@ -41,6 +41,11 @@ pub trait Host: Send + Sync {
     fn short(&self) -> bool {
         false
     }
+    /// What the battery has left, in percent; None on a charger, or if the
+    /// device doesn't say
+    fn battery(&self) -> Option<u8> {
+        None
+    }
     /// On a network that counts what it carries
     fn metered(&self) -> bool;
     /// The person picks a folder, and the listed files it holds are copied
@@ -598,7 +603,17 @@ impl Translate {
     fn drain(self: &Arc<Self>, events: &Receiver<Event>, id: u64, epoch: u64, of: &Weak<Engine>) {
         let patience = self.host.patience();
         let mut heard = Instant::now();
+        let mut looked: Option<Instant> = None;
         loop {
+            if looked.is_none_or(|at| at.elapsed() >= patience / 10) {
+                looked = Some(Instant::now());
+                if let Some(left) = self.host.battery().filter(|left| *left <= LOW) {
+                    let mut talk = lock(&self.talk);
+                    if talk.id == id && talk.low.is_none() {
+                        talk.low = Some((left, Instant::now()));
+                    }
+                }
+            }
             let event = match events.recv_timeout(patience / 10) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -1020,6 +1035,8 @@ impl Translate {
             "lines": talk.since(from),
             "behind": talk.behind,
             "lost": talk.lost,
+            // for a minute, once a talk
+            "battery": talk.low.filter(|(_, at)| at.elapsed() < self.host.patience() / 5).map(|(left, _)| left),
             "error": talk.error,
             "refused": self.refused.load(Ordering::SeqCst),
             "held": self.running() && self.held.load(Ordering::SeqCst),
@@ -1126,6 +1143,10 @@ impl Translate {
 /// The most characters typed into a talk at once: a sentence or two, or an
 /// address, for the talk's own translations wait meanwhile
 const TOLD: usize = 500;
+
+/// Percent of the battery at which a talk says so: about half an hour of it
+/// (docs/design/translator-app.md, A traveller's day)
+const LOW: u8 = 10;
 
 /// The most characters of a phrase said aloud
 const PHRASE: usize = 200;
