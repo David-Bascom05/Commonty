@@ -237,6 +237,12 @@ fn a_page_of_ones_own_is_shared_with_a_person_and_taken_back() { two(|Two { ann,
 
     let has = ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
     assert_eq!(has["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["rung"].as_str().unwrap())).collect::<Vec<_>>(), [("ann", "owner"), ("ravi", "write")]);
+    // whose a device is, by its number in a comment and in the page's history; nobody else's is said
+    let hers = ann.pages(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["replies"][0]["device"].clone();
+    let peer = ann.pages(&json!({ "do": "history", "page": page })).unwrap()["versions"][0]["peer"].clone();
+    let who = ravi.pages(&json!({ "do": "writers", "page": page, "devices": [hers, "00aa00aa00aa00aa"], "peers": [peer, 7] })).unwrap();
+    let she = json!({ "name": "ann", "me": false });
+    assert_eq!(who, json!({ "devices": { hers.as_str().unwrap(): she }, "peers": { peer.to_string(): she } }));
     // still hers, whole, once, under Shared, and nothing of it among the deleted ones
     let hers = tree(ann);
     assert_eq!(hers.iter().filter(|n| n["id"] == *page).map(|n| n["section"].as_str().unwrap()).collect::<Vec<_>>(), ["shared"]);

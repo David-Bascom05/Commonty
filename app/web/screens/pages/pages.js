@@ -51,6 +51,7 @@ import { address } from "../../shared/editor/marks.js";
 import { shapeOf, showing, showsHere } from "./live.js";
 import { liveFrame } from "../../shared/live.js";
 import { picker } from "./move.js";
+import { writers } from "./writers.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
@@ -102,7 +103,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); toShare.forget(); forgetSigns();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); who.forget(); toShare.forget(); forgetSigns();
   tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -1458,7 +1459,7 @@ async function historyBar(page) {
   if (past?.panel.isConnected) { past.shut(); return; }
   document.querySelector(".cpanel")?.remove();
   const { history } = await import("./past.js");
-  past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
+  past = history(page, { ask, fail, live, who, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
     table: tree.find((n) => n.id === page)?.kind === "database",
     put: (words, undo) => { go("pages", { page }); toast(words, "", undo ? () => undo().then(() => go("pages", { page }), fail) : () => turnBack("undo")); } });
   document.querySelector(".pages-screen").append(past.panel);
@@ -1532,7 +1533,7 @@ async function pastTable(b) {
 // the page's comments (comments.js), in a panel beside it: `block`, for one line; `at`, for
 // words of it
 let talk = null;
-const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
+const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush, who })));
 async function commentsPanel(block = null, at = null) {
   past?.shut();
   shutBeside(false);
@@ -2131,6 +2132,7 @@ async function linesUnder(b, all, mirror, at = -1, own = false) {
 
 // ---- people (people.js) ----
 
+const who = writers((a) => ask(a));
 const people = crowd((id) => invoke("org", { action: { do: "read", id } }));
 // the organisations and families the person is in
 const spacesOf = () => spaceList().map((s) => s.id).filter(Boolean);

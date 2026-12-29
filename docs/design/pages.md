@@ -1182,6 +1182,11 @@ For the second reader: `live.rs` (all), `shared/live.js` (all), `frame_src` and
   wherever they are by then. When those letters are gone the words are looked
   for, in their line and then in the page, and count only where they stand once;
   else the thread is the line's. An older app shows it at the line and keeps `on`.
+- Who wrote a comment, and who made a change in the history, is said by name: the
+  device it came from is looked up in the names log, only where it is another's, and
+  nothing is stored. With no answer from the users service it says "Someone else". A
+  comment's device is what the comment itself says, so the name is worth what the
+  people who can edit the page are; the history's comes from the change's own number.
 - Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
   the owner of a page can delete any comment on it. In a space nobody but the
   writer can. A thread whose last comment is deleted is shown no more.
@@ -1524,7 +1529,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 180 are the same, 48 differ, 69 are missing. A pull request that closes
+297 lines: 187 are the same, 48 differ, 62 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1779,10 +1784,10 @@ then the rest from the top.
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
 | Edit and delete | same |  |
-| Filter: open, resolved, a person | differs | not by a person |
+| Filter: open, resolved, a person | same |  |
 | Reactions | missing |  |
 | Mention in a comment | missing |  |
-| Name and picture of who wrote it | missing |  |
+| Name and picture of who wrote it | differs | the name and its first letter, no picture |
 | On a property of a row | missing |  |
 
 ### History
@@ -1792,7 +1797,7 @@ then the rest from the top.
 | Bar with the times, the page as it was | same |  |
 | What changed is marked | same |  |
 | Restore, copy out of it | same |  |
-| Who made each change | missing |  |
+| Who made each change | same |  |
 | Name a version | missing |  |
 | Database put back with its rows | missing |  |
 

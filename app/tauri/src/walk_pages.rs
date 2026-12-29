@@ -161,6 +161,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        "walk_comment" => {
+            let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
+            return p.commented_elsewhere(page.as_str().ok_or("no page")?, [9; 32], action["text"].as_str().unwrap_or_default()).map(|_| json!({}));
+        }
         "walk_at_once" => {
             let of = |k: &str| action[k].as_str().unwrap_or_default();
             return p.written_at_once(of("page"), of("row"), of("prop"), &action["here"], [9; 32], &action["there"]).map(|_| json!({}));
@@ -223,6 +227,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         "walk_unread" => { *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) = action["waits"].clone(); return Ok(Value::Null); }
         "share" | "share_ready" if !UNREAD.lock().unwrap_or_else(|e| e.into_inner()).is_null() => return Ok(json!({ "waits": *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) })),
         "share_ready" => return Ok(json!({ "waits": null })),
+        // every other device is ravi's
+        "writers" => {
+            let of = |k: &str| action[k].as_array().into_iter().flatten().map(|x| (x.as_str().map_or_else(|| x.to_string(), String::from), json!({ "name": "ravi", "me": false }))).collect::<serde_json::Map<_, _>>();
+            return Ok(json!({ "devices": of("devices"), "peers": of("peers") }));
+        }
         "people" | "share" | "unshare" => {
             let page = id(&json!({ "id": action["page"] }));
             let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
