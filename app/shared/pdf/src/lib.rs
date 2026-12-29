@@ -653,6 +653,11 @@ impl Viewer {
         Viewer::of(new, cancel)
     }
 
+    /// It with `text` as a watermark on every page
+    pub fn watermarked(&self, text: &str, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        Ok(self.run(Runs::Watermark, &json!({ "text": text }), cancel)?.document().data().to_vec())
+    }
+
     /// Whether its pages can be numbered, told before any of several PDFs is: how many it has
     pub fn numberable(&self, cancel: &Cancel) -> Result<usize, Failure> {
         if self.damaged(cancel).1 {
