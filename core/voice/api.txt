@@ -383,6 +383,10 @@ crate::rewrite: pub fn asked(text: &str, command: Command) -> Option<(String, St
 crate::rewrite: pub fn command(said: &str) -> Option<Command>
 crate::rewrite: pub fn most(text: &str) -> usize
 crate::rewrite: pub fn shown(text: &str, answer: &str, command: Command) -> Result<String, Refused>
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: No
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Send
+crate::select: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Show
 crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread
 crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: Failed(String)
 crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: Nothing
@@ -391,7 +395,7 @@ crate::select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Unread :: TooLong
 crate::select: impl std::error::Error for Unread
 crate::select: impl std::fmt::Display for Unread
 crate::select: pub const MOST: usize
-crate::select: pub fn allowed(account: &Account, app: Option<&str>) -> bool
+crate::select: pub fn allowed(account: &Account, app: Option<&str>) -> May
 crate::select: pub fn text(read: String) -> Result<String, Unread>
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State
 crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Finishing
