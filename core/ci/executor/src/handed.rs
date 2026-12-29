@@ -12,9 +12,12 @@ use std::{
 
 type Id = [u8; 20];
 
-/// The most files a job is handed, and the longest path of one
+/// The most files and folders a job is handed, together, and how deep they lie
 const MOST_FILES: usize = 100_000;
+const MOST_DEEP: usize = 64;
+/// The longest path of one, and of the names kept in memory together
 const MOST_PATH: u64 = 4096;
+const MOST_NAMES: usize = 32 << 20;
 /// A line of a bundle's own list of refs
 const MOST_LINE: u64 = 64 << 10;
 /// What one block of a stored (not packed) stream holds
@@ -82,6 +85,9 @@ fn each(archive: &mut dyn Read, file: Take) -> Result<(), String> {
             && parts[0] != FOLDER.as_bytes()
             && parts.iter().all(|p| p != b".." && !p.eq_ignore_ascii_case(b".git") && !p.contains(&0));
         if plain && entry.header().entry_type().is_file() {
+            if parts.len() > MOST_DEEP {
+                return Err(format!("a file lies more than {MOST_DEEP} folders deep"));
+            }
             let size = entry.size();
             file(n, parts, size, &mut entry)?;
         }
@@ -101,41 +107,61 @@ fn pour(from: &mut dyn Read, size: u64, mut to: impl FnMut(&[u8]) -> Result<(), 
     Ok(())
 }
 
-fn put(folder: &mut BTreeMap<Vec<u8>, Node>, mut parts: Vec<Vec<u8>>, file: File) {
+/// What is kept in memory of the archives, counted as it is read
+#[derive(Default)]
+struct Kept {
+    files: usize,
+    names: usize,
+}
+impl Kept {
+    fn one(&mut self, name: &[u8]) -> Result<(), String> {
+        self.files += 1;
+        self.names += name.len();
+        if self.files > MOST_FILES {
+            return Err(format!("the run's jobs uploaded more than {MOST_FILES} files and folders"));
+        }
+        match self.names > MOST_NAMES {
+            true => Err("the names of the files the run's jobs uploaded are too long together".into()),
+            false => Ok(()),
+        }
+    }
+}
+
+fn put(folder: &mut BTreeMap<Vec<u8>, Node>, mut parts: Vec<Vec<u8>>, file: File, kept: &mut Kept) -> Result<(), String> {
     let last = parts.pop().unwrap_or_default();
+    kept.one(&last)?;
     let mut at = folder;
     for p in parts {
+        if !at.contains_key(&p) {
+            kept.one(&p)?;
+        }
         let next = at.entry(p).or_insert_with(|| Node::Folder(BTreeMap::new()));
         // a file where a later job has a folder makes way, as the other way
         // round
         if matches!(next, Node::File(_)) {
             *next = Node::Folder(BTreeMap::new());
         }
-        let Node::Folder(inner) = next else { return };
+        let Node::Folder(inner) = next else { return Ok(()) };
         at = inner;
     }
     at.insert(last, Node::File(file));
+    Ok(())
 }
 
 impl Handed {
     /// What `archives` archives hold together; of two files with one path
     /// the later. None when no job uploaded anything
     pub fn look(archives: usize, open: Open) -> Result<Option<Handed>, String> {
-        let (mut root, mut count) = (BTreeMap::new(), 0);
+        let (mut root, mut kept) = (BTreeMap::new(), Kept::default());
         for a in 0..archives {
             open(a, &mut |r| {
                 each(r, &mut |n, parts, size, from| {
-                    count += 1;
-                    if count > MOST_FILES {
-                        return Err(format!("the run's jobs uploaded more than {MOST_FILES} files"));
-                    }
                     let mut hash = begin("blob", size);
                     pour(from, size, |b| {
                         hash.update(b);
                         Ok(())
                     })?;
-                    put(&mut root, parts, File { at: (a, n), id: hash.finalize().into(), size });
-                    Ok(())
+                    put(&mut root, parts, File { at: (a, n), id: hash.finalize().into(), size }, &mut kept)
                 })
             })?;
         }
@@ -408,5 +434,59 @@ mod tests {
         assert!(handed.join(&b"# v3 git bundle\n@object-format=sha256\n\n"[..], &mut Vec::new(), &open).is_err());
         let none = |_: usize, read: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>| read(&mut &archive(&[(".commonty-report/report.json", b"{}")])[..]);
         assert!(Handed::look(1, &none).unwrap().is_none());
+    }
+    // files without a byte, each with folders of its own: it is refused as it
+    // is read, long before its end
+    fn refused(path: impl Fn(usize) -> String) -> (String, usize) {
+        struct Made<'a>(&'a dyn Fn(usize) -> String, Vec<u8>, usize);
+        impl Read for Made<'_> {
+            fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+                if self.1.is_empty() {
+                    assert!(self.2 < 200_000, "it is read to its end");
+                    let path = (self.0)(self.2);
+                    self.1 = archive(&[(&path, b"")]);
+                    self.1.truncate(self.1.len() - 1024);
+                    self.2 += 1;
+                }
+                let n = to.len().min(self.1.len());
+                to[..n].copy_from_slice(&self.1[..n]);
+                self.1.drain(..n);
+                Ok(n)
+            }
+        }
+        let read = std::cell::Cell::new(0);
+        let e = Handed::look(1, &|_, take| {
+            let mut made = Made(&path, vec![], 0);
+            let r = take(&mut made);
+            read.set(made.2);
+            r
+        });
+        (e.err().unwrap(), read.get())
+    }
+
+    #[test]
+    fn folders_count_as_files_do() {
+        let (e, files) = refused(|i| format!("a/{i}/{}x", "d/".repeat(48)));
+        assert!(e.contains("files and folders"), "{e}");
+        assert!((1_900..2_100).contains(&files), "{files}");
+        // files alone, right in one folder
+        let (e, files) = refused(|i| format!("a/{i}"));
+        assert!(e.contains("files and folders") && files == MOST_FILES, "{e} {files}");
+    }
+
+    #[test]
+    fn a_file_too_deep_is_refused() {
+        let at = |deep: usize| archive(&[(&format!("a/{}x", "d/".repeat(deep - 2)), b"")]);
+        let look = |a: Vec<u8>| Handed::look(1, &|_, take| take(&mut &a[..]));
+        assert!(look(at(MOST_DEEP)).unwrap().is_some());
+        assert!(look(at(MOST_DEEP + 1)).err().unwrap().contains("deep"));
+        // as many as one path can have
+        assert!(look(at(2_000)).err().unwrap().contains("deep"));
+    }
+
+    #[test]
+    fn long_names_are_bounded_together() {
+        let (e, files) = refused(|i| format!("a/{i}{}", "n".repeat(4_000)));
+        assert!(e.contains("names") && files < 10_000, "{e} {files}");
     }
 }

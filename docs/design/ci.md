@@ -868,8 +868,9 @@ artifacts as a stream, adds their files to the pack in the source's bundle and
 seals that for the job, so a private run's files are on no disk of the box in
 the clear. A job that needs others gets what every job that ended before it
 uploaded, the last attempt of each; of two files with one path the later one's.
-An upload that was changed since, more than 100,000 files, or more than the
-job's disk has room for ends the job, saying so. Another member's box hands on
+An upload that was changed since, more than 100,000 files and folders
+together, one more than 64 deep, or more than the job's disk has room for ends
+the job, saying so. Another member's box hands on
 a public run's artifacts too, as they never leave it.
 
 A run also shows `summary.md` beside its log and artifacts: the log's
