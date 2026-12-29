@@ -4739,7 +4739,7 @@ fn what_a_new_log_sent_outlasts_its_folder_put_back() {
         let mut sent = false;
         let acted = {
             let act = || {
-                let mut was = c.take().unwrap();
+                let was = c.take().unwrap();
                 sent = was.syncer().unwrap().sync_at(&boxes, days(400)).is_ok();
                 drop(was);
                 fs::remove_dir_all(&at).unwrap();
