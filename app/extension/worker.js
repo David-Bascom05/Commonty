@@ -489,7 +489,9 @@ function keep(p, token) {
     else if (m.do === "unlock" || m.do === "again") look(true);
     else if (m.do === "open") ask({ do: "passwords.open" }, true);
     else if (m.do === "keep") {
-      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null }, true);
+      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null,
+        // one the app named: an app from before does not know the word
+        ...(s.first.ok?.folders?.some((f) => f.id === m.folder) && { folder: m.folder }) }, true);
       if (v.error) return say(v);
       forget(tab);
       if (s.port === p) p.postMessage({ done: true });

@@ -383,8 +383,11 @@ test("a new login is saved, after a press", async () => {
   assert.deepEqual(kept(), [], "nothing is saved before the press");
   await shot(p, "save", 200);
   await m.locator("input").first().fill("Library, Dee");
+  assert.deepEqual(await m.locator("select option").allTextContents(), ["None", "Family", "House"]);
+  await m.locator("select").selectOption({ label: "House" });
   await m.locator(".go").click();
-  await until(() => kept().length);
+  await until(() => kept().length && seen.some((l) => l.startsWith("in folder")));
+  assert.ok(seen.includes('in folder "f2"'), "in the folder picked");
   assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "Library, Dee" None');
   await until(() => !barOf(p), "the question gone");
   // known now: not asked about again
@@ -407,6 +410,7 @@ test("a changed password, in two steps, and Not now", async () => {
   await p.goto("https://library.test/script"); await wait(300);
   await type(p, "eve", "made-up-eve"); await p.click("#b");
   const n = await barUp(p);
+  assert.equal(await n.locator("select").inputValue(), "", "in none unless one is picked");
   await n.locator(".quiet", { hasText: "Not now" }).click();
   await until(() => !barOf(p));
   await p.reload(); await noBar(p);

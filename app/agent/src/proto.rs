@@ -561,6 +561,9 @@ pub enum Request {
         name: String,
         #[serde(default)]
         id: Option<String>,
+        /// a new one's folder, of those the app named
+        #[serde(default)]
+        folder: Option<String>,
     },
     /// the app's window brought up at Passwords
     #[serde(rename = "passwords.open")]
@@ -1436,13 +1439,16 @@ impl Request {
                 site(origin)?;
                 typed(user, password)
             }
-            PasswordsKeep { origin, user, password, name, id } => {
+            PasswordsKeep { origin, user, password, name, id, folder } => {
                 site(origin)?;
                 typed(user, password)?;
                 if name.len() > 1000 || name.chars().any(|c| hidden(c) || c.is_control()) {
                     return Err("not a login's title".into());
                 }
-                id.as_deref().map_or(Ok(()), login_id)
+                if id.is_some() && folder.is_some() {
+                    return Err("only a new login is put into a folder".into());
+                }
+                [id, folder].into_iter().flatten().try_for_each(|i| login_id(i))
             }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")

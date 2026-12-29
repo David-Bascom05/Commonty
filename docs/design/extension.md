@@ -276,6 +276,9 @@ In `app/extension/`:
 - **Sent** (`sent.js`; the same frames): reads the user name and password as
   a person sends them, never while they are typed, and gives them to the
   worker.
+- **The question to save** has the names of the person's own folders for a new
+  login, so that one can be picked. The site's page never has them; the
+  browser's extension does, and so would a program that poses as the browser.
 - **Worker** (background): the one part that speaks to the app; adds the site
   as the browser knows it. Ends when idle.
 - **Menu, save question, popup, options, first start**: the extension's own

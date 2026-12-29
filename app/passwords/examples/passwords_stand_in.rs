@@ -63,7 +63,7 @@ impl Backend for StandIn {
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
-            Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            Request::PasswordsKeep { origin, user, password, name, id, folder } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id, "folder": folder }),
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
             Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
             Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
@@ -223,7 +223,11 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => {
                     println!("compared");
-                    Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default()))
+                    let mut v = fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
+                    if v["state"] == "new" {
+                        v["folders"] = json!([{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }]);
+                    }
+                    Ok(v)
                 }
             },
             Some("keep") => {
@@ -236,6 +240,8 @@ impl StandIn {
                     None => {
                         let mut r = fit::fresh(&page, a["name"].as_str().unwrap_or_default(), user, password);
                         r["id"] = format!("new{}", items.len()).into();
+                        r["folderId"] = a["folder"].clone();
+                        println!("in folder {}", a["folder"]);
                         items.push(r);
                     }
                 }
