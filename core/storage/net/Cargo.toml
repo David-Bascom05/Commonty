@@ -21,6 +21,8 @@ commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts = { path = "../../accounts/client" }
 # guests' passes at the relay (src/relay_gate.rs)
 commonty-accounts-guests = { path = "../../accounts/guests" }
+# TVs' passes (src/tv.rs)
+commonty-accounts-limited = { path = "../../accounts/limited" }
 # the one transport between boxes and devices (docs/design/transport.md)
 commonty-transport = { path = "../../transport", features = ["relay"] }
 # the live change feed (docs/design/feed.md)

@@ -46,6 +46,10 @@ STILL = {
 # once (2026-12-23); one that turns out to matter moves up. The two together
 # may not grow
 HARMLESS = {
+    # what the kernel says of its disks, in files of /sys and /proc. One that
+    # is not read leaves a filesystem unfrozen or a container closed, and then
+    # any write there undoes the still point
+    "core/backup/src/running.rs": 3,
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
     # whether this device's copy of a bundle opens (#645): a copy that cannot
@@ -54,6 +58,8 @@ HARMLESS = {
     "core/storage/net/src/bin/commonty-storage-box.rs": 2,
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,
+    # what the kernel says of threads (/proc) and of the battery (/sys)
+    "core/voice/src/power.rs": 2,
     "app/agent/src/peer.rs": 5,
     "app/agent/src/server.rs": 1,
     "app/computers/src/computers.rs": 2,
@@ -85,7 +91,7 @@ HARMLESS = {
     "core/ci/executor/src/adapter.rs": 4,
     "core/ci/executor/src/disks.rs": 3,
     "core/ci/executor/src/engine.rs": 1,
-    "core/ci/executor/src/host.rs": 2,
+    "core/ci/executor/src/host.rs": 1,
     "core/cli/src/install/ticket.rs": 1,
     "core/cli/src/releases/publish.rs": 1,
     "core/cli/src/shared/rollout.rs": 1,

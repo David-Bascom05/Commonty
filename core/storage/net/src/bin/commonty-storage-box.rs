@@ -296,11 +296,16 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone()).sharing_daemon(&peer_cache, &throttle);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
+                    .with_time_scale(cfg.time_scale)
                     .with_removed(repairer.removed.clone())
                     .with_listed(listed.clone())
                     .on_disk(d);
                 let s = match dcfg.shared_gate(key.verifying_key().to_bytes())? {
                     Some(gate) => s.with_shared(Arc::new(gate)),
+                    None => s,
+                };
+                let s = match dcfg.tv_gate()? {
+                    Some(gate) => s.with_tvs(Arc::new(gate)),
                     None => s,
                 };
                 // chains only at the root the users log holds, when the box reads it

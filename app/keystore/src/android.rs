@@ -12,6 +12,8 @@ use zeroize::Zeroizing;
 // a key's rules cannot change once made: the key that needs the person has
 // its own name (the one before it, "commonty-app-device", did not)
 const ALIAS: &str = "commonty-app-device-auth";
+// a TV's (`for_tv`): it works with no person there, as a TV has no screen lock
+const TV_ALIAS: &str = "commonty-app-tv";
 const PROVIDER: &str = "AndroidKeyStore";
 const TRANSFORM: &str = "AES/GCM/NoPadding";
 // Cipher.ENCRYPT_MODE, Cipher.DECRYPT_MODE; KeyProperties.PURPOSE_ENCRYPT | PURPOSE_DECRYPT
@@ -29,6 +31,8 @@ const ENDED: &str =
 
 pub struct AndroidStore {
     dir: PathBuf,
+    /// the key works only after the person proved it is them
+    person: bool,
 }
 
 // what a person reads; what happened goes to the log (`thrown_as`)
@@ -142,11 +146,6 @@ fn strings<'a>(env: &mut JNIEnv<'a>, items: &[&str]) -> jni::errors::Result<JObj
     Ok(array.into())
 }
 
-/// The app's AES key, made the first time
-fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
-    key_named(env, ALIAS, true)
-}
-
 /// The keystore's AES key `alias`, made the first time; with `person`, one
 /// that works only after they proved it is them
 fn key_named<'a>(env: &mut JNIEnv<'a>, alias: &str, person: bool) -> jni::errors::Result<JObject<'a>> {
@@ -165,7 +164,8 @@ fn key_named<'a>(env: &mut JNIEnv<'a>, alias: &str, person: bool) -> jni::errors
         "(Ljava/security/KeyStore$LoadStoreParameter;)V",
         &[JValue::Object(&JObject::null())],
     )?;
-    let alias = env.new_string(alias)?;
+    let name = alias;
+    let alias = env.new_string(name)?;
     let found = env
         .call_method(
             &store,
@@ -230,7 +230,7 @@ fn key_named<'a>(env: &mut JNIEnv<'a>, alias: &str, person: bool) -> jni::errors
     }
     match generate(env, &builder, &provider) {
         Ok(key) => {
-            eprintln!("keystore: {} made in {}", if person { "the device key's key" } else { "the network key's key" }, if strongbox { "StrongBox" } else { "the keystore, without StrongBox" });
+            eprintln!("keystore: {} made in {}", match name { ALIAS => "the device key's key", TV_ALIAS => "the TV's key", _ => "the network key's key" }, if strongbox { "StrongBox" } else { "the keystore, without StrongBox" });
             Ok(key)
         }
         Err(e) if strongbox => {
@@ -312,7 +312,7 @@ fn final_bytes(env: &mut JNIEnv, cipher: &JObject, input: &[u8]) -> jni::errors:
 /// trusted environment, or software (for the log and the phone test)
 pub fn kept_in() -> Result<String> {
     with_env(|env| {
-        let key = key(env)?;
+        let key = key_named(env, ALIAS, true)?;
         let algorithm = env.call_method(&key, "getAlgorithm", "()Ljava/lang/String;", &[])?.l()?;
         let provider = env.new_string(PROVIDER)?;
         let factory = env
@@ -350,7 +350,17 @@ pub fn kept_in() -> Result<String> {
 
 impl AndroidStore {
     pub fn new(dir: PathBuf) -> AndroidStore {
-        AndroidStore { dir }
+        AndroidStore { dir, person: true }
+    }
+
+    /// A TV's store (docs/design/tv.md, On the TV), and never a phone's: its
+    /// key stays in the TV's keystore, and works with no person there
+    pub fn for_tv(dir: PathBuf) -> AndroidStore {
+        AndroidStore { dir, person: false }
+    }
+
+    fn alias(&self) -> &'static str {
+        if self.person { ALIAS } else { TV_ALIAS }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -448,6 +458,9 @@ impl KeyStore for AndroidStore {
         false
     }
     fn ready(&self) -> Result<()> {
+        if !self.person {
+            return Ok(());
+        }
         let secure = with_env(|env| {
             let ctx = ndk_context::android_context();
             let context = unsafe { JObject::from_raw(ctx.context().cast()) };
@@ -463,14 +476,14 @@ impl KeyStore for AndroidStore {
         check_name(name)?;
         // the key needs the person: without a lock Android refuses to make it
         self.ready()?;
-        write_private(&self.path(name), &seal(secret, ALIAS, true)?)
+        write_private(&self.path(name), &seal(secret, self.alias(), self.person)?)
     }
     fn get(&self, name: &str, _pin: Option<&str>) -> Result<Option<Secret>> {
         check_name(name)?;
         let Some(bytes) = read_if_there(&self.path(name))? else {
             return Ok(None);
         };
-        let open = open_sealed(name, &bytes, ALIAS, true).map_err(|e| match e {
+        let open = open_sealed(name, &bytes, self.alias(), self.person).map_err(|e| match e {
             Error::Confirm => Error::Confirm,
             Error::Failed(why) if why == ENDED => Error::Failed(why),
             _ => Error::Refused,

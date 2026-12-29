@@ -2,7 +2,6 @@
 mod support;
 use commonty_pdf::{Cancel, Document, Page};
 use commonty_pdf_edit::{retype, typed, Refused};
-use std::process::Command;
 use support::{objects, open, stream};
 
 const FONTS: &str = "/F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>";
@@ -156,17 +155,11 @@ fn it_does_not_run_into_what_is_below() {
 fn another_program_reads_it_the_same() {
     let d = rent("", 0);
     let text = RENT.join(" ").replace("paid on", "to be paid in full on").replace("water", "water, gas");
-    let at = std::env::temp_dir().join(format!("rewrap-{}.pdf", std::process::id()));
-    std::fs::write(&at, change(&d, 0, &text).unwrap().data()).unwrap();
-    let run = |p: &str, a: &[&str]| {
-        let o = Command::new(p).args(a).output().unwrap_or_else(|e| panic!("{p}: {e}"));
-        assert!(o.status.success(), "{p}: {}", String::from_utf8_lossy(&o.stderr));
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    };
-    let path = at.to_str().unwrap();
-    run("qpdf", &["--check", path]);
-    assert_eq!(run("pdftotext", &[path, "-"]).split_whitespace().collect::<Vec<_>>().join(" "), text);
-    std::fs::remove_file(at).unwrap();
+    let new = change(&d, 0, &text).unwrap();
+    support::other(new.data(), "qpdf", &["--check", "FILE"]);
+    if let Some(read) = support::told(new.data(), "pdftotext", &["FILE", "-"]) {
+        assert_eq!(read.split_whitespace().collect::<Vec<_>>().join(" "), text);
+    }
 }
 
 #[test]

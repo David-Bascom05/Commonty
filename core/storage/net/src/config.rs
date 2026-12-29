@@ -346,6 +346,18 @@ impl BoxConfig {
             std::sync::Arc::new(commonty_accounts::transport::Http::new(url)))))
     }
 
+    /// TVs let in by the owners this box serves (tv.rs).
+    pub fn tv_gate(&self) -> Result<Option<crate::tv::TvGate>, Error> {
+        let Some(names) = &self.users_names_key else { return Ok(None) };
+        let names = unhex32(names).ok_or_else(|| Error::Refused("users_names_key is not a hex key".into()))?;
+        let owner = self.users_owner.as_deref().and_then(unhex32)
+            .ok_or_else(|| Error::Refused("TVs need users_owner".into()))?;
+        let url = self.users.as_deref().ok_or_else(|| Error::Refused("TVs need users".into()))?;
+        let users = commonty_accounts::Users::new(Box::new(commonty_accounts::transport::Http::new(url)), owner, self.admin_keys.clone());
+        users.set_names_key(Some(names));
+        Ok(Some(crate::tv::TvGate::new(std::sync::Arc::new(users))))
+    }
+
     pub fn place(&self, key: &Key) -> Place {
         place_for(key, &self.region, &self.home, &self.name)
     }

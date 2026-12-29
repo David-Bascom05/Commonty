@@ -41,6 +41,7 @@ crate::alone: pub trait Alone: Send + Sync :: fn put(&self, name: &str, secret: 
 crate::android: impl AloneInKeystore
 crate::android: impl AloneInKeystore :: pub fn new(dir: PathBuf) -> AloneInKeystore
 crate::android: impl AndroidStore
+crate::android: impl AndroidStore :: pub fn for_tv(dir: PathBuf) -> AndroidStore
 crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
 crate::android: impl KeyStore for AndroidStore
 crate::android: impl crate::Alone for AloneInKeystore
@@ -53,6 +54,7 @@ crate::file: impl FileStore :: pub fn with_cost(dir: PathBuf, kib: u32, passes: 
 crate::file: impl KeyStore for FileStore
 crate::file: pub const STRONG_KIB: u32
 crate::file: pub const STRONG_PASSES: u32
+crate::file: pub fn stretch(pin: &str, salt: &[u8], kib: u32, passes: u32) -> Result<Zeroizing<[u8; 32]>>
 crate::file: pub struct FileStore
 crate::hello: pub const NOT_SET_UP: &str
 crate::hello: pub fn available() -> bool

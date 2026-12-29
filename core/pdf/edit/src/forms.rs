@@ -3,8 +3,9 @@
 //! work out or check is not.
 use crate::append::{may_append, Clean};
 use crate::arrange::whole_tree;
-use crate::lines::{code, lines, width, PITCH, RISE};
-use crate::marks::{annotations, dressed, finish, form, helvetica, key, numbers, reals, said, text, to_view, Bounds, Out, MOST, MOST_TEXT, UPRIGHT};
+use crate::lines::{code, lines_in, Face, PITCH, RISE};
+use crate::retype::standard;
+use crate::marks::{annotations, dressed, finish, form, key, numbers, reals, said, text, to_view, Bounds, Out, MOST, MOST_TEXT, UPRIGHT};
 use crate::totals::{digits, total, worked, Digits, Total};
 use crate::Refused;
 use commonty_pdf::layers::Layers;
@@ -16,8 +17,8 @@ pub(crate) const LOCKED: i64 = 1;
 pub(crate) const NEEDED: i64 = 1 << 1;
 pub(crate) const LINES: i64 = 1 << 12;
 const PASSWORD: i64 = 1 << 13;
-const RADIO: i64 = 1 << 15;
-const PUSH: i64 = 1 << 16;
+pub(crate) const RADIO: i64 = 1 << 15;
+pub(crate) const PUSH: i64 = 1 << 16;
 pub(crate) const COMBO: i64 = 1 << 17;
 const TYPED: i64 = 1 << 18;
 const FILE: i64 = 1 << 20;
@@ -41,6 +42,8 @@ pub struct Field {
     pub required: bool,
     /// how large the letters are; 0 for as large as fits
     pub size: f64,
+    pub color: [u8; 3],
+    pub face: Face,
     /// 0 left, 1 middle, 2 right
     pub align: u8,
     /// what it works out by itself from others
@@ -76,7 +79,7 @@ impl Chain {
         }
         (!out.is_empty()).then_some(Chain(out))
     }
-    fn get(&self, doc: &Document, k: &str) -> Option<Object> {
+    pub(crate) fn get(&self, doc: &Document, k: &str) -> Option<Object> {
         self.0.iter().find_map(|(_, d)| doc.dict_get(d, k)).map(|o| (*o).clone())
     }
     /// its whole name (12.7.3.2), by which a script calls it
@@ -94,12 +97,28 @@ impl Chain {
             _ => Some(text(doc, action.as_dict()?, "JS")),
         }
     }
-    fn int(&self, doc: &Document, k: &str) -> i64 {
+    pub(crate) fn int(&self, doc: &Document, k: &str) -> i64 {
         self.get(doc, k).and_then(|o| o.as_i64()).unwrap_or(0)
+    }
+    // how its letters are written
+    fn dress(&self, doc: &Document, form: &Dict) -> String {
+        Some(self.text(doc, "DA")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(doc, form, "DA"))
     }
     fn text(&self, doc: &Document, k: &str) -> String {
         self.0.iter().find(|(_, d)| doc.dict_get(d, k).is_some()).map(|(_, d)| text(doc, d, k)).unwrap_or_default()
     }
+}
+
+// the font a field names last, by what the form's own list says it is
+fn face_of(doc: &Document, form: &Dict, da: &str) -> Face {
+    let words: Vec<&str> = da.split_ascii_whitespace().take(1000).collect();
+    let named = words.iter().rposition(|w| *w == "Tf").and_then(|i| words.get(i.checked_sub(2)?)?.strip_prefix('/'));
+    let base = named.and_then(|n| {
+        let fonts = doc.dict_get(doc.dict_get(form, "DR")?.as_dict()?, "Font")?;
+        let font = doc.dict_get(fonts.as_dict()?, n)?;
+        Some(called(doc.dict_get(font.as_dict()?, "BaseFont")?.as_name()?))
+    });
+    base.map_or(Face::Sans, |b| Face::of(&b))
 }
 
 pub(crate) fn acro(doc: &Document) -> Option<Dict> {
@@ -165,10 +184,11 @@ pub(crate) fn read(doc: &Document, layers: &Layers, form: &Dict, page: &Page, wi
         return None;
     }
     let said = ["TU", "T"].map(|k| text(doc, node, k)).into_iter().find(|s| !s.trim().is_empty()).unwrap_or_default();
-    let da = Some(chain.text(doc, "DA")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(doc, form, "DA"));
+    let da = chain.dress(doc, form);
+    let (size, color) = dressed(&da);
     let align = chain.get(doc, "Q").or_else(|| form.get(&key("Q")).cloned()).and_then(|q| q.as_i64()).unwrap_or(0);
     let total = matches!(kind, Kind::Text { .. }).then(|| chain.script(doc, "C")).flatten().and_then(|s| total(&s));
-    let field = Field { total, of: *of, name: said, bounds, kind, drawn: doc.dict_get(own, "AP").is_some() || value.is_empty(), value, locked: ff & LOCKED != 0, required: ff & NEEDED != 0, size: dressed(&da).0, align: align.clamp(0, 2) as u8 };
+    let field = Field { total, of: *of, name: said, bounds, kind, drawn: doc.dict_get(own, "AP").is_some() || value.is_empty(), value, locked: ff & LOCKED != 0, required: ff & NEEDED != 0, size, color, face: face_of(doc, form, &da), align: align.clamp(0, 2) as u8 };
     Some((chain, field))
 }
 
@@ -402,10 +422,27 @@ pub(crate) fn ticked(doc: &Document, widget: &Dict, on: bool) -> Stream {
     form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
 }
 
+// a round button, of which one of several is on: with a dot, or without
+pub(crate) fn rounded(doc: &Document, widget: &Dict, on: bool) -> Stream {
+    let (w, h, turn, ..) = boxed(doc, widget);
+    let circle = |r: f64| {
+        let (x, y, k) = (w / 2.0, h / 2.0, r * 0.5523);
+        let part = |[a, b, c, d, e, f]: [f64; 6]| format!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c ", x + a, y + b, x + c, y + d, x + e, y + f);
+        format!("{:.2} {y:.2} m ", x + r) + &[[r, k, k, r, 0.0, r], [-k, r, -r, k, -r, 0.0], [-r, -k, -k, -r, 0.0, -r], [k, -r, r, -k, r, 0.0]].map(part).concat()
+    };
+    let r = w.min(h) / 2.0;
+    let mut look = format!("0.55 G 1 w {}h S\n", circle(r - 0.5));
+    if on {
+        look += &format!("0 g {}h f\n", circle(r * 0.5));
+    }
+    form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
+}
+
 // how a field looks with this value
 pub(crate) fn look(doc: &Document, acro: &Dict, chain: &Chain, kind: &Kind, given: f64, align: u8, value: &str) -> Stream {
     let (w, h, turn, edge, mut look) = boxed(doc, &chain.0[0].1);
-    let da = Some(chain.text(doc, "DA")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(doc, acro, "DA"));
+    let da = chain.dress(doc, acro);
+    let face = face_of(doc, acro, &da);
     let rgb = dressed(&da).1.map(|c| f64::from(c) / 255.0);
     let pad = edge + 2.0;
     let room = (w - 2.0 * pad).max(1.0);
@@ -421,16 +458,16 @@ pub(crate) fn look(doc: &Document, acro: &Dict, chain: &Chain, kind: &Kind, give
             options.iter().enumerate().skip(first).take(fit + 1).map(|(i, o)| (o.1.clone(), Some(i) == at)).collect()
         }
         Kind::Choice { options, .. } => vec![(options.iter().find(|o| o.0 == value).map_or(value, |o| &o.1).to_string(), false)],
-        Kind::Text { lines: true, .. } => lines(value, size, room).into_iter().map(|l| (l, false)).collect(),
+        Kind::Text { lines: true, .. } => lines_in(face, value, size, room).into_iter().map(|l| (l, false)).collect(),
         _ => vec![(value.to_string(), false)],
     };
     let comb = match kind { Kind::Text { comb: true, most: Some(most), .. } => Some(w / *most as f64), _ => None };
     if given <= 0.0 && !list {
         // as large as fits, down to 4
-        while size > 4.0 && if many { rows.len() as f64 * size * PITCH > h - 2.0 * pad } else { comb.map_or(width(value, size) > room, |c| size > c * 1.3) } {
+        while size > 4.0 && if many { rows.len() as f64 * size * PITCH > h - 2.0 * pad } else { comb.map_or(face.width(value, size) > room, |c| size > c * 1.3) } {
             size = (size - 0.5).max(4.0);
             if many {
-                rows = lines(value, size, room).into_iter().map(|l| (l, false)).collect();
+                rows = lines_in(face, value, size, room).into_iter().map(|l| (l, false)).collect();
             }
         }
     }
@@ -439,7 +476,7 @@ pub(crate) fn look(doc: &Document, acro: &Dict, chain: &Chain, kind: &Kind, give
     for (i, _) in rows.iter().enumerate().filter(|(_, r)| r.1) {
         look += &format!("0.6 0.75 0.85 rg {edge:.2} {:.2} {:.2} {:.2} re f\n", top - size * PITCH * (i + 1) as f64, w - 2.0 * edge, size * PITCH);
     }
-    look += &format!("/Tx BMC q {edge:.2} {edge:.2} {:.2} {:.2} re W n BT {:.3} {:.3} {:.3} rg /Helv {size:.2} Tf\n", w - 2.0 * edge, h - 2.0 * edge, rgb[0], rgb[1], rgb[2]);
+    look += &format!("/Tx BMC q {edge:.2} {edge:.2} {:.2} {:.2} re W n BT {:.3} {:.3} {:.3} rg /{} {size:.2} Tf\n", w - 2.0 * edge, h - 2.0 * edge, rgb[0], rgb[1], rgb[2], face.key());
     let mut put = |x: f64, y: f64, s: &str| {
         let hex: String = s.chars().filter_map(code).map(|b| format!("{b:02x}")).collect();
         look += &format!("1 0 0 1 {x:.2} {y:.2} Tm <{hex}> Tj\n");
@@ -448,13 +485,14 @@ pub(crate) fn look(doc: &Document, acro: &Dict, chain: &Chain, kind: &Kind, give
         if let Some(cell) = comb {
             for (k, c) in row.chars().enumerate() {
                 let c = c.to_string();
-                put(cell * (k as f64 + 0.5) - width(&c, size) / 2.0, foot(i), &c);
+                put(cell * (k as f64 + 0.5) - face.width(&c, size) / 2.0, foot(i), &c);
             }
             continue;
         }
-        let left = room - width(row, size);
+        let left = room - face.width(row, size);
         put(pad + [0.0, left / 2.0, left][usize::from(align)], foot(i), row);
     }
     look += "ET Q EMC\n";
-    form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn)), (key("Resources"), helvetica())]))
+    let fonts = Dict::from([(key("Font"), Object::Dict(Dict::from([(key(face.key()), Object::Dict(standard(face.base())))])))]);
+    form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn)), (key("Resources"), Object::Dict(fonts))]))
 }

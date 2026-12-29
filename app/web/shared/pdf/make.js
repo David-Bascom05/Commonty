@@ -12,15 +12,21 @@
 
 import { el } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
+import "../../kit/select.js";
 
 // what each kind is called, what its name asks for, and how large a click makes it, in points
 const KINDS = {
   text: { label: "Text", asks: "Question", size: [160, 20] },
   lines: { label: "Several lines", asks: "Question", size: [220, 64] },
   tick: { label: "Tick box", asks: "What is ticked", size: [14, 14] },
+  one: { label: "One of several", asks: "Question", size: [14, 14] },
   choice: { label: "List", asks: "Question", size: [160, 20] },
   total: { label: "Total", asks: "Name", size: [100, 20] },
 };
+// how the answers are written: the fonts every PDF reader has, the sizes in points (0: as large as fits) and the colours
+const FACES = [{ value: "sans", label: "Plain" }, { value: "sans-bold", label: "Plain, bold" }, { value: "serif", label: "Book" }, { value: "serif-bold", label: "Book, bold" }];
+const SIZES = [0, 8, 9, 10, 11, 12, 14, 18, 24].map((v) => ({ value: String(v), label: v ? String(v) : "As large as fits" }));
+const INKS = [{ value: "#000000", label: "Black" }, { value: "#1d4ed8", label: "Blue" }, { value: "#c81e1e", label: "Red" }, { value: "#15803d", label: "Green" }];
 const LEAST = 6;           // the sides of a field, in points, as `made.rs` has it
 const MOVED = 4;           // the window's pixels a pointer goes before it draws or moves
 const click = matchMedia("(pointer: coarse)").matches ? "tap" : "click";
@@ -36,6 +42,9 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   let before = [];
   let picked = null;         // an id
   let count = 0;
+  let last = "";             // the question of the round button put on last: the next is another answer to it
+  // how the answers were written last, which the next field begins with; the size apart for one line and several
+  let looks = { face: "sans", color: "#000000", size: "0", lines: "11" };
   let making = false;
   let saving = false;
   let closed = false;
@@ -54,6 +63,11 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Add fields" }), said, which,
       el("span", { className: "pdfv-acts" }, changes, deletes, undoes, leaves, saves)), wrong);
 
+  // tick boxes and round buttons have no room for words
+  const small = (f) => ["tick", "one"].includes(f.kind);
+  const called = (f) => [f.name || "no name", f.answer].filter(Boolean).join(": ");
+  // the round buttons being put on that answer the same question
+  const others = (f, name = f.name) => now.on.filter((o) => o.kind === "one" && o.id !== f.id && o.name === name);
   const holds = () => now.on.length + now.off.length > 0;
   const all = () => [...there.filter((f) => !now.off.includes(f.id)), ...now.on];
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
@@ -65,8 +79,8 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     p.layer.replaceChildren(...all().filter((f) => f.page === page).map((f) => {
       const box = f.id === picked && p.over ? p.over : f.box;
       return el("i", { className: f.of ? "pdfv-field" : "pdfv-field pdfv-fresh", role: "button", tabIndex: 0, ariaPressed: String(f.id === picked), dataset: { id: f.id },
-        ariaLabel: `${KINDS[f.kind].label}: ${f.name || "no name"}`, title: f.name, style: place(box, p.size) },
-      f.kind === "tick" ? null : el("span", { text: f.name }), f.of || f.id !== picked ? null : el("b", { className: "pdfv-end" }));
+        ariaLabel: `${KINDS[f.kind].label}: ${called(f)}`, title: called(f), style: place(box, p.size) },
+      small(f) ? null : el("span", { text: f.name }), f.of || f.id !== picked ? null : el("b", { className: "pdfv-end" }));
     }), ...(p.over && !p.moves ? [el("i", { className: "pdfv-field pdfv-fresh", style: place(p.over, p.size) })] : []));
     if (focused) (p.layer.querySelector('[aria-pressed="true"]') ?? p.layer).focus({ preventScroll: true });
   }
@@ -110,7 +124,11 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     }
     change({ on, off: f.of ? [...now.off, f.id] : now.off });
   }
-  const put = (f) => change({ ...now, on: now.on.some((o) => o.id === f.id) ? now.on.map((o) => o.id === f.id ? f : o) : [...now.on, f] }, f.id);
+  // `too`: others changed with it
+  const put = (f, too = []) => {
+    const next = new Map([f, ...too].map((o) => [o.id, o]));
+    change({ ...now, on: [...now.on.map((o) => next.get(o.id) ?? o), ...(now.on.some((o) => o.id === f.id) ? [] : [f])] }, f.id);
+  };
 
   // what a total can add up: boxes of one line and the totals before it
   function counted(f) {
@@ -124,28 +142,40 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   function describe(f) {
     const { asks, label } = KINDS[f.kind];
     const name = el("c-field", { label: asks, value: f.name, maxlength: 200 });
+    if (f.kind === "one" && !f.name) name.value = last;
+    const answer = f.kind === "one" ? el("c-field", { label: "Answer", value: f.answer ?? "", placeholder: "Yes", maxlength: 40 }) : null;
     const options = f.kind === "choice" ? el("c-field", { label: "Choices, one on each line", lines: 4, value: (f.options ?? []).join("\n"), maxlength: 20000 }) : null;
     const sums = f.kind === "total" ? counted(f).map((o) => [o.id, el("c-check", { label: o.name || "No name", checked: f.sum ? f.sum.includes(o.id) : o.kind === "text" })]) : [];
     const needed = f.kind === "total" ? null : el("c-check", { label: "Must be filled in", checked: Boolean(f.required) });
+    const size = f.kind === "lines" ? "lines" : "size", was = f.letters ? { ...f.letters, [size]: String(f.letters.size) } : looks;
+    const pickers = small(f) ? null : { face: el("c-select", { label: "Letters", options: FACES, value: was.face }), size: el("c-select", { label: "Size", options: SIZES, value: was[size] }), color: el("c-select", { label: "Colour", options: INKS, value: was.color }) };
     const done = () => {
-      const is = name.value.trim(), list = options?.value.split("\n").map((o) => o.trim()).filter(Boolean), sum = sums.filter(([, c]) => c.checked).map(([id]) => id);
+      const is = name.value.trim(), list = options?.value.split("\n").map((o) => o.trim()).filter(Boolean), sum = sums.filter(([, c]) => c.checked).map(([id]) => id), says = answer?.value.trim();
       if (!is) { name.error = "Say what it is called."; name.focus(); return; }
+      if (answer && (!says || says === "Off")) { answer.error = says ? "Write another word: “Off” stands for no answer." : "Write what it answers."; answer.focus(); return; }
+      if (answer && others(f, is).some((o) => o.answer === says)) { answer.error = "This question has that answer already."; answer.focus(); return; }
       if (options && !list.length) { options.error = "Write at least one choice."; options.focus(); return; }
       if (f.kind === "total" && !sum.length) return;
       asking.close();
-      put({ ...f, name: is, required: Boolean(needed?.checked), ...(options ? { options: list } : {}), ...(f.kind === "total" ? { sum } : {}) });
+      const required = Boolean(needed?.checked);
+      const letters = pickers && { face: pickers.face.value, size: Number(pickers.size.value), color: pickers.color.value };
+      if (letters) looks = { ...looks, face: letters.face, color: letters.color, [size]: String(letters.size) };
+      put({ ...f, name: is, required, ...(letters ? { letters } : {}), ...(options ? { options: list } : {}), ...(f.kind === "total" ? { sum } : {}), ...(answer ? { answer: says } : {}) },
+        // what is said of the question is said of all its answers
+        answer ? [...(f.name ? others(f) : []), ...others(f, is)].map((o) => ({ ...o, name: is, required })) : []);
+      if (answer) last = is;
       near.get(f.page)?.layer.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };
     const adds = button(f.name ? "Change" : "Add", done, "primary");
     const can = () => { adds.disabled = f.kind === "total" && !sums.some(([, c]) => c.checked); };
     sums.forEach(([, c]) => c.addEventListener("change", can));
     can();
-    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
-    asking = popup({ title: label, className: "small", onclose: () => { asking = null; show(); }, body: el("div", { className: "pdfv-ask" }, name, options, needed,
+    for (const field of [name, answer]) field?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
+    asking = popup({ title: label, className: "small", onclose: () => { asking = null; show(); }, body: el("div", { className: "pdfv-ask" }, name, answer, options, pickers && el("div", { className: "pdfv-letters" }, Object.values(pickers)), needed,
       f.kind !== "total" ? null : sums.length ? el("div", { className: "pdfv-sums", role: "group", ariaLabel: "Adds up" }, el("b", { text: "Adds up" }), sums.map(([, c]) => c))
         : el("c-notice", { text: "There is nothing to add up yet. Put a Text field on the page first." })),
     foot: [button("Cancel", () => asking.close()), adds] });
-    name.focus();
+    (answer && name.value ? answer : name).focus();
   }
 
   function begin(page, box) {
@@ -258,7 +288,7 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
   async function open() {
     const { pages: list } = await ask({ do: "fields" });
     if (closed) return;
-    there = list.flatMap((fields, page) => fields.map((f) => ({ id: `of${f.of}`, of: f.of, page, box: f.box, name: f.name, kind: f.total ? "total" : f.kind === "text" && f.lines ? "lines" : f.kind })));
+    there = list.flatMap((fields, page) => fields.map((f) => ({ id: `of${f.of}`, of: f.of, page, box: f.box, name: f.name, answer: f.one ? f.state : undefined, kind: f.total ? "total" : f.one ? "one" : f.kind === "text" && f.lines ? "lines" : f.kind })));
     making = true;
     wrong.replaceChildren();
     pages.parentElement.before(bars);
@@ -285,6 +315,12 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
 
   async function save() {
     if (saving || !holds()) return;
+    const alone = now.on.find((f) => f.kind === "one" && !others(f).length);
+    if (alone) {
+      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `“${alone.name}” has only one answer. Put another one on the page with the same question.` }));
+      pick(alone.id);
+      return;
+    }
     saving = true;
     picked = null;
     wrong.replaceChildren();
@@ -293,7 +329,7 @@ export function pdfMake(root, pages, { ask, onSaved, onDone }) {
     const of = (id) => id.startsWith("of") ? { there: Number(id.slice(2)) } : { new: on.findIndex((o) => o.id === id) };
     try {
       const { session, beside } = await ask({ do: "save", off: [...new Set(off.map((id) => Number(id.slice(2))))],
-        make: on.map(({ page, box, name, required, kind, options, sum }) => ({ page, box, name, required, kind, options, sum: sum?.map(of) })) });
+        make: on.map(({ page, box, name, required, kind, options, answer, sum, letters }) => ({ page, box, name, required, kind, options, answer, letters, sum: sum?.map(of) })) });
       if (closed) return;
       stop(`Saved.${on.length ? " Choose Fill in to fill in the form." : ""}${beside ? " Another device changed this file too. Both versions are kept in Files." : ""}`);
       onSaved(session, left > 0);

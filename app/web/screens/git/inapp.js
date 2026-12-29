@@ -6,8 +6,9 @@ import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, inOrg } from "../../space.js";
 import { el } from "../../kit/dom.js";
+import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
 import { fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
@@ -20,7 +21,7 @@ function redraw() {
   if (!shown?.isConnected) return;
   const typing = document.activeElement;
   if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit, .line-form")) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit, .line-form, .rel-form")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
   const next = redrawn(() => render(at, host));
@@ -28,7 +29,7 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
+const own = appData((action) => invoke({ publicSave: "git_save", releaseAdd: "git_add" }[action.do] ?? "git", { action }), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
@@ -92,6 +93,9 @@ const host = {
   fail,
   opened,
   changed,
+  // a private repository of the person's own, kept on this device
+  keep: (p, repo) => (repo.public || inOrg() || p.owner !== me() ? []
+    : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
 };
 
 // an issue made from outside Git's own pages (Monty): where it is

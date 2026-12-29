@@ -1,11 +1,12 @@
 //! Fields put on a page and taken off, and totals, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document, Name};
-use commonty_pdf_edit::{fields, fill, has_sums, make, save, totals, Arrangement, Field, How, Kind, Made, Making, Of, Refused};
+use commonty_pdf_edit::lines::Face;
+use commonty_pdf_edit::{flat, Letters, fields, fill, has_sums, make, save, totals, Arrangement, Field, How, Kind, Made, Making, Of, Refused};
 use support::{objects, open, shown, stream, table};
 
 fn field(page: usize, name: &str, top: f64, kind: Making) -> Made {
-    Made { page, bounds: [20.0, top, 140.0, top + 18.0], name: name.into(), required: false, kind }
+    Made { page, bounds: [20.0, top, 140.0, top + 18.0], name: name.into(), required: false, kind, letters: None }
 }
 fn text() -> Making {
     Making::Text { lines: false }
@@ -121,6 +122,43 @@ fn a_field_taken_off_is_gone_with_what_was_in_it() {
 }
 
 #[test]
+fn of_round_buttons_with_one_name_one_answer_is_on() {
+    let one = |page, name: &str, top, answer: &str| Made { bounds: [20.0, top, 34.0, top + 14.0], ..field(page, name, top, Making::One(answer.into())) };
+    let start = open(stream(&objects(3)));
+    // across two pages, one of them required, and another field that is called the same already
+    let had = made(&start, &[field(2, "Pets", 20.0, text())], &[]).unwrap();
+    let on_ = [one(0, "Pets", 20.0, "None"), one(0, "Rooms", 20.0 + 80.0, "Two"), one(0, "Pets", 45.0, "Zwölf Hühner"), Made { required: true, ..one(1, "Pets", 20.0, "Cat") }, one(1, "Rooms", 45.0, "Three")];
+    let new = made(&had, &on_, &[]).unwrap();
+    let pets: Vec<Field> = [on(&new, 0), on(&new, 1)].concat().into_iter().filter(|f| f.name == "Pets").collect();
+    let states: Vec<&str> = pets.iter().map(|f| match &f.kind { Kind::Tick { state, one: true } => state.as_str(), k => panic!("{k:?}") }).collect();
+    assert_eq!(states, ["None", "Zwölf Hühner", "Cat"]);
+    assert!(pets.iter().all(|f| f.of == pets[0].of && f.required && f.value.is_empty()) && !of(&new, "Rooms").required && of(&new, "Rooms").of != pets[0].of);
+    let put = |d: &Document, v: &str| open(fill(d, &[(pets[0].of, v.to_string())], &Cancel::new()).unwrap().data().to_vec());
+    let (hens, cat) = (put(&new, "Zwölf Hühner"), put(&put(&new, "Zwölf Hühner"), "Cat"));
+    assert!(on(&hens, 0).iter().filter(|f| f.name == "Pets").all(|f| f.value == "Zwölf Hühner"));
+    assert_eq!((of(&cat, "Pets").value, of(&cat, "Rooms").value), ("Cat".into(), String::new()));
+    // the dot is on the one that is picked, here and in poppler; the grey ring on all
+    let dark = |d: &Document, page: usize, top: f64| {
+        let c = Cancel::new();
+        let b = d.render_page(&d.pages(&c).unwrap()[page], 4.0, &c).unwrap();
+        let at = ((top + 7.0) as usize * 4 * b.width + 27 * 4) * 4;
+        b.data[at] < 60
+    };
+    assert_eq!([(&new, 0, 45.0), (&hens, 0, 45.0), (&hens, 0, 20.0), (&hens, 1, 20.0), (&cat, 0, 45.0), (&cat, 1, 20.0)].map(|(d, p, t)| dark(d, p, t)), [false, true, false, false, false, true]);
+    if let Some(json) = other(&hens, &["qpdf", "--json", "--json-key=acroform", "@"]) {
+        assert_eq!((json.matches("\"isradiobutton\": true").count(), json.matches("\"value\": \"/Zwölf Hühner\"").count()), (5, 3), "{json}");
+    }
+    other(&hens, &["qpdf", "--check", "@"]);
+    // taken off, all of its buttons go
+    let off = made(&cat, &[], &[pets[0].of]).unwrap();
+    assert_eq!([on(&off, 0), on(&off, 1), on(&off, 2)].concat().iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Rooms", "Rooms", "Pets"]);
+    // the same answer twice, none, and the one that means none
+    for bad in [vec![one(0, "A", 20.0, "Yes"), one(0, "A", 45.0, "Yes")], vec![one(0, "A", 20.0, " ")], vec![one(0, "A", 20.0, "Off")], vec![one(0, "A", 20.0, &"x".repeat(128))]] {
+        assert!(made(&start, &bad, &[]).is_err());
+    }
+}
+
+#[test]
 fn a_name_is_a_name_once() {
     let d = made(&open(stream(&objects(2))), &[field(0, "Name", 20.0, text()), field(0, "Name", 45.0, text()), field(0, " St. Anna\n", 70.0, text())], &[]).unwrap();
     let d = made(&d, &[field(1, "Name", 20.0, text())], &[]).unwrap();
@@ -149,4 +187,77 @@ fn what_is_no_field_is_refused() {
     }
     assert_eq!(made(&d, &[], &[]).err(), Some(Refused::Unchanged));
     assert_eq!(made(&d, &[], &[1]).err(), Some(Refused::OtherFile));
+}
+
+fn lettered(face: Face, size: f64, color: [u8; 3]) -> Option<Letters> {
+    Some(Letters { face, size, color })
+}
+
+#[test]
+fn an_answer_is_written_in_the_font_size_and_colour_of_its_field() {
+    let all = [(Face::Sans, "Helvetica"), (Face::SansBold, "Helvetica-Bold"), (Face::Serif, "Times-Roman"), (Face::SerifBold, "Times-Bold")];
+    for f in [table(&objects(3)), stream(&objects(3))] {
+        let on_: Vec<Made> = all.iter().enumerate().map(|(i, (face, base))| Made { letters: lettered(*face, 14.0, [200, 30, 30]), ..field(0, base, 130.0 + 30.0 * i as f64, text()) }).collect();
+        let d = made(&open(f), &on_, &[]).unwrap();
+        let full = put(&d, &all.map(|(_, base)| (base, "Müller & Söhne"))).unwrap();
+        for (face, base) in all {
+            let f = of(&full, base);
+            assert_eq!((f.face, f.size, f.color), (face, 14.0, [200, 30, 30]));
+        }
+        // the viewer goes as far with each letter as was reckoned
+        let flat = flat(&full, &Cancel::new()).unwrap();
+        let page = &flat.pages(&Cancel::new()).unwrap()[0];
+        let text = flat.page_text(page, &Cancel::new()).unwrap();
+        for ((face, base), at) in all.iter().zip([0.0, 30.0, 60.0, 90.0]) {
+            let of: Vec<_> = text.lines().into_iter().filter(|l| l.text.contains("Müller") && { let b = l.view_box(page); b[1] > 125.0 + at && b[3] < 155.0 + at }).collect();
+            assert_eq!(of.len(), 1, "{base}: {:?}", text.lines().iter().map(|l| (l.text.clone(), l.view_box(page))).collect::<Vec<_>>());
+            let b = of[0].view_box(page);
+            assert!((b[2] - b[0] - face.width("Müller & Söhne", 14.0)).abs() < 0.2, "{base}: {b:?}");
+        }
+        if let Some(says) = other(&full, &["pdffonts", "@"]) {
+            assert!(all.iter().all(|(_, base)| says.lines().any(|l| l.split_whitespace().next() == Some(base))), "{says}");
+        }
+        if let Some((_, rgb)) = support::poppler(&full, 0, 2) {
+            assert!(rgb.as_chunks::<3>().0.iter().any(|p| p[0] > 180 && p[1] < 60 && p[2] < 60), "red");
+        }
+        other(&full, &["qpdf", "--check", "@"]);
+    }
+}
+
+#[test]
+fn a_field_s_letters_are_measured_as_they_are_drawn() {
+    // every letter of each font, a box as wide as they are together
+    let letters: Vec<String> = (0x21..=0xffu8).filter_map(|b| commonty_pdf::encoding::decode(commonty_pdf::encoding::Base::WinAnsi, b)).filter(|c| !c.is_whitespace() && *c != '\u{ad}' && *c != '\u{7f}').collect::<Vec<_>>().chunks(12).map(|c| c.iter().collect()).collect();
+    for face in [Face::Sans, Face::SansBold, Face::Serif, Face::SerifBold] {
+        let on_: Vec<Made> = letters.iter().enumerate().map(|(i, _)| Made { letters: lettered(face, 8.0, [0; 3]), ..field(0, &format!("n{i}"), 4.0 + 19.0 * i as f64, text()) }).collect();
+        let d = made(&open(table(&objects(1))), &on_, &[]).unwrap();
+        let names: Vec<String> = (0..letters.len()).map(|i| format!("n{i}")).collect();
+        let full = put(&d, &names.iter().zip(&letters).map(|(n, l)| (n.as_str(), l.as_str())).collect::<Vec<_>>()).unwrap();
+        let flat = flat(&full, &Cancel::new()).unwrap();
+        let page = &flat.pages(&Cancel::new()).unwrap()[0];
+        let glyphs = flat.page_text(page, &Cancel::new()).unwrap().glyphs;
+        for l in &letters {
+            let told: Vec<f64> = l.chars().map(|c| face.width(&c.to_string(), 8.0)).collect();
+            let at = glyphs.windows(l.chars().count()).find(|w| w.iter().zip(l.chars()).all(|(g, c)| g.text == c.to_string())).unwrap_or_else(|| panic!("{face:?}: no {l}"));
+            for ((g, w), c) in at.iter().zip(told).zip(l.chars()) {
+                assert!((g.x1 - g.x0 - w).abs() < 0.03, "{face:?} {c}: {} and {w}", g.x1 - g.x0);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_form_s_own_fonts_keep_their_names_and_sizes_have_an_end() {
+    let start = made(&open(table(&objects(1))), &[field(0, "Old", 20.0, text())], &[]).unwrap();
+    // its /TiBo is another font: the new field's gets a name of its own
+    let mut bytes = start.data().to_vec();
+    let at: Vec<usize> = bytes.windows(6).enumerate().filter(|(_, w)| *w == b"/Helv ").map(|(i, _)| i).collect();
+    assert!(!at.is_empty());
+    at.into_iter().for_each(|i| bytes[i..i + 6].copy_from_slice(b"/TiBo "));
+    let d = open(bytes);
+    let new = made(&d, &[Made { letters: lettered(Face::SerifBold, 0.0, [0; 3]), ..field(0, "New", 60.0, text()) }], &[]).unwrap();
+    assert_eq!((of(&new, "New").face, of(&new, "Old").face), (Face::SerifBold, Face::Sans));
+    for size in [3.0, 73.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(made(&d, &[Made { letters: lettered(Face::Sans, size, [0; 3]), ..field(0, "New", 60.0, text()) }], &[]).err(), Some(Refused::TooMuch), "{size}");
+    }
 }

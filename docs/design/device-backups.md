@@ -1,9 +1,10 @@
 # Device backups
 
 Status: designed 2026-12-20 from David's decisions and answers below. The
-engine and storage's side are built (Built and not yet, at the end); nobody can
-make a backup yet: the page and the readers of a running system are not in. What
-is still open for David is listed near the end.
+engine, storage's side, and backups of folders with their page are built (Built
+and not yet, at the end). The readers of a running system are not in, so no
+whole computer is backed up yet. What is still open for David is listed near the
+end.
 
 This page covers backing up a member's computers and phones into their own
 Commonty storage, and getting them back: a whole computer onto a new
@@ -376,20 +377,30 @@ the app's own storage folder.
 Block-level, as Windows (Image streams), with a moment frozen where Linux
 gives one:
 
-- A logical volume of LVM whose volume group has room (a tenth of the
-  volume, at least 1 GiB): a classic snapshot, read, then removed; thin
-  volumes take thin snapshots. The image is crash-consistent, as VSS's is.
-- Anything else (ext4, XFS or btrfs on a plain partition or inside LUKS,
-  the common case): no block-level snapshot exists in mainline Linux.
-  The app reads the used blocks live, then, with the filesystem frozen
-  (`FIFREEZE`) for at most 10 seconds, reads the filesystem's map and
-  metadata again and every block of a file whose times changed since the
-  read began; whatever does not fit in that window is read again in the
-  next round, up to three. The backup says whether it settled ("taken
-  live" otherwise). For a copy with nothing running, the Commonty USB backs
-  the machine up (Backing up from the USB). (Open, 1.)
-- ZFS: kept as non-zero blocks, read live; marked "taken live". A
-  ZFS-rooted machine gets an exact copy from the USB.
+- No snapshot: mainline Linux has none for ext4, XFS or btrfs on a plain
+  partition or in LUKS, the common case, and one way for every disk is better
+  than two. The moment is made as a running virtual machine is moved
+  (`still.rs`, `running.rs`): everything in use is read while the system writes
+  on, then what was written meanwhile, again and again, until little is left. For
+  that little the filesystems are frozen (`FIFREEZE`), at most 10 seconds, and it
+  is read into memory: a quarter of what is free, at most 512 MiB. That moment is
+  the backup's, for all disks and all filesystems on them at once.
+- What was written is the kernel's word: its trace event `block_rq_complete`
+  names every write to the disk. It is held against the disk's own count, and if
+  any of it was lost there is no backup. A disk that the kernel tells nothing of
+  (a disk array, some NVMe disks with two ways to them) is refused, and so is a
+  system without this trace.
+- Linux cannot freeze FAT (the boot partition), a disk array's member or ZFS.
+  They count as still if nothing was written there during the freeze; if
+  something was, the freeze is tried again.
+- **A backup that never settles is none** (decided 2026-12-28): a
+  computer that writes faster than it is copied gets no backup this time, never
+  one that may not start again. It is told why and what helps (pause or close
+  what writes so much, or back up from the USB); the backups before stay as they
+  were, and it is tried again by itself at the next time.
+- The price of the first version: the disk is read twice, blocks that change
+  meanwhile are uploaded more than once, and XFS is copied whole, its free space
+  too, as its own records are only sure after an unmount.
 - A description of the layout is kept for the screens: partition table,
   LUKS (UUID, cipher; never a key), LVM, filesystems with type, UUID and
   label, `/etc/fstab`, and the firmware's boot entries
@@ -408,6 +419,16 @@ gives one:
   space: swap files, `/tmp` on disk, and the app's own key file where the
   device key is kept in a file (the Linux fallback without a TPM), so a
   restored machine never holds another device's key.
+
+A freeze ends whatever happens (`freeze.rs`): the kernel does not end one by
+itself, so before the first filesystem is frozen a second process stands beside
+the helper. It thaws everything when the helper ends or hangs, and always after
+10 seconds, and then that freeze does not count. If it is gone itself, nothing is
+frozen, or it is thawed at once. It leaves the helper's session and control group,
+so what ends the one does not end the other. Tested with either of them killed, or
+the helper hanging, at every step (`tests/backup/freeze.py`). Linux cannot freeze
+FAT: of a mounted boot partition the caller has to know that nothing was written
+there meanwhile.
 
 ### What is never backed up
 
@@ -736,15 +757,20 @@ One restore for Windows and Linux, since both are block-level images:
    state) and the target disk. The screen names the disk by model and size
    and what is on it, and nothing is written until the member confirms, as
    the box installer does.
-2. The partition table is written as the source's, with the same disk and
-   partition ids, so whatever names them (Windows' boot configuration,
+2. First the old partition table goes, and what stands at the disk's ends: the
+   marks of a disk array or pool it was once part of. The new table is written
+   last, when everything on the disk was read back, so a restore that was cut
+   off leaves a disk that no system takes for a whole one. It is the source's,
+   with the same disk and partition ids, so whatever names them (Windows' boot configuration,
    `/etc/fstab`, `crypttab`, the initramfs) still points right. The source
    disk must not be attached at the same time (two disks with one id); the
    restore checks.
 3. Each partition's streams are written to their extents; unused space is
    left as it is (discarded on an SSD). LUKS: the header is written back,
    the member types the old passphrase to open it, and the content is
-   written through the mapping. Files dropped at backup (page and
+   written through the mapping. The container is opened by its place on the
+   target and never by its UUID, which a clone has too; and before anything is
+   written through it, it has to show what was written on the target. Files dropped at backup (page and
    hibernation files, swap files) come back empty, so the system starts
    cold, never resuming another machine's hibernation.
 4. Every chunk is checked before it is written; after writing, every
@@ -864,11 +890,27 @@ the backup engine, the sign-in and the transport already.
 - The disk is compared last, after the read-back from the boxes, which may take
   hours (`a_disk_written_to_during_the_read_back_gets_no_permit`).
 - **Before any page offers to erase a disk** it must keep this too: the permit it
-  acts on comes from a comparison made after the read-back, or a disk with
-  anything mounted from it is refused. Nothing in the engine sees mounts, and
-  what is written between the comparison and the erase is seen only at the
-  disk's edges and at each partition's start. So a page that runs on the system
-  it would erase from refuses a mounted disk.
+  acts on comes from a comparison made after the read-back, and a disk with
+  anything mounted from it is refused. A page that runs on the system it would
+  erase from refuses a mounted disk.
+- The engine refuses one too, whatever the page did. A permit is only made for a
+  disk that is held (`permit::Held`). On Linux a disk is opened so only when the
+  kernel says that nothing on it is mounted or open, on any partition, and until
+  it is closed nothing can be. The check, the permit and the erase or the restore
+  go through that one opening: the disk is not looked for by its name again, and
+  one that was let go in between needs a new check, for what was written in the
+  middle of it or in an encrypted partition shows at none of the places its
+  identity is taken from. (A program that runs as root and writes to the disk
+  without mounting it is not kept out.) On Windows and macOS no disk is held yet,
+  so none is erased or written.
+- An encrypted partition on a held disk is opened with cryptsetup through a loop
+  device over its place, made from the same opening (`container.rs`).
+- A VM test (`tests/backup/whole-disk.py`) has root and a kernel with LVM and
+  encrypted partitions: a mount, swap, an open encrypted partition and an LVM
+  volume each keep a disk from being written, and nothing on a held one can be
+  mounted. Then a small system with a boot partition, an encrypted partition and
+  LVM is saved and put back onto a larger, used disk while its source stays
+  attached, and a second machine starts by UEFI from that disk alone.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.
@@ -953,7 +995,7 @@ Each threat has a test; the test names are the ones the PRs add.
 | BitLocker or FileVault content leaves the machine unencrypted | It is read through the volume and encrypted by Commonty before it leaves; nothing is written unsealed to any disk | `image_chunks_sealed_before_upload` |
 | A restored Windows is left without BitLocker | The app on the restored machine shows it at once and offers to turn it on | `restored_windows_warns_bitlocker_off` |
 | A hostile name in a backed-up tree (`..`, absolute paths) on restore | Paths built only below the target, as the drive's names (files-drive.md, Names) | `restore_never_escapes_target` (property test) |
-| A live Linux image that is not consistent | Frozen re-read rounds; "taken live" shown when it did not settle; the USB for an exact copy | `live_image_marks_unsettled` |
+| A live Linux image that is not consistent | What was written meanwhile is read again, the last of it frozen; one that does not settle is no backup; the USB for an exact copy | `live_image_that_does_not_settle_saves_nothing` |
 | The schedule drains a battery or a metered plan | Never starts on battery or metered; pauses under 20% | `schedule_skips_battery_and_metered` |
 
 ## Dependencies
@@ -1069,12 +1111,8 @@ Each updates this page's Built and not yet and
 
 For David:
 
-1. Live Linux images. Mainline Linux has no block-level snapshot outside
-   LVM, so an image of a running ext4, XFS, btrfs or ZFS machine is read
-   live and settled by frozen re-read rounds (Taking an image, Linux),
-   which a busy machine may not settle. Is "taken live, use the USB for an
-   exact copy" acceptable, or should whole-computer backups of such
-   machines be taken from the USB only?
+1. Live Linux images: decided, see Taking an image, Linux. One that does not
+   settle is no backup, and it says so.
 2. ZFS partitions are kept as their non-zero blocks in version one (no
    used-block map of our own for ZFS yet), so they cost more reading and
    cannot shrink. Enough for now?
@@ -1130,6 +1168,23 @@ through its `BackupStore` trait, with an in-memory store for tests):
   never two files to one name (on Windows `a.txt` beside `A.txt` comes back as
   `a (2).txt`), and changes a name the system cannot hold. Owners, extended
   attributes and ACLs are recorded and not put back yet.
+- A whole computer (`computer.rs`): `save` takes disks as something that can be
+  read, and commits one backup of all of them; `put_back` writes one disk of it
+  onto one of the same size or larger, and reads all of it back. The disk is
+  covered to the last byte but for free space: the partition table, each
+  partition, and what lies outside every partition, where boot loaders and other
+  tools leave things. A table that cannot be read, or that names what is not on
+  the disk, is kept with the disk as one piece. Nothing is written before every
+  chunk is known to be there, a disk with other sectors than the table counts in
+  is refused, and the read-back is from the disk itself: it is made to write out
+  first (`WriteAt::settle`). The disks must hold still: `save` notices a change
+  only at the ends of a disk, of each partition and of what an encrypted one
+  holds, and at each LVM volume's start, and then saves nothing. What a backup
+  does not have is in its record (`Snapshot::left_out`): what was in swap, the
+  computer's disks that were not saved, and the firmware's settings.
+  Of a running Linux `still.rs` makes such a point; of a running Windows nothing
+  does yet, and nobody calls
+  this yet.
 - Restore planning (write order, read-back, ids kept, the boot entry from
   efibootmgr's record or the fallback path, refusal while the source disk
   is attached, shrink per filesystem with the overflow in memory, XFS, LVM,
@@ -1142,16 +1197,17 @@ through its `BackupStore` trait, with an in-memory store for tests):
   which makes each filesystem on an image file with its own mkfs and
   compares the map with `dumpe2fs`, `fsck.fat`, `ntfsinfo`, `xfs_db
   freesp`, `btrfs inspect-internal` and `cryptsetup luksDump`, then
-  restores onto a second file and runs the filesystem's own check (the Nix
+  restores onto a second file and runs the filesystem's own check; one saves a
+  whole disk with four of them, with a GPT and with an MBR that has logical
+  partitions, and looks at what came back with `sfdisk` and their tools (the Nix
   check `backup` puts the tools on PATH and fails if one is missing).
   Threat tests: `restore_never_escapes_target`, `thinning_keeps_newest_and_pinned`,
   `mass_change_holds_thinning`, `image_drops_device_key_file`,
-  `restore_refuses_altered_chunk`, `live_image_marks_unsettled`, every
+  `restore_refuses_altered_chunk`, `live_image_that_does_not_settle_saves_nothing`, every
   erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
   `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
 
-Built (folder backups, `app/backup`, `commonty-app-backup`; no page yet, nothing
-in the window calls it):
+Built (folder backups, `app/backup`, `commonty-app-backup`):
 
 - `folders.rs`: the chosen folders scanned and read live, file by file. A file
   that changed while it was read is read again, up to three times. One that is
@@ -1169,7 +1225,29 @@ in the window calls it):
   boxes in memory: back up twice, restore on another device; a stop; a box that
   is away; damage.
 
-Not yet: the Backups page, the readers of a
+Built (the Backups page, `app/tauri/src/backups.rs` and
+`app/web/screens/backups`), for computers:
+
+- Choosing folders, the size first, a backup with its progress, pause and stop,
+  the read-back after it and what it said, the table with each backup's check
+  and how much it left out, the schedule, going on after a lock.
+- Browsing, search, versions; putting back where it was (what stands there is
+  kept beside it), into a folder, or into Files, where a file's chunks are the
+  member's own and none is sent again. What could not be put back is named.
+- Deleting, and Recently deleted.
+- The settings every device shares (`.commonty/backup-settings`): each writes
+  over the version it read, and keeps what a later version of the app added.
+- **Nothing is thinned.** Every backup stays until the member deletes it: the
+  retention rule is built and nothing runs it, so the page has no setting for it.
+- Tests: the walk draws every state of the page (`walk_backups.rs`), and
+  `--door-test` makes a backup, checks it, puts it back over a changed file and
+  into Files, deletes it and brings it back, with the window's own code, a real
+  device and boxes that are folders on the disk (`backupstest.rs`).
+- Not on the page yet, as it does not exist: whole computers, phones, "Make a
+  restore USB", keeping one backup from thinning, the monthly check, an upload
+  limit, background priority, the tray's progress.
+
+Not yet: the readers of a
 running system (VSS and the helper on Windows, the Linux helper), multi-device
 btrfs and LUKS inside an LVM volume (kept as non-zero blocks), the USB, phones
 (Build plan).

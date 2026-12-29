@@ -92,10 +92,11 @@ still listed afterwards, under its name or a conflict name.
 - That a change is based on the right version: tested for storage calls
   (`a_save_on_an_old_version_is_a_conflict_never_an_overwrite`,
   `an_edit_made_elsewhere_during_a_rename_is_kept`).
-- **The writable folder does not keep this yet.** About 1 in 10,000 fresh
-  simulated histories fails, probably because the stage takes the newest
-  *listed* version for the one that was *seen*. It does not ship before this
-  is mended.
+- What the folder asks of storage names the version seen: tested
+  (`core/storage/store/tests/seen.rs`).
+- **The writable folder is not in main.** On its branch
+  (`claude/drive-stage-rule`) the simulator finds no history that breaks this,
+  in 640,000. It does not ship before its parts are here and fresh histories pass.
 
 ### c. A rename never loses a file
 
@@ -252,6 +253,10 @@ called complete.
 - A disk goes only if the backup holds what is on it now
   (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
   the erase only the disk's edges and each partition's start are looked at again.
+- Of a whole disk every byte counts that is not free space, also those outside
+  every partition: they are in the backup
+  (`a_whole_disk_comes_back_the_same_on_a_used_one`), and without them there is no
+  permit to erase (`bytes_outside_every_partition_count_for_the_erase_permit`).
 - What a backup of folders never had is in its own record, with the reason
   (`a_chosen_folder_that_is_gone_is_named_in_the_backup`). A file changed within
   one tick of the clock as it was backed up is read again the next time
@@ -403,6 +408,26 @@ test that failed:
   filesystem had shrunk.
 - *(j)* A box that was away marked a backup damaged for good; saving a check
   could undo what another device had written of the backup.
+
+Of whole disks, found while joining the parts; all mended, each with a test:
+
+- *(j)* What lay outside every partition was in no backup, with nothing said, and
+  the disk could be erased all the same.
+- *(j)* After a restore the disk was not made to write out before it was read
+  back, so the system's memory could answer for it.
+- An encrypted partition was opened by its UUID alone, for the backup, the check
+  and the restore: with its clone attached, that other disk could be read, or
+  written (`another_disks_container_is_not_written_through`).
+- An encrypted partition in use was saved as if it held still
+  (`an_encrypted_partition_in_use_is_not_saved`), and bytes behind a container
+  shorter than its partition were in no backup
+  (`bytes_behind_an_encrypted_container_are_kept_and_told`).
+- After the check somebody could open the disk, write in an encrypted partition
+  and close it again, and the erase went ahead
+  (`a_disk_let_go_after_its_check_is_not_erased`).
+- A restore cut off left a good partition table over half-written partitions
+  (`a_restore_cut_off_leaves_no_disk_that_looks_whole`), and a larger disk kept the
+  marks of an old disk array (`a_larger_disk_keeps_no_mark_of_what_it_was`).
 
 Of backups of folders, all mended. Tests that failed: for all but the first; that a folder cannot be listed to its end no test provokes:
 

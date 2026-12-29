@@ -148,6 +148,12 @@ async function refresh() {
   const k = placeKey(p);
   try {
     await loadHome();
+    // its team is gone since (deleted, on another device too): the person's
+    // own issues, and no error
+    if (p.team && place === p && !home.teams.some((t) => t.id === p.team)) {
+      place = { kind: "mine" };
+      return refresh();
+    }
     if (p.kind === "issue") issues.set(p.id, await ask({ do: "issue", id: p.id }));
     else if (["roadmap", "initiatives"].includes(p.kind)) roadmapAns = await ask({ do: "roadmap" });
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
@@ -1112,6 +1118,13 @@ function dropCard(e, col, s, cell) {
     const at = before ? target.indexOf(before.dataset.id) : -1;
     target.splice(at < 0 ? target.length : at, 0, id);
     if (field === "status" && ans.rows[id]) ans.rows[id].status = col.key;
+    // the list of the same groups holds its own answer: gone to before the next
+    // one, it has the card where it was put
+    const list = lists.get(`${placeKey()} list`), to = list?.groups?.find((g) => g.key === col.key);
+    if (to && field !== "label" && ans.board.columns.every((c) => list.groups.some((g) => g.key === c.key))) {
+      moved(list.groups, to, [id], a);
+      if (field === "status" && list.rows[id]) list.rows[id].status = col.key;
+    }
     whole = ++rev;
     draw();
   }

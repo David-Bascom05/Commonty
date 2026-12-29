@@ -201,8 +201,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     }
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
     stage.verify_manifest(&assignment)?;
+    let owner = std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string());
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, owner.clone(), now()?)?;
     let input = authorized.input();
     // a label's current image is chosen once, here, and named in the output
     let image = config.installed.image(input)?.0.clone();
@@ -347,12 +348,12 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         (Some(wanted), Some(cfg), false) => {
             let store = crate::cache::Store { dir: &cfg.dir, qemu_img: &config.installed.qemu_img, most: cfg.gib << 30 };
             let image = config.installed.chosen(input, &request.image)?.name.clone().unwrap_or_else(|| request.image.clone());
-            // a disk a job of a workflow, so jobs running side by side do not
-            // replace each other's; a matrix's legs share their job's
-            let key = crate::cache::Store::job_key(&crate::cache::Store::key("", &wanted.repo, &image), &input.workflow, &input.job);
             let at = attempt_data.join("cache.qcow2");
-            match store.overlay(&key, &at, cfg.gib << 30) {
-                Ok(base) => Some((store, key, at, base, wanted.write)),
+            let made = crate::cache::Store::name(owner.as_deref(), &wanted.repo, &image, &input.workflow, &input.job)
+                .ok_or_else(|| "the job has no owner".to_string())
+                .and_then(|key| Ok((store.overlay(&key, &at, cfg.gib << 30)?, key)));
+            match made {
+                Ok((base, key)) => Some((store, key, at, base, wanted.write)),
                 Err(e) => {
                     eprintln!("commonty-ci: no cache for attempt {id}: {e}");
                     None
@@ -365,7 +366,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, owner.clone(), now()?)?;
     if cancelled.exists() {
         store.cancel_prepared()?;
         return Ok(());

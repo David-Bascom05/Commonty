@@ -12,6 +12,7 @@ let
     };
   std = {
     aarch64-linux-android = "sha256-3l6PpdlVgJiR7qd2goEfyQvnBfeIg72UBx6Y9ac40Fs=";
+    armv7-linux-androideabi = "sha256-YeleFEmGxS/5+i/jwkmmiyvyaK2you64HYDBgOQwJ/E=";
     x86_64-linux-android = "sha256-d7jivkpueEpjzXfelEhkyARN301cfVb2Y62oo4qDGcQ=";
     aarch64-unknown-linux-musl = "sha256-9nEEFu2afVzyoV76dh63mh3utD+ZYbvgXMl77E75Bko=";
     x86_64-unknown-linux-musl = "sha256-ruVAq/Eykg95HveBSJhRoHjWnf9JP7Yo1JwdVz+Suzo=";

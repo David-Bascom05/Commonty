@@ -3,11 +3,14 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::sys::{jboolean, jint, jlong};
 use commonty_app_network::Phone;
 use jni::{JNIEnv, JavaVM};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::{Arc, Mutex, Weak};
+use zeroize::Zeroize;
 
 const PHONE: &str = "org.commonty.app.Phone";
 
@@ -142,6 +145,16 @@ pub fn lock_settings() -> Result<(), String> {
     call("lockSettings", "").map(|_| ())
 }
 
+/// Whether this is a TV, as the system says (Android TV, Google TV)
+pub fn is_tv() -> bool {
+    with_phone(|env, _, context| {
+        let packages = env.call_method(context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let leanback = env.new_string("android.software.leanback")?;
+        env.call_method(&packages, "hasSystemFeature", "(Ljava/lang/String;)Z", &[JValue::Object(&leanback)])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// What the phone calls itself ("Pixel 9")
 pub fn model() -> Result<String, String> {
     call("model", "")?["text"].as_str().map(str::to_string).ok_or_else(|| "no model name".into())
@@ -227,6 +240,13 @@ pub fn phone_locked() -> bool {
     commonty_app_core::lock::phone_locked(answer.as_ref().map_err(String::as_str))
 }
 
+/// The network now is one that counts what is used (mobile data, or a
+/// hotspot set so); yes, when the phone cannot say
+pub fn on_mobile_data() -> bool {
+    let answer = call("metered", "");
+    answer.ok().and_then(|a| a["metered"].as_bool()).unwrap_or(true)
+}
+
 /// Whether the app is unlocked, told to the phone when it changes: while it
 /// is, a foreground service ("Commonty is unlocked") keeps the app running
 /// off the screen, so syncs and new mail go on until the idle lock
@@ -244,12 +264,27 @@ pub fn unlocked(now: bool) {
     }
 }
 
+/// What a mail's notice was pressed for (Notify.kt): the message, and to open
+/// it, archive it or answer it. Once
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+    commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
+}
+
+/// The message whose notice said Archive while the app was unlocked, once
+pub fn archive_noted() -> Option<String> {
+    commonty_app_core::commands::noted(&call("archiveNoted", "").ok()?).map(|n| n.id)
+}
+
 /// Mail taken in after a sync (`take_in`, how many), said in a notification
-/// when the app is not in front
-pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>) {
+/// when the app is not in front: one alone by who wrote and its subject,
+/// where `one` gives it, so that it can be archived or answered from there
+pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>) {
     match take_in() {
         Ok(0) => {}
-        Ok(n) if !in_front() => notify_mail(n),
+        Ok(n) if !in_front() => {
+            let one = if n == 1 { one() } else { None };
+            notify_mail(one.unwrap_or_else(|| serde_json::json!({ "count": n })));
+        }
         Ok(_) => {}
         Err(e) => eprintln!("mail, not taken in: {e}"),
     }
@@ -292,9 +327,30 @@ pub fn push_woken() -> bool {
     call("pushWoken", "").ok().and_then(|v| v["woken"].as_bool()).unwrap_or(false)
 }
 
-/// "N new messages", nothing more: the lock screen may show it
-pub fn notify_mail(count: usize) {
-    if let Err(e) = call("notifyMail", &count.to_string()) {
+/// One of the shared notifications (notes.rs), its words behind the phone's lock
+pub fn note(note: &Value) {
+    if let Err(e) = call("note", &note.to_string()) {
+        eprintln!("notifications: not shown: {e}");
+    }
+}
+
+/// Those named by the keys in the list, taken away
+pub fn notes_taken(keys: &Value) {
+    if let Err(e) = call("notesTaken", &keys.to_string()) {
+        eprintln!("notifications: not taken away: {e}");
+    }
+}
+
+/// The key of the one pressed last (taken by asking)
+pub fn note_pressed() -> Option<String> {
+    call("notePressed", "").ok()?["key"].as_str().map(str::to_string)
+}
+
+/// `count`: "N new messages", nothing more, which the lock screen may show;
+/// or one message, {id, who, subject}, whose words it shows as the person
+/// asked the phone to
+pub fn notify_mail(said: Value) {
+    if let Err(e) = call("notifyMail", &said.to_string()) {
         eprintln!("new mail: not shown: {e}");
     }
 }
@@ -309,6 +365,113 @@ pub fn leave() {
 /// the person to confirm it when the app is in front
 pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
     call("offerUpdate", &apk.to_string_lossy()).map(|_| ())
+}
+
+/// The translator's microphone service: "off", "on", or "echo" (on, taking
+/// the phone's own voice out of what it hears). Turning it on asks for the
+/// permission the first time, and only with the app in front
+pub fn translate_mic(mode: &str) -> Result<(), String> {
+    call("translateMic", mode).map(|_| ())
+}
+
+/// Told what the translator's microphone service and voice say. The words
+/// and the sound stay the app's: the device keeps only where to say it
+pub trait Told: Send + Sync {
+    /// the next of the microphone's sound, 16 kHz, one channel; wiped after
+    fn heard(&self, sound: &[i16]);
+    /// Stop in the notification, or the microphone lost
+    fn ended(self: Arc<Self>);
+    /// the voice starts or stops being heard, on the speaker or the earbuds
+    fn playing(&self, speaker: bool, on: bool);
+    /// utterance `id` is over, said or not
+    fn said(self: Arc<Self>, id: u64);
+    fn earbuds_gone(&self);
+}
+
+// nobody once the translator is gone, with its sitting
+static TELL: Mutex<Option<Weak<dyn Told>>> = Mutex::new(None);
+
+/// From now on `to` is told, and nobody before it
+pub fn translate_tell(to: &Arc<dyn Told>) {
+    *TELL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(to));
+}
+
+fn told() -> Option<Arc<dyn Told>> {
+    TELL.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.upgrade()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint) {
+    let Some(to) = told() else { return };
+    let mut copy = vec![0i16; usize::try_from(length).unwrap_or(0).min(16_000)];
+    if env.get_short_array_region(&sound, 0, &mut copy).is_ok() {
+        to.heard(&copy);
+    }
+    copy.zeroize();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>) {
+    if let Some(to) = told() {
+        to.ended();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean) {
+    if let Some(to) = told() {
+        to.playing(speaker != 0, on != 0);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong) {
+    if let Some(to) = told() {
+        to.said(u64::try_from(id).unwrap_or(0));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>) {
+    if let Some(to) = told() {
+        to.earbuds_gone();
+    }
+}
+
+/// The person picks a folder; the files named in {"into", "files"} that it
+/// holds are copied into `into` as `<name>.picked`. False: nothing was picked
+pub fn translate_folder(wanted: &Value) -> Result<bool, String> {
+    Ok(call("translateFolder", &wanted.to_string())?["picked"] == true)
+}
+
+/// The translator's voice: {"earbuds", "missing": languages with no voice
+/// that works without the network}
+pub fn voice_state() -> Result<Value, String> {
+    call("voiceState", "")
+}
+
+/// {"id", "text", "lang", "out"}: said on the earbuds or the speaker
+pub fn voice_say(utterance: &Value) -> Result<(), String> {
+    call("voiceSay", &utterance.to_string()).map(|_| ())
+}
+
+pub fn voice_hush() {
+    let _ = call("voiceHush", "");
+}
+
+/// The system's text-to-speech settings, to install a voice
+pub fn voice_settings() -> Result<(), String> {
+    call("voiceSettings", "").map(|_| ())
+}
+
+/// All the phone's memory, in bytes
+pub fn memory() -> Option<u64> {
+    call("memory", "").ok()?["total"].as_u64()
+}
+
+/// On a network that counts what it carries
+pub fn metered() -> bool {
+    call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)
 }
 
 /// This build is debuggable (the emulator test's, never a release)
@@ -512,7 +675,7 @@ pub fn background_test() {
             unlocked(lock.is_unlocked());
             let front = in_front();
             if !said && !front {
-                new_mail(|| Ok(2));
+                new_mail(|| Ok(2), || None);
                 said = true;
                 eprintln!("background test: away, mail said");
             }

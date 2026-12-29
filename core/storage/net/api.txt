@@ -14,6 +14,7 @@ crate: pub mod config
 crate: pub mod copies
 crate: pub mod disks
 crate: pub mod feed
+crate: pub mod film
 crate: pub mod front
 crate: pub mod game
 crate: pub mod home_list
@@ -41,6 +42,9 @@ crate: pub mod service
 crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
+crate: pub mod tv
+crate: pub mod tv_give
+crate: pub mod tv_watch
 crate: pub mod wire
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub answer: PathBuf
@@ -267,6 +271,7 @@ crate::config: impl BoxConfig :: pub fn shared_gate(&self, me: Key) -> Result<Op
 crate::config: impl BoxConfig :: pub fn state(&self) -> &Path
 crate::config: impl BoxConfig :: pub fn store(&self, read_only: bool) -> io::Result<commonty_storage::boxes::DirStore>
 crate::config: impl BoxConfig :: pub fn time_policy(&self) -> commonty_storage::time_evidence::Policy
+crate::config: impl BoxConfig :: pub fn tv_gate(&self) -> Result<Option<crate::tv::TvGate>, Error>
 crate::config: impl BoxConfig :: pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error>
 crate::config: impl BoxConfig :: pub fn worker_key(&self) -> Result<Option<Key>, Error>
 crate::config: impl Peer
@@ -283,9 +288,6 @@ crate::convert: impl Convert :: pub fn check_head(&self, head: &[u8], peer: Opti
 crate::convert: impl Convert :: pub fn new(me: Key, socket: PathBuf, servers: Vec<Arc<PieceServer>>, stores: Stores) -> Arc<Convert>
 crate::convert: impl Convert :: pub fn serve_order(self: &Arc<Self>, bytes: &[u8], now: u64, tx: &tokio::sync::mpsc::Sender<(Kind, Vec<u8>)>) -> Result<(), String>
 crate::convert: impl Drop for Admitted
-crate::convert: impl Drop for Film
-crate::convert: impl Film
-crate::convert: impl Held
 crate::convert: pub const MOST: usize
 crate::convert: pub const MOST_PER_OWNER: usize
 crate::convert: pub const READING: usize
@@ -449,6 +451,13 @@ crate::feed: pub struct BoxGate :: pub servers: Vec<Arc<PieceServer>>
 crate::feed: pub struct WorkerWake
 crate::feed: pub struct WorkerWake :: pub hub: OnceLock<Weak<Hub>>
 crate::feed: pub struct WorkerWake :: pub worker: crate::arbiter::Worker
+crate::film: impl Drop for Film
+crate::film: impl Film
+crate::film: impl Film :: pub fn new(lens: Vec<u64>, read: ChunkRead) -> Film
+crate::film: impl Film :: pub fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>
+crate::film: impl Held
+crate::film: pub struct Film
+crate::film: pub type ChunkRead = Arc<dyn Fn(usize) -> Result<Vec<u8>, String> + Send + Sync>
 crate::front: pub async fn answer(copies: Arc<Copies>, conn: Conn)
 crate::front: pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream)
 crate::front: pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>)
@@ -1047,6 +1056,8 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_time_scale(mut self, scale: u64) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_tvs(mut self, tvs: Arc<crate::tv::TvGate>) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64
 crate::server: pub const STAGED_FOR: u64
@@ -1170,6 +1181,53 @@ crate::turns: impl Turns :: pub fn next(&mut self, below: u32) -> Option<Item>
 crate::turns: impl Turns :: pub fn put_back(&mut self, (owner, at, frames): Item, first: bool)
 crate::turns: impl Turns :: pub fn read_whole(&mut self)
 crate::turns: pub type Item = (Key, At, u32)
+crate::tv: impl Heads for Users
+crate::tv: impl TvGate
+crate::tv: impl TvGate :: pub fn answer(&self, req: &Request, owner: &Key, inner: &str, store: &dyn PieceStore, maker: Maker, now: u64) -> Answer
+crate::tv: impl TvGate :: pub fn known(&self, store: &dyn PieceStore, owner: &Key, tv: &Key) -> bool
+crate::tv: impl TvGate :: pub fn new(heads: Arc<dyn Heads>) -> TvGate
+crate::tv: pub const REMOVED: &str
+crate::tv: pub fn pass_name(tv: &Key, order: &Order) -> String
+crate::tv: pub struct TvGate
+crate::tv: pub trait Heads: Send + Sync
+crate::tv: pub trait Heads: Send + Sync :: fn head(&self, account: &Key, id: &Key) -> Result<Option<Order>, String>
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Partly
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Removed
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Whole
+crate::tv_give: #[derive(Clone, Serialize, Deserialize)] pub struct Tv
+crate::tv_give: #[derive(Clone, Serialize, Deserialize)] pub struct Tv :: pub key: Key
+crate::tv_give: impl Heads for Signed<'_>
+crate::tv_give: impl Orders for Signed<'_>
+crate::tv_give: impl Tv
+crate::tv_give: impl Tv :: pub fn new(account: Key, key: Key, now: u64) -> Result<Tv, String>
+crate::tv_give: impl Tv :: pub fn shelf_key(&self) -> ShelfKey
+crate::tv_give: impl<'a> Giving<'a>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn before(&self) -> Option<Vec<u8>>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn bring(self, list: &[u8], items: &BTreeSet<String>, objects: BTreeSet<Key>) -> Result<Brought, String>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn has(&self, name: &str) -> bool
+crate::tv_give: impl<'a> Giving<'a> :: pub fn key(&self) -> ShelfKey
+crate::tv_give: impl<'a> Giving<'a> :: pub fn put(&mut self, item: Item) -> Result<(), String>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn start(tv: &'a Tv, orders: &'a dyn Orders, stores: &Stores) -> Giving<'a>
+crate::tv_give: pub fn notes(tv: &Tv, stores: &Stores) -> Vec<Vec<u8>>
+crate::tv_give: pub fn remove(tv: &Tv, orders: &dyn Orders, stores: &Stores, now: u64) -> Result<(), String>
+crate::tv_give: pub struct Giving<'a>
+crate::tv_give: pub struct Signed<'a>(pub &'a Users, pub &'a(dyn Speaker + Send + Sync))
+crate::tv_give: pub trait Orders: Heads
+crate::tv_give: pub trait Orders: Heads :: fn order(&self, account: &Key, id: &Key, next: &Order) -> Result<(), String>
+crate::tv_give: pub type Stores = HashMap<u64, Arc<dyn PieceStore>>
+crate::tv_watch: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News
+crate::tv_watch: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: List { number: u64, list: Vec<u8> }
+crate::tv_watch: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: Nothing
+crate::tv_watch: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: Removed
+crate::tv_watch: impl Watching
+crate::tv_watch: impl Watching :: pub fn film(&self, keys: &[u8]) -> Result<Film, String>
+crate::tv_watch: impl Watching :: pub fn item(&self, name: &str) -> Result<Vec<u8>, String>
+crate::tv_watch: impl Watching :: pub fn leave(&self, sealed: &[u8]) -> Result<(), String>
+crate::tv_watch: impl Watching :: pub fn list(&self, seen: u64) -> Result<News, String>
+crate::tv_watch: impl Watching :: pub fn new(owner: Key, tv: &Key, key: ShelfKey, stores: Stores) -> Watching
+crate::tv_watch: impl Watching :: pub fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>
+crate::tv_watch: pub struct Watching
 crate::way_out: impl Trust for Trusts
 crate::way_out: impl WayOut
 crate::way_out: impl WayOut :: pub async fn answer(self: Arc<Self>, conn: Conn)
