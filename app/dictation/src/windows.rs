@@ -130,7 +130,4 @@ pub(crate) fn run(sitting: &Sitting) {
             std::thread::sleep(Duration::from_secs(5));
         }
     }
-    if let Some(rec) = device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten() {
-        rec.cancel();
-    }
 }

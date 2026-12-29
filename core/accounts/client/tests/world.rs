@@ -1716,7 +1716,7 @@ fn a_cold_start_forgets_no_limit() {
 const POSTS: &[&str] = &[
     "batch", "hold", "is-this-you", "password/register", "password/login", "password/finish", "email", "invites",
     "tmdb", "mail-key", "git/number", "git/visibility", "git/visibility/read", "git/visibility/migrated", "guests",
-    "guests/read", "access", "access/mine", "access/read", "content/get", "content/put", "mls/behind", "claim",
+    "guests/read", "access", "access/mine", "access/read", "access/invite", "access/invited", "content/get", "content/put", "mls/behind", "claim",
     "add-way", "remove-way", "rotate-root", "remove-member",
 ];
 const GETS: &[&str] = &[

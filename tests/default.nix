@@ -1128,6 +1128,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the Files folder's core: the tree, names, changes held until they are sent
+  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # calendar: times over every zone, repeats, calendar files, reminders
   calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
   # contacts: vCard files in and out, names in order, likely doubles

@@ -23,6 +23,7 @@ let typing = null; // the typed text's box and what it means, while they show
 let phrases = null; // the built-in phrases, while they show
 let late = 0;
 let warm = false; // the models were asked for since the screen came up
+let warms = 0; // or are about to be: somebody after a phrase needs none
 let far = ""; // the other language of typed text, not the person's own: Swap goes back to it
 
 async function call(action) {
@@ -312,15 +313,15 @@ function middle() {
 function phraseList() {
   const said = el("p", { className: "tr-said" });
   const list = el("div", { className: "tr-phrases" });
-  const means = el("div", { className: "tr-means turned" });
-  const own = el("p", { className: "tr-said" });
-  let yours = "";
+  const means = el("div", { className: "tr-means turned", dir: "auto" });
+  const own = el("p", { className: "tr-said", dir: "auto" });
+  let from = seen.choices.yours, to = seen.choices.into || (from === "en" ? "zh" : "en"); // whose words, and who reads them
+  if (from === to) to = from === "en" ? "zh" : "en";
   const back = () => { phrases = null; drawn = ""; draw(); };
-  const other = () => (seen.choices.yours === "en" ? "zh" : "en");
   const show = ([mine, theirs]) => {
     own.textContent = mine;
     means.textContent = theirs;
-    means.lang = other();
+    means.lang = to;
     one.hidden = false;
     unsaid.hidden = true;
     all.hidden = true;
@@ -331,28 +332,40 @@ function phraseList() {
   const unsaid = el("div", { className: "tr-phrase", hidden: true });
   const say = button("Say it", async () => {
     let why = "";
-    try { await call({ do: "phrase", text: means.textContent, lang: other() }); } catch (e) { why = String(e?.message ?? e); }
+    try { await call({ do: "phrase", text: means.textContent, lang: to }); } catch (e) { why = String(e?.message ?? e); }
     unsaid.hidden = !why;
     unsaid.replaceChildren(...(why ? [el("c-notice", { tone: "warn", text: why }),
       button("Voice settings", () => act({ do: "voiceSettings" }), { variant: "secondary", full: true })] : []));
   }, { full: true, className: "tr-say" });
   const one = el("div", { className: "tr-phrase", hidden: true }, means, own, say, unsaid, turn,
     button("All phrases", () => { one.hidden = true; all.hidden = false; }, { variant: "secondary", full: true }));
-  const all = el("div", { className: "tr-phrase" },
-    button("Swap", () => act({ do: "set", yours: other() }), { variant: "quiet", size: "small", className: "tr-swap" }), list,
+  const into = el("c-select", { label: "Their language", bare: true, value: to, options: seen.typed.tongues.map(named) });
+  const fill = () => {
+    into.value = to;
+    list.replaceChildren(...phrasesFor(from, to).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
+      el("span", { dir: "auto", lang: from, text: p[0] }), el("span", { dir: "auto", lang: to, text: p[1] }))));
+  };
+  const swap = () => { [from, to] = [to, from]; fill(); };
+  into.addEventListener("change", (e) => { if (e.detail === from) swap(); else { to = e.detail; fill(); } });
+  const all = el("div", { className: "tr-phrase" }, el("div", { className: "tr-into" }, into, button("Swap", swap, { variant: "quiet", size: "small", className: "tr-swap" })), list,
     button("Back", back, { variant: "secondary", full: true }));
+  fill();
   return { all: [said, one, all], draw() {
     const m = seen.models;
     said.textContent = m.downloading ? `Downloading: ${size(m.here)} of ${size(m.size)}` : "";
     said.hidden = !m.downloading;
     say.hidden = !seen.voice.can;
-    if (yours === seen.choices.yours) return;
-    yours = seen.choices.yours;
-    list.replaceChildren(...phrasesFor(yours).map((p) => el("button", { type: "button", className: "tr-row", onclick: () => show(p) }, // two whole lines, each in its own language
-      el("span", { text: p[0] }), el("span", { lang: other(), text: p[1] }))));
   } };
 }
-const openPhrases = () => { phrases = phraseList(); drawn = ""; draw(); };
+const openPhrases = () => { phrases = phraseList(); cool(); drawn = ""; draw(); };
+
+// nothing here needs the models now: not read, or their memory given back
+function cool() {
+  clearTimeout(warms);
+  warms = 0;
+  warm = false;
+  ask({ do: "leave" }).catch(() => {}); // a lock gives them back too
+}
 
 function draw() {
   if (!page || !seen) return;
@@ -365,11 +378,8 @@ function draw() {
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
   if (!talking || talked?.id !== seen.talk) talked = null;
-  if (able && !warm) {
-    // read while the languages are chosen: Start then waits for less, or nothing
-    warm = true;
-    ask({ do: "warm" }).catch(() => {}); // Start says what is wrong
-  }
+  // read while the languages are chosen: Start then waits for less, or nothing
+  if (able && !warm && !phrases && !warms) warms = setTimeout(() => { warms = 0; warm = true; ask({ do: "warm" }).catch(() => {}); }, 1000); // Start says what is wrong
   if (talking) phrases = null;
   if (phrases) {
     page.className = `tr-screen size-${seen.choices.textSize}`;
@@ -398,9 +408,8 @@ document.addEventListener("visibilitychange", () => {
   if (!page || !seen) return;
   if (!document.hidden) { act(); return; }
   if (seen.running) return;
-  warm = false;
   drawn = "";
-  ask({ do: "leave" }).catch(() => {}); // a lock gives them back too
+  cool();
 });
 
 const translate = {
@@ -418,12 +427,11 @@ const translate = {
     clearTimeout(timer);
     clearTimeout(late);
     page = null;
-    warm = false;
     talked = null;
     typing = null;
     phrases = null;
     // an idle engine gives its memory back; a running talk goes on
-    ask({ do: "leave" }).catch(() => {}); // the screen is gone, and a lock gives the engine back too
+    cool();
     // the words stay in the app, not in the page
     seen = null;
     lines = new Map();

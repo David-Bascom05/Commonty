@@ -367,6 +367,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "ruleRemove", "id": "x" }),
         json!({ "do": "ruleLook", "rule": { "from": "bo", "archive": true } }),
         json!({ "do": "ruleRun", "rule": { "from": "bo", "archive": true } }),
+        json!({ "do": "ruleUndo", "run": 1 }),
         json!({ "do": "bringOld" }),
         json!({ "do": "bringFrom", "address": "a@example.invalid", "password": "x", "server": null }),
         json!({ "do": "oldState" }),
@@ -378,6 +379,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "signatureDrop", "text": "x" }),
         json!({ "do": "snooze", "emails": [{ "ids": [id], "until": 1 }] }),
         json!({ "do": "sendLater", "id": id, "when": 1 }),
+        json!({ "do": "sendSoon", "id": id, "confirm": {} }),
     ];
     all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
     let admin = [
@@ -448,8 +450,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm", "read", "readStop",
-            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile",
+            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen", "openSource", "readFile", "dropped", "keep", "shareSee", "share",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "memoryAdd", "memoryEdit", "memoryDelete", "memoryClear", "memoryTo",
             "project", "projectSet", "projectFile", "projectFileOff", "projectDelete",
             "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
@@ -608,6 +611,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("ungrant", &grant),
         org("remove", &person),
         org("leave", ""),
+        org("answer", r#","yes":true"#),
+        org("withdraw", &person),
         org("addTeam", r#","name":"t""#),
         org("dropTeam", r#","team":1"#),
         org("join", r#","team":1,"usernames":["bo"]"#),
