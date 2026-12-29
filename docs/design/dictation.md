@@ -408,6 +408,8 @@ memory for "Try again" until the next recording or a lock.
   the portal has answered; so Dictation asks it for the layout after each
   key and goes on when it answers. Then nothing is left to type when a lock
   comes, or when the person's layout is set again.
+- A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
+  a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
 - A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; KDE's maps it with a
@@ -1005,6 +1007,8 @@ The first text stood in another program 1.6 to 1.7 s after the last word of a 5 
    puts `~/.local/share/applications/org.commonty.app.desktop` there, hidden from the menu, and the desktop is asked at once. *Remove*
    takes the file away and gives the shortcut back. Neither happens by itself; a file there that Commonty did not write, or that
    somebody changed, is left as it is. If the AppImage is moved, the desktop knows it no longer and the button is there again.
+   It names the AppImage only if the running program lies in that AppImage's own folder: one that was started out of another AppImage
+   is given that one's name too.
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards

@@ -7,7 +7,10 @@
 //! its `Closer`, so a thread waiting on it ends when the sitting does.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zbus::blocking::connection::Builder;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
@@ -30,6 +33,10 @@ pub enum Error {
     NotBound,
     /// the desktop asks for an app it knows by a desktop file, and has none of this name
     Unknown,
+    /// it did not answer in `LONGEST`
+    Silent,
+    /// the caller no longer wanted it
+    Ended,
     Failed(String),
 }
 
@@ -40,6 +47,8 @@ impl std::fmt::Display for Error {
             Error::Declined => write!(f, "it was declined"),
             Error::NotBound => write!(f, "the desktop did not give the shortcut"),
             Error::Unknown => write!(f, "the desktop does not know this program"),
+            Error::Silent => write!(f, "it did not answer"),
+            Error::Ended => write!(f, "it was ended"),
             Error::Failed(e) => write!(f, "{e}"),
         }
     }
@@ -48,6 +57,34 @@ impl std::error::Error for Error {}
 
 fn failed(e: impl std::fmt::Display) -> Error {
     Error::Failed(e.to_string())
+}
+
+/// The longest that typing waits for an answer of the desktop's: one that hangs would otherwise hold it for good.
+pub const LONGEST: Duration = Duration::from_secs(3);
+
+/// Does `ask`, which waits for the desktop, on a thread of its own, and waits for that no longer than `LONGEST` and while `still`.
+/// What it gives after that is dropped there.
+fn within<T: Send + 'static>(still: &dyn Fn() -> bool, ask: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
+    let (tx, rx) = channel();
+    std::thread::Builder::new().spawn(move || drop(tx.send(ask()))).map_err(failed)?;
+    let begun = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(answer) => return answer,
+            Err(RecvTimeoutError::Disconnected) => return Err(failed("the question ended")),
+            Err(RecvTimeoutError::Timeout) if !still() => return Err(Error::Ended),
+            Err(RecvTimeoutError::Timeout) if begun.elapsed() >= LONGEST => return Err(Error::Silent),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Why a call that waits no longer than `LONGEST` gave nothing.
+fn unanswered(e: zbus::Error) -> Error {
+    match &e {
+        zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => Error::Silent,
+        _ => failed(e),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -224,6 +261,7 @@ impl Shortcut {
 
 /// Typing through the RemoteDesktop portal: a keyboard-only session the person
 /// allowed once.
+#[derive(Clone)]
 pub struct Keyboard {
     conn: Connection,
     portal: String,
@@ -280,48 +318,57 @@ pub fn kwin(address: Option<&str>) -> Option<(u32, u32)> {
 /// KDE's keyboard on the first of its layouts, until this is dropped. KWin (6.6) looks a character up in the layout in use, and then
 /// presses its key as in the first; and for one the layout lacks it goes to the first by itself.
 pub struct FirstLayout {
+    /// its calls wait no longer than `LONGEST`
     conn: Connection,
     was: u32,
+    /// a key was sent, and it is not known yet that it is through
+    behind: Arc<AtomicBool>,
 }
 
 const LAYOUTS: &str = "org.kde.keyboard";
 const REMOTE_OF_KDE: &str = "org.freedesktop.impl.portal.RemoteDesktop";
 
 fn layouts(conn: &Connection, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Result<zbus::Message, Error> {
-    conn.call_method(Some(LAYOUTS), "/Layouts", Some("org.kde.KeyboardLayouts"), method, body).map_err(failed)
+    conn.call_method(Some(LAYOUTS), "/Layouts", Some("org.kde.KeyboardLayouts"), method, body).map_err(unanswered)
 }
 
-/// Goes to the first layout. Err: it could not be told or changed, and a text would come out wrong.
-pub fn first_layout(address: Option<&str>) -> Result<FirstLayout, Error> {
-    let conn = session_bus(address)?;
-    let was: u32 = layouts(&conn, "getLayout", &())?.body().deserialize().map_err(failed)?;
-    // held from here on: also a change that was not told to have been made is taken back
-    let first = FirstLayout { conn, was };
-    if was != 0 && !layouts(&first.conn, "setLayout", &0u32)?.body().deserialize::<bool>().map_err(failed)? {
-        return Err(Error::Failed("the keyboard's layout could not be changed".into()));
-    }
-    Ok(first)
+/// Goes to the first layout. Err: it could not be told or changed, and a text would come out wrong; or it took too long, or `still`
+/// ended it, and then the layout is as it was.
+pub fn first_layout(address: Option<&str>, still: &dyn Fn() -> bool) -> Result<FirstLayout, Error> {
+    let address = address.map(str::to_string);
+    within(still, move || {
+        let bus = match &address {
+            Some(a) => Builder::address(a.as_str()).map_err(failed)?,
+            None => Builder::session().map_err(|_| Error::NoPortal)?,
+        };
+        let conn = bus.method_timeout(LONGEST).build().map_err(failed)?;
+        let was: u32 = layouts(&conn, "getLayout", &())?.body().deserialize().map_err(failed)?;
+        // held from here on: also a change that was not told to have been made is taken back
+        let first = FirstLayout { conn, was, behind: Arc::default() };
+        if was != 0 && !layouts(&first.conn, "setLayout", &0u32)?.body().deserialize::<bool>().map_err(failed)? {
+            return Err(Error::Failed("the keyboard's layout could not be changed".into()));
+        }
+        Ok(first)
+    })
 }
 
-impl FirstLayout {
-    /// Waits until KWin has come as far as the last key; called after each. Nothing says of a key that it is through, but both that
-    /// it goes through, KDE's portal and then KWin, answer a question in the same loop as they pass keys on: once the second answer
-    /// is there, what came before the first is done. Without this KWin falls behind: for a character the layout lacks it makes two
-    /// keyboard maps, long after the portal has answered, and a lock or the person's own layout would come in the middle of the text.
-    pub fn through(&self) -> Result<(), Error> {
-        for _ in 0..2 {
-            // not Ping, which another thread of the portal's answers. An error is an answer too
-            let asked = (REMOTE_OF_KDE, "version");
-            match self.conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &asked) {
-                Ok(_) | Err(zbus::Error::MethodError(..)) => {}
-                Err(e) => return Err(failed(e)),
-            }
+/// Waits until KWin has come as far as the last key; called after each. Nothing says of a key that it is through, but both that
+/// it goes through, KDE's portal and then KWin, answer a question in the same loop as they pass keys on: once the second answer
+/// is there, what came before the first is done. Without this KWin falls behind: for a character the layout lacks it makes two
+/// keyboard maps, long after the portal has answered, and a lock or the person's own layout would come in the middle of the text.
+fn through(conn: &Connection) -> Result<(), Error> {
+    for _ in 0..2 {
+        // not Ping, which another thread of the portal's answers. An error is an answer too
+        let asked = (REMOTE_OF_KDE, "version");
+        match conn.call_method(Some("org.freedesktop.impl.portal.desktop.kde"), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &asked) {
+            Ok(_) | Err(zbus::Error::MethodError(..)) => {}
+            Err(e) => return Err(unanswered(e)),
         }
-        for _ in 0..2 {
-            layouts(&self.conn, "getLayout", &())?;
-        }
-        Ok(())
     }
+    for _ in 0..2 {
+        layouts(conn, "getLayout", &())?;
+    }
+    Ok(())
 }
 
 impl Drop for FirstLayout {
@@ -331,11 +378,19 @@ impl Drop for FirstLayout {
         }
         // a map that KWin made after all puts the person on the first layout again
         for wait in [150, 100, 200] {
-            std::thread::sleep(std::time::Duration::from_millis(wait));
-            let _ = self.through();
-            let now = layouts(&self.conn, "getLayout", &()).ok().and_then(|m| m.body().deserialize::<u32>().ok());
-            if now != Some(self.was) {
-                let _ = layouts(&self.conn, "setLayout", &self.was);
+            std::thread::sleep(Duration::from_millis(wait));
+            // a portal that hangs is not waited for once more: the person's layout is what counts now
+            if !self.behind.load(Ordering::Relaxed) && through(&self.conn).is_err() {
+                self.behind.store(true, Ordering::Relaxed);
+            }
+            match layouts(&self.conn, "getLayout", &()) {
+                Ok(m) if m.body().deserialize::<u32>().is_ok_and(|now| now == self.was) => {}
+                Ok(_) => drop(layouts(&self.conn, "setLayout", &self.was)),
+                // KWin itself hangs: it finds this when it goes on
+                Err(_) => {
+                    let _ = layouts(&self.conn, "setLayout", &self.was);
+                    return;
+                }
             }
         }
     }
@@ -347,6 +402,19 @@ pub fn keysym(c: char) -> i32 {
 }
 
 impl Keyboard {
+    /// `key`, and with KDE's first layout waits until KWin has come as far as it, both `within`.
+    pub fn press(&self, keysym: i32, first: Option<&FirstLayout>, still: &dyn Fn() -> bool) -> Result<(), Error> {
+        let (kb, first) = (self.clone(), first.map(|f| (f.conn.clone(), f.behind.clone())));
+        within(still, move || {
+            let Some((conn, behind)) = first else { return kb.key(keysym) };
+            behind.store(true, Ordering::Relaxed);
+            kb.key(keysym)?;
+            through(&conn)?;
+            behind.store(false, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
     /// Presses and releases one key by its keysym (X's keysym numbers: ASCII is the character).
     pub fn key(&self, keysym: i32) -> Result<(), Error> {
         let session = ObjectPath::try_from(self.session.as_str()).map_err(failed)?;
@@ -367,7 +435,7 @@ pub const DICTATION_PATH: &str = "/org/commonty/app/Dictation";
 
 fn session_bus(address: Option<&str>) -> Result<Connection, Error> {
     match address {
-        Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed),
+        Some(a) => Builder::address(a).map_err(failed)?.build().map_err(failed),
         None => Connection::session().map_err(|_| Error::NoPortal),
     }
 }
