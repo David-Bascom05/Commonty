@@ -2558,7 +2558,7 @@ function pageView(page, data, aside = false) {
   return v.top.dress(el("article", { className: "pbody" }, field, title, ...(data.form ? [formNote(data.form.db)] : []), ...(node?.template ? [templateNote(() => madeOf(page))] : []), ...(fields ? [fields.box] : []), ed.holder, ...(start ? [start] : []), ed.tail, from));
 }
 
-const topped = async (page, body) => { const b = await body; return [view?.mirror.id === page ? outline(view) : null, tops.get(page).cover, b]; };
+const topped = async (page, body) => { const b = await body; return [tops.get(page).cover, b]; };
 
 // what `open` says, for every drawing: the spaces it names
 function hear(o) {
@@ -2683,7 +2683,8 @@ export const pages = {
         if (!got) return;
         const { data, copy } = got;
         const whole = pageView(page, data), fixed = only || data.look?.lock, body = fixed ? await readEl(page, data) : whole;
-        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), tops.get(page).cover, body].filter(Boolean));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page),
+          outline(fixed ? { mirror: { blocks: data.blocks }, ed: { body, rowOf: (id) => body.querySelector(`[data-id="${CSS.escape(id)}"]`), focusAt() {} } } : view), tops.get(page).cover, body].filter(Boolean));
         if (p.line) showLine(body, p.line, fixed ? null : view.mirror);
         if (fixed) return;
         // from a notification: the thread it is about
