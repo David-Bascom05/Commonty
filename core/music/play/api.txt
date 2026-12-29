@@ -148,6 +148,7 @@ crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub at_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub length_ms: Option<u64>
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub secs: u32
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub to_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub track: TrackRef
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
@@ -182,6 +183,7 @@ crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
 crate::player: impl Player :: pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn listened(&self) -> Vec<Listened>
 crate::player: impl Player :: pub fn lock(&self)
+crate::player: impl Player :: pub fn lock_on(&self, library: &dyn Library) -> Result<(), Refused>
 crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
@@ -245,6 +247,7 @@ crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub queue: Vec<TrackRef>
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub repeat: Repeat
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub shuffle: bool
+crate::queue: impl Item
 crate::queue: impl LockedQueue
 crate::queue: impl LockedQueue :: pub fn build(library: &dyn Library, refs: &[TrackRef]) -> Result<LockedQueue, Error>
 crate::queue: impl LockedQueue :: pub fn index_of(&self, r: &TrackRef) -> Option<usize>
@@ -259,6 +262,7 @@ crate::queue: pub struct Item :: pub track_ref: TrackRef
 crate::queue: pub struct LockedQueue
 crate::queue: pub trait FileHandle: Send + Sync
 crate::queue: pub trait FileHandle: Send + Sync :: fn open(&self) -> io::Result<Arc<dyn RangeSource>>
+crate::queue: pub trait FileHandle: Send + Sync :: fn plays_on(&self) -> bool
 crate::queue: pub trait Library
 crate::queue: pub trait Library :: fn item(&self, r: &TrackRef) -> Result<Item, Error>
 crate::resample: impl Resampler

@@ -267,6 +267,9 @@ impl Remote {
         Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size: Arc::new(AtomicU64::new(size)), own: false, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() }
     }
 
+    /// On a server the person named: its address has what lets them in.
+    pub(crate) fn is_own(&self) -> bool { self.own }
+
     /// For one playing of it. A listed file's parts go with the playing, all but
     /// its start: an album's songs do not pile up in memory behind the one heard.
     pub(crate) fn for_playing(self: &Arc<Remote>) -> Arc<Remote> {

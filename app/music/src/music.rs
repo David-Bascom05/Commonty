@@ -102,6 +102,7 @@ impl FileHandle for Handle {
 struct Kept(Arc<OfflineFile>);
 impl FileHandle for Kept {
     fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+    fn plays_on(&self) -> bool { true }
 }
 
 /// What a locked device has in place of storage: nothing.
@@ -141,6 +142,12 @@ impl Items for Maker {
         let small = if track.small.is_some() { handle(Quality::Small) } else { None };
         Ok(Item { track_ref: r.clone(), original, small, track })
     }
+}
+
+/// No library is open.
+struct Nothing;
+impl Items for Nothing {
+    fn item(&self, _: &TrackRef) -> Result<Item, PlayError> { Err(PlayError::Unsupported("no library is open".into())) }
 }
 
 struct DeviceBackend {
@@ -294,8 +301,7 @@ fn refused(r: Refused) -> String {
     }
 }
 
-/// The device locked: nothing plays and no key stays in the player. (Playing
-/// on while locked, within the queue, is not wired in the app yet.)
+/// The device locked: the library goes, and only a queue that can plays on (`lock_player`).
 pub fn forget(device: &Device) {
     let lib = {
         let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
@@ -452,17 +458,17 @@ pub fn revoked() {
     crate::music_phone::look();
 }
 
-/// Commonty locked. A queue whose every track is kept whole on this device
-/// is given offline handles (each holds one file's key) and plays on, within
-/// the queue; any other queue is dropped with its keys and the player stops.
+/// Commonty locked. A queue plays on, within the queue, whose every track is
+/// kept whole on this device (given offline handles, each with one file's key)
+/// or a public file of the web, which has no key: a podcast, a catalogue's
+/// song. Any other queue is dropped with its keys and the player stops.
 pub(crate) fn lock_player(p: &Player, lib: Option<Arc<RwLock<Music>>>) {
     if p.status().locked { return; }
-    let snap = p.snapshot();
-    let kept = lib.filter(|_| !snap.queue.is_empty()).and_then(|lib| {
-        let q = LockedQueue::build(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true, ready: None }, &snap.queue).ok()?;
-        p.restore(q, &snap).ok()
-    });
-    if kept.is_some() { p.lock(); } else { p.lock_out(); }
+    let on = match lib {
+        Some(lib) => p.lock_on(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true, ready: None }),
+        None => p.lock_on(&Nothing),
+    };
+    if on.is_err() { p.lock_out(); }
 }
 
 /// The smart cache keeps what is queued (the playing track first), behind
@@ -1192,8 +1198,11 @@ impl MusicExt for Device {
         };
         let sitting = self.this_sitting().ok_or("Commonty is locked")?;
         // unlocked again: the player takes every control, the open library the proof
-        if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true, ready: None }); }
+        let locked = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|p| p.status().locked);
+        if let Some(p) = locked {
+            p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true, ready: None });
+            crate::music_podcast::back(&sitting, &p);
+            crate::music_history::place_now(self, o.lib.clone(), &sitting, &p);
         }
         // a Subsonic server the person turned on runs, and reads the open library
         crate::music_server::resume(self, app, &o);
@@ -1793,7 +1802,7 @@ impl MusicExt for Device {
                 let s = p.status();
                 let Some(t) = s.track.filter(|t| t.space == crate::music_podcast::SPACE) else { return Ok(json!({ "ok": false })) };
                 let Some(w) = crate::music_podcast::who(&t.id, &sitting).filter(|w| !w.feed.is_empty()) else { return Ok(json!({ "ok": false })) };
-                let done = s.length_ms.is_some_and(|l| s.position_ms + 30_000 >= l);
+                let done = crate::music_history::to_its_end(s.position_ms, s.length_ms);
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).listened(&Mine(&store), &w.feed, &w.episode, s.position_ms, done, now() as i64)?;
                 Ok(json!({ "ok": true }))
@@ -2344,6 +2353,98 @@ pub(crate) mod tests {
         assert!(r.status().locked && r.status().track.is_none());
     }
 
+    // files of the web, by ranges, and how many bytes of them were asked for
+    #[cfg(unix)]
+    fn web(files: Vec<Vec<u8>>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (n, files) = (sent.clone(), Arc::new(files));
+        std::thread::spawn(move || for c in l.incoming().flatten() {
+            let (n, files) = (n.clone(), files.clone());
+            std::thread::spawn(move || -> std::io::Result<()> {
+                let (mut r, mut c) = (BufReader::new(c.try_clone()?), c);
+                loop {
+                    let (mut line, mut file, mut want) = (String::new(), 0, (0, 0));
+                    while r.read_line(&mut line)? > 2 {
+                        if let Some(at) = line.strip_prefix("GET /") { file = usize::from(at.starts_with('1')); }
+                        if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (a, b) = v.trim().split_once('-').unwrap(); want = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()); }
+                        line.clear();
+                    }
+                    if want.1 == 0 { return Ok(()); }
+                    let part = &files[file][want.0..=want.1.min(files[file].len() - 1)];
+                    n.fetch_add(part.len(), std::sync::atomic::Ordering::SeqCst);
+                    write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\n\r\n", want.0, want.0 + part.len() - 1, files[file].len(), part.len())?;
+                    c.write_all(part)?;
+                }
+            });
+        });
+        (url, sent)
+    }
+
+    // The phone locks, and Commonty with it: a podcast plays on in the pocket, past what was here at the
+    // lock, and into the next one. Unlocked, it is known again whose they are, and the one that ended is
+    // marked as heard. A song of the person's own server, whose address has their password, stops
+    #[cfg(unix)]
+    #[test]
+    fn a_podcast_plays_on_when_locked_and_its_place_is_kept_and_a_persons_own_server_stops() {
+        use crate::music_podcast::{who, Playing as Of, Ready, SPACE};
+        use crate::music_remote::{net_of, new_agent, Net, Remote};
+        struct Streams(commonty_app_device::sitting::Sitting, Net);
+        impl Items for Streams {
+            fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
+                crate::music_podcast::item(r, &self.0, &self.1).ok_or_else(|| PlayError::Broken("not ready".into()))
+            }
+        }
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
+        let sitting = d.this_sitting().unwrap();
+        let files = vec![wav(8000, 200, 0.05), wav(8000, 200, 0.09)];
+        let size = files[0].len() as u64;
+        let (url, sent) = web(files);
+        let agent = new_agent(false);
+        let of = |feed: &str, episode: &str| Arc::new(Of { feed: feed.into(), episode: episode.into(), title: episode.into(), seconds: Some(200), mime: Some("audio/wav".into()), ..Default::default() });
+        for (i, id) in ["one", "two"].iter().enumerate() { sitting.put(id, of("https://pod.example/feed", id), Arc::new(Remote::listed_here(&format!("{url}/{i}"), size, &agent))); }
+        sitting.put("own", of("", "own"), Arc::new(Remote::of_server(&format!("{url}/0?p=secret"), size, &agent).unwrap()));
+        let net = Net { up: Arc::new(|| true), ..net_of(&d) };
+        let playing = |ids: &[&str]| {
+            let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+            let p = Player::new(Box::new(out), 7).unwrap();
+            p.set_queue(LockedQueue::build(&Streams(sitting.clone(), net.clone()), &ids.iter().map(|i| TrackRef::new(SPACE, i)).collect::<Vec<_>>()).unwrap(), 0).unwrap();
+            soon("it sounds", || { clock.run_ms(50); p.status().position_ms > 500 });
+            (p, clock)
+        };
+        let (own, _clock) = playing(&["one", "own"]);
+        let (p, clock) = playing(&["one", "two"]);
+        d.lock(commonty_app_core::lock::Why::SystemLocked);
+        lock_player(&own, None);
+        assert!(own.status().track.is_none() && own.status().locked, "an address with a password is not kept over a lock");
+        let before = p.status().position_ms;
+        lock_player(&p, None);
+        let (s, here) = (p.status(), sent.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(s.locked && s.playing && s.position_ms >= before, "{s:?}");
+        assert!(here < size as usize, "not all of it was here");
+        soon("on into the second", || { clock.run_ms(200); p.status().track.is_some_and(|t| t.id == "two") && p.status().position_ms > 60_000 });
+        assert!(sent.load(std::sync::atomic::Ordering::SeqCst) > size as usize + size as usize / 4, "it was fetched while locked");
+        assert!(p.seek(100_000).is_ok() && p.previous().is_ok() && p.next().is_ok());
+        assert_eq!(p.set_shuffle(true), Err(Refused::Locked));
+
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
+        let next = d.this_sitting().unwrap();
+        assert!(who("two", &next).is_none());
+        // no sitting knows the one that ended: the player's word on it says whose it was
+        let heard = crate::music_history::places(&p.listened(), &next);
+        crate::music_podcast::back(&next, &p);
+        assert_eq!(who("two", &next).unwrap().episode, "two");
+        assert!(heard.iter().any(|(e, ms, done)| e.episode == "one" && *done && *ms > 199_000), "{:?}", heard.iter().map(|h| (&h.0.episode, h.1, h.2)).collect::<Vec<_>>());
+        // locked out, nothing of it stays
+        p.lock_out();
+        assert!(p.known().is_empty());
+    }
+
     // the lock screen's controls: the queue's songs in words, and presses that
     // work within it, Commonty locked or not; a dropped queue leaves nothing
     #[test]
@@ -2853,7 +2954,7 @@ pub(crate) mod tests {
         assert_eq!(table.asked().len(), asked, "nobody was asked for any of it");
         // what was listened to of them, half of it or more, is the person's: a catalogue's song by its
         // name, for a list of the most played that asks nobody. An episode is none of it
-        let heard = |at_ms: u64, r: &TrackRef, secs: u32| commonty_music_play::Listened { track: r.clone(), at_ms, secs, length_ms: None };
+        let heard = |at_ms: u64, r: &TrackRef, secs: u32| commonty_music_play::Listened { track: r.clone(), at_ms, secs, length_ms: None, to_ms: 0, of: Default::default() };
         let own_ref = TrackRef::new(ME, &own);
         let all = vec![heard(10_000, &refs[0], 40), heard(60_000, &refs[2], 20), heard(90_000, &refs[0], 61), commonty_music_play::Listened { length_ms: Some(1_500), ..heard(200_000, &own_ref, 1) }, heard(300_000, &TrackRef::new("podcast", &"e".repeat(32)), 900)];
         crate::music_history::heard(&lib, &mine, &shelf, all, &kept).unwrap();

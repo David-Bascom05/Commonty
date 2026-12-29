@@ -73,6 +73,7 @@ crate::music: impl FileHandle for Handle
 crate::music: impl FileHandle for Kept
 crate::music: impl FileSource
 crate::music: impl Items for Maker
+crate::music: impl Items for Nothing
 crate::music: impl MusicExt for Device
 crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
@@ -150,6 +151,7 @@ crate::music_podcast: impl<T> Default for Lately<T>
 crate::music_remote: impl Drop for Feeding
 crate::music_remote: impl Drop for OnItsWay
 crate::music_remote: impl Feeding
+crate::music_remote: impl Net
 crate::music_remote: impl RangeSource for Reading
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Reading

@@ -22,7 +22,7 @@ pub use gain::Gain;
 pub use output::{CpalOutput, NullClock, NullOutput, OutFormat, Output};
 pub use player::{Alive, Clock, Feed, Heard, Listened, Player, Refused, Sleep, Status, CLOCK_BACK_MS, LOCKED_MOST_MS};
 pub use quality::{Network, Version};
-pub use queue::{FileHandle, Item, Library, LockedQueue, Repeat, State};
+pub use queue::{FileHandle, Item, Library, LockedQueue, Of, Repeat, State};
 pub use source::RangeSource;
 
 #[derive(Debug)]
