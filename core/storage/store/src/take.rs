@@ -38,9 +38,36 @@ pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, he
     take_at(clean_path(path)?, reader, Base::On(base), held)
 }
 
+/// What was read of a file whose taking in stopped: what of it storage has
+/// already, and the rest, which it has not
+#[derive(Default)]
+pub struct SoFar {
+    refs: Vec<ChunkRef>,
+    data: Vec<u8>,
+    // how much of `data` is in `refs`
+    entered: usize,
+}
+
+impl SoFar {
+    /// All that was read of it, from its beginning; its reader goes on after it
+    pub fn reader(self, c: &Client) -> impl Read + '_ {
+        let mut rest = std::io::Cursor::new(self.data);
+        rest.set_position(self.entered as u64);
+        crate::reader::FileReader::of(c, self.refs).chain(rest)
+    }
+}
+
+/// `take_reader` that can stop at any step (an error of `held`), told in
+/// `so_far` what it had read, so the rest can be kept elsewhere
+pub fn take_reader_so_far(path: &str, reader: impl Read, held: &mut Held<'_>, so_far: &mut SoFar) -> Result<VersionId, Error> {
+    let mut pinned = Vec::new();
+    // what it pinned runs out by itself if it stops: the client is not asked
+    steps(clean_path(path)?, reader, Base::Head, held, &mut pinned, so_far)
+}
+
 pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
     let mut pinned = Vec::new();
-    let done = steps(path, reader, base, held, &mut pinned);
+    let done = steps(path, reader, base, held, &mut pinned, &mut SoFar::default());
     if done.is_err() && !pinned.is_empty() {
         // no save uses them now. Locked meanwhile: they run out by themselves
         let _ = ask(held, |c| {
@@ -51,7 +78,7 @@ pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut He
     done
 }
 
-fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, pinned: &mut Vec<Hash>) -> Result<VersionId, Error> {
+fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, pinned: &mut Vec<Hash>, so_far: &mut SoFar) -> Result<VersionId, Error> {
     // what stood there as it began: a save made meanwhile stays beside the
     // file rather than under it
     let was = match base {
@@ -62,22 +89,17 @@ fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, p
         Base::Head if c.head_of(&path).map(|v| v.id) != was => Base::On(was),
         base => base,
     };
-    let mut refs: Vec<ChunkRef> = Vec::new();
+    let SoFar { refs, data, entered } = so_far;
     let mut size = 0u64;
-    let mut buf = vec![0u8; pipeline::SEGMENT];
     loop {
-        let mut filled = 0;
-        while filled < buf.len() {
-            let n = reader.read(&mut buf[filled..])?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
+        data.clear();
+        *entered = 0;
+        (&mut reader).take(pipeline::SEGMENT as u64).read_to_end(data)?;
+        let filled = data.len();
         if filled == 0 {
             break;
         }
-        let data = &buf[..filled];
+        let data = &data[..];
         // all of it in one step
         if size == 0 && filled <= STEP {
             return ask(held, |c| {
@@ -120,9 +142,10 @@ fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, p
                 c.settle()?;
                 Ok(refs)
             })?);
+            *entered = part.last().map_or(*entered, |(o, l)| o + l);
         }
         size += filled as u64;
-        if filled < buf.len() {
+        if filled < pipeline::SEGMENT {
             break;
         }
     }
@@ -131,7 +154,7 @@ fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, p
             return Err(Error::Refused(format!("part of the file ({}) was cleaned up meanwhile: save it again", &hex(&r.id)[..12])));
         }
         let base = onto(c);
-        let v = c.commit_on(&path, refs, size, false, base)?;
+        let v = c.commit_on(&path, std::mem::take(refs), size, false, base)?;
         c.unpin(pinned);
         Ok(v)
     })

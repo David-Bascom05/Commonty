@@ -38,7 +38,7 @@ pub(crate) fn is_one(name: &str) -> bool {
 }
 
 pub(crate) fn kept(device: &Device) -> KeptFiles {
-    KeptFiles { app: APP, dir: device.dir.join(APP), id }
+    KeptFiles { app: APP, dir: device.dir.join(APP), id: |name| id(name).map(str::to_string) }
 }
 
 pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String> {

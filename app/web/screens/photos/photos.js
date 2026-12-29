@@ -482,7 +482,13 @@ export const photos = {
     scroller.append(sizer);
     const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view] : `“${typed}”`; };
     const add = el("c-button", { size: "small", label: "Add photos", onclick: async () => {
+      // with no room to keep them here, they wait for the boxes: said while they do
+      const NO_ROOM = "This device’s disk is nearly full, so adding waits for your boxes";
+      const look = setInterval(() => invoke("photos", { action: { do: "importState" } }).then((s) => {
+        if (s.noRoom) note.textContent = NO_ROOM; else if (note.textContent === NO_ROOM) note.textContent = "";
+      }, () => {}), 2000);
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
+      finally { clearInterval(look); if (note.textContent === NO_ROOM) note.textContent = ""; }
     } });
     const empty = view === "trash" ? el("c-button", { variant: "secondary", size: "small", label: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",

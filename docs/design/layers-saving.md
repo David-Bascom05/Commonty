@@ -31,8 +31,14 @@ tests: `cargo test -p commonty-app-device --doc`.
   with the stamp.
 - Things that belong together: one name that holds them all. Two names are two
   saves, and a crash can fall between them.
-- A file over 32 MB: not here. It goes to storage itself (`with_client_mut_bg`
-  or `with_client_lent`, and `put_reader`), which is refused while locked and
+- A file a person adds, of any size: `add_file`, under a new name. It goes into
+  storage when that is free. While a sync has it, the file is kept whole on this
+  device's disk, sealed to the account (`app/device/src/held.rs`), and goes into
+  storage behind the window. Read it with `range`, list it with `overlay`. It is on
+  the disk twice while it goes; without room for that it waits for the sync, and
+  `waits_for_room` is for the app to say so. Before others read it: `on_boxes`.
+- Any other file over 32 MB goes to storage itself (`with_client_mut_bg` or
+  `with_client_lent`, and `put_reader`), which is refused while locked and
   waits for a sync. Say "saved" only when that returns.
 
 Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show

@@ -242,7 +242,7 @@ WRITES = {
     "core/git/keys/src/server.rs": (6, 0, "no: one fetch or push, until git is answered"),
     "core/git/remote/src/about.rs": (2, 0, "no: a repository's languages, counted from it"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos.rs": (0, 9, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),

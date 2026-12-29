@@ -715,6 +715,30 @@ mod tests {
         assert!(olds(&dir).unwrap().is_empty());
     }
 
+    // a file added while a sync had the storage (held.rs), and Forgot PIN before
+    // it was free: nothing of it is sealed to the key that goes
+    #[test]
+    fn a_file_kept_beside_the_storage_comes_along() {
+        crate::example_app::register_mail();
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        unlock(&d, OLD_PIN).unwrap();
+        crate::held::keep(&d, "mail", "mail/files/1", &mut &b"file"[..]).unwrap();
+        let k = crate::held::of(&d, "mail");
+        assert!(k.open("mail/files/1", d.read_copy().unwrap().device_key()).is_err());
+        d.lock(Why::Asked);
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        take(&d, NEW_PIN).unwrap();
+        d.lock(Why::Asked);
+        unlock(&d, NEW_PIN).unwrap();
+        let began = std::time::Instant::now();
+        while crate::held::waits(&d) {
+            assert!(began.elapsed().as_secs() < 20, "it is left behind");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(d.get_file("mail/files/1").unwrap(), b"file");
+    }
+
     // what does not read is set aside, whichever of the two it is
     #[test]
     fn what_an_app_keeps_here_and_does_not_read_is_set_aside() {
