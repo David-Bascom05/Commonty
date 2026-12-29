@@ -362,3 +362,42 @@ fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
     assert_eq!(teams(&p.ann).iter().map(|t| t["id"].clone()).collect::<Vec<_>>(), [json!(team)]);
     assert_eq!(issue(&p.ann, &door)["priority"], 1);
 }
+
+/// What `d`'s inbox says, newest first
+fn inbox(d: &Device) -> Vec<String> {
+    let all = ask(d, json!({ "do": "inbox" }));
+    all["notes"].as_array().unwrap().iter().map(|n| format!("{} {}", n["what"].as_str().unwrap(), n["title"].as_str().unwrap())).collect()
+}
+
+#[test]
+fn an_issue_given_with_the_team_is_in_the_inbox() {
+    let p = people("member");
+    round(&p.ravi);
+    let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
+    round(&p.ann);
+    let ravi = ask(&p.ann, json!({ "do": "team", "team": team }))["people"].as_array().unwrap().iter().find(|x| x["name"] == "ravi").unwrap()["account"].clone();
+    ask(&p.ann, json!({ "do": "create", "team": team, "title": "Paint the door", "assignee": ravi }));
+    round(&p.ann);
+    round(&p.ravi);
+    assert_eq!(inbox(&p.ravi), ["assigned Paint the door"]);
+}
+
+#[test]
+fn the_inbox_and_a_notice_say_what_came_since_the_last_sitting() {
+    let p = people("member");
+    let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
+    round(&p.ann);
+    round(&p.ravi);
+    assert_eq!(inbox(&p.ravi), [""; 0]);
+    let ravi = ask(&p.ann, json!({ "do": "team", "team": team }))["people"].as_array().unwrap().iter().find(|x| x["name"] == "ravi").unwrap()["account"].clone();
+    let to_ravi = board(&p.ravi);
+    p.ravi.lock(Why::Asked);
+    ask(&p.ann, json!({ "do": "create", "team": team, "title": "Paint the door", "assignee": ravi }));
+    round(&p.ann);
+    // unlocked, and in another app while it comes
+    p.ravi.unlock(Some(PIN)).unwrap();
+    round(&p.ravi);
+    let told = to_ravi.recv_timeout(std::time::Duration::from_secs(20)).expect("nobody told him of it");
+    assert_eq!((told.title.as_str(), told.text.as_str()), ("ann assigned you HM-1", "Paint the door"));
+    assert_eq!(inbox(&p.ravi), ["assigned Paint the door"]);
+}
