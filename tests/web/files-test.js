@@ -91,8 +91,10 @@ window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.
 const hold = () => { let go; device.held = new Promise((d) => { go = d; }); return () => { device.held = null; go(); }; };
 const waits = () => document.querySelector(".fs-foot:not([hidden])") !== null;
 
-const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`);
-const names = () => all(".fs-body [data-id]").map((r) => r.dataset.id);
+// a row in a shared space is known by its item's id and its name
+const nameIn = (r) => r.dataset.id.replace(/^[0-9a-f]{64}\//, "");
+const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`) ?? all(".fs-body [data-id]").find((r) => nameIn(r) === id);
+const names = () => all(".fs-body [data-id]").map(nameIn);
 const picked = () => all(".fs-body [data-id].on").map((r) => r.dataset.id);
 const click = (id, more = {}) => row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...more }));
 const key = (k, more = {}) => (document.activeElement?.closest(".fs") ? document.activeElement : document.querySelector(".fs-body")).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
@@ -173,7 +175,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Keep on this device,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -721,7 +723,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
   const list = doing.list, thing = "7".repeat(64);
   let there = [{ namespace: thing, name: "lake/a.txt", size: 5, time: now }, { namespace: thing, name: "lake/b.txt", size: 6, time: now }, { namespace: thing, name: "plan.txt", size: 7, time: now }];
   const gave = [{ thing, name: "lake/a.txt", size: 5, time: now }];
-  doing.list = () => ({ things: there, folders: [] });
+  doing.list = () => ({ things: there, folders: [], takesBack: true });
   let whose = { mine: gave, others: 1 };
   device.more.who = () => ({ people: [{ name: "sam", change: true }, { name: "ravi", change: false }], all: true, ...whose });
   device.more.takeBack = ({ files: l }) => { there = there.filter((t) => !l.some((f) => f.name === t.name)); return {}; };
@@ -735,6 +737,16 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     click("lake"); await press("lake", "Who has it");
     await until("who has it", () => document.querySelector(".fs-pane")?.textContent.includes("ravi"));
     check("asked by the shared item's own id", JSON.stringify(device.asked.findLast((a) => a.do === "who").items) === JSON.stringify([{ thing, name: "lake/" }]), device.asked);
+    // the page is drawn again before the answer came
+    const who = device.more.who; let let_go; const hold = new Promise((r) => { let_go = r; });
+    device.more.who = async () => { await hold; return who(); };
+    device.asked = []; click("plan.txt"); await until("asked", () => device.asked.some((a) => a.do === "who"));
+    there = [...there, { namespace: thing, name: "more.txt", size: 1, time: now }];
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await until("drawn", () => names().includes("more.txt"));
+    let_go(); await until("shown all the same", () => document.querySelector(".fs-pane").textContent.includes("ravi"));
+    device.more.who = who; there = there.slice(0, -1);
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await until("as it was", () => !names().includes("more.txt"));
+    click("lake"); await until("the folder's", () => document.querySelector(".fs-pane h2")?.textContent === "lake" && document.querySelector(".fs-pane").textContent.includes("ravi"));
     const said = all(".fs-pane .fs-past .fact").map((f) => f.textContent).join("|");
     check("each with what they may do", said === "samCan open and change|raviCan only open", said);
     files.look({ details: false });
@@ -751,6 +763,128 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     await until("told", () => document.body.textContent.includes("Only who added it can take it back"));
     check("nothing asked", !device.asked.some((a) => a.do === "takeBack") && !document.querySelector(".c-popup"), device.asked);
   } finally { doing.list = list; delete device.more.who; delete device.more.takeBack; await pickSpace(null); go("files"); }
+};
+
+tests["a space's file is renamed and moved by its item's id, within the folder that is shared"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, a = "7".repeat(64), b = "8".repeat(64);
+  const t = (namespace, name, more) => ({ namespace, name, size: 5, time: now, ...more });
+  let there = [t(a, "trip/a.txt"), t(a, "trip/day/b.txt"), t(b, "plan.txt"), t(a, "plan.txt"), t(null, "trip/new.txt", { unsent: true })], renames = true, hold = null;
+  doing.list = () => ({ things: there, folders: [], renames });
+  device.more.name = async ({ names: l }) => {
+    if (hold) await hold;
+    const got = l.map((n) => (n.to === "trip/taken.txt" ? "trip/taken (2).txt" : n.to));
+    l.forEach((n, i) => { there = there.map((x) => ((x.namespace === n.thing || (!x.namespace && n.from.endsWith("/"))) && (x.name === n.from || (n.from.endsWith("/") && x.name.startsWith(n.from))) ? { ...x, name: got[i] + x.name.slice(n.from.length), unsent: true } : x)); });
+    return { names: got };
+  };
+  const asked = () => device.asked.filter((x) => x.do === "name").map(({ space, names: l }) => [space, ...l.map((n) => [n.thing, n.from, n.to])]);
+  const menu = () => all(".c-menu button");
+  const press = async (id, label) => {
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    await until(label, () => menu().some((x) => x.textContent === label)); menu().find((x) => x.textContent === label).click();
+  };
+  const type = async (to) => { await until("the field", () => document.querySelector(".fs-name")); const f = document.querySelector(".fs-name"); f.value = to; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); };
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => names().length === 3);
+    // of two of one name the one that is meant, shown before the device answered
+    let let_go; hold = new Promise((r) => { let_go = r; });
+    device.asked = []; click(`${b}/plan.txt`); await press(`${b}/plan.txt`, "Rename"); await type("route.txt");
+    await until("shown at once", () => all(".fs-body [data-id]").map((r) => r.dataset.id).sort().join() === [`${a}/plan.txt`, `${b}/route.txt`, "trip"].sort().join());
+    check("still picked", picked().join() === `${b}/route.txt`, picked());
+    let_go(); hold = null;
+    await until("asked", () => asked().length === 1);
+    check("exactly that one", same(asked(), [["b1", [b, "plan.txt", "route.txt"]]]), asked());
+    await until("marked until it is sent", () => row(`${b}/route.txt`).textContent.includes("Not sent yet"));
+    // at the top of the space each is shared by itself
+    click(`${b}/route.txt`); row(`${b}/route.txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    await until("the menu", () => menu().length > 2);
+    check("nothing that deletes for good", !menu().some((x) => x.textContent === "Take back"), menu().map((x) => x.textContent));
+    check("no move, and no delete where the device has no Trash for it", !menu().some((x) => x.textContent === "Move" || x.textContent === "Delete"), menu().map((x) => x.textContent));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".c-menu")?.remove();
+    key("Delete"); await frame();
+    check("nothing deleted", !device.asked.some((x) => ["delete", "bin"].includes(x.do)), device.asked);
+    // a folder, with what was saved in it with a name alone
+    device.asked = []; click("trip"); await press("trip", "Rename"); await type("tour");
+    await until("renamed", () => asked().length === 1 && names().includes("tour"));
+    check("the folder of its item", same(asked(), [["b1", [a, "trip/", "tour/"]]]), asked());
+    there = there.map((x) => ({ ...x, name: x.name.replace("tour/", "trip/") })); go("files", { folder: "trip" });
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("inside", () => names().join() === "trip/day,trip/a.txt,trip/new.txt");
+    // moved within it, and back; the space's top is no place for it
+    device.asked = []; click(`${a}/trip/a.txt`); await press(`${a}/trip/a.txt`, "Move");
+    await until("where to", () => document.querySelector(".fs-dirs"));
+    check("not out of the shared folder", all(".fs-dir").map((d) => d.textContent).join() === "day", all(".fs-dir").map((d) => d.textContent));
+    document.querySelector(".fs-dir").click(); await frame(); document.querySelector(".fs-pane c-button button").click();
+    await until("moved", () => names().join() === "trip/day,trip/new.txt" && asked().length === 1);
+    check("by its item", same(asked(), [["b1", [a, "trip/a.txt", "trip/day/a.txt"]]]), asked());
+    await until("undo", () => !document.querySelector(".fs-foot").hidden); key("z", { ctrlKey: true });
+    await until("back", () => names().includes("trip/a.txt") && asked().length === 2);
+    check("from where it is", same(asked()[1], ["b1", [a, "trip/day/a.txt", "trip/a.txt"]]), asked());
+    // the device had to give it another name: still the one that is picked
+    click(`${a}/trip/a.txt`); await press(`${a}/trip/a.txt`, "Rename"); await type("taken.txt");
+    await until("its name", () => names().includes("trip/taken (2).txt"));
+    check("picked by it", picked().join() === `${a}/trip/taken (2).txt`, picked());
+    // refused by the space later on
+    const store = await import("/screens/files/store.js");
+    device.more.uploads = () => ({ active: false, count: 0, done: 0, items: [], unnamed: ["trip/a.txt"] });
+    try { await store.look(); await until("said", () => document.body.textContent.includes("a.txt keeps its name: you may not change it there")); } finally { delete device.more.uploads; }
+    // a device that does not know how, or a person who may only read
+    renames = false; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await frame();
+    await until("read again", () => { row(`${a}/trip/taken (2).txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 })); const l = menu().map((x) => x.textContent); document.querySelector(".c-menu")?.remove(); return l.length && !l.includes("Rename"); });
+  } finally { doing.list = list; delete device.more.name; files.look({ details: false }); await pickSpace(null); go("files"); }
+};
+
+tests["what is deleted in a space is in that space's Trash, and comes back"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, trashed = doing.trash, a = "7".repeat(64), b = "8".repeat(64), at = `.commonty/trash/${now}/`;
+  const t = (namespace, name) => ({ namespace, name, size: 5, time: now });
+  let there = [t(a, "trip/a.txt"), t(b, "trip/b.txt"), t(b, "plan.txt"), t(a, "plan.txt")], bin = [], hold = null, own = false;
+  doing.list = () => (own ? list() : { things: there, folders: [], renames: true, bins: true });
+  doing.trash = () => (own ? [] : bin.map((x) => ({ name: x.name, size: 5, time: now, unsent: false, thing: x.namespace, bin: at + x.name, version: `${x.namespace}/${at}${x.name}` })));
+  const of = (i, name) => (x) => x.namespace === i.thing && (x.name === name || (name.endsWith("/") && x.name.startsWith(name)));
+  device.more.bin = async ({ space, items }) => {
+    if (hold) await hold;
+    for (const i of items) { const went = there.filter(of(i, i.name)); there = there.filter((x) => !went.includes(x)); bin = [...went, ...bin]; }
+    return { undo: { do: "unbin", space, items: items.map((i) => ({ thing: i.thing, name: at + i.name })) } };
+  };
+  device.more.unbin = ({ items }) => {
+    for (const i of items) { const back = bin.filter(of(i, i.name.slice(at.length))); bin = bin.filter((x) => !back.includes(x)); there = [...there, ...back]; }
+    return { names: [] };
+  };
+  const asked = (what) => device.asked.filter((x) => x.do === what).map((x) => [x.space, ...x.items.map((i) => [i.thing, i.name])]);
+  const ids = () => all(".fs-body [data-id]").map((r) => r.dataset.id).sort().join();
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const press = async (id, label) => {
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => all(".c-menu button").find((x) => x.textContent === label);
+    await until(label, entry); entry().click();
+  };
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => ids() === [`${a}/plan.txt`, `${b}/plan.txt`, "trip"].sort().join());
+    // of two of one name the one that is meant, gone before the device answered
+    let let_go; hold = new Promise((r) => { let_go = r; });
+    device.asked = []; click(`${b}/plan.txt`); await press(`${b}/plan.txt`, "Delete");
+    await until("gone at once", () => ids() === [`${a}/plan.txt`, "trip"].sort().join());
+    let_go(); hold = null;
+    await until("asked", () => asked("bin").length === 1);
+    check("exactly that one, and never for good", same(asked("bin"), [["b1", [b, "plan.txt"]]]) && !device.asked.some((x) => ["delete", "takeBack"].includes(x.do)), device.asked);
+    // a folder of two items, by the key, and Undo
+    device.asked = []; click("trip"); key("Delete");
+    await until("the folder gone", () => names().join() === "plan.txt" && asked("bin").length === 1);
+    check("each item's part", same(asked("bin")[0].slice(1).sort(), [[a, "trip/"], [b, "trip/"]]), asked("bin"));
+    await until("undo", () => !document.querySelector(".fs-foot").hidden); key("z", { ctrlKey: true });
+    await until("back", () => names().includes("trip") && asked("unbin").length === 1);
+    check("just what went", same(asked("unbin")[0].slice(1).sort(), [[a, `${at}trip/`], [b, `${at}trip/`]]), asked("unbin"));
+    // the space's Trash is its own, and the person's is not in it
+    all(".fs c-sidebar button").find((x) => x.textContent === "Trash").click(); await until("Trash", () => all(".fs-row .t").map((x) => x.textContent).join() === "plan.txt");
+    device.asked = []; all(".fs-row button").find((x) => x.textContent === "Put back").click();
+    await until("empty", () => document.querySelector(".fs-none b")?.textContent === "Trash is empty" && asked("unbin").length === 1);
+    check("by its name in Trash", same(asked("unbin"), [["b1", [b, `${at}plan.txt`]]]), asked("unbin"));
+    go("files"); await until("there again", () => ids() === [`${a}/plan.txt`, `${b}/plan.txt`, "trip"].sort().join());
+  } finally { own = true; delete device.more.bin; delete device.more.unbin; await pickSpace(null); go("files"); doing.list = list; doing.trash = trashed; }
 };
 
 tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {
@@ -790,6 +924,10 @@ tests["a save whose file somebody deleted or renamed is shown, and goes where th
     check("still there", lines().length === 1);
     device.more.place = place;
     await choose(0); press("Save in ourfamily as plan.txt"); await until("none left", () => !lines().length);
+    // found while Files is open: seen without opening it again
+    waits = [{ id: "s3", space: "b1", name: "Trip/late.txt", now: null }];
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("seen as it is found", () => lines().join() === "late.txt was deleted in ourfamily. Your change waits.");
     waits = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, space: "b1", name: `Trip/${"a long name of a plan ".repeat(9)}${i}.txt`, now: null }));
     await store.look(); await until("many", () => lines().length === 30); await frame();
     const cut = all(".fs-line .t").find((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1);
