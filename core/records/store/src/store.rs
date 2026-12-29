@@ -344,7 +344,7 @@ impl Store {
     }
 
     /// Whether this device may write now
-    fn listed(&self) -> bool {
+    pub(crate) fn listed(&self) -> bool {
         (self.accepts)(&self.keys.device.public()) == Standing::Now
     }
 
@@ -925,6 +925,15 @@ impl Syncing<'_> {
     /// [`Store::sync`] with the device's clock read by the caller, in
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
+        let done = self.sync_whole(boxes, now);
+        if done.is_err() {
+            // where the disk fails too, the next sync does it: said is the first
+            let _ = self.go_on_alone();
+        }
+        done
+    }
+
+    fn sync_whole(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
         self.ahead = false;
         self.sync_with(boxes, now)?;

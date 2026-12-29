@@ -6712,3 +6712,79 @@ fn a_value_its_writer_never_saw_is_not_replaced() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A device wrote on what one self of a folder sent, where another self's
+/// counts, and hears of that in a sync that breaks off at each call in turn. It
+/// shows what it wrote all the same, and goes on writing
+#[test]
+fn a_sync_that_breaks_off_stops_nobody_writing() {
+    let mut wrong = Vec::new();
+    for (way, call) in (0..4).flat_map(|w| (0..45).map(move |c| (w, c))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("c"), 13, 0));
+        for _ in 0..2 {
+            for db in [&mut a, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(0));
+        add(&mut c, "of c too");
+        add(&mut c, "and one more of c");
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        // one self goes on under the new keys, which the other lacks
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        add(&mut c, "after the copy");
+        sync(&mut c, &boxes, days(0));
+        let mut e = open_with_keys(&home("e"), 14, 1);
+        for i in 0..2 {
+            sync(&mut e, &boxes, days(0));
+            add(&mut e, &format!("of e {i}"));
+            sync(&mut e, &boxes, days(0));
+        }
+        sync(&mut c, &boxes, days(0));
+        add(&mut c, "later");
+        sync(&mut c, &boxes, days(0));
+        drop(c);
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        sync(&mut c, &boxes, days(0));
+        sync(&mut a, &boxes, days(0));
+        add(&mut a, "of a");
+        if way & 1 == 1 {
+            sync(&mut a, &boxes, days(0));
+        }
+        drop(a);
+        let mut a = open_with_keys(&home("a"), 11, 1);
+        let going = Going(&place, call.into());
+        let _ = match way & 2 == 2 {
+            true => a.checkpoint(&[&going]),
+            false => a.syncer().unwrap().sync_at(&[&going], days(0)),
+        };
+        a.refresh().unwrap();
+        if !db_has(&a, "of a") {
+            wrong.push(format!("way {way}, cut at {call}: its own is not shown"));
+        }
+        if let Err(e) = a.edit(&T, |e| e.put([9; 16], A, "after")) {
+            wrong.push(format!("way {way}, cut at {call}: it may not write: {e:?}"));
+            continue;
+        }
+        for _ in 0..3 {
+            for db in [&mut a, &mut c, &mut e] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        for text in ["of a", "after"] {
+            let shown = [&a, &c, &e].map(|db| db_has(db, text));
+            if shown != [true; 3] {
+                wrong.push(format!("way {way}, cut at {call}: \"{text}\" shows to a, c and e {shown:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

@@ -284,6 +284,22 @@ impl Store {
         self.switch(counted && left.sure, there)
     }
 
+    /// After a sync that broke off: it may have read that what was written here
+    /// can never count under its log, and not come to begin a new one. Nothing
+    /// would be shown of that, and nothing more could be written until a sync
+    /// goes through. A new log needs no box
+    pub(crate) fn go_on_alone(&mut self) -> Result<(), Error> {
+        let log = self.replica.log;
+        let Some(counts) = self.replica.own_shut_out().filter(|n| self.replica.batches().any(|x| x.0 == log && x.1 >= *n)) else { return Ok(()) };
+        if !self.listed() || !self.chain.signers.contains_key(&log) || self.chain.access.cut(&log).is_some() {
+            return Ok(());
+        }
+        self.note_fork(counts)?;
+        // what never counts is left from there on, wherever it is. Not all was
+        // read: a box may hold the same count under what does
+        self.move_on(false, true, There { ahead: true, ..There::default() })
+    }
+
     /// Notes an own log to close; its first `sent` batches were taken to
     /// count when its unsent changes were made again
     fn close_later(&self, log: &LogId, sent: u64) -> Result<(), Error> {
