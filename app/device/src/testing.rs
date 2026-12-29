@@ -265,7 +265,8 @@ pub fn serve_box_of(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owners
     let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    // its own connections, as each box has, not the process's
+    rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
     spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))])
 }
 

@@ -378,7 +378,20 @@ after ten minutes, when nothing more of it is kept: the microphone is closed,
 the text goes to history (to Notes when no history is kept) and is typed
 nowhere, and the Record page says so. Speech the engine could not recognise,
 whether it did not start, had no model, refused or stopped answering, stays in
-memory for "Try again" until the next recording or a lock.
+memory until it is tried again, thrown away (both on the Record page) or
+Commonty locks. A new recording leaves it there, and a meeting's notes wait
+with it.
+
+**Pressed while the last text is still worked out**, or while the speech
+model still loads: the microphone opens at once, and nothing said waits for
+either. Each recording is worked out and typed on a second thread
+(`Typist`, `app/dictation/src/host.rs`), one after the other in the order
+they were spoken; a text waits until the keys of the next one are let go. The
+engine does one thing at a time: the last pass of a recording goes before the
+words shown of the next, and ending or throwing away one recording never
+stops the engine at another's (`Turn`, `core/voice/run/src/live.rs`). Those
+that the engine fails are all kept, and tried in their order. A lock ends
+all of them.
 
 - Reading evdev (as Handy and OpenWhispr do) would work on every Linux
   desktop, but it needs the `input` group or a udev rule and gives the app
@@ -433,6 +446,12 @@ memory for "Try again" until the next recording or a lock.
   the portal has answered; so Dictation asks it for the layout after each
   key and goes on when it answers. Then nothing is left to type when a lock
   comes, or when the person's layout is set again.
+- Two dictations one after the other: a space goes between them where the text typed last is known to stand right before the cursor still,
+  ends in no space or line break, and neither side is a script that writes none (Chinese, Japanese, Thai). Known on X11 only
+  (`core/voice/typex/src/since.rs`): from the end of a text to the first press, the X server says when any key, button or finger goes
+  down. If that was not the shortcut, or another window has the keyboard, there is no space. Which key it was is not kept. Elsewhere it is
+  typed as said: Wayland tells no app of a press or of the window in front, and on Windows a click could only be known by hearing every
+  move of the mouse.
 - A desktop that does not answer holds nothing: typing waits three seconds for a key at most, says that the desktop did not answer, and
   a lock ends the wait at once (`within`). The person's own layout is put back without KDE's portal then.
 - A tab in the text is typed as a space.
@@ -1021,6 +1040,7 @@ only their purpose is written here (GNOME 48's was not seen: it was tried agains
    asks once: the token is kept.
 2. F9 starts. A notice of the desktop's says *Listening*, then *Writing*, and goes when the text is typed; it takes no keyboard. If
    nothing could be typed it says why. GNOME also shows its orange sharing sign, as long as the dictation lasts.
+   Pressed while it still writes, F9 starts the next one at once.
 3. F9 again, or three seconds of silence, ends; F9 held to talk ends when it is let go. Pressed while Commonty is closed or locked, a notice says so.
 
 4. While it writes, the person stays in the window and presses no keys: Settings says so beside the shortcut. A lock, or the end of the

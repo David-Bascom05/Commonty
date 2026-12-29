@@ -171,6 +171,64 @@ debug = "line-tables-only"
 [profile.test]
 opt-level = 1
 
+# the app's own crates, all of app/, are built as they are written: half of the
+# tests' build, and what takes a test's time is in core/ (docs/design/ci.md,
+# Debug information and optimisation; .github/tests/test_test_rustc.py)
+[profile.test.package.commonty-agent]
+opt-level = 0
+[profile.test.package.commonty-app]
+opt-level = 0
+[profile.test.package.commonty-app-ai]
+opt-level = 0
+[profile.test.package.commonty-app-authn]
+opt-level = 0
+[profile.test.package.commonty-app-backup]
+opt-level = 0
+[profile.test.package.commonty-app-computers]
+opt-level = 0
+[profile.test.package.commonty-app-core]
+opt-level = 0
+[profile.test.package.commonty-app-device]
+opt-level = 0
+[profile.test.package.commonty-app-dictation]
+opt-level = 0
+[profile.test.package.commonty-app-files]
+opt-level = 0
+[profile.test.package.commonty-app-games]
+opt-level = 0
+[profile.test.package.commonty-app-git]
+opt-level = 0
+[profile.test.package.commonty-app-keystore]
+opt-level = 0
+[profile.test.package.commonty-app-mail]
+opt-level = 0
+[profile.test.package.commonty-app-movies]
+opt-level = 0
+[profile.test.package.commonty-app-music]
+opt-level = 0
+[profile.test.package.commonty-app-org]
+opt-level = 0
+[profile.test.package.commonty-app-pages]
+opt-level = 0
+[profile.test.package.commonty-app-passwords]
+opt-level = 0
+[profile.test.package.commonty-app-people]
+opt-level = 0
+[profile.test.package.commonty-app-photos]
+opt-level = 0
+[profile.test.package.commonty-app-projects]
+opt-level = 0
+[profile.test.package.commonty-app-translate]
+opt-level = 0
+[profile.test.package.commonty-app-updater]
+opt-level = 0
+[profile.test.package.commonty-shared-cast]
+opt-level = 0
+[profile.test.package.commonty-shared-notify]
+opt-level = 0
+[profile.test.package.commonty-shared-pdf]
+opt-level = 0
+
 # dependencies: opt-level 1, and no debug information nobody reads
 [profile.dev.package."*"]
 opt-level = 1

@@ -101,7 +101,7 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]],
     }
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
-    rt.spawn(commonty_storage_net::service::direct(listener, Arc::new(server), key.clone()));
+    rt.spawn(commonty_storage_net::service::direct_with(listener, Arc::new(server), key.clone(), commonty_storage_net::resource::per_server()));
     let loses = Arc::new(AtomicU8::new(NOTHING));
     let spec = spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{}", between(addr, loses.clone())))]);
     Box { key, store, people, spec, checks: 0.into(), loses }

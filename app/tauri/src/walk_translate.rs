@@ -85,6 +85,7 @@ impl Voice for Phone {
             }
         });
     }
+    fn pace(&self, _: u64, _: u32) {}
     fn hush(&self) {}
     fn settings(&self) {}
 }

@@ -712,6 +712,11 @@ pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::
             }
             return Ok(serde_json::json!({ "ok": true }));
         }
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "openSource") {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            return Ok(serde_json::json!({ "ok": true }));
+        }
         Ok(out)
     })
 }
@@ -991,6 +996,11 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let url = action["url"].as_str().filter(|u| commonty_app_pages::web_address(u)).ok_or("not a web address")?;
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
+    }
+    if action["do"] == "share" {
+        // (a photo in a page that is not read yet could not be copied in)
+        let ready = device.pages(&serde_json::json!({ "do": "share_ready", "page": action["page"] }))?;
+        if !ready["waits"].is_null() { return Ok(ready); }
     }
     if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };

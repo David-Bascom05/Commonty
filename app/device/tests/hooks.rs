@@ -7,7 +7,7 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::lock::Why;
 use commonty_app_device::signin::{self, Config};
 use commonty_app_device::device::Device;
-use commonty_app_device::hooks::{self, BoxSeen, Service};
+use commonty_app_device::hooks::{self, BoxSeen, Said, Service};
 use commonty_accounts_limited::ordered::Order;
 use commonty_app_device::sitting::Sitting;
 use commonty_app_device::tvs::{Record, TvPart};
@@ -15,7 +15,7 @@ use commonty_storage_net::tv::Heads;
 use commonty_storage_net::tv_give::{Giving, Orders, Tv};
 use commonty_app_keystore::FileStore;
 use commonty_storage::client::Client;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -91,6 +91,11 @@ impl Service for Ear {
     }
     fn boxes_known(&self, _: &Device, _: &[BoxSeen]) {
         heard("boxes_known");
+    }
+    fn texts(&self, _: &Device, _: Option<&HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+        heard("texts");
+        assert!(take(Said { id: "1", title: "One", text: "a word" }), "what is said fails only itself");
+        Ok(())
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         heard("tv_folders");
@@ -237,6 +242,11 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    let mut said = vec![];
+    assert_eq!(hooks::texts(&device, "ear", None, &mut |t| { said.push(t.text.to_string()); true }), Ok(()));
+    assert_eq!(said, ["a word"]);
+    assert!(hooks::texts(&device, "ear", None, &mut |_| false).is_err(), "a service that fails takes nobody with it");
+    assert_eq!(hooks::texts(&device, "nobody", None, &mut |_| true), Ok(()));
     // a TV's part, by the app's name; an app that is not there is an error
     let tv = Tv::new([1; 32], [2; 32], 1).unwrap();
     let mut giving = Giving::start(&tv, &Silent, &Default::default());

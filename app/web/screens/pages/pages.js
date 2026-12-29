@@ -37,6 +37,7 @@ import { atOf, whenOf, whenSeen } from "./when.js";
 import * as choices from "./options.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
+import { waiting } from "./waiting.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
@@ -44,6 +45,7 @@ import { pageTop } from "./look.js";
 import { synced } from "./synced.js";
 import { startBox, templateNote } from "./start.js";
 import { blank } from "./offers.js";
+import { counted, countSaid } from "./words.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
@@ -98,7 +100,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); toShare.forget(); forgetSigns();
   tree = []; stars = []; tops.clear(); openAs.clear(); problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; parts = []; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -294,6 +296,7 @@ const onPage = (e) => !e || e === document.body || (e.closest(".pages-screen .pb
 document.addEventListener("keydown", (e) => {
   if (!active() || !(e.ctrlKey || e.metaKey) || e.altKey || !onPage(document.activeElement)) return;
   const key = e.key.toLowerCase();
+  if (key === "f" && !e.shiftKey && active()?.ed) { e.preventDefault(); import("./find.js").then((m) => m.find(active())).catch(fail); return; }
   const kind = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" && !e.shiftKey ? "redo" : null;
   if (!kind) return;
   e.preventDefault();
@@ -1207,7 +1210,7 @@ const starred = () => stars.map((id) => tree.find((n) => n.id === id)).filter(Bo
 function sideTree(section, title, page) {
   const first = section === STARS;
   const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: childrenOf(n.id, n.section).map(entry) });
-  return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead",
+  return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last])", // (Recent is no place to put a page)
     pick: (e) => go("pages", { page: e.path }),
     acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
       tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean),
@@ -1222,22 +1225,51 @@ function sideTree(section, title, page) {
 const inSide = (page, now) => { for (const t of document.querySelectorAll(".pages-side c-tree")) t.change(page, now); };
 
 // inside another page, or to the top of its section
+// lines into another page, with their way back
+async function linesTo(mirror, lines, to) {
+  const page = mirror.id, i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
+  await flush();
+  const r = await ask({ do: "move_lines", page, to, blocks: lines.map((x) => x.id) });
+  await pages.changed(["pages"]);
+  if (next && onScreen(mirror)) mirror.v.ed.focusAt(next.id, 0);
+  const back = async () => {
+    try { await flush(); await ask({ do: "move_lines", page: to, to: page, blocks: r.made, ...r.was }); await pages.changed(["pages"]); } catch (e) { fail(e); }
+  };
+  toast(`Moved to ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", [["Undo", back], ["Open", () => stepInto(to, page)]]);
+}
+// a line becomes a page in its place: called what it says, with the lines that stood inside
+// it, and the ones under it up to the next title where it is a title itself
+async function toPage(b, mirror) {
+  const at = mirror.blocks.indexOf(b), size = { h1: 1, h2: 2, h3: 3 }, deep = b.depth ?? 0;
+  let end = at + mirror.v.ed.whole(b, mirror).length;
+  const kin = (x) => (x.depth ?? 0) >= deep && !(size[x.type] <= size[b.type] && (x.depth ?? 0) === deep) && mirror.v.ed.columnOf(x, mirror) === mirror.v.ed.columnOf(b, mirror);
+  if (size[b.type]) while (end < mirror.blocks.length && kin(mirror.blocks[end])) end += 1;
+  // (the empty line a page ends with stays)
+  if (end === mirror.blocks.length && end > at + 1 && mirror.blocks[end - 1].type === "text" && !mirror.blocks[end - 1].text) end -= 1;
+  const inside = mirror.blocks.slice(at + 1, end), title = (b.text ?? "").trim(), column = mirror.v.ed.columnOf(b, mirror);
+  try {
+    const { id } = await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind: "page" });
+    const line = `page:${id}`;
+    if (title) sendTo(id, { do: "set_title", page: id, title }, "");
+    mirror.v.send({ do: "move_block", block: line, after: b.id });
+    if (deep) mirror.v.send({ do: "set_prop", block: line, key: "depth", value: deep });
+    if (column) mirror.v.send({ do: "set_prop", block: line, key: "column", value: column });
+    await flush();
+    if (inside.length) await ask({ do: "move_lines", page: mirror.id, to: id, blocks: inside.map((x) => x.id) });
+    // (last: until all of it stands in the page, the line is there)
+    mirror.v.send({ do: "delete_block", block: b.id });
+    await flush();
+    await pages.changed(["pages"]);
+    if (onScreen(mirror)) await takeIn();
+    toast(`${title || "Untitled"} is a page now`, "", [["Open", () => stepInto(id, mirror.id)]]);
+  } catch (e) { fail(e); }
+}
 // a line, with what goes along, to the end of another page
 async function moveOut(b, mirror) {
   const v = mirror.v, lines = v.ed.whole(b, mirror), page = mirror.id;
   const p = await atLine(b, mirror, "Move to", await picker(tree, page, { icon: (n) => pageIcon(n), lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
     p.close();
-    const i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
-    try {
-      await flush();
-      const r = await ask({ do: "move_lines", page, to, blocks: lines.map((x) => x.id) });
-      await pages.changed(["pages"]);
-      if (next && onScreen(mirror)) mirror.v.ed.focusAt(next.id, 0);
-      const back = async () => {
-        try { await flush(); await ask({ do: "move_lines", page: to, to: page, blocks: r.made, ...r.was }); await pages.changed(["pages"]); } catch (e) { fail(e); }
-      };
-      toast(`Moved to ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", [["Undo", back], ["Open", () => stepInto(to, page)]]);
-    } catch (e) { fail(e); }
+    try { await linesTo(mirror, lines, to); } catch (e) { fail(e); }
   } }));
 }
 // a template's lines at the cursor's: ready-made, or copied from a page
@@ -1288,24 +1320,39 @@ function putList(wrap, nav) {
   nav.querySelector(".leaf.on")?.scrollIntoView({ block: "nearest" });
   nav.addEventListener("scroll", () => { listTop = nav.scrollTop; });
 }
+// the sections folded on this device; "Recent" is until it is opened once
+const FOLDED = "pages-sections", LAST = "last";
+const folded = new Set((() => { try { return JSON.parse(localStorage.getItem(FOLDED)) ?? [LAST]; } catch { return [LAST]; } })());
+const foldedOf = (key) => folded.has(key);
+function foldSection(key) {
+  if (!folded.delete(key)) folded.add(key);
+  try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* this run only */ }
+}
 function sidebar(page, spaces) {
   const nav = el("nav", { className: "side pages-side", ariaLabel: "Pages" });
   const draw = () => {
     const parts = [];
+    // a section's name, which folds it; what is folded stays so on this device
+    const head = (key, name, tail, ...inside) => {
+      const off = foldedOf(key);
+      return el("div", { className: "pgroup" }, el("div", { className: "pghead", dataset: { section: key } },
+        el("button", { type: "button", className: "pgname", ariaExpanded: String(!off), onclick: () => { foldSection(key); draw(); } }, el("span", { text: name }), icon("down", 12)), tail ?? null), ...(off ? [] : inside));
+    };
     // in a shared space the sidebar holds that space's pages alone, never the person's own
     const here = currentSpace();
     const inSpace = Boolean(here?.id);
-    if (starred().length) parts.push(el("div", { className: "pgroup" }, el("div", { className: "pghead", dataset: { section: STARS } }, el("span", { text: "Favourites" })), sideTree(STARS, "Favourites", page)));
+    const last = seen.list().filter((id) => id !== page).map((id) => tree.find((n) => n.id === id)).filter((n) => n && (!inSpace || n.section === here.id)).slice(0, 6);
+    if (last.length) parts.push(head(LAST, "Recent", null, el("div", { className: "pglast" }, ...last.map((n) => el("button", { type: "button", className: "plain-btn", onclick: () => go("pages", { page: n.id }) }, pageIcon(n), el("span", { text: n.title || "Untitled" }))))));
+    if (starred().length) parts.push(head(STARS, "Favourites", null, sideTree(STARS, "Favourites", page)));
     for (const [key, name] of inSpace ? [["space", null]] : SECTIONS) {
       const groups = key === "space" ? (inSpace ? [[here.id, here.title]] : spaces.map((s) => [s.id, s.title])) : [[key, name]];
       for (const [section, title] of groups) {
         const top = childrenOf(null, section);
         if (key === "shared" && !top.length) continue;
-        parts.push(el("div", { className: "pgroup" },
-          el("div", { className: "pghead", dataset: { section } }, el("span", { text: title }),
+        parts.push(head(section, title,
             key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION) ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
-                onclick: () => newPage(null, section) }, icon("plus", 14)))),
+                onclick: () => newPage(null, section) }, icon("plus", 14))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
           deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
       }
@@ -1503,16 +1550,21 @@ async function sharePage(page, at) {
     const top = has.manage ? topOf(page) : page, over = tree.find((n) => n.id === top);
     // what stands inside a page that is shared goes with it
     if (over.id !== page && over.section === "shared") { sharePage(top, at); return; }
-    const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .psharebtn"),
+    pshare = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .psharebtn"),
       body: sharePanel(page, has, { ask, fail, known: () => people.load(spacesOf()), needsPin: () => Boolean(status?.needsPin),
-        copy: () => copyAddress(page),
-        done: (now, words) => {
-          toast(words);
-          const moved = (node.section === PRIVATE_SECTION) === now.people.length > 1;
-          if (moved) { p?.close(); go("pages", { page: shown, focus: false }); }
-        } }) });
+        copy: () => copyAddress(page), later: toShare, done: (now, words) => sharedNow(page, now, words) }) });
   } catch (e) { fail(e); }
 }
+let pshare = null;
+// somebody has the page now, or no more
+function sharedNow(page, now, words) {
+  toast(words);
+  const moved = (tree.find((n) => n.id === page)?.section === PRIVATE_SECTION) === now.people.length > 1;
+  if (!moved) return;
+  pshare?.close();
+  if (here() === "pages") go("pages", { page: shown, focus: false });
+}
+const toShare = waiting({ ask, done: sharedNow, fail: (e, who) => fail(`The page is not shared with ${who}: ${e?.message ?? e}`) });
 const topOf = (page) => { let n = tree.find((x) => x.id === page); while (n?.parent) n = tree.find((x) => x.id === n.parent); return n?.id ?? page; };
 
 // a link for people without Commonty (shared/links.js), offered once one would open
@@ -1567,7 +1619,8 @@ function menuItems(page, spaces, aside) {
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
-    { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
+    { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) },
+    words && { icon: "text", note: () => { const v = at(); return v ? countSaid(counted([...v.ed.body.querySelectorAll(".txt")].map((t) => t.textContent).join("\n"))) : ""; } }]);
 }
 
 // a page and what is under it: no question, for it can be put back
@@ -2211,11 +2264,28 @@ const hostOf = (v, aside) => ({
   },
   picture: (file) => pictureOf(ask, file),
   become: becomeDatabase,
+  // a picture on the whole window; Space, Esc or a press puts it away
+  look(b, row) {
+    const src = row?.querySelector(".fshow img, .pphoto")?.src;
+    if (!src) return false;
+    const back = document.activeElement, d = el("dialog", { className: "plook", ariaLabel: b.alt || b.name || "Picture", onclick: () => d.close(), onclose: () => { d.remove(); back?.focus(); },
+      onkeydown: (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); d.close(); } } }, el("img", { src, alt: b.alt ?? "" }));
+    document.body.append(d);
+    d.showModal();
+    return true;
+  },
+  count: (text) => countSaid(counted(text)),
+  // lines dropped on a page's line go into that page
+  takes: (on, list) => on.type === "page" && !on.inline && tree.find((n) => n.id === on.page)?.kind !== "database" && !list.includes(on),
+  into: (list, on, mirror) => linesTo(mirror, list.flatMap((b) => mirror.v.ed.whole(b, mirror)), on.page).catch(fail),
+  named: (q) => pagesFor(tree, q, 6).map((n) => ({ id: n.id, title: n.title || "Untitled", mark: () => pageIcon(n) })),
+  linked: (on, page, mirror) => linkTo(on.b, mirror, page, on.start, on.end),
   previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
     // (a page beside a table is commented on once it is open as a page)
     ...(aside ? {} : { comment: (b, _, at) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null, at).catch(fail) }),
     moveout: moveOut,
+    topage: toPage,
     synced: (b, mirror) => syncs.around(b, mirror),
     // "@" as if typed, and only people behind it
     // (the spaces may be read only after the page)
@@ -2470,6 +2540,9 @@ export const pages = {
   leave() {
     for (const v of [view, beside]) { v?.ed.closeMenu(); v?.ed.shutBar(); }
     saveCell();
+    // Pages left, the way back in it ends: opened again, Back leads to the
+    // list, not to a page of last time
+    queueMicrotask(() => { if (here() !== "pages") came.length = 0; });
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
   },
