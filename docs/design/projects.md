@@ -1294,6 +1294,19 @@ the others' files and who may do what, sealed         this device only, made aga
   another makes a device hand one out. The others' devices bring one when it is
   first looked at, and keep it on that device alone.
 
+### Teams not in your list
+
+Built (`app/projects/src/together/aside.rs`). A team whose files are in its
+maker's own storage, with no namespace made of them and no entry in the
+device's list of shared teams, is offered in the menu under "Teams not in your
+list" with Put back.
+
+- Only its maker is offered it (the author of its `founder`), and only while
+  its space is theirs and they write there. A team with a namespace is brought
+  by the next round instead.
+- Nothing is put back, shared or deleted by itself: Put back says who will see
+  the team, and only then does it go to them.
+
 ### A team moved into a space
 
 Built (`core/projects/src/workspace/moved.rs`): a team's settings say who sees

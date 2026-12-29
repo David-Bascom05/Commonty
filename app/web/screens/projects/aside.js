@@ -8,7 +8,7 @@ import { spaceList } from "../../space.js";
 
 let teams = null; // null: not asked yet
 
-export const forgetAside = () => { teams = null; };
+export function forgetAside() { teams = null; }
 
 // asked once, behind the page; with no network it is asked at the next opening
 export function lookAside(ask, draw) {
