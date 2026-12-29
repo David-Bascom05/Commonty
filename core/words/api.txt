@@ -1,0 +1,30 @@
+# commonty-words: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Excel
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: OpenSheets
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: OpenText
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pdf
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Text
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Word
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Text
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Text :: pub text: String
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Text :: pub whole: bool
+crate: impl Out<'_>
+crate: pub fn kind(name: &str) -> Option<Kind>
+crate: pub fn read(kind: Kind, bytes: &[u8], most: usize, on: &dyn Fn() -> bool) -> Text
+crate: pub fn written(text: &str) -> String
+crate: pub use find::
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub line: String
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub number: u32
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub page: Option<u32>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub row: Option<u32>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Found :: pub sheet: Option<String>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Query
+crate::find: impl Query
+crate::find: impl Query :: pub fn is_empty(&self) -> bool
+crate::find: impl Query :: pub fn of(typed: &str) -> Query
+crate::find: impl Query :: pub fn widens(&self, other: &Query) -> bool
+crate::find: impl Query :: pub fn without(&self, text: &str) -> Query
+crate::find: pub fn find(text: &str, needed: &Query, all: &Query) -> Option<Found>
+crate::zip: impl<'a> Zip<'a>

@@ -37,6 +37,54 @@ fn serves_one_address_to_one_client() {
     s.stop();
 }
 
+// a film in pieces for a TV: every name is under the one random address, and
+// another device on the network that has the address is told nothing
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tvs_pieces_go_to_the_tv_alone() {
+    use commonty_storage_ffmpeg::serve::{start_names, Body};
+    use std::os::fd::FromRawFd;
+    let names = Arc::new(|name: &str| matches!(name, "m.m3u8" | "0.m4s").then(|| Body::Whole { kind: "video/mp4", bytes: Arc::new(b"a piece".to_vec()) }));
+    let s = start_names("127.0.0.1".parse().unwrap(), "m.m3u8", names).unwrap();
+    let (host, path) = s.url.trim_start_matches("http://").split_once('/').unwrap();
+    let token = path.strip_suffix("m.m3u8").unwrap();
+    let port: u16 = host.rsplit_once(':').unwrap().1.parse().unwrap();
+    // asked from an address of this computer's own
+    let get = |from: [u8; 4], path: &str| {
+        let at = |ip: [u8; 4], port: u16| libc::sockaddr_in { sin_family: libc::AF_INET as u16, sin_port: port.to_be(), sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(ip) }, sin_zero: [0; 8] };
+        let len = std::mem::size_of::<libc::sockaddr_in>() as u32;
+        // SAFETY: a socket made here and owned by the TcpStream, and addresses that live through each call
+        let mut c = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+            assert!(fd >= 0);
+            let c = std::net::TcpStream::from_raw_fd(fd);
+            assert_eq!(libc::bind(fd, (&at(from, 0) as *const libc::sockaddr_in).cast(), len), 0);
+            assert_eq!(libc::connect(fd, (&at([127, 0, 0, 1], port) as *const libc::sockaddr_in).cast(), len), 0);
+            c
+        };
+        let _ = write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n");
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).to_string()
+    };
+    let (tv, other) = ([127, 0, 0, 1], [127, 0, 0, 2]);
+    assert!(get(tv, path).ends_with("a piece"));
+    assert!(get(tv, &format!("{token}0.m4s")).ends_with("a piece"));
+    for wrong in ["0.m4s", "wrong/0.m4s", &format!("{token}1.m4s"), &format!("{token}../0.m4s"), token] {
+        assert!(get(tv, wrong).starts_with("HTTP/1.1 404"), "{wrong}");
+    }
+    assert_eq!(get(other, path), "");
+    assert_eq!(get(other, &format!("{token}0.m4s")), "");
+    s.stop();
+    let late = std::net::TcpStream::connect(host).map(|mut c| {
+        let _ = write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n");
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).contains("a piece")
+    });
+    assert!(!late.unwrap_or(false), "stopped, yet it answers");
+}
+
 #[test]
 fn oversized_and_endless_requests_are_cut_off() {
     let s = start("127.0.0.1".parse().unwrap(), 100, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), Peer::FirstAddress).unwrap();

@@ -13,7 +13,9 @@
 //! target), and the app's one script in the frame (`FRAME_SCRIPT`) tells the
 //! page that place on a click; the app opens the link it parsed, after the
 //! person says yes.
+use crate::commands::People;
 use ammonia::Builder;
+use mail_builder::mime::MimePart;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -83,15 +85,20 @@ pub struct Shown {
     /// a message shown as text, split where its links are: what the page
     /// draws, so it never finds a link of its own (empty with HTML)
     pub parts: Vec<TextPart>,
+    /// the pictures of the sender's own emoji in the text, as data URIs: what
+    /// a part's `emoji` names
+    pub emoji: Vec<String>,
 }
 
-/// A piece of a text message: plain, or the link `links[link]` (its text is
-/// that link exactly)
+/// A piece of a text message: plain, the link `links[link]` (its text is
+/// that link exactly), or the picture `emoji[emoji]` (its text is the name,
+/// `:cat:`)
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TextPart {
     pub text: String,
     pub link: Option<usize>,
+    pub emoji: Option<usize>,
 }
 
 fn parse(raw: &[u8]) -> Option<mail_parser::Message<'_>> {
@@ -147,6 +154,18 @@ pub fn headers(raw: &[u8]) -> Headers {
         date: m.date().map(|d| d.to_rfc822()).unwrap_or_default(),
     }
 }
+
+/// Everyone a message names in To, Cc and Bcc: addresses, as they stand there
+pub fn people(raw: &[u8]) -> People {
+    let Some(m) = parse(raw) else { return People::default() };
+    let all = |a: Option<&Address>| -> Vec<String> {
+        let each = a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address());
+        each.map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(MOST_PEOPLE).collect()
+    };
+    People { to: all(m.to()), cc: all(m.cc()), bcc: all(m.bcc()) }
+}
+/// The most a mail goes to
+pub const MOST_PEOPLE: usize = 50;
 
 /// The display name of a From header, decoded; empty when it has none
 pub fn display_name(from: &str) -> String {
@@ -439,9 +458,9 @@ pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>) {
         let link = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
         if link.len() > link.find("://").map_or(0, |i| i + 3) {
             if !plain.is_empty() {
-                parts.push(TextPart { text: std::mem::take(&mut plain), link: None });
+                parts.push(TextPart { text: std::mem::take(&mut plain), ..TextPart::default() });
             }
-            parts.push(TextPart { text: link.to_string(), link: Some(links.len()) });
+            parts.push(TextPart { text: link.to_string(), link: Some(links.len()), emoji: None });
             links.push(link.to_string());
             plain.push_str(&tail[link.len()..end]);
         } else {
@@ -451,7 +470,7 @@ pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>) {
     }
     plain.push_str(rest);
     if !plain.is_empty() {
-        parts.push(TextPart { text: plain, link: None });
+        parts.push(TextPart { text: plain, ..TextPart::default() });
     }
     (parts, links)
 }
@@ -500,7 +519,10 @@ pub fn show(raw: &[u8]) -> Shown {
         images.insert(cid_key(cid), format!("data:{kind};base64,{}", base64(part.contents())));
     }
 
-    let has_html = m
+    // written here with the sender's own emoji: shown as any text of a
+    // member is, the pictures in their lines
+    let own = own_emoji(&m);
+    let has_html = own.is_empty() && m
         .html_body
         .iter()
         .any(|&id| matches!(m.part(id).map(|p| &p.body), Some(PartType::Html(_))));
@@ -535,7 +557,12 @@ pub fn show(raw: &[u8]) -> Shown {
         shown.note = Some("Only the start of this message is shown.".into());
     }
     if shown.html.is_none() {
-        (shown.parts, shown.links) = text_parts(&shown.text);
+        let names: Vec<&str> = own.iter().map(|(name, _, _)| name.as_str()).collect();
+        (shown.parts, shown.links) = with_emoji(&shown.text, &names);
+    }
+    for (_, cid, data) in own {
+        shown.emoji.push(data);
+        used.insert(cid);
     }
     // attachments: everything that is not a body part shown, inline images
     // the HTML used left out
@@ -639,29 +666,211 @@ pub fn fits(files: &[Attached], body: &str) -> bool {
     encoded + body.len() * 3 + 16 * 1024 <= MOST
 }
 
-/// Member mail as sent: plain text, the files attached; headers encoded
-/// where they need to be. `id` makes the Message-ID (no host name in it)
+/// One of the sender's own emoji (docs/design/app.md, Emoji): its name, and
+/// the small PNG that goes with the message
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub name: String,
+    pub png: Vec<u8>,
+}
+
+// what tells such a picture's content id, and ends the Message-ID of a mail
+// written here. The id holds the name, in hex
+const EMOJI_CID: &str = ".emoji@commonty";
+pub const WRITTEN_HERE: &str = "@commonty";
+
+// (name, content id, data URI) of each, in a message written here; none of
+// any other
+fn own_emoji(m: &mail_parser::Message) -> Vec<(String, String, String)> {
+    if !m.message_id().is_some_and(|id| id.ends_with(WRITTEN_HERE)) {
+        return vec![];
+    }
+    m.attachments
+        .iter()
+        .filter_map(|&id| m.part(id))
+        .filter_map(|p| {
+            let cid = cid_key(p.content_id()?);
+            let name = name_in(cid.strip_suffix(EMOJI_CID)?)?;
+            let name = crate::emoji::a_name(&name).ok()?;
+            crate::emoji::a_picture(p.contents()).then(|| (name, cid, format!("data:image/png;base64,{}", base64(p.contents()))))
+        })
+        .collect()
+}
+
+/// `text_parts`, split also at the names between colons, `:cat:`, that are in
+/// `names`: the one rule for sending and showing (the window has the same,
+/// screens/mail/mail.js). A name right behind a letter or a number is none,
+/// nor is one in a link or a quoted line
+pub fn with_emoji(text: &str, names: &[&str]) -> (Vec<TextPart>, Vec<String>) {
+    let (parts, links) = text_parts(text);
+    if names.is_empty() {
+        return (parts, links);
+    }
+    // whether the line that a part begins in is a quoted one
+    let mut quoted = text.starts_with('>');
+    let parts = parts.into_iter().flat_map(|p| {
+        let was = quoted;
+        if let Some((_, last)) = p.text.rsplit_once('\n') {
+            quoted = last.starts_with('>');
+        }
+        if p.link.is_some() { vec![p] } else { named_in(&p.text, names, was) }
+    });
+    (parts.collect(), links)
+}
+
+// `quoted`: the line that it begins in is
+fn named_in(text: &str, names: &[&str], quoted: bool) -> Vec<TextPart> {
+    let mut parts = Vec::new();
+    let mut plain = String::new();
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        let quoted = if i == 0 { quoted } else { line.starts_with('>') };
+        let mut rest = line;
+        let mut before = None;
+        while let Some(at) = rest.find(':').filter(|_| !quoted) {
+            let (head, tail) = rest.split_at(at);
+            let free = !head.chars().next_back().or(before).is_some_and(char::is_alphanumeric);
+            plain.push_str(head);
+            before = Some(':');
+            let end = tail[1..].find(':').map(|e| e + 1);
+            let found = end.filter(|_| free).and_then(|e| Some((e, names.iter().position(|n| *n == &tail[1..e])?)));
+            let Some((end, which)) = found else {
+                plain.push(':');
+                rest = &tail[1..];
+                continue;
+            };
+            if !plain.is_empty() {
+                parts.push(TextPart { text: std::mem::take(&mut plain), ..TextPart::default() });
+            }
+            parts.push(TextPart { text: tail[..=end].to_string(), link: None, emoji: Some(which) });
+            rest = &tail[end + 1..];
+        }
+        plain.push_str(rest);
+    }
+    if !plain.is_empty() {
+        parts.push(TextPart { text: plain, ..TextPart::default() });
+    }
+    parts
+}
+
+// the text for programs that show HTML, each emoji a picture of the message's own
+fn html_with(body: &str, emoji: &[Picture]) -> String {
+    let names: Vec<&str> = emoji.iter().map(|e| e.name.as_str()).collect();
+    let said = with_emoji(body, &names).0.into_iter().map(|p| match p.emoji {
+        Some(i) => format!("<img src=\"cid:{}\" alt=\"{t}\" title=\"{t}\" width=\"20\" height=\"20\">", emoji_cid(names[i]), t = escape(&p.text)),
+        // spaces that HTML would run together, and the ends of lines
+        None => escape(&p.text).replace("\r\n", "\n").replace("  ", "&nbsp; ").replace('\n', "<br>\n"),
+    });
+    format!("<div style=\"font-family:sans-serif\">{}</div>", said.collect::<String>())
+}
+
+fn emoji_cid(name: &str) -> String {
+    format!("{}{EMOJI_CID}", name.bytes().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+fn name_in(hex: &str) -> Option<String> {
+    let bytes = hex.as_bytes().chunks(2).map(|b| u8::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok());
+    String::from_utf8(bytes.collect::<Option<Vec<u8>>>()?).ok()
+}
+
+/// What a message is called, and what it answers
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Called {
+    /// the Message-ID, without its brackets
+    pub id: String,
+    /// the Message-IDs of the conversation it answers, the one answered last
+    pub after: Vec<String>,
+    /// in the sender's own copy: who of outside it went to, and under which
+    /// id the mail service knows it
+    pub outside: Vec<(String, String)>,
+}
+
+const OUTSIDE: &str = "X-Commonty-Outside";
+
+/// The same, read from the sender's own copy: ids and addresses
+pub fn outside(raw: &[u8]) -> Vec<(String, String)> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let one = |h: &mail_parser::Header| {
+        let (id, to) = h.value().as_text()?.trim().split_once(' ')?;
+        (h.name().eq_ignore_ascii_case(OUTSIDE) && id.len() == 32).then(|| (id.to_string(), plain(to).trim().to_string()))
+    };
+    m.headers().iter().filter_map(one).take(MOST_PEOPLE).collect()
+}
+
+/// What an answer to a message names: those it names itself, then its own
+pub fn after(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let ids = |v: &mail_parser::HeaderValue| v.as_text_list().map(|l| l.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut all = ids(m.references());
+    all.extend(m.message_id().map(str::to_string));
+    all.retain(|id| id.len() <= 250 && id.bytes().all(|b| b.is_ascii_graphic() && !b"<>".contains(&b)));
+    // the first, and the newest: as others cut a long conversation
+    if all.len() > 20 {
+        all.drain(1..all.len() - 19);
+    }
+    all
+}
+
+/// Where its sender wants an answer to go: Reply-To, else From
+pub fn answer_to(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let of = |a: Option<&Address>| -> Vec<String> { a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address()).map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(5).collect() };
+    let wanted = of(m.reply_to());
+    if wanted.is_empty() { of(m.from()) } else { wanted }
+}
+
+/// Mail as sent: plain text, the files attached; headers encoded
+/// where they need to be.
+/// The sender's own emoji that the text names go inside the message, beside
+/// the text a second time as HTML: any mail program shows them
+#[allow(clippy::too_many_arguments)]
 pub fn compose(
     from: &str,
-    to: &str,
+    people: &People,
     subject: &str,
     date: u64,
     body: &str,
     files: &[Attached],
-    id: &str,
+    emoji: &[Picture],
+    called: &Called,
 ) -> Result<Vec<u8>, String> {
     if subject.chars().any(char::is_control) {
         return Err("the subject is one line".into());
     }
     let mut b = mail_builder::MessageBuilder::new()
         .from(from)
-        .to(to)
         .subject(subject)
         .date(date)
-        .message_id(format!("{id}@commonty"))
-        .text_body(body);
-    for f in files {
-        b = b.attachment(f.mime.as_str(), safe_file_name(&f.name), f.bytes.as_slice());
+        .message_id(called.id.as_str());
+    if let Some(last) = called.after.last() {
+        b = b.in_reply_to(last.as_str()).references(called.after.clone());
+    }
+    for (id, to) in &called.outside {
+        b = b.header(OUTSIDE, mail_builder::headers::raw::Raw::new(format!("{id} {to}")));
+    }
+    let line = |l: &[String]| l.to_vec();
+    if !people.to.is_empty() {
+        b = b.to(line(&people.to));
+    }
+    if !people.cc.is_empty() {
+        b = b.cc(line(&people.cc));
+    }
+    if !people.bcc.is_empty() {
+        b = b.bcc(line(&people.bcc));
+    }
+    if emoji.is_empty() {
+        b = b.text_body(body);
+        for f in files {
+            b = b.attachment(f.mime.as_str(), safe_file_name(&f.name), f.bytes.as_slice());
+        }
+    } else {
+        let mut pictured = vec![MimePart::new("text/html", html_with(body, emoji))];
+        pictured.extend(emoji.iter().map(|e| MimePart::new("image/png", e.png.as_slice()).inline().cid(emoji_cid(&e.name))));
+        let said = MimePart::new("multipart/alternative", vec![MimePart::new("text/plain", body), MimePart::new("multipart/related", pictured)]);
+        b = b.body(if files.is_empty() { said } else {
+            let mut all = vec![said];
+            all.extend(files.iter().map(|f| MimePart::new(f.mime.as_str(), f.bytes.as_slice()).attachment(safe_file_name(&f.name))));
+            MimePart::new("multipart/mixed", all)
+        });
     }
     let raw = b.write_to_vec().map_err(|e| e.to_string())?;
     if raw.len() > MOST {

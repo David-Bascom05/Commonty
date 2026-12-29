@@ -211,6 +211,9 @@ pub struct MemoryOrder {
     pub placed: Mutex<Option<Vec<String>>>,
     // the Worker away: every request fails
     pub away: AtomicBool,
+    // what was ordered so far, each: public or not. Going public is ordered
+    // before anything of it is written
+    pub ordered: Mutex<Vec<bool>>,
 }
 
 impl commonty_git::order::Order for MemoryOrder {
@@ -228,6 +231,7 @@ impl commonty_git::order::Order for MemoryOrder {
         let mut heads = self.heads.lock().unwrap_or_else(|e| e.into_inner());
         let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
         heads.insert(*repo, next);
+        self.ordered.lock().unwrap_or_else(|e| e.into_inner()).push(public);
         Ok(next)
     }
     fn migrated(&self) -> Result<(), String> {

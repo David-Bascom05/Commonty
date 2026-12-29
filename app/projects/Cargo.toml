@@ -8,8 +8,14 @@ rust-version = "1.92"
 
 [dependencies]
 base64 = "0.22"
+blake3 = "1"
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+commonty-shared-notify = { path = "../shared/notify" }
+commonty-app-org = { path = "../org" }
 commonty-projects = { path = "../../core/projects" }
 commonty-storage = { path = "../../core/storage/store" }
 getrandom = "0.2"
@@ -22,7 +28,7 @@ zeroize = "1"
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-authn = { path = "../authn" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-app-keystore = { path = "../keystore" }
 commonty-storage-net = { path = "../../core/storage/net" }
 ed25519-dalek = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

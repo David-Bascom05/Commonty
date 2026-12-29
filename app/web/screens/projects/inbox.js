@@ -6,9 +6,10 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { nearDay } from "./symbols.js";
-import { when } from "../../app.js";
-import { act, addLine, seg } from "./parts.js";
+import { nearDay, statusMark } from "./symbols.js";
+import { invoke, refresh, settingsWrite, status, when } from "../../app.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
+import { act, addLine, choice, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
 
@@ -35,7 +36,7 @@ export async function load(place) {
 
 const WHAT = {
   assigned: "assigned you", unassigned: "took you off", mentioned: "mentioned you", comment: "commented",
-  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", triage: "filed it for triage",
+  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", answered: "answered an update", triage: "filed it for triage",
 };
 
 function noteLine(n) {
@@ -44,6 +45,9 @@ function noteLine(n) {
   if (n.what === "blocker" && n.detail) return `closed ${n.detail}`;
   return WHAT[n.what] ?? n.what;
 }
+
+// what is quoted of what they wrote
+const SAID = ["comment", "mentioned", "update", "answered"];
 
 const shown = () => (showArchived ? archivedAns : inboxAns);
 // the issues the inbox leads to, each once, as they stand in it
@@ -58,7 +62,7 @@ function mark(notes, action) {
     if (!a) continue;
     for (const x of a.notes) if (notes.some((n) => n.id === x.id)) x.read = action === "unread" ? false : action === "read" || x.read;
     if (GONE.includes(action)) a.notes = a.notes.filter((x) => !notes.some((n) => n.id === x.id));
-    a.unread = a.notes.filter((x) => !x.read && !x.archived).length;
+    a.unread = rowsOf(a.notes.filter((x) => !x.read && !x.archived)).length;
   }
 }
 const GONE = ["archive", "snooze", "unarchive"];
@@ -109,27 +113,39 @@ function snooze(notes) {
 
 const small = (cls, name, label, onclick) => el("c-iconbutton", { className: cls, icon: name, label, size: "small", onclick });
 
-function noteRow(n) {
+// how an issue stands, as its list shows it
+const stand = (s) => { if (!s) return null; const i = statusMark(s.kind, s.later); i.classList.add("stand"); return el("span", { className: "standing", title: s.name, role: "img", ariaLabel: s.name }, i); };
+
+// an issue once, by the newest said of it; a row's buttons are for all of it
+function rowsOf(notes) {
+  const by = new Map();
+  for (const n of notes) { const k = n.issue ?? n.id; by.set(k, [...(by.get(k) ?? []), n]); }
+  return [...by.values()];
+}
+
+function noteRow(all) {
+  const [n] = all, unread = all.some((x) => !x.read);
   const open = () => {
     if (n.issue) { ctx.openIssue(n.issue); return; }
-    if (!n.read) noteDo([n], "read");
+    if (unread) noteDo(all, "read");
     if (n.project) ctx.moveTo({ kind: "project", team: n.team, project: n.project, from: { kind: "inbox" } });
   };
-  const name = n.title ?? n.projectName ?? "", said = ["comment", "mentioned", "update"].includes(n.what) ? n.detail : "";
-  return el("div", { className: `pj-note-row${n.read ? "" : " unread"}${n.issue && n.issue === ctx.open() ? " on" : ""}`, role: "row", tabIndex: -1, dataset: { note: n.id },
-    title: `${n.byName} ${noteLine(n)}: ${n.key ? `${n.key} ` : ""}${name}${said ? ` · ${said}` : ""}`,
+  const name = n.title ?? n.projectName ?? "", said = SAID.includes(n.what) ? n.detail : "";
+  return el("div", { className: `pj-note-row${unread ? " unread" : ""}${n.issue && n.issue === ctx.open() ? " on" : ""}`, role: "row", tabIndex: -1, dataset: { note: n.id },
+    title: [`${n.key ? `${n.key} ` : ""}${name}`, ...all.map((x) => `${x.byName} ${noteLine(x)}${SAID.includes(x.what) && x.detail ? `: ${x.detail}` : ""}`)].join("\n"),
     onclick: (e) => { if (!e.target.closest("button")) open(); } },
-  el("span", { className: "dot", role: "img", ariaLabel: n.read ? "Read" : "Unread" }), ctx.face(n.byName),
-  el("span", { className: "title" }, n.key ? el("span", { className: "key", text: n.key }) : null, el("span", { className: "ttl", text: name })),
+  el("span", { className: "dot", role: "img", ariaLabel: unread ? "Unread" : "Read" }), ctx.face(n.byName),
+  el("span", { className: "title" }, stand(n.status), n.key ? el("span", { className: "key", text: n.key }) : null, el("span", { className: "ttl", text: name })),
   el("span", { className: "line" }, el("span", { className: "what" }, el("strong", { text: n.byName }), ` ${noteLine(n)}`), said ? el("span", { className: "said", text: said }) : null),
+  all.length > 1 ? el("span", { className: "more", title: `${all.length} notifications`, text: String(all.length) }) : null,
   el("time", { text: when(n.at) }),
-  el("span", { className: "acts" }, ...(showArchived ? [small("back", "inbox", "Back to inbox", () => noteDo([n], "unarchive"))]
-    : [small("read", n.read ? "mail" : "read", n.read ? "Unread" : "Read", () => noteDo([n], n.read ? "unread" : "read")), small("snooze", "clock", "Snooze", () => snooze([n])), small("archive", "box", "Archive", () => noteDo([n], "archive"))])));
+  el("span", { className: "acts" }, ...(showArchived ? [small("back", "inbox", "Back to inbox", () => noteDo(all, "unarchive"))]
+    : [small("read", unread ? "read" : "mail", unread ? "Read" : "Unread", () => noteDo(all, unread ? "read" : "unread")), small("snooze", "clock", "Snooze", () => snooze(all)), small("archive", "box", "Archive", () => noteDo(all, "archive"))])));
 }
 
 function dueRow(a) {
   return el("div", { className: `pj-note-row pj-due-row${a.overdue ? " late" : ""}${a.issue === ctx.open() ? " on" : ""}`, role: "row", title: `${a.key} ${a.title}: ${a.overdue ? "overdue since" : "due"} ${a.due}`, onclick: () => ctx.openIssue(a.issue) },
-    el("span", { className: "dot" }), icon("clock", 16), el("span", { className: "title" }, el("span", { className: "key", text: a.key }), el("span", { className: "ttl", text: a.title })),
+    el("span", { className: "dot" }), icon("clock", 16), el("span", { className: "title" }, stand(a.status), el("span", { className: "key", text: a.key }), el("span", { className: "ttl", text: a.title })),
     el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: nearDay(a.due) }));
 }
 
@@ -147,11 +163,12 @@ function drawInbox() {
     small("set", "gear", "Notification settings", () => ctx.moveTo({ kind: "notify" })));
   const box = el("div", { className: "pj-listwrap pj-inbox" }, bar);
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
+  const rows = rowsOf(ans.notes);
   const alarms = showArchived ? [] : alarmsAns?.alarms ?? [];
   const list = el("div", { className: "pj-list", role: "grid", ariaLabel: "Notifications" });
   const head = (name, n) => el("div", { className: "pj-group", role: "rowgroup" }, el("span", { className: "name", text: name }), el("span", { className: "n", text: String(n) }));
-  if (alarms.length) list.append(head("Due soon", alarms.length), ...alarms.map(dueRow), head("Notifications", ans.notes.length));
-  list.append(...ans.notes.map(noteRow));
+  if (alarms.length) list.append(head("Due soon", alarms.length), ...alarms.map(dueRow), head("Notifications", rows.length));
+  list.append(...rows.map(noteRow));
   if (!ans.notes.length) list.append(el("div", { className: "pj-none", text: showArchived ? "Nothing archived" : "Nothing new" }));
   box.append(list);
   return box;
@@ -173,7 +190,7 @@ const KIND_WORD = {
   subIssues: "New sub-issues", dates: "Dates moved by scheduling", blocker: "A blocking issue closed", updates: "Project updates",
   triage: "Guests' issues in triage", due: "Due dates",
 };
-const REACH = [["off", "Off"], ["inbox", "Inbox"], ["popup", "Inbox and pop-up"]];
+const REACH = [["off", "Off", "minus"], ["inbox", "Inbox", "inbox"], ["popup", "Inbox and pop-up", "bell"]];
 
 async function settingsDo(a, paint) {
   if (settingsAns && paint) { paint(settingsAns); ctx.draw(); }
@@ -201,10 +218,11 @@ export function settingsBody() {
   const s = settingsAns;
   if (!s) return el("div", { className: "pj-loading", ariaBusy: "true" });
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
+    // the pop-ups on this device alone; each kind's choice is the person's on all
+    noteSwitches({ app: "projects", kinds: [["shared", "Shared with me"]], settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
-      el("select", { ariaLabel: KIND_WORD[k.kind], onchange: (e) => { const reach = e.target.value; settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; }); } },
-        ...REACH.map(([v, t]) => el("option", { value: v, text: t, selected: k.reach === v }))))));
+      choice(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));
   const off = [
     ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
     ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),
