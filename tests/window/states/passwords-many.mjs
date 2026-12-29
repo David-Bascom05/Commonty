@@ -13,7 +13,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ on: true, open: !window.__closed, setUp: false, supported: true, signedIn: [], minutes: 60, icons: true }),
     items: () => ({ items, folders: [], shared: [], revision: 1 }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
-    sends: () => ({ available: true, sends: ["Wifi for guests", "Door code"].map((name, i) => ({ id: "s" + i, type: 0, name, text: "made up", link: "https://links.example/#" + i, deletionDate: "2027-01-02T10:00:00.000Z", accessCount: 0 })) }),
+    sends: () => ({ available: true, sends: ["Wifi for guests", "Door code"].map((name, i) => ({ id: "s" + i, type: 0, name, text: "made up", link: "https://links.example/#" + i, deletionDate: i ? null : "2027-01-02T10:00:00.000Z", accessCount: 0 })) }),
     turn: (a) => a.lose ? {} : { unsaved: 2 },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -86,6 +86,12 @@ await step("shared links: searched, and called so", WIDE, async (p) => {
   await p.run(`__type("#pw-search input", "zzz")`);
   await p.until(`document.querySelector("#pw-list c-empty")?.textContent.includes("Nothing matches")`, "none found");
   await p.run(`__press("Clear search")`); await p.until(`__rows().length === 2`, "all again");
+  // the day it goes is on it; one without a day that can be read opens all the same
+  for (const [i, says] of [[0, true], [1, false]]) {
+    await p.run(`__rows()[${i}].click()`);
+    await p.until(`document.querySelector(".pw-view .pw-ihead h1")?.textContent === ${JSON.stringify(["Wifi for guests", "Door code"][i])}`, "opened");
+    assert.equal(await p.run(`document.querySelector(".pw-view .pw-card").textContent.includes("Deleted on")`), says);
+  }
   // n is a new link here, as the button is
   await p.run(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }))`);
   await p.until(`document.querySelector(".pw-form")?.innerText.includes("Deleted after")`, "a new link");

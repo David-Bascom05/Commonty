@@ -698,10 +698,10 @@ function sendsView(page) {
   const rows = [x.address ? cf({ ...copying("Link", x.address), mono: true }) : said("Link", x.disabled ? "Turned off in the Bitwarden app" : "Ended: it opens for nobody")];
   if (x.type === 0 && x.text) rows.push(said("Text", x.text));
   if (x.type === 1) rows.push(said("File", x.fileName ?? ""));
-  const goes = Date.parse(x.deletionDate) / 1000;
+  const on = (secs) => (secs > 0 ? when(secs, false) : ""), goes = on(Date.parse(x.deletionDate) / 1000), last = on(x.until);
   // an app may end the link before the day it is deleted
-  if (x.until && when(x.until, false) !== when(goes, false)) rows.push(said("Last day", when(x.until, false)));
-  rows.push(said("Deleted on", when(goes, false)));
+  if (last && last !== goes) rows.push(said("Last day", last));
+  if (goes) rows.push(said("Deleted on", goes));
   if (x.maxAccessCount) rows.push(said("Opens", x.maxAccessCount === 1 ? "Once" : `${x.maxAccessCount} times in all`));
   if (x.hasPassword) rows.push(said("Password", "Asked for when it is opened"));
   if (x.notes) rows.push(said("Notes", x.notes));
