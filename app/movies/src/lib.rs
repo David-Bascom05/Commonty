@@ -46,6 +46,7 @@ impl Service for Movies {
     }
     // behind the unlock, which waits for no upload
     fn after_unlock(&self, device: &Device) {
+        movies_here::read_again(device);
         device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
     }
     fn boxes_changed(&self) {
@@ -55,9 +56,6 @@ impl Service for Movies {
         movies_here::kept_files(device, id)
     }
     // what arrived while the library was not being watched
-    fn after_unlock(&self, device: &Device) {
-        movies_here::read_again(device);
-    }
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("movies") {
             movies_here::read_again(device);

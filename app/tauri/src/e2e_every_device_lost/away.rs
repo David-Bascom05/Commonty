@@ -208,7 +208,7 @@ fn unsent(d: &Arc<Device>) {
         },
         &|| {
             let text = DraftText { to: "bob".into(), subject: "Laptop's draft".into(), body: "never sent".into(), files: vec![] };
-            d.mail(&Mail::DraftSave { id: "1".repeat(32), text, on: None, now: true }).unwrap();
+            d.mail(&Mail::DraftSave { id: "1".repeat(32), text, on: None }).unwrap();
             let inbox = mail(d, json!({ "do": "list", "filter": {} }));
             mail(d, json!({ "do": "label", "ids": [named(&inbox["entries"], "subject", "Order")["id"]], "label": "Laptop", "on": true }));
         },
