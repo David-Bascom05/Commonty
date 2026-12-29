@@ -5,6 +5,7 @@ crate: pub mod idle
 crate: pub mod render
 crate: pub mod settings
 crate: pub mod spec
+crate: pub mod start
 crate: pub mod state
 crate::allowance: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub struct Share
 crate::allowance: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub struct Share :: pub cores: u32
@@ -271,6 +272,11 @@ crate::spec: pub struct Named
 crate::spec: pub struct Named :: pub mark: &'static str
 crate::spec: pub struct Named :: pub var: &'static str
 crate::spec: pub struct Named :: pub worlds: &'static str
+crate::start: pub const HELPERS: [&str; 22]
+crate::start: pub fn before(r: &Recipe) -> (String, String)
+crate::start: pub fn script(line: &str) -> String
+crate::start: pub fn shell_ends_it(startup: &str) -> bool
+crate::start: pub fn with_programs(startup: &str) -> String
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Broken
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Off

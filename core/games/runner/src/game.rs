@@ -544,10 +544,11 @@ mod tests {
     }
 
     // a game that saves for a second when it is asked to end
-    const SAVES: &str = "#!/usr/bin/env python3\nimport signal, sys, time\ndef end(*_):\n    time.sleep(1)\n    open('saved', 'a').write('x')\n    sys.exit(0)\nsignal.signal(signal.SIGINT, end)\nprint('up', flush=True)\nwhile True:\n    time.sleep(0.05)\n";
+    const SAVES: &str = "import signal, sys, time\ndef end(*_):\n    time.sleep(1)\n    open('saved', 'a').write('x')\n    sys.exit(0)\nsignal.signal(signal.SIGINT, end)\nprint('up', flush=True)\nwhile True:\n    time.sleep(0.05)\n";
 
-    fn put_game(s: &Server) {
-        s.folder.write("game", SAVES.as_bytes()).unwrap();
+    fn put_game(s: &Server, code: &str) {
+        s.folder.write("game.py", code.as_bytes()).unwrap();
+        s.folder.write("game", b"#!/bin/sh\nexec python3 game.py\n").unwrap();
         std::fs::set_permissions(s.server_dir().join("game"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
@@ -565,7 +566,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let s = probe(dir.path(), line, "", Some("up"), "^C");
-            put_game(&s);
+            put_game(&s, SAVES);
             s.launch().unwrap();
             assert!(s.console.wait_for(0, "up", Duration::from_secs(20)), "{how}");
             std::thread::sleep(Duration::from_millis(600));
@@ -581,7 +582,7 @@ mod tests {
     // lines: the box's words for it (`start::before`) save there as well
     #[test]
     fn a_game_saves_on_a_server_of_0_48() {
-        let lines = "#!/usr/bin/env python3\nimport sys, time\nprint('up', flush=True)\nfor l in sys.stdin:\n    print('heard', l.strip(), flush=True)\n    if l.strip() == 'end':\n        break\ntime.sleep(1)\nopen('saved', 'a').write('x')\n";
+        let lines = "import sys, time\nprint('up', flush=True)\nfor l in sys.stdin:\n    print('heard', l.strip(), flush=True)\n    if l.strip() == 'end':\n        break\ntime.sleep(1)\nopen('saved', 'a').write('x')\n";
         let ways = [
             ("alone", "./game", "^C", SAVES, "x"),
             ("read by another", "./game | sed -u s/a/b/", "^^C", SAVES, "x"),
@@ -594,8 +595,7 @@ mod tests {
                 all.spawn(move || {
                     let dir = tempfile::tempdir().unwrap();
                     let s = probe(dir.path(), line, "", Some("up"), stop);
-                    s.folder.write("game", game.as_bytes()).unwrap();
-                    std::fs::set_permissions(s.server_dir().join("game"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+                    put_game(&s, game);
                     let (line, stop) = start::before(&s.spec.game.recipe);
                     let mut child = s.command(&render::startup(&line, &s.environment()).0).stdin(Stdio::piped()).spawn().unwrap();
                     let mut stdin = child.stdin.take().unwrap();
@@ -661,7 +661,7 @@ mod tests {
         let wrap = dir.path().join("bwrap");
         std::fs::copy(bash, &wrap).unwrap();
         let mut s = probe(dir.path(), "./game", "", Some("up"), "^C");
-        put_game(&s);
+        put_game(&s, SAVES);
         // dies at an interrupt, and its child with it
         s.layout.wrap = vec![wrap.to_string_lossy().into_owned(), "-c".into(), "trap 'kill -9 $!; exit 130' INT; \"$@\" & wait $!".into(), "x".into()];
         s.start(Duration::from_secs(20)).unwrap();
@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn a_game_with_no_hand_for_a_stop_is_said_to_have_been_ended() {
         let dir = tempfile::tempdir().unwrap();
-        let s = probe(dir.path(), "echo up; exec -a game perl -e 'sleep 300'", "", Some("up"), "^C");
+        let s = probe(dir.path(), "python3 -c 'import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); print(\"up\", flush=True); time.sleep(300)'", "", Some("up"), "^C");
         s.start(Duration::from_secs(20)).unwrap();
         assert!(!s.stop());
         assert!(s.console.wait_for(0, "did not end by itself", Duration::from_secs(5)));

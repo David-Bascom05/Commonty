@@ -2,6 +2,7 @@
 crate: pub mod confined
 crate: pub mod console
 crate: pub mod control
+crate: pub mod ending
 crate: pub mod exchange
 crate: pub mod files
 crate: pub mod game
@@ -81,6 +82,7 @@ crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result
 crate::control: impl Control :: pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value, String>
 crate::control: impl Control :: pub fn idle_look(&self) -> bool
 crate::control: impl Control :: pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control>
+crate::control: impl Control :: pub fn off(&self)
 crate::control: impl Control :: pub fn players(&self) -> Option<Online>
 crate::control: impl Control :: pub fn run(self: &Arc<Self>, save_every: Duration)
 crate::control: impl Control :: pub fn save(&self) -> Result<Value, String>
@@ -91,6 +93,18 @@ crate::control: pub struct Control :: pub auto: Mutex<AutoStop>
 crate::control: pub struct Control :: pub saves: Folder
 crate::control: pub struct Control :: pub server: Arc<Server>
 crate::control: pub struct Control :: pub want: Mutex<bool>
+crate::ending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::ending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Game
+crate::ending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Helper
+crate::ending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Shell
+crate::ending: pub fn ask(group: i32, shell: bool) -> bool
+crate::ending: pub fn of(group: i32) -> Vec<Proc>
+crate::ending: pub fn plays(group: i32) -> bool
+crate::ending: pub fn send(group: i32, sig: i32)
+crate::ending: pub struct Proc
+crate::ending: pub struct Proc :: pub kind: Kind
+crate::ending: pub struct Proc :: pub pid: i32
+crate::ending: pub use commonty_games_core::start::shell_ends_it
 crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open
 crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub mods: Vec<String>
 crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub moved: Vec<(String, String)>
@@ -137,7 +151,7 @@ crate::game: impl Server :: pub fn send(&self, line: &str) -> Result<(), String>
 crate::game: impl Server :: pub fn server_dir(&self) -> &Path
 crate::game: impl Server :: pub fn start(&self, timeout: Duration) -> Result<(), String>
 crate::game: impl Server :: pub fn status(&self) -> Status
-crate::game: impl Server :: pub fn stop(&self)
+crate::game: impl Server :: pub fn stop(&self) -> bool
 crate::game: impl Server :: pub fn stopping(&self) -> bool
 crate::game: impl Server :: pub fn try_anew(&self)
 crate::game: impl Server :: pub fn up(&self) -> bool
