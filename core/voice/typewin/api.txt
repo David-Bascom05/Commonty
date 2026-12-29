@@ -12,6 +12,7 @@ crate::imp: impl Clipboard for SystemClipboard
 crate::imp: impl std::error::Error for Error
 crate::imp: impl std::fmt::Display for Error
 crate::imp: pub fn active_app() -> Option<String>
+crate::imp: pub fn keys_held() -> bool
 crate::imp: pub fn paste_keys() -> Result<(), Error>
 crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
 crate::imp: pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error>

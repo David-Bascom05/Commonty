@@ -13,13 +13,21 @@ use crate::settings::{Account, DIR, Device, app_key};
 use crate::vocab::Vocabulary;
 
 pub trait Files {
-    fn get(&self, path: &str) -> Option<Vec<u8>>;
+    /// None: nothing is there. What is there and cannot be read now is an error, never "nothing"
+    fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// Puts `bytes` in the place of `was`: not where the file is gone or says something else by now, and then false
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>;
     fn remove(&self, path: &str) -> Result<(), String>;
-    /// every file whose path starts with `prefix`
-    fn list(&self, prefix: &str) -> Vec<String>;
+    /// every file whose path starts with `prefix`, as far as that can be said now
+    fn list(&self, prefix: &str) -> Listed;
+}
+
+/// The names there are. Not `whole`: there may be more, whose names cannot be read now.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub names: Vec<String>,
+    pub whole: bool,
 }
 
 pub const LIBRARY: &str = ".commonty/dictation/library/";
@@ -31,6 +39,9 @@ const MOST_VOCAB: usize = 5000;
 pub struct Api<'a> {
     pub files: &'a dyn Files,
     pub now: u64,
+    /// The time, where it is confirmed (not by this device's clock alone, which may be a year off). Only by this one is a
+    /// dictation past its time: without it none is deleted or hidden for its age
+    pub sure: Option<u64>,
     /// this device, as a short hex name, for its own settings file
     pub device: &'a str,
     pub mac: bool,
@@ -45,27 +56,43 @@ fn folder_ok(f: &str) -> bool {
     f.len() <= 200 && f.split('/').all(|p| !(p == "." || p == "..") && !p.contains('\\') && !p.chars().any(char::is_control))
 }
 
-fn read<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Option<T> {
-    serde_json::from_slice(&files.get(path)?).ok()
+// None: nothing there, or nothing that can be made sense of. An error: it cannot be read now
+fn read<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T>, String> {
+    Ok(files.get(path)?.and_then(|b| serde_json::from_slice(&b).ok()))
 }
 
+// one of the settings: None only where there is none. One that says nothing that can be made sense of is there all the same:
+// what a person refused in it is not forgotten, nor is it written over
+fn chosen<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T>, String> {
+    match files.get(path)? {
+        Some(b) => serde_json::from_slice(&b).map(Some).map_err(|_| UNCLEAR.into()),
+        None if files.list(path).names.iter().any(|p| p == path) => Err(UNCLEAR.into()),
+        // (a list that is not whole is no matter: `get` looks for this very name)
+        None => Ok(None),
+    }
+}
+
+/// Said when a deletion went through all it could name, and something may be left.
+pub const LEFT: &str = "Some dictations can't be opened right now, so they may still be on this device";
+const UNCLEAR: &str = "Dictation's settings are there and can't be read";
+
 impl Api<'_> {
-    fn account(&self) -> Account {
-        read(self.files, &format!("{DIR}/account")).unwrap_or_default()
+    fn account(&self) -> Result<Account, String> {
+        Ok(chosen(self.files, &format!("{DIR}/account"))?.unwrap_or_default())
     }
 
-    fn device_settings(&self) -> Device {
-        read(self.files, &format!("{DIR}/device-{}", self.device)).unwrap_or_else(|| Device::defaults(self.mac))
+    fn device_settings(&self) -> Result<Device, String> {
+        Ok(chosen(self.files, &format!("{DIR}/device-{}", self.device))?.unwrap_or_else(|| Device::defaults(self.mac)))
     }
 
-    fn vocabulary(&self) -> Vocabulary {
-        read(self.files, &format!("{DIR}/vocabulary")).unwrap_or_default()
+    fn vocabulary(&self) -> Result<Vocabulary, String> {
+        Ok(chosen(self.files, &format!("{DIR}/vocabulary"))?.unwrap_or_default())
     }
 
     fn library(&self) -> Library {
         let mut l = Library::new();
-        for p in self.files.list(LIBRARY) {
-            if let Some(e) = read::<Entry>(self.files, &p) {
+        for p in self.files.list(LIBRARY).names {
+            if let Ok(Some(e)) = read::<Entry>(self.files, &p) {
                 // a file's name is its id; a mismatch is not ours
                 if p.strip_prefix(LIBRARY).and_then(|n| n.strip_suffix(".json")) == Some(e.id.as_str()) {
                     l.put(e);
@@ -78,11 +105,10 @@ impl Api<'_> {
     // what is due is not shown, also before `expire` has come to it
     fn history(&self) -> Vec<Record> {
         let keeping = self.keeping();
-        self.files.list(HISTORY).iter().filter_map(|p| read::<Record>(self.files, p)).filter(|r| keeping.is_none_or(|k| !r.expired(self.now, k))).collect()
+        self.files.list(HISTORY).names.iter().filter_map(|p| read::<Record>(self.files, p).ok().flatten()).filter(|r| keeping.is_none_or(|k| !self.over(r, k))).collect()
     }
 
-    fn apps(&self) -> Vec<Value> {
-        let account = self.account();
+    fn apps(&self, account: &Account) -> Vec<Value> {
         let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
         // as the system wrote it last, before the key it is kept under
         names.sort_by_cached_key(|n| app_key(n));
@@ -92,30 +118,29 @@ impl Api<'_> {
 
     /// How long the account keeps dictations. None: its settings are there and cannot be read now, so nothing is deleted by them.
     fn keeping(&self) -> Option<Retention> {
-        let path = format!("{DIR}/account");
-        match self.files.get(&path) {
-            Some(b) => serde_json::from_slice::<Account>(&b).ok().map(|a| a.history),
-            None if self.files.list(&path).contains(&path) => None,
-            None => Some(Account::default().history),
-        }
+        self.account().ok().map(|a| a.history)
     }
 
     fn put<T: serde::Serialize>(&self, path: &str, v: &T) -> Result<(), String> {
         self.files.put(path, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
-    /// What a recording runs with: the account's settings, this device's, the vocabulary.
-    pub fn current(&self) -> (Account, Device, Vocabulary) {
-        (self.account(), self.device_settings(), self.vocabulary())
+    /// What a recording runs with: the account's settings, this device's, the vocabulary. One that cannot be read now is an error:
+    /// what a person never chose (an app that is never heard, a history that is off) is not put in its place
+    pub fn current(&self) -> Result<(Account, Device, Vocabulary), String> {
+        Ok((self.account()?, self.device_settings()?, self.vocabulary()?))
     }
 
-    /// Keeps a finished dictation in history. False: the person keeps none, by now.
+    /// Keeps a finished dictation in history. False: the person keeps none, by now. An error: whether they do cannot be read now,
+    /// and then nothing is kept
     pub fn keep_dictation(&self, r: &Record) -> Result<bool, String> {
         if !id_ok(&r.id) {
             return Err("not a dictation id".into());
         }
-        if self.keeping() == Some(Retention::Off) {
-            return Ok(false);
+        match self.keeping() {
+            None => return Err("Dictation's settings can't be read now".into()),
+            Some(Retention::Off) => return Ok(false),
+            Some(_) => {}
         }
         self.put(&r.path(), r)?;
         Ok(true)
@@ -124,7 +149,7 @@ impl Api<'_> {
     /// The text of a dictation that was kept, tidied since. False: the person deleted it meanwhile, or keeps none any more, and
     /// it does not come back.
     pub fn keep_tidied(&self, was: &Record, text: String) -> Result<bool, String> {
-        if self.keeping().is_none_or(|k| was.expired(self.now, k)) {
+        if self.keeping().is_none_or(|k| self.over(was, k)) {
             return Ok(false);
         }
         let bytes = |r: &Record| serde_json::to_vec(r).map_err(|e| e.to_string());
@@ -132,13 +157,45 @@ impl Api<'_> {
     }
 
     /// Deletes the dictations the account's keeping time is over for: at an unlock, after one is kept, and once a day.
-    pub fn expire(&self) {
-        let Some(keep) = self.keeping() else { return };
-        for path in self.files.list(HISTORY) {
-            if read::<Record>(self.files, &path).is_some_and(|r| r.expired(self.now, keep)) {
-                let _ = self.files.remove(&path);
+    /// False: some that may be due could not be looked at or deleted now, and the person is to hear of it
+    #[must_use]
+    pub fn expire(&self) -> bool {
+        let Some(keep) = self.keeping() else { return false };
+        // (nor is anything old before the time is confirmed: that is waited for, and nothing to tell of)
+        if keep == Retention::Forever || (keep != Retention::Off && self.sure.is_none()) {
+            return true;
+        }
+        self.remove_where(|path| match self.files.get(path)? {
+            Some(b) => self.due(&b, keep),
+            None => Ok(false),
+        })
+        .1
+    }
+
+    // whether none of it is kept any longer: history off, or past its time by a time that is sure
+    fn over(&self, r: &Record, keep: Retention) -> bool {
+        keep == Retention::Off || self.sure.is_some_and(|now| r.expired(now, keep))
+    }
+
+    // one whose words make no sense does not say when it was: an error, but where none is kept
+    fn due(&self, bytes: &[u8], keep: Retention) -> Result<bool, String> {
+        if keep == Retention::Off {
+            return Ok(true);
+        }
+        serde_json::from_slice::<Record>(bytes).map(|r| self.over(&r, keep)).map_err(|e| e.to_string())
+    }
+
+    // deletes every dictation that can be named and is meant; how many, and whether that was all of them
+    fn remove_where(&self, meant: impl Fn(&str) -> Result<bool, String>) -> (usize, bool) {
+        let Listed { names, mut whole } = self.files.list(HISTORY);
+        let mut gone = 0;
+        for p in names {
+            match meant(&p).and_then(|m| if m { self.files.remove(&p).map(|()| 1) } else { Ok(0) }) {
+                Ok(n) => gone += n,
+                Err(_) => whole = false,
             }
         }
+        (gone, whole)
     }
 
     /// Saves a finished meeting as an entry of the library: its notes document.
@@ -153,14 +210,17 @@ impl Api<'_> {
 
     pub fn run(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
-            Some("state") => Ok(json!({
-                "account": self.account(),
-                "device": self.device_settings(),
-                "vocabulary": self.vocabulary(),
-                // the apps dictated into lately, and whether a line break goes into each; terminals never take one
-                "apps": self.apps(),
-                "counts": { "history": self.history().len(), "library": self.library().len() },
-            })),
+            Some("state") => {
+                let (account, device, vocabulary) = self.current()?;
+                Ok(json!({
+                    // the apps dictated into lately, and whether a line break goes into each; terminals never take one
+                    "apps": self.apps(&account),
+                    "account": account,
+                    "device": device,
+                    "vocabulary": vocabulary,
+                    "counts": { "history": self.history().len(), "library": self.library().len() },
+                }))
+            }
             Some("setAccount") => {
                 let mut a: Account = serde_json::from_value(action["account"].clone()).map_err(|_| "those settings")?;
                 if a.modes.len() > 500 || a.modes.iter().any(|m| m.app.len() > 100 || m.app.chars().any(char::is_control)) {
@@ -171,9 +231,13 @@ impl Api<'_> {
                 }
                 a.join_line_breaks();
                 a.edited = self.now;
+                // the page may show what is not theirs while the real ones cannot be read: those are not written over
+                self.account()?;
                 self.put(&format!("{DIR}/account"), &a)?;
                 // a shorter keeping time takes effect now
-                self.expire();
+                if !self.expire() {
+                    return Err(format!("The setting is saved. {LEFT}"));
+                }
                 Ok(json!({ "account": a }))
             }
             Some("setDevice") => {
@@ -187,6 +251,7 @@ impl Api<'_> {
                 if d.hotkey.len() > 60 || d.command_hotkey.len() > 60 || d.hotkey.chars().any(char::is_control) || d.command_hotkey.chars().any(char::is_control) {
                     return Err("not a shortcut".into());
                 }
+                self.device_settings()?;
                 self.put(&format!("{DIR}/device-{}", self.device), &d)?;
                 Ok(json!({ "device": d }))
             }
@@ -196,7 +261,7 @@ impl Api<'_> {
                     return Err("too many words".into());
                 }
                 // the later edit of each entry wins, so two devices keep both
-                let merged = self.vocabulary().merge(&v);
+                let merged = self.vocabulary()?.merge(&v);
                 self.put(&format!("{DIR}/vocabulary"), &merged)?;
                 Ok(json!({ "vocabulary": merged }))
             }
@@ -210,14 +275,17 @@ impl Api<'_> {
             }
             Some("deleteHistory") => {
                 let id = action["id"].as_str().filter(|i| id_ok(i)).ok_or("which dictation")?;
-                for p in self.files.list(HISTORY).into_iter().filter(|p| p.ends_with(&format!("/{id}.json"))) {
-                    self.files.remove(&p)?;
+                let name = format!("/{id}.json");
+                let (gone, whole) = self.remove_where(|p| Ok(p.ends_with(&name)));
+                // it has one name: once that is gone, what else cannot be read is no matter
+                if gone == 0 && !whole {
+                    return Err("That dictation can't be opened right now, so it is still on this device".into());
                 }
                 Ok(json!({ "ok": true }))
             }
             Some("clearHistory") => {
-                for p in self.files.list(HISTORY) {
-                    self.files.remove(&p)?;
+                if !self.remove_where(|_| Ok(true)).1 {
+                    return Err(LEFT.into());
                 }
                 Ok(json!({ "ok": true }))
             }
@@ -250,14 +318,15 @@ impl Api<'_> {
                 if !id_ok(&e.id) || !folder_ok(&e.folder) || e.title.chars().count() > MOST_TITLE || e.text.len() > MOST_TEXT {
                     return Err("that entry is not allowed".into());
                 }
-                let before = self.library().get(&e.id).cloned();
+                let path = format!("{LIBRARY}{}.json", e.id);
+                let before = read::<Entry>(self.files, &path)?;
                 e.created = before.as_ref().map_or(self.now, |b| b.created);
                 e.edited = self.now;
                 if let Some(b) = &before {
                     // what an entry is does not change
                     e.kind = b.kind;
                 }
-                self.put(&format!("{LIBRARY}{}.json", e.id), &e)?;
+                self.put(&path, &e)?;
                 Ok(json!({ "entry": e }))
             }
             Some("remove") => {
@@ -279,11 +348,15 @@ pub mod tests {
     use std::sync::Mutex;
 
     #[derive(Default)]
-    pub struct Mem(pub Mutex<BTreeMap<String, Vec<u8>>>);
+    pub struct Mem(pub Mutex<BTreeMap<String, Vec<u8>>>, pub Mutex<Vec<String>>);
 
     impl Files for Mem {
-        fn get(&self, p: &str) -> Option<Vec<u8>> {
-            self.0.lock().unwrap().get(p).cloned()
+        fn get(&self, p: &str) -> Result<Option<Vec<u8>>, String> {
+            // these cannot be read now
+            if self.1.lock().unwrap().iter().any(|x| x == p) {
+                return Err("busy".into());
+            }
+            Ok(self.0.lock().unwrap().get(p).cloned())
         }
         fn put(&self, p: &str, b: &[u8]) -> Result<(), String> {
             self.0.lock().unwrap().insert(p.into(), b.to_vec());
@@ -298,20 +371,80 @@ pub mod tests {
             Ok(same)
         }
         fn remove(&self, p: &str) -> Result<(), String> {
+            self.get(p)?;
             self.0.lock().unwrap().remove(p);
             Ok(())
         }
-        fn list(&self, prefix: &str) -> Vec<String> {
-            self.0.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+        fn list(&self, prefix: &str) -> Listed {
+            // one with no name to it: it is there, and does not open
+            let whole = !self.1.lock().unwrap().iter().any(String::is_empty);
+            Listed { names: self.0.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect(), whole }
         }
     }
 
     fn api(m: &Mem, now: u64) -> Api<'_> {
-        Api { files: m, now, device: "ab12", mac: false }
+        Api { files: m, now, sure: Some(now), device: "ab12", mac: false }
     }
 
     fn entry(id: &str, kind: &str, folder: &str, title: &str, text: &str) -> Value {
         json!({ "do": "put", "entry": { "id": id, "kind": kind, "folder": folder, "title": title, "text": text, "created": 1, "edited": 1 } })
+    }
+
+    // Damaged, or listed and not found: a "never in this app" in it still holds
+    #[test]
+    fn settings_that_make_no_sense_are_not_taken_for_none_and_not_written_over() {
+        struct Shows(Mem);
+        impl Files for Shows {
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Ok(None) }
+            fn put(&self, p: &str, b: &[u8]) -> Result<(), String> { self.0.put(p, b) }
+            fn replace(&self, p: &str, was: &[u8], b: &[u8]) -> Result<bool, String> { self.0.replace(p, was, b) }
+            fn remove(&self, p: &str) -> Result<(), String> { self.0.remove(p) }
+            fn list(&self, p: &str) -> super::Listed { self.0.list(p) }
+        }
+        let none = Mem::default();
+        let s = api(&none, 100).run(&json!({ "do": "state" })).unwrap();
+        let sets = [
+            ("account", json!({ "do": "setAccount", "account": s["account"] })),
+            ("device-ab12", json!({ "do": "setDevice", "device": s["device"] })),
+            ("vocabulary", json!({ "do": "setVocabulary", "vocabulary": s["vocabulary"] })),
+        ];
+        for (name, set) in sets {
+            let m = Mem::default();
+            m.put(&format!("{DIR}/{name}"), b"{ torn").unwrap();
+            let was = m.0.lock().unwrap().clone();
+            assert!(api(&m, 100).current().is_err() && api(&m, 100).run(&set).is_err(), "{name}");
+            assert_eq!(*m.0.lock().unwrap(), was, "{name}");
+            let l = Shows(m);
+            let a = Api { files: &l, now: 100, sure: None, device: "ab12", mac: false };
+            assert!(a.current().is_err() && a.run(&set).is_err(), "{name}");
+            assert_eq!(*l.0.0.lock().unwrap(), was, "{name}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_taken_for_nothing_and_is_not_written_over() {
+        let m = Mem::default();
+        let a = api(&m, 100);
+        let s = a.run(&json!({ "do": "state" })).unwrap();
+        let mut acct = s["account"].clone();
+        acct["history"] = json!("off");
+        a.run(&json!({ "do": "setAccount", "account": acct })).unwrap();
+        a.run(&json!({ "do": "setDevice", "device": s["device"] })).unwrap();
+        let words = json!({ "words": [{ "text": "Siobhan", "edited": 1, "deleted": false }], "corrections": [] });
+        a.run(&json!({ "do": "setVocabulary", "vocabulary": words })).unwrap();
+        a.run(&entry("n1", "dictation", "", "t", "x")).unwrap();
+        let before = m.0.lock().unwrap().clone();
+        *m.1.lock().unwrap() = before.keys().cloned().collect();
+        let r = Record { id: "r1".into(), text: "hello".into(), raw: "hello".into(), lang: None, mode: Mode::Raw, app: None, device: "ab12".into(), at: 100 };
+        assert!(a.current().is_err() && a.run(&json!({ "do": "state" })).is_err());
+        assert!(a.keep_dictation(&r).is_err(), "the person may keep none");
+        for act in [json!({ "do": "setAccount", "account": s["account"] }), json!({ "do": "setDevice", "device": s["device"] }), json!({ "do": "setVocabulary", "vocabulary": { "words": [], "corrections": [] } }), entry("n1", "dictation", "", "t", "y")] {
+            assert!(a.run(&act).is_err(), "{act}");
+        }
+        assert!(!a.expire());
+        assert_eq!(*m.0.lock().unwrap(), before, "nothing written, nothing deleted");
+        m.1.lock().unwrap().clear();
+        assert!(!a.keep_dictation(&r).unwrap());
     }
 
     #[test]
@@ -379,14 +512,88 @@ pub mod tests {
         assert_eq!(shown(&api(&m, 1_000_000 + day - 1)), (1, json!(1)));
         let later = api(&m, 1_000_000 + day);
         assert_eq!(shown(&later), (0, json!(0)), "not shown though it is still there");
-        assert_eq!(m.list(HISTORY).len(), 1);
-        later.expire();
-        assert!(m.list(HISTORY).is_empty());
+        assert_eq!(m.list(HISTORY).names.len(), 1);
+        assert!(later.expire());
+        assert!(m.list(HISTORY).names.is_empty());
         // settings that cannot be read delete nothing
         later.keep_dictation(&record("r2", 1)).unwrap();
         m.put(&format!("{DIR}/account"), b"not settings").unwrap();
-        later.expire();
-        assert_eq!(m.list(HISTORY).len(), 1);
+        assert!(!later.expire());
+        assert_eq!(m.list(HISTORY).names.len(), 1);
+    }
+
+    // The same dictations under a clock that is a year behind, a year ahead, right but not confirmed, and right
+    #[test]
+    fn without_a_confirmed_time_nothing_is_old_whatever_the_clock_says() {
+        let (day, now) = (86_400, 1_800_000_000);
+        for (clock, sure) in [(now - 365 * day, None), (now + 365 * day, None), (now, None), (now, Some(now))] {
+            let m = Mem::default();
+            for (id, at) in [("old", now - 40 * day), ("new", now - day), ("ahead", now + 365 * day)] {
+                m.put(&record(id, at).path(), &serde_json::to_vec(&record(id, at)).unwrap()).unwrap();
+            }
+            m.put(&record("torn", now).path(), b"{ torn").unwrap();
+            let a = Api { sure, ..api(&m, clock) };
+            let shown = || a.run(&json!({ "do": "history" })).unwrap()["records"].as_array().unwrap().len();
+            let all = sure.is_none();
+            assert_eq!(shown(), if all { 3 } else { 2 }, "{clock} {sure:?}");
+            assert_eq!(a.expire(), all, "waiting for the time is nothing to tell of: {clock} {sure:?}");
+            // chosen anew: the same rule
+            let mut set = a.run(&json!({ "do": "state" })).unwrap()["account"].clone();
+            set["history"] = json!("month");
+            assert_eq!(a.run(&json!({ "do": "setAccount", "account": set })).is_ok(), all);
+            assert_eq!((m.list(HISTORY).names.len(), shown()), if all { (4, 3) } else { (3, 2) }, "{clock} {sure:?}");
+            // none kept, or all cleared, needs no clock
+            set["history"] = json!("off");
+            a.run(&json!({ "do": "setAccount", "account": set })).unwrap();
+            assert!(m.list(HISTORY).names.is_empty(), "{clock} {sure:?}");
+        }
+    }
+
+    // One save does not open: all the others go all the same, and the person hears of it
+    #[test]
+    fn a_deletion_goes_through_all_it_can_name_and_says_when_that_was_not_all() {
+        let day = 86_400;
+        let kept = |unread: &str| {
+            let m = Mem::default();
+            m.put(&format!("{DIR}/account"), br#"{"history":"day"}"#).unwrap();
+            for id in ["r1", "r2", "r3"] {
+                api(&m, day).keep_dictation(&record(id, day)).unwrap();
+            }
+            m.1.lock().unwrap().push(unread.into());
+            m
+        };
+        // one with no name that can be read, and one that is named and does not open
+        let r2 = record("r2", day).path();
+        for (unread, left) in [("", vec![]), (r2.as_str(), vec![r2.clone()])] {
+            let m = kept(unread);
+            assert!(!api(&m, 3 * day).expire(), "{unread}");
+            assert_eq!(m.list(HISTORY).names, left);
+            let m = kept(unread);
+            assert_eq!(api(&m, day).run(&json!({ "do": "clearHistory" })), Err(LEFT.to_string()), "{unread}");
+            assert_eq!(m.list(HISTORY).names, left);
+            let m = kept(unread);
+            let set = json!({ "do": "setAccount", "account": api(&m, 3 * day).account().unwrap() });
+            assert!(api(&m, 3 * day).run(&set).unwrap_err().contains(LEFT));
+            assert_eq!(m.list(HISTORY).names, left);
+            // one alone: deleted, or said not to be
+            let m = kept(unread);
+            let one = |id: &str| api(&m, day).run(&json!({ "do": "deleteHistory", "id": id }));
+            assert!(one("r1").is_ok() && one("r9").is_err() == unread.is_empty() && one("r2").is_err() != unread.is_empty() && m.list(HISTORY).names.len() == if unread.is_empty() { 1 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn a_dictation_that_makes_no_sense_is_told_of_and_goes_where_none_is_kept() {
+        let day = 86_400;
+        let m = Mem::default();
+        let torn = record("r2", day).path();
+        api(&m, day).keep_dictation(&record("r1", day)).unwrap();
+        m.put(&torn, b"{ torn").unwrap();
+        for (keeps, left) in [("day", vec![torn.clone()]), ("off", vec![])] {
+            m.put(&format!("{DIR}/account"), format!(r#"{{"history":"{keeps}"}}"#).as_bytes()).unwrap();
+            assert_eq!(api(&m, 3 * day).expire(), left.is_empty(), "{keeps}");
+            assert_eq!(m.list(HISTORY).names, left, "{keeps}");
+        }
     }
 
     #[test]
@@ -422,14 +629,14 @@ pub mod tests {
         // deleted meanwhile
         a.run(&json!({ "do": "deleteHistory", "id": "r1" })).unwrap();
         assert!(!a.keep_tidied(&r, "Tidied.".into()).unwrap());
-        assert!(m.list(HISTORY).is_empty());
+        assert!(m.list(HISTORY).names.is_empty());
         // no history any more
         let r2 = record("r2", 1_000_000);
         a.keep_dictation(&r2).unwrap();
         m.put(&format!("{DIR}/account"), br#"{"history":"off"}"#).unwrap();
         assert!(!a.keep_tidied(&r2, "Tidied.".into()).unwrap());
         assert!(!a.keep_dictation(&record("r3", 1_000_000)).unwrap());
-        assert_eq!(m.list(HISTORY).len(), 1, "r2 as it was, until it is expired");
+        assert_eq!(m.list(HISTORY).names.len(), 1, "r2 as it was, until it is expired");
     }
 
     #[test]
@@ -472,7 +679,7 @@ pub mod tests {
         assert!(e.text.starts_with("# Standup"));
         let listed = a.run(&json!({ "do": "library", "folder": "", "kinds": ["meeting"] })).unwrap();
         assert_eq!(listed["entries"][0]["id"], "m9");
-        let (acct, dev, voc) = a.current();
+        let (acct, dev, voc) = a.current().unwrap();
         assert!(acct.clean_up && dev.hotkey == "Ctrl+Alt+Space" && voc.words.is_empty());
     }
 

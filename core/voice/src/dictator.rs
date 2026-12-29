@@ -24,7 +24,8 @@ pub enum TypeError {
 }
 
 pub trait Host {
-    fn account(&self) -> Account;
+    /// An error where it cannot be read now
+    fn account(&self) -> Result<Account, String>;
     fn microphone(&self) -> Option<String>;
     /// The app that has the keyboard; None where the system does not say
     fn active_app(&mut self) -> Option<String>;
@@ -34,11 +35,20 @@ pub trait Host {
     fn recording(&self, run: u64) -> bool;
     /// Stops that recording, recognises and keeps in history; the text to type
     fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>;
+    /// Whether Ctrl, Alt, Shift or Super is held down now, also where the system cannot say
+    fn keys_held(&mut self) -> bool;
+    /// Types it, or refuses where the sitting the recording began in is over by now, or Dictation is off; so does `paste_text`
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>;
     fn paste_text(&mut self, text: &str) -> Result<(), String>;
     /// Something the person should hear of (shown in the window, logged); never the text
     fn note(&mut self, what: &str);
 }
+
+const UNREAD: &str = "Dictation's settings can't be read now. Nothing was heard or typed";
+/// How long a text waits for the shortcut's keys to be let go before it is not typed at all.
+pub const LET_GO: std::time::Duration = std::time::Duration::from_secs(2);
+/// What the person is told then
+pub const KEYS_HELD: &str = "Ctrl, Alt, Shift or Super was held down, so nothing was typed: what you said is in your history";
 
 pub struct Dictator {
     /// the recording the chord began: the only one it ends. A meeting, or a dictation begun in the window, is not the chord's
@@ -49,18 +59,24 @@ pub struct Dictator {
     pressed: Option<std::time::Duration>,
     /// a tap started the recording: the next press ends it
     toggled: bool,
-    /// the press that ended a tapped recording: its release means nothing
-    ignore_up: bool,
+    /// the press that ends a tapped recording is down: its release ends it. Not the press itself: the chord's keys are held then,
+    /// and every letter typed would be a shortcut
+    ending: bool,
     began: std::time::Instant,
 }
 
 impl Default for Dictator {
     fn default() -> Dictator {
-        Dictator { run: None, target: None, pressed: None, toggled: false, ignore_up: false, began: std::time::Instant::now() }
+        Dictator { run: None, target: None, pressed: None, toggled: false, ending: false, began: std::time::Instant::now() }
     }
 }
 
 impl Dictator {
+    /// As after a press in `app` that began `run`.
+    pub fn holding(run: u64, app: Option<String>) -> Dictator {
+        Dictator { run: Some(run), target: app, pressed: Some(std::time::Duration::ZERO), ..Default::default() }
+    }
+
     /// The recording the chord began, if one is not ended by it yet.
     pub fn run(&self) -> Option<u64> {
         self.run
@@ -81,22 +97,21 @@ impl Dictator {
     pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration) {
         match e {
             Edge::Down if self.going(h).is_some() => {
-                // the second press of a tap: stop now
-                if std::mem::take(&mut self.toggled) {
-                    self.ignore_up = true;
-                    self.finish(h);
-                }
+                // the second press of a tap: its release stops
+                // (said twice while it is down, it still is that press)
+                self.ending |= std::mem::take(&mut self.toggled);
             }
             Edge::Down => {
                 // what a tap began may have been ended by something else
-                self.toggled = false;
+                (self.toggled, self.ending) = (false, false);
                 self.run = None;
                 self.pressed = Some(at);
                 let app = h.active_app();
                 // a password manager, or whatever the account said never for
-                if h.account().mode_for(app.as_deref()).is_none() {
-                    h.note("Dictation is off in this app");
-                    return;
+                match h.account() {
+                    Ok(a) if a.mode_for(app.as_deref()).is_some() => {}
+                    Ok(_) => return h.note("Dictation is off in this app"),
+                    Err(_) => return h.note(UNREAD),
                 }
                 let mic = h.microphone();
                 match h.start(mic.as_deref()) {
@@ -109,14 +124,12 @@ impl Dictator {
                 self.target = app;
             }
             Edge::Up => {
-                if std::mem::take(&mut self.ignore_up) {
-                    return;
-                }
+                let ending = std::mem::take(&mut self.ending);
                 if self.going(h).is_none() {
                     return;
                 }
                 let held = at.saturating_sub(self.pressed.take().unwrap_or(at));
-                if held < crate::session::TAP {
+                if !ending && held < crate::session::TAP {
                     self.toggled = true;
                     return;
                 }
@@ -128,8 +141,6 @@ impl Dictator {
     fn finish<H: Host>(&mut self, h: &mut H) {
         let app = self.target.take();
         let Some(run) = self.run.take() else { return };
-        let account = h.account();
-        let mode = account.mode_for(app.as_deref()).unwrap_or(Mode::Raw);
         let text = match h.finish(run, app.as_deref()) {
             Ok(t) => t,
             Err(e) => {
@@ -140,6 +151,18 @@ impl Dictator {
         if text.is_empty() {
             return;
         }
+        // a letter typed while Ctrl is held is a shortcut, and in a terminal two of them are Return. Before the app in front is
+        // looked at: it may change while this waits
+        let until = std::time::Instant::now() + LET_GO;
+        while h.keys_held() {
+            if std::time::Instant::now() >= until {
+                return h.note(KEYS_HELD);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // where it may be typed, and how, as it is after the wait
+        let Ok(account) = h.account() else { return h.note(UNREAD) };
+        let Some(mode) = account.mode_for(app.as_deref()) else { return h.note("Dictation is off in this app") };
         // focus moved while it was recognised: it is in history, and typed nowhere
         if h.active_app() != app {
             h.note("The keyboard moved to another app: what you said is in your history");
@@ -184,11 +207,27 @@ mod tests {
         /// something else is recorded: a meeting
         meeting: bool,
         runs: u64,
+        /// how often the keys are still held when it is asked
+        held: u32,
+        unread: bool,
+        /// the person says never for every app, once the keys are let go
+        then_never: bool,
     }
 
     impl Host for Fake {
-        fn account(&self) -> Account {
-            Account::default()
+        fn account(&self) -> Result<Account, String> {
+            if self.unread {
+                return Err("busy".into());
+            }
+            let mut a = Account::default();
+            if self.then_never && !self.finished.is_empty() && self.held == 0 {
+                a.modes = vec![crate::settings::AppMode { app: "Firefox".into(), mode: Mode::Clean, never: true }];
+            }
+            Ok(a)
+        }
+        fn keys_held(&mut self) -> bool {
+            self.held = self.held.saturating_sub(1);
+            self.held > 0
         }
         fn microphone(&self) -> Option<String> {
             Some("usb".into())
@@ -286,6 +325,36 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_typed_while_a_modifier_is_held() {
+        // let go a moment later
+        let mut f = Fake { app: vec![app("Konsole")], said: "mj".into(), held: 20, ..Default::default() };
+        press_release(&mut f);
+        assert_eq!((f.held, f.typed.len()), (0, 1), "typed once they were let go, not before");
+        // never let go
+        let mut g = Fake { app: vec![app("Konsole")], said: "mj".into(), held: u32::MAX, ..Default::default() };
+        press_release(&mut g);
+        assert!(g.typed.is_empty() && g.pasted.is_empty());
+        assert_eq!(g.notes, [KEYS_HELD]);
+        // the app in front is looked at after the wait
+        let mut m = Fake { app: vec![app("Firefox"), app("Mail")], said: "hello".into(), held: 20, ..Default::default() };
+        press_release(&mut m);
+        assert!(m.typed.is_empty() && m.held == 0);
+        // and so are the settings
+        let mut n = Fake { app: vec![app("Firefox")], said: "hello".into(), held: 20, then_never: true, ..Default::default() };
+        press_release(&mut n);
+        assert!(n.typed.is_empty() && n.pasted.is_empty());
+        assert_eq!(n.notes, ["Dictation is off in this app"]);
+    }
+
+    #[test]
+    fn with_settings_that_cannot_be_read_nothing_is_heard() {
+        let mut f = Fake { app: vec![app("KeePassXC")], said: "secret".into(), unread: true, ..Default::default() };
+        press_release(&mut f);
+        assert!(f.started.is_empty() && f.typed.is_empty());
+        assert_eq!(f.notes, [UNREAD]);
+    }
+
+    #[test]
     fn if_the_keyboard_moved_the_text_is_kept_and_typed_nowhere() {
         // pressed in Firefox, released with Mail in front
         let mut f = Fake { app: vec![app("Firefox"), app("Mail")], said: "hello".into(), ..Default::default() };
@@ -350,10 +419,10 @@ mod tests {
         d.edge_at(&mut f, Edge::Up, ms(120));
         assert!(f.recording && f.finished.is_empty(), "a quick press leaves it listening");
         d.edge_at(&mut f, Edge::Down, ms(5000));
-        assert!(!f.recording, "the next press stops it");
-        assert_eq!(f.typed, [("tapped".to_string(), Mode::Clean)]);
+        assert!(f.typed.is_empty(), "nothing is typed while the chord is held");
         d.edge_at(&mut f, Edge::Up, ms(5100));
-        assert_eq!(f.typed.len(), 1, "the release of the stopping press does nothing more");
+        assert!(!f.recording, "the next press, let go, stops it");
+        assert_eq!(f.typed, [("tapped".to_string(), Mode::Clean)]);
         // and the next hold is a hold again
         d.edge_at(&mut f, Edge::Down, ms(9000));
         d.edge_at(&mut f, Edge::Up, ms(9000) + S);
@@ -367,6 +436,16 @@ mod tests {
     }
 
     // a meeting recorded in the window: the shortcut's `start` answers "Already recording"
+    #[test]
+    fn a_press_said_twice_while_it_is_down_still_ends_what_a_tap_began() {
+        let mut f = Fake { app: vec![app("Firefox")], said: "hello".into(), ..Default::default() };
+        let mut d = Dictator::default();
+        for (e, at) in [(Edge::Down, 0), (Edge::Up, 0), (Edge::Down, 5), (Edge::Down, 5), (Edge::Up, 5)] {
+            d.edge_at(&mut f, e, S * at);
+        }
+        assert_eq!((f.recording, f.typed.len()), (false, 1));
+    }
+
     #[test]
     fn the_shortcut_leaves_a_meeting_alone() {
         let mut f = Fake { app: vec![app("Firefox")], recording: true, refuse_start: true, said: "the whole meeting".into(), ..Default::default() };

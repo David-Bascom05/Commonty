@@ -10,7 +10,7 @@ use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing;
-use commonty_voice_typewin::{active_app, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
+use commonty_voice_typewin::{active_app, keys_held, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
 struct Win;
@@ -18,6 +18,10 @@ struct Win;
 impl Platform for Win {
     fn active_app(&mut self) -> Option<String> {
         active_app()
+    }
+
+    fn keys_held(&mut self) -> bool {
+        keys_held()
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -33,9 +37,10 @@ impl Platform for Win {
     }
 }
 
-fn chord_of(device: &Device, id: &str) -> String {
+/// None: it cannot be read now
+fn chord_of(device: &Device, id: &str) -> Option<String> {
     let own = Own::new(device);
-    Api { files: &own, now: now(), device: id, mac: false }.current().1.hotkey
+    Api { files: &own, now: now(), sure: None, device: id, mac: false }.current().ok().map(|c| c.1.hotkey)
 }
 
 pub(crate) fn run(sitting: &Sitting) {
@@ -44,7 +49,10 @@ pub(crate) fn run(sitting: &Sitting) {
     let mut platform = Win;
     let mut dictator = Dictator::default();
     while working(sitting) {
-        let chord = chord_of(device, &id);
+        let Some(chord) = chord_of(device, &id) else {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
         // held until the sitting ends or the person changes the shortcut (looked at every few seconds)
         let looked = std::cell::Cell::new(Instant::now());
         // first asked when the shortcut is held: only then is it said to work
@@ -58,7 +66,7 @@ pub(crate) fn run(sitting: &Sitting) {
             }
             if looked.get().elapsed() > Duration::from_secs(3) {
                 looked.set(Instant::now());
-                return chord_of(device, &id) == chord;
+                return chord_of(device, &id).is_none_or(|c| c == chord);
             }
             true
         };
@@ -67,7 +75,7 @@ pub(crate) fn run(sitting: &Sitting) {
                 WEdge::Down => Edge::Down,
                 WEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));

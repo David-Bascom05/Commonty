@@ -79,6 +79,7 @@ crate::account: impl Device :: pub fn test_mail_key(&self) -> ([u8; 32], u64, St
 crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key: [u8; 32])
 crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
+crate::account: impl Device :: pub fn told_now(&self) -> Option<(u64, bool)>
 crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
 crate::account: impl Device :: pub fn users_answered(&self) -> u64
 crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
@@ -869,6 +870,7 @@ crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[
 crate::saves: impl Folder :: pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>)
 crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
+crate::saves: impl Folder :: pub fn waiting_seen(&self, ring: Option<&Ring>) -> (Vec<Waiting>, bool)
 crate::saves: impl Kept
 crate::saves: impl Saves
 crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved>
@@ -880,6 +882,7 @@ crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Opt
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
+crate::saves: impl Saves :: pub fn waiting_seen(&self) -> (Vec<Waiting>, bool)
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn waits(&self) -> bool
 crate::saves: impl std::fmt::Display for NotSaved

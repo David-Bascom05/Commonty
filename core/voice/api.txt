@@ -23,23 +23,28 @@ crate: pub mod text
 crate: pub mod transcript
 crate: pub mod typing
 crate: pub mod vocab
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed :: pub names: Vec<String>
+crate::api: #[derive(Debug, Default, PartialEq, Eq)] pub struct Listed :: pub whole: bool
 crate::api: impl Api<'_>
-crate::api: impl Api<'_> :: pub fn current(&self) -> (Account, Device, Vocabulary)
-crate::api: impl Api<'_> :: pub fn expire(&self)
+crate::api: impl Api<'_> :: pub fn current(&self) -> Result<(Account, Device, Vocabulary), String>
+crate::api: impl Api<'_> :: pub fn expire(&self) -> bool
 crate::api: impl Api<'_> :: pub fn keep_dictation(&self, r: &Record) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String>
 crate::api: impl Api<'_> :: pub fn keep_tidied(&self, was: &Record, text: String) -> Result<bool, String>
 crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, String>
 crate::api: pub const HISTORY: &str
+crate::api: pub const LEFT: &str
 crate::api: pub const LIBRARY: &str
 crate::api: pub struct Api<'a>
 crate::api: pub struct Api<'a> :: pub device: &'a str
 crate::api: pub struct Api<'a> :: pub files: &'a dyn Files
 crate::api: pub struct Api<'a> :: pub mac: bool
 crate::api: pub struct Api<'a> :: pub now: u64
+crate::api: pub struct Api<'a> :: pub sure: Option<u64>
 crate::api: pub trait Files
-crate::api: pub trait Files :: fn get(&self, path: &str) -> Option<Vec<u8>>
-crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Vec<String>
+crate::api: pub trait Files :: fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>
+crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Listed
 crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
 crate::api: pub trait Files :: fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>
@@ -129,12 +134,16 @@ crate::dictator: impl Default for Dictator
 crate::dictator: impl Dictator
 crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge)
 crate::dictator: impl Dictator :: pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration)
+crate::dictator: impl Dictator :: pub fn holding(run: u64, app: Option<String>) -> Dictator
 crate::dictator: impl Dictator :: pub fn run(&self) -> Option<u64>
+crate::dictator: pub const KEYS_HELD: &str
+crate::dictator: pub const LET_GO: std::time::Duration
 crate::dictator: pub struct Dictator
 crate::dictator: pub trait Host
-crate::dictator: pub trait Host :: fn account(&self) -> Account
+crate::dictator: pub trait Host :: fn account(&self) -> Result<Account, String>
 crate::dictator: pub trait Host :: fn active_app(&mut self) -> Option<String>
 crate::dictator: pub trait Host :: fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>
+crate::dictator: pub trait Host :: fn keys_held(&mut self) -> bool
 crate::dictator: pub trait Host :: fn microphone(&self) -> Option<String>
 crate::dictator: pub trait Host :: fn note(&mut self, what: &str)
 crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Result<(), String>

@@ -65,6 +65,11 @@ fn mods_now() -> Mods {
     Mods { ctrl: held(w::VK_CONTROL), alt: held(w::VK_MENU), shift: held(w::VK_SHIFT), super_: held(w::VK_LWIN) || held(w::VK_RWIN) }
 }
 
+/// Whether Ctrl, Alt, Shift or a Windows key is held down now.
+pub fn keys_held() -> bool {
+    mods_now() != Mods::default()
+}
+
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: for WH_KEYBOARD_LL, lparam points at a KBDLLHOOKSTRUCT for the call.
