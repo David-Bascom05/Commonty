@@ -558,37 +558,49 @@ not refuse in time. To view and copy, never to change. Designed 2026-12-29,
 not built; it stays switched off until a second reader has read the design.
 
 1. **In the copy**: a second, sealed copy of the person's own entries, without
-   Trash. Passkeys, attachments, older passwords and what lies in shared
-   folders are not in it; the copy says where an entry has one. When a contact
-   is named the page says: "Sites you only open with a passkey stay closed to
-   them."
+   Trash, one-time codes included, as the accounts cannot be entered without
+   them. Passkeys, attachments, older passwords and what lies in shared folders
+   are not in it; the copy says where an entry has one. When a contact is named
+   the page says: "Sites you only open with a passkey stay closed to them."
 2. **Where it is**: in a space of its own beside the person's storage, with a
    key of its own that opens nothing else. Only the person's devices are in
    it. It exists only while somebody is named.
-3. **Sealed to whom**: that key is split in two halves, each sealed to the
-   contact's emergency key. A device of the contact makes it when they accept;
-   its secret half lies in the contact's own storage, so that their later
-   devices have it, and the recovery key brings it back. The person's device
-   seals only to a public half signed by a way in the contact's signed chain.
+3. **Sealed to whom**: that key is split in two halves, for each contact anew:
+   halves of two contacts do not fit each other. Both are sealed to the
+   contact's emergency key. A device of the contact makes that when they
+   accept; its secret half lies in the contact's own storage, so that their
+   later devices have it, and the recovery key brings it back. The person's
+   device seals only to a public half signed by a way in the contact's signed
+   chain.
 4. **Renewed**: when the contact removes a device they make a new one, and the
-   person's devices seal both halves again as soon as one is on. Until then
-   the old one opens them, but only a device the contact has now is answered.
-5. **Who holds back**: the users service has one half, the person's boxes the
-   other. Each waits by itself, and either half alone is random bytes.
+   person's devices seal both halves again as soon as one is on. The contact
+   keeps the old one until both halves are sealed to the new one; only a device
+   the contact has now is answered. A request that is running goes on, its wait
+   counted from when it was made.
+5. **Who holds back**: the users service has one half, each of the person's
+   boxes the other. Each waits by itself, and either half alone is random
+   bytes. If the person's boxes are switched off, nothing opens.
 6. **By whose clock**: the service by its own; a box by signed time from the
    pinned operators (two fresh answers, the second's earliest past the first's
    latest by the whole wait). Never a device's. No answer: it waits on.
 7. **What the person sees**: "Ana asked for your passwords. They open on 5
    January", on every device at once and at each unlock, and a mail to their
-   outside address. The devices ask both holders, so that one alone cannot
-   keep a request quiet.
-8. **One press refuses**: "Refuse", without the PIN, on any device, or the
-   link in the mail. One holder that hears it is enough. The contact cannot
-   ask again until the person allows it, so nobody is worn down.
+   outside address. The devices ask the service and the boxes, so that one
+   alone cannot keep a request quiet. Naming a contact, shortening the wait and
+   allowing a new request want the PIN, and every device is told of it.
+8. **One press refuses**: "Refuse", without the PIN, on any device. It holds
+   once the service has it, or every box: one box of several is not enough. The
+   device goes on telling them until all know, and says until then who does not
+   yet. The mail's link opens a page with a button, as "Is this you?" does
+   (accounts.md), for mail scanners open links by themselves. The contact
+   cannot ask again until the person allows it, so nobody is worn down.
 9. **After the wait**: each holder gives its half to the contact's device that
-   asks, a box the sealed copy too, and the person is told.
+   asks, a box the sealed copy too, and the person is told. A refusal after any
+   half was given out makes a new key for the copy.
 10. **After each change**: the device that saves an entry writes it into the
-    copy in the same sync. Once a week a device compares the whole.
+    copy in the same sync, after the entry itself: the copy never holds up a
+    save, and what failed is written at the next. Once a week a device compares
+    the whole.
 11. **When it is old**: the copy bears the day it was last whole. The person's
     settings say so after a week; the contact reads "As of 3 December". An old
     one is still given out, never held back for its age.
@@ -597,17 +609,21 @@ not built; it stays switched off until a second reader has read the design.
 13. **Removed after it opened**: what they saw or kept stays theirs. Nothing
     newer opens, and the person gets the list of passwords to change.
 14. **Who could hand it out early**: the users service (run by Commonty, on
-    Cloudflare) and a box. Neither can read anything, and neither alone gives
-    the contact anything. Both together with the contact skip the wait, and
-    both together can hide a request. Where the contact runs the box, as in a
-    family, the service alone holds back: the app says so when they are named.
-    Whoever takes over the contact's account can ask as they can; the wait and
-    the refusal are what stands against that.
+    Cloudflare) and any one of the boxes. None can read anything, and none
+    alone gives the contact anything. The service and a box together with the
+    contact skip the wait, and the service and all boxes together can hide a
+    request. Where the contact runs a box, as in a family, the service alone
+    holds back: the app says so when they are named. Whoever takes over the
+    contact's account can ask as they can; the wait and the refusal are what
+    stands against that.
 15. **Order**: the users service, then the boxes, then the app, which offers it
-    only where both say that they know it. Tests: early, after a refusal, by a
-    removed device, with the operators apart, by one holder, by a new device
-    of the contact, after an entry was changed offline; the release rule as a
-    Lean model too.
+    only where both say that they know it. Tests: early; after a refusal that
+    reached the service alone, all boxes, or one of two; halves of two contacts
+    put together; a refusal between the two halves; a mail link opened without
+    the button; by a removed device; with the operators apart; by one holder;
+    by a new device of the contact; keys renewed while a request runs; after an
+    entry was changed offline; a save while the copy cannot be written. The
+    release rule as a Lean model too.
 
 ### Sends
 
