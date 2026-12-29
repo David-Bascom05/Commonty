@@ -848,7 +848,9 @@ them.
 It goes when the entry is saved, discarded or trashed, when Passwords has been
 turned off on this device, when its key no longer opens it, and after thirty days. A
 draft of an entry another device deleted is not lost: it comes back as a new
-entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+entry, and says so. One typed in a shared folder is kept with that folder's id
+and goes on there; where the person may no longer write to it, it comes back as
+an entry of their own, and says so. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
 
 ### Copying
