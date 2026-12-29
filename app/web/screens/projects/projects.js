@@ -2169,7 +2169,7 @@ function drawIssue() {
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
     at >= 0 && list.length > 1 ? el("span", { className: "pj-walk", role: "group", ariaLabel: "Issues of the list" }, to(-1, "Previous issue", "K"), to(1, "Next issue", "J"), el("span", { className: "n", text: `${at + 1} of ${list.length}` })) : null,
-    el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
+    el("span", { className: "pj-crumb" }, el("span", { className: "of", text: `${m.name} › ` }), el("span", { className: "key", text: r.key })),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
     el("c-iconbutton", { className: "pj-branch", icon: "branch", label: `Copy branch name ${v.branch} (Ctrl B)`, size: "small", onclick: () => copyBranch() }),

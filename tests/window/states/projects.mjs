@@ -635,6 +635,8 @@ async function beside(p, width) {
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
     no("what is opened is not read", sent("read", "a,b"));
+    if (wide) no("the page scrolls beside what scrolls in it", $(".pj-main").scrollHeight <= $(".pj-main").clientHeight);
+    { const c = $(".pj-issue-head > .pj-crumb"), k = $(".pj-issue-head .pj-crumb .key"); no("the key of the open issue is cut", c.scrollWidth <= c.clientWidth && (k ?? c).getBoundingClientRect().right <= c.getBoundingClientRect().right + 1); }
     const at = () => $(".pj-note-row.on")?.dataset.note;
     if (at() === "n") await key("k"); no("K does not go back", at() === "a" || $(".pj-due-row.on"));
     while (at() !== "a" && !found.length) { await key("j"); if (!at()) break; }
