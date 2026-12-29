@@ -378,6 +378,9 @@ open StorageCore
 #print axioms RecordsRules.vouched_spec
 #print axioms RecordsRules.vouched_did_settle
 #print axioms RecordsRules.a_lie_names_no_writer_away
+#print axioms RecordsRules.counts_or_made_again
+#print axioms RecordsRules.made_again_once
+#print axioms RecordsRules.what_counts_stays
 #print axioms RecordsRules.replaces_again_spec
 #print axioms RecordsRules.made_again_replaces_only_seen
 #print axioms RecordsRules.made_again_replaces_all_it_did
