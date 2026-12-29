@@ -53,6 +53,8 @@ pub struct Pages {
     touched: Vec<DocId>,
     // shared with this person to read only: nothing is written there of itself
     pub(crate) reads_only: bool,
+    // the pages here are another person's, or a space's
+    pub(crate) others: bool,
     sync: Syncing,
 }
 
@@ -132,7 +134,7 @@ struct View {
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, reads_only: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
+        Pages { device, reads_only: false, others: false, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
             prefs: Prefs::default(), reminds: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -229,7 +231,7 @@ impl Pages {
             Some("import_page") => self.import_page(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
-            Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
+            Some("comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("open_row") => self.open_row(action),
             Some("form_add") => self.form_add(action),
@@ -1032,11 +1034,12 @@ impl Pages {
                 let key = s("key")?;
                 // (a page's line can stand deeper too)
                 if key == "inline" && (!e["value"].is_boolean() || Self::line_of(s("block")?).is_none()) { return Err("only a page's line stands open".into()); }
-                let b = if matches!(key, "depth" | "column" | "inline") { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
+                let b = if matches!(key, "depth" | "column" | "inline" | COLWIDTH) { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
+                if key == COLWIDTH && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| WIDTHS.contains(&n)) { return Err("not a column's width".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", COLWIDTH, "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN, synced::SYNCED].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 if key == "language" && !of(pictures::a_language) { return Err("not a language".into()); }
@@ -1311,13 +1314,21 @@ pub const DEEPEST: u64 = 8;
 // which of the columns side by side a line stands in, from 1 (shared/editor/nest.js)
 const COLUMNS: u64 = 4;
 fn column(b: &Block) -> Option<u64> { b.props.get("column")?.as_u64().filter(|n| (1..=COLUMNS).contains(n)) }
+// how much of the page's width its column takes, beside the others' (docs/design/pages.md, Lines side by side)
+const COLWIDTH: &str = "colwidth";
+const WIDTHS: std::ops::RangeInclusive<u64> = 5..=95;
+fn in_column(b: &Block, v: &mut Value) {
+    let Some(n) = column(b) else { return };
+    v["column"] = json!(n);
+    if let Some(w) = b.props.get(COLWIDTH).and_then(|w| w.as_u64()).filter(|w| WIDTHS.contains(w)) { v[COLWIDTH] = json!(w); }
+}
 
 fn depth(b: &Block) -> Option<u64> { b.props.get("depth")?.as_u64().filter(|d| (1..=DEEPEST).contains(d)) }
 
 fn block_json(b: &Block) -> Value {
     let mut v = drawn_json(b);
     if let Some(d) = depth(b) { v["depth"] = json!(d); }
-    if let Some(n) = column(b) { v["column"] = json!(n); }
+    in_column(b, &mut v);
     v
 }
 

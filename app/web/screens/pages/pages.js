@@ -215,7 +215,7 @@ function drawOne(v, data) {
     // locked by somebody: it is drawn to be read
     if (v.top.takes(data.look) && v === view) { go("pages", { page: mirror.id }); return; }
   }
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.colwidth, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -229,7 +229,7 @@ function drawOne(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined, synced: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, colwidth: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined, synced: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;

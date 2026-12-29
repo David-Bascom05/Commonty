@@ -97,11 +97,39 @@ export function comments({ ask, fail, flush }) {
     const drawAbout = () => about.replaceChildren(...(block ? [quote(block, words_?.words, () => Object.values(chosen())), el("c-iconbutton", { icon: "x", size: "small", label: "Comment on the page instead", onclick: () => { block = null; drawAbout(); fresh.focus(); } })] : []));
     const list = el("div", { className: "clist" });
     const settle = (t) => el("c-button", { className: "cdone", icon: "check", label: t.resolved ? "Reopen" : "Resolve", variant: "quiet", size: "small", onclick: () => done({ do: "comment_resolve", thread: t.id, resolved: !t.resolved }) });
+    // one of them. Its own person changes its words in its place; they, or whose page it is, delete it
+    const changing = new Map();
+    const said = (t, r) => {
+      const key = `${t.id} ${r.name}`, who = el("div", { className: "cwho" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
+        el("span", { className: "cat", text: `${new Date(r.at).toLocaleString()}${r.edited ? " (edited)" : ""}`, title: r.edited ? `Edited ${new Date(r.edited).toLocaleString()}` : "" }));
+      const box = el("div", { className: "cmsg", dataset: { reply: r.name ?? "" } }, who);
+      const words = el("span", { className: "ctext", text: r.text });
+      const change = (text) => {
+        const field = el("c-field", { label: "Edit comment", bare: true, lines: 2, maxlength: 10000, value: text, oninput: () => changing.set(key, field.value) });
+        const stop = () => { changing.delete(key); box.replaceChildren(who, words); };
+        const save = () => { if (field.value.trim()) done({ do: "comment_edit", thread: t.id, reply: r.name, text: field.value }, () => changing.delete(key)); };
+        changing.set(key, text);
+        box.replaceChildren(who, el("div", { className: "cedit", onkeydown: (e) => {
+          if (e.key === "Escape") { e.stopPropagation(); stop(); }
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+        } }, field, el("div", { className: "cdo" }, el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: stop }), el("c-button", { label: "Save", variant: "secondary", size: "small", onclick: save }))));
+        return field;
+      };
+      if (r.name) {
+        const more = el("c-iconbutton", { className: "cmore", icon: "more", size: "small", label: "Comment", popup: "menu", onclick: () => import("../../kit/menu.js").then((m) => m.menu(more, [
+          r.mine && { label: "Edit", icon: "pen", onpick: () => change(r.text).focus() },
+          { label: "Delete", icon: "trash", danger: true, onpick: () => import("../../kit/popup.js").then((m) => m.confirmPopup({ title: "Delete this comment?", text: "It cannot be had back.", yes: "Delete", safe: true,
+            onyes: async () => { if (!await done({ do: "comment_delete", thread: t.id, reply: r.name })) throw new Error("not deleted"); } })).catch(fail) }].filter(Boolean), { label: "Comment" })).catch(fail) });
+        who.append(more);
+      }
+      box.append(words);
+      if (changing.has(key)) change(changing.get(key));
+      return box;
+    };
     const row = (t) => {
       const answer = el("c-field", { label: "Reply", placeholder: "Reply…", bare: true, lines: 2, maxlength: 10000 });
       return el("section", { className: `cthread${t.resolved ? " resolved" : ""}`, dataset: { thread: t.id } }, t.block ? quote(t.block, t.words, () => now(v, t)) : null,
-        ...t.replies.map((r) => el("p", { className: "cmsg" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
-          el("span", { className: "cat", text: new Date(r.at).toLocaleString() }), el("span", { className: "ctext", text: r.text }))),
+        ...t.replies.map((r) => said(t, r)),
         t.resolved ? el("div", { className: "cdo" }, settle(t)) : el("div", { className: "creply" }, answer, el("div", { className: "cdo" }, settle(t), el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
           if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
         } }))));
