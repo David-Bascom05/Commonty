@@ -18,7 +18,7 @@ const APP = `(() => {
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
+    status: () => ({ setUp: true, unlocked: !window.__locked, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
@@ -102,11 +102,18 @@ const APP = `(() => {
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
-    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends } : was(a) ?? { ok: true };
+    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [], sends: window.__sends, goes: Boolean(window.__sends) } : was(a) ?? { ok: true };
   })(answers.mail);
-  // a notice pressed on the phone, taken once
-  answers.opened_note = () => { const n = window.__note ?? null; window.__note = null; return n; };
+  // notices pressed on the phone, each there until the page has done it
+  window.__notes = [];
+  const pressed = (done) => { if (done && !window.__locked) window.__notes = window.__notes.filter((n) => n.id !== done.id || n.act !== done.act); 
+    const first = structuredClone(window.__notes[0] ?? null);
+    // the app locks as the phone gives it, and the answer comes after the lock
+    if (first && window.__lockNow) { window.__locked = true; return new Promise((r) => { window.__give = () => r(first); }); }
+    return window.__locked ? Promise.reject("locked") : Promise.resolve(first);
+  };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "opened_note") return pressed(args.done);
     if (name === "mail") {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
@@ -991,6 +998,7 @@ await look({
       if (process.argv[4]) writeFileSync(`${process.argv[4]}/later-open-${width}.png`, await p.shot());
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value += " or not"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`!${notes} && window.__sends === null`, "a mail that was changed still goes by itself");
+      await see(`(({ body, goes }) => body.endsWith(" or not") && goes === false)(window.__mail.findLast((x) => x.do === "draftSave").text)`, "a mail that was changed is still kept as one that goes by itself");
       // nothing answers: it waits, says so under Drafts, and goes by itself
       await mail();
       await open1();
@@ -1052,7 +1060,7 @@ await look({
         await p.run(`document.querySelector("#view .label-field")?.remove()`);
         // its notice pressed: from another folder, and for a message that is
         // only now taken in
-        const notice = (act) => p.run(`window.__note = { id: "1", act: "${act}" }; document.dispatchEvent(new Event("visibilitychange"))`);
+        const notice = (act) => p.run(`window.__notes = [{ id: "1", act: "${act}" }]; document.dispatchEvent(new Event("visibilitychange"))`);
         await mail();
         await press("Sent");
         await notice("reply");
@@ -1066,6 +1074,27 @@ await look({
         await see(there("1"), "Undo does not bring back what a notice archived");
         await notice("open");
         await see(shows("About the boiler", "1"), "a notice does not open its message");
+        await see("!window.__notes.length", "a notice done is not let go");
+        // two at once, before the page asks
+        await mail();
+        await p.run(`window.__notes = [{ id: "1", act: "archive" }, { id: "2", act: "archive" }]; document.dispatchEvent(new Event("visibilitychange"))`);
+        await see(`!window.__notes.length && !${there("1")} && !${there("2")}`, "of two notices at once only one is archived");
+        await p.run(`(async () => { for (const id of ["1", "2"]) await window.__TAURI__.core.invoke("mail", { action: { do: "markAll", ids: [id], archived: false } }); })()`);
+        await mail();
+        await see(`${there("1")} && ${there("2")}`, "the two are not back");
+        await mail();
+        // the app is locked as the phone gives the notice: it opens after the unlock
+        const again = () => p.run(`window.dispatchEvent(new Event("commonty-account"))`);
+        const look = `import("./app.js").then((m) => m.refresh()).then(() => null)`;
+        await p.run(`window.__lockNow = true; window.__notes = [{ id: "1", act: "open" }]; ${look}`);
+        await see(`window.__locked === true`, "the phone is not asked for its notice");
+        await p.run(look);
+        await see(`Boolean(document.querySelector(".locked"))`, "a locked app does not say so");
+        await p.run(`window.__give(); new Promise((r) => setTimeout(r, 50))`);
+        if (await p.run(shows("About the boiler", "1"))) found.push("a notice opens its message in a locked app");
+        await p.run(`window.__lockNow = false; window.__locked = false`);
+        await again();
+        await see(shows("About the boiler", "1"), "a notice pressed as the app locked is lost");
         await mail();
       }
       await row("2");

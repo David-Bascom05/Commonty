@@ -191,7 +191,7 @@ export const mail = {
     drawReader();
     document.addEventListener("keydown", onKey);
     $("header").addEventListener("input", onTyped);
-    load().then(() => { if (p.act) fromNotice(p); else if (p.open) open(p.open); });
+    load().then(() => (p.act ? fromNotice(p) : p.open ? open(p.open) : null)).finally(() => p.did?.());
     if (!p.open && !p.query) resume(screen);
     return root;
   },
@@ -559,11 +559,11 @@ async function fromNotice({ open: id, act }) {
   if (!entryFor(id)) await takeIn();
   if (screen !== mine) return;
   const e = entryFor(id);
-  if (act === "archive" && e) { if (!archived(e)) putAway(e); return; }
+  if (act === "archive" && e) { if (!archived(e)) await putAway(e); return; }
   await open(id);
   if (screen !== mine || mine.message?.entry.id !== id) return;
   if (act === "reply") reply();
-  if (act === "archive" && !archived(mine.message.entry)) putAway(mine.message.entry);
+  if (act === "archive" && !archived(mine.message.entry)) await putAway(mine.message.entry);
 }
 
 // `from`: the rows from there on are added, those above stay as they are
@@ -1658,8 +1658,10 @@ function writer(p, over, under = null) {
     let sends = null;
     // the message it answers
     let answers = p.answers ?? null;
+    // it waits, or goes by itself: until it is changed
+    let goes = false;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers, goes });
     // the signature it was given: with nothing but that, nothing is written yet
     let signed = "";
     const bare = (words) => !words.trim() || words === signed;
@@ -1708,7 +1710,7 @@ function writer(p, over, under = null) {
       mine.hurry = true;
       return keeper.now();
     };
-    const changed = () => { if (sends) notThen(); keeper.changed(); };
+    const changed = () => { if (sends) notThen(); goes = false; keeper.changed(); };
     for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
     // what was said of the people before is not so of these
     for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
@@ -1811,6 +1813,7 @@ function writer(p, over, under = null) {
       begun = d.begun ?? null;
       filesOf = d.filesOf ?? null;
       answers = d.answers ?? null;
+      goes = Boolean(d.goes);
       sends = d.waits ? null : d.sends ?? null;
       drawTimed();
       drawAttached();

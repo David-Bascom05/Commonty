@@ -32,7 +32,11 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke({ publicSave: "git_save", releaseAdd: "git_add" }[action.do] ?? "git", { action }), me, redraw);
+const own = appData((action) => {
+  if (action.do === "publicSave") return invoke("git_save", { action });
+  if (action.do === "releaseAdd") return invoke("git_add", { action });
+  return invoke("git", { action });
+}, me, redraw);
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
