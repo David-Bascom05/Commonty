@@ -1,7 +1,7 @@
 //! An entry or an album as two devices left it, joined field by field from
 //! what both were made from, so a favourite on the phone and a caption typed
 //! on the computer are both kept. Fields this version does not know are kept.
-use commonty_photos_core::library::{Album, Item};
+use commonty_photos_core::library::{Album, Details, Item};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -63,6 +63,11 @@ pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
+/// Two copies of an album's details: a field one changed is its value
+pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    join::<Details>(base, a, b, |_, _, x, y| greater(x, y))
+}
+
 /// Two copies of an album: photos either device put in are in it, and one
 /// either took out is not
 pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
@@ -84,4 +89,22 @@ pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         out.extend(second.iter().filter(|i| !held(&in_first, i) && new(i)).cloned());
         Some(Value::Array(out))
     })
+}
+
+/// Two copies of a pack of grid pictures: those either device added are in
+/// it, and one either took out is not
+pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    use commonty_photos_core::pack::{build, ids, table, tiles};
+    let was: BTreeSet<[u8; 32]> = match base { Some(p) => ids(p).ok()?.into_iter().collect(), None => BTreeSet::new() };
+    let held = |p: &[u8]| table(p).ok().map(|t| t.into_iter().map(|(id, _)| id).collect::<BTreeSet<_>>());
+    let (in_a, in_b) = (held(a)?, held(b)?);
+    // by id, and of two pictures of one photo the greater: one result,
+    // whichever way round
+    let mut all: std::collections::BTreeMap<[u8; 32], Vec<u8>> = Default::default();
+    for (id, t) in tiles(a).ok()?.into_iter().chain(tiles(b).ok()?) {
+        if was.contains(&id) && !(in_a.contains(&id) && in_b.contains(&id)) { continue; }
+        let there = all.entry(id).or_default();
+        if t > *there { *there = t; }
+    }
+    Some(build(&all.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>()))
 }

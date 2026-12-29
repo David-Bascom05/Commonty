@@ -2,8 +2,9 @@
 # (docs/design/ci.md). Its packages are package.yml's
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
-# without one is a complete run, which a release needs
-run-name: ${{ inputs.macs && 'app by hand the Macs caches' || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+# without one is a complete run, which a release needs. One system's jobs (only)
+# are neither, and pass nothing, whatever they say
+run-name: ${{ inputs.macs && 'app by hand the Macs caches' || inputs.only && format('app by hand only {0}', inputs.only) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   push:
@@ -17,6 +18,11 @@ on:
         description: "on main: build the Macs' caches now, as the daily run does, and test nothing"
         type: boolean
         default: false
+      only:
+        description: "one system's jobs alone, all of them or with a base what it reaches; proves nothing for landing or a release"
+        type: choice
+        options: ["", windows, linux, android]
+        default: ""
   # the Macs' caches, which no merge builds: the Macs are the scarce machines
   schedule:
     - cron: "30 1 * * *"
@@ -27,7 +33,7 @@ permissions:
 # a push: the running run ends and only the newest waiting one stays; a queue
 # branch built again replaces its older run; a run started by hand is its own
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || !inputs.only && startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
@@ -70,8 +76,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
           MACS: ${{ inputs.macs }}
+          ONLY: ${{ inputs.only }}
         run: |
           if [ "$MACS" = true ]; then
+            [ -z "$ONLY" ] || { echo "::error::macs or only, not both"; exit 1; }
             [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::only main's runs save a cache"; exit 1; }
             export GITHUB_EVENT_NAME=schedule
           fi
@@ -147,7 +155,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -277,6 +285,8 @@ jobs:
           COMMONTY_CLI_TEST: "1"
           # a redacted PDF read by qpdf and poppler, not by our own reader alone: required here
           COMMONTY_PDF_TOOLS: "1"
+          # each filesystem a backup reads, made and read by its own tools: required here
+          COMMONTY_BACKUP_TOOLS: require
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -522,9 +532,12 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
+          # the longest takes half of the time by itself: two at a time end
+          # with it, and a Mac has three processors
+          TEST_RUN_JOBS: "2"
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test --no-fail-fast "${p[@]}"
+          python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -630,7 +643,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

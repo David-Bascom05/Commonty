@@ -36,12 +36,15 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    "commonty-app-people": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     # how files come in: watched folders (Photos) and picked files
     "commonty-shared-take": ["files", "mail", "pages", "photos"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
@@ -64,6 +67,7 @@ SCREENS = {
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
+    "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
@@ -89,6 +93,7 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_people.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",

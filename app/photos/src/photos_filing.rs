@@ -15,7 +15,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_store::library::{Given, ReadSeek, Upload, BIG};
 use commonty_photos_store::Added;
-use commonty_storage::client::filing::{By, Drops, Fetched, Filed, Waiting};
+use commonty_storage::client::filing::{By, Drops, Fetched, Filed, Waiting, Whole};
 use commonty_storage::dropped::Header;
 use commonty_storage::keys::Key;
 use std::collections::BTreeMap;
@@ -71,6 +71,14 @@ impl PhotosFilingExt for Device {
 
 struct Here { w: Waiting, head: Header, got: Arc<Fetched> }
 
+// what a step leaves to do, for all uploads together
+enum Next {
+    Nothing,
+    // read back from the boxes: to be put on the list
+    Listed(Waiting, Whole),
+    Add(Box<Here>),
+}
+
 fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
     let going = || sitting.now() && d.photos_unlocked().is_ok();
     let drops = d.with_client(|c| Ok(c.drops()))?;
@@ -82,12 +90,14 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
     let dir = d.dir.join("photos").join("filing");
     tidy(&dir, &all);
     let (mut batch, mut size) = (Vec::new(), 0);
+    let mut whole = Vec::new();
     let mut bad = 0;
     for w in all {
         if !going() { return Ok(()); }
         match step(d, sitting, &drops, &w, &dir) {
-            Ok(None) => eprintln!("photos: scratch: a step, nothing to add"),
-            Ok(Some(here)) => { eprintln!("photos: scratch: one brought here"); size += here.head.len; batch.push(here); }
+            Ok(Next::Nothing) => eprintln!("photos: scratch: a step, nothing to add"),
+            Ok(Next::Listed(w, back)) => { eprintln!("photos: scratch: one read back"); whole.push((w, back)); }
+            Ok(Next::Add(here)) => { eprintln!("photos: scratch: one brought here"); size += here.head.len; batch.push(*here); }
             // one that can't be read stays where it is and holds back no other
             Err(e) => { bad += 1; if bad == 1 { eprintln!("photos: an upload is not filed in yet: {e}"); } }
         }
@@ -96,33 +106,37 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
             size = 0;
         }
     }
+    // after all of them were read back: the first one listed has to go up, and
+    // until then nothing more counts as being at the boxes
+    for (w, back) in whole {
+        if !going() { return Ok(()); }
+        d.by("photos").with_client_mut_bg(|c| c.note_in(&w.adder, w.ends, w.item, &back).map(|_| ()).map_err(|e| d.write_failed(e)))?;
+    }
     if batch.is_empty() || !going() { Ok(()) } else { add(d, sitting, batch, &dir) }
 }
 
 fn filed(d: &Device, adder: &Key) -> Result<Filed, String> { d.with_client(|c| c.filed(adder).map_err(|e| e.to_string())) }
 
-// one upload a step on; given back when it is here to be added
-fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -> Result<Option<Here>, String> {
+// one upload a step on, or what is left to do for it
+fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -> Result<Next, String> {
     if filed(d, &w.adder)?.items.contains_key(&w.item) {
         if let Some(leave) = d.with_client(|c| c.may_clear(&w.adder, &w.item).map_err(|e| e.to_string()))? { drops.clear(&leave); }
-        return Ok(None);
+        return Ok(Next::Nothing);
     }
     let became = sitting.memory(|f: &mut Filing| f.became.get(&(w.adder, w.item)).copied()).ok_or("locked")?;
     let kept = library_of(d)?.read().kept_in(&became.unwrap_or_else(|| photo_id(w)));
     match (kept, became) {
         (Some(files), _) => {
             // on its way up still: the next look finds it there
-            let Some(whole) = d.with_client(|c| c.read_back(&files).map_err(|e| e.to_string()))? else { return Ok(None) };
-            d.by("photos").with_client_mut_bg(|c| c.note_in(&w.adder, w.ends, w.item, &whole).map(|_| ()).map_err(|e| d.write_failed(e)))?;
-            Ok(None)
+            Ok(d.with_client(|c| c.read_back(&files).map_err(|e| e.to_string()))?.map_or(Next::Nothing, |back| Next::Listed(w.clone(), back)))
         }
         // added in this sitting and gone from the library since: left as it is
-        (None, Some(_)) => Ok(None),
+        (None, Some(_)) => Ok(Next::Nothing),
         (None, None) => {
             let headers = drops.headers(w);
             let head = d.with_client(|c| c.open_upload(w, &headers).map_err(|e| e.to_string()))?;
             let got = Arc::new(drops.fetch(&head, &dir.join(folder(w))).map_err(|e| e.to_string())?);
-            Ok(Some(Here { w: w.clone(), head, got }))
+            Ok(Next::Add(Box::new(Here { w: w.clone(), head, got })))
         }
     }
 }

@@ -7,9 +7,15 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, unix))]
+mod e2e_albums_saved;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
+#[cfg(all(test, unix))]
+mod e2e_locked_box;
+#[cfg(all(test, unix))]
+mod e2e_locked_stops;
 #[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
@@ -17,6 +23,7 @@ pub mod map;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod photos;
+pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
@@ -31,6 +38,7 @@ pub mod photos_glance;
 pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_zoom;
+mod photos_saves;
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
@@ -42,6 +50,7 @@ use prelude::*;
 /// What this crate adds to the device
 pub mod prelude {
     pub use crate::photos::PhotosExt;
+    pub use crate::photos_adding::PhotosAddingExt;
     pub use crate::photos_agent::PhotosAgentExt;
     pub use crate::photos_albums::PhotosAlbumsExt;
     pub use crate::photos_backup::PhotosBackupExt;
@@ -68,6 +77,8 @@ impl Service for Photos {
         eprintln!("photos: scratch: after_unlock begins");
         device.photos_weekly();
         eprintln!("photos: scratch: weekly over");
+        // photos picked before a lock or a stop (photos_adding.rs)
+        device.photos_add_resume();
         // new files in the watched folders go up (photos_backup.rs)
         #[cfg(not(target_os = "android"))]
         device.photos_backup_pass(commonty_app_device::device::now() as i64);

@@ -1555,6 +1555,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
+ "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-updater",
@@ -1658,6 +1659,18 @@ dependencies = [
  "sha2 0.10.9",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-backup"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
+ "commonty-storage",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1957,7 +1970,9 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-network",
  "commonty-storage",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -2003,6 +2018,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-feed",
+ "commonty-network",
+ "commonty-people",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-photos"
 version = "0.1.0"
 dependencies = [
@@ -2035,6 +2077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "zeroize",
 ]
 
@@ -2078,6 +2121,20 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-backup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "getrandom 0.2.17",
+ "libc",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -2892,6 +2949,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -3017,6 +3089,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records-rules",
+ "commonty-storage",
+]
+
+[[package]]
+name = "commonty-records-rules"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-records-sim"
+version = "0.1.0"
+dependencies = [
+ "commonty-records",
+]
+
+[[package]]
+name = "commonty-records-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
@@ -3114,6 +3218,9 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",
+ "commonty-people",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",

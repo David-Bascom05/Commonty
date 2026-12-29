@@ -15,6 +15,11 @@ description: Keep some photos out of the timeline, behind your PIN or fingerprin
 
 To bring one back, open it there and click **Unhide**. Hidden photos close again when you leave.
 
+## Get a hidden one back from Trash
+
+1. Open **Hidden**, then click **Trash**.
+2. Open the photo and click **Restore**.
+
 ## Related
 
 - [Lock and PIN](../../start-here/lock-and-pin.md)

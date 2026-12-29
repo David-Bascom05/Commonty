@@ -165,6 +165,32 @@ fn photos_an_upload_whose_photo_is_there_already_gets_no_second_one() {
     assert_eq!(count(&t.laptop), 1);
 }
 
+// a night's photos: each look takes all of them a step on, not one
+#[test]
+fn photos_many_uploads_are_through_after_three_looks() {
+    let t = two();
+    let phone = SigningKey::from_bytes(&[7; 32]);
+    for n in 0..6 { t.send(&phone, &format!("IMG_{n}.jpg"), &jpeg(n * 40)); }
+    let d = &t.laptop;
+    let sent = |what: &str| {
+        let began = std::time::Instant::now();
+        while d.with_client(|c| Ok(c.unsent())).unwrap() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(40), "{what}: never sent");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    d.photos_file_in();
+    assert_eq!(count(d), 6);
+    sent("the photos");
+    d.photos_file_in();
+    let mut listed = 0;
+    for w in d.with_client(|c| Ok(c.drops())).unwrap().waiting() { listed += usize::from(d.with_client(|c| c.filed(&w.adder).map_err(|e| e.to_string())).unwrap().items.contains_key(&w.item)); }
+    assert_eq!(listed, 6, "on the list after the second look");
+    sent("the list");
+    d.photos_file_in();
+    assert_eq!(t.left(), 0, "at the box after the third look");
+}
+
 #[test]
 fn photos_a_large_upload_is_filed_in_byte_for_byte() {
     let t = two();

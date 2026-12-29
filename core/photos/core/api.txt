@@ -33,6 +33,7 @@ crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
+crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -91,12 +92,18 @@ crate::kept: pub use commonty_storage_media::kept::
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Favourites
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Hidden
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: HiddenTrash
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Timeline
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Trash
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub created: i64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub items: Vec<[u8; 32]>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub name: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub other: serde_json::Map<String, serde_json::Value>
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub about: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub by_hand: bool
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub cover: Option<String>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lat: f64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lon: f64
@@ -119,6 +126,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub media: u8
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub name: String
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub offset_minutes: i16
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub place: Option<Place>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub screenshot: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub taken: i64
@@ -126,6 +134,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub width: u32
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub albums: BTreeMap<String, Album>
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub details: BTreeMap<String, Details>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub items: BTreeMap<String, Item>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub trash_days: u32
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep
@@ -136,7 +145,9 @@ crate::library: impl Library
 crate::library: impl Library :: pub fn add(&mut self, item: Item) -> Result<(), String>
 crate::library: impl Library :: pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
 crate::library: impl Library :: pub fn album_new(&mut self, id: &str, name: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn album_order(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
 crate::library: impl Library :: pub fn album_remove(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
+crate::library: impl Library :: pub fn album_rename(&mut self, id: &str, name: &str) -> Result<(), String>
 crate::library: impl Library :: pub fn caption(&mut self, id: &[u8; 32], text: Option<String>) -> Result<(), String>
 crate::library: impl Library :: pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item>
 crate::library: impl Library :: pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String>
@@ -194,9 +205,12 @@ crate::pack: impl Size :: pub fn pixels(self) -> u32
 crate::pack: pub fn build(thumbs: &[([u8; 32], &[u8])]) -> Vec<u8>
 crate::pack: pub fn ids(head: &[u8]) -> Result<Vec<[u8; 32]>, String>
 crate::pack: pub fn plan(month: u32, size: Size, thumbs: &[([u8; 32], usize)]) -> Vec<(String, Vec<[u8; 32]>)>
+crate::pack: pub fn room(size: Size, have: &[([u8; 32], Vec<u8>)], new: &[([u8; 32], Vec<u8>)]) -> usize
 crate::pack: pub fn table(pack: &[u8]) -> Result<Table, String>
 crate::pack: pub fn table_len(first: &[u8]) -> Result<usize, String>
+crate::pack: pub fn tiles(pack: &[u8]) -> Result<Tiles, String>
 crate::pack: pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>
+crate::pack: pub type Tiles = Vec<([u8; 32], Vec<u8>)>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf
