@@ -53,7 +53,7 @@ function row(p, meta, ...acts) {
   const name = p.face?.name || nameOf(p);
   if (p.face?.name) meta ??= nameOf(p);
   return el("div", { className: "who-row", dataset: { person: p.id } }, avatar(p),
-    el("span", { className: "body" }, el("span", { className: "name", text: name, title: name }),
+    el("span", { className: "body" }, el("span", { className: "name", text: name }),
       meta ? el("span", { className: "meta", text: meta }) : null),
     el("span", { className: "acts" }, ...acts));
 }

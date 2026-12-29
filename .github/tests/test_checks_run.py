@@ -90,6 +90,7 @@ FILES = {
     "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
+    "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
