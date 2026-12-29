@@ -117,6 +117,9 @@
 .ai-progress::-webkit-progress-bar { background: var(--grey-bg); }
 .ai-progress::-webkit-progress-value { background: var(--green); }
 
+.ai-share { display: flex; flex-direction: column; gap: var(--s2); }
+.ai-share p { margin: 0; overflow-wrap: anywhere; }
+
 /* a narrow window: the chats in a line of their own above */
 @media (max-width: 720px) {
   .ai-page { flex-direction: column; }

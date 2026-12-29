@@ -390,6 +390,17 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             commonty_app_ai::files::read(action)
         }
         Some("keep") => Ok(json!({ "name": action["name"] })),
+        Some(what @ ("shareSee" | "share")) => {
+            let c = w.chats.iter_mut().find(|c| c["id"] == action["chat"]).ok_or("no such chat")?;
+            let had = c["shared"].is_array();
+            if what == "share" {
+                if action["seen"] != "seen" { return Err("Look at it again".into()); }
+                c["shared"] = json!([{ "space": action["space"], "name": "Packing list.md", "sum": "", "size": 1, "at": 1_797_300_000 }]);
+                return Ok(json!({ "name": "Packing list.md", "meta": c }));
+            }
+            Ok(json!({ "seen": "seen", "name": "Packing list.md", "state": if had { "update" } else { "new" }, "same": false, "at": had.then_some(1_797_300_000),
+                "holds": { "messages": 2, "files": ["costs.txt"], "pictures": 1, "from": ["mail"] }, "readers": ["david", "ann", "sam"], "change": ["david", "ann"] }))
+        }
         Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
             let chat = action["chat"].as_str().map(String::from).unwrap_or_else(next);

@@ -15,6 +15,7 @@ import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
 import { remembered, writeLine } from "./memory.js";
+import { canShare, shareChat } from "./share.js";
 import { nameOf, nameProject, projectPage } from "./project.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -495,6 +496,7 @@ const aiScreen = {
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             ai.projects.length ? projectOf(chatId, c) : null,
+            canShare() && c.leaf ? el("c-iconbutton", { icon: "team", label: "Share a copy", onclick: () => shareChat(chatId, path(c).at(-1).id).catch(fail) }) : null,
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
           ...path(c).map((r) => message(chatId, c, r, comp, redraw, edit)),
           ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));

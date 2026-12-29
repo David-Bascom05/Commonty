@@ -87,7 +87,7 @@ pub fn keep(d: &Device, action: &Value) -> Result<Value, String> {
 }
 
 // a name every system takes: a model or a person wrote it
-fn free(name: &str, had: impl Fn(&str) -> bool) -> String {
+pub fn free(name: &str, had: impl Fn(&str) -> bool) -> String {
     let (stem, end) = name.rsplit_once('.').unwrap_or((name, "txt"));
     let stem: String = stem.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
     let stem: String = stem.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
