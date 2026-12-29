@@ -3,8 +3,8 @@
 //! (XInput 2's raw events, through libXi opened at run time), from the end of one text to the first such press: which key it was is
 //! compared to the shortcut's and forgotten. Where it does not say, the answer is no.
 use crate::hotkey::{parse, Chord};
-use crate::{libx11, xlock, Display, Typer};
-use libloading::{Library, Symbol};
+use crate::{libx11, libxi, xlock, Display, Typer};
+use libloading::Symbol;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 
 const GENERIC: c_int = 35;
@@ -59,19 +59,13 @@ struct Raw {
     detail: c_int,
 }
 
-fn libxi() -> Option<&'static Library> {
-    static LIB: std::sync::OnceLock<Option<Library>> = std::sync::OnceLock::new();
-    // SAFETY: loading a system library runs its initialisers, as any program using X does.
-    LIB.get_or_init(|| unsafe { Library::new("libXi.so.6").ok() }).as_ref()
-}
-
 impl Since {
     /// From now on. None: this server does not say, or no window has the keyboard.
     pub fn now(display: Option<&str>, chord: &str) -> Option<Since> {
         let chord = parse(chord)?;
         let x = Typer::open(display).ok()?;
         let _x = xlock();
-        let (x11, xi) = (libx11().ok()?, libxi()?);
+        let (x11, xi) = (libx11().ok()?, libxi().ok()?);
         // SAFETY: the display is live; each call takes what its signature says, and the mask outlives the call.
         let opcode = unsafe {
             let ask: Symbol<unsafe extern "C" fn(Display, *const c_char, *mut c_int, *mut c_int, *mut c_int) -> c_int> = x11.get(b"XQueryExtension\0").ok()?;

@@ -45,6 +45,13 @@ fn libxtst() -> Result<&'static Library, Error> {
     LIB.get_or_init(|| unsafe { Library::new("libXtst.so.6").ok() }).as_ref().ok_or(Error::NoLibraries)
 }
 
+/// For `since`: a computer without it only types no space between two texts
+pub(crate) fn libxi() -> Result<&'static Library, Error> {
+    static LIB: std::sync::OnceLock<Option<Library>> = std::sync::OnceLock::new();
+    // SAFETY: as above.
+    LIB.get_or_init(|| unsafe { Library::new("libXi.so.6").ok() }).as_ref().ok_or(Error::NoLibraries)
+}
+
 const SHIFT_L: c_ulong = 0xffe1;
 /// Shift, Control, Alt, Super and the level keys, in the state the server gives; not Caps Lock (2) and Num Lock (16)
 const MODIFIERS: c_uint = 1 | 4 | 8 | 0x20 | 0x40 | 0x80;
