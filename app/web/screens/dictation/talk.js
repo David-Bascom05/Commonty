@@ -7,6 +7,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, go, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { hush } from "../../shared/aloud/aloud.js";
 import { placer } from "./place.js";
 import { allowed, refuse } from "./dictation.js";
 
@@ -25,6 +26,7 @@ export async function hears() {
 // Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
 // of them; `failed`: what to say. After `cancel` none of them is called. `gone`: ended, as `here` said so
 export async function talk({ heard, done, failed, gone = () => {}, here = () => true }) {
+  hush(); // or the microphone hears it
   const { run } = await ask({ do: "talk" });
   let on = true, dropped = false;
   const end = () => { on = false; clearInterval(timer); };

@@ -816,6 +816,19 @@ Passwords   never (not listed)
   devices, as audio does.
 - Speaking stops when the member starts talking.
 
+Built, on computers: Read aloud under an answer (`app/web/shared/aloud`), the
+window's own `speechSynthesis`.
+
+- Only a voice that the window calls local; without one there is no button. The
+  words go to the system's speech program, and what that does with them is its own.
+- Windows' and the Mac's windows have voices. On Linux it is the distribution's
+  WebKitGTK that must have been built with one: Ubuntu's 24.04 is not.
+- By the answer's own language; where there is no voice for it, that is said.
+  Programs are left out, and of an address only its site is said.
+- It stops at a second press, on leaving the chat, when the microphone opens and
+  before every lock.
+- Android waits for Translate's voice to be a shared part.
+
 ## Agent
 
 ### Shape
@@ -1488,7 +1501,7 @@ The gaps, in the order they are built, a pull request each:
 | 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; lines the person wrote or chose, shown before they first go | Built |
-| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Voice in is built, by Dictation's own engine; reading aloud is not |
+| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Voice in is built, by Dictation's own engine; reading an answer aloud by the computer's own voice; on phones it is not |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | With a family or organisation built: Sharing a chat, below. By link waits for the shared links |
 | 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Built: An answer beside the chat, below. Editing it there and running a program are not |
 
@@ -1730,7 +1743,8 @@ Not yet:
   the agent, its sandboxes and the SDK: written, on their way in pull requests
   of their own.
 - Boxes' search service, allowance tokens and the controller's part.
-- Voice: a message can be spoken (dictation.md, Speaking into a message); the
-  neural voice and the hands-free mode are not built.
+- Voice: a message can be spoken (dictation.md, Speaking into a message); an
+  answer can be read aloud on a computer that has a voice; the neural voice and
+  the hands-free mode are not built.
 - Connectors to other apps (MCP), running code, making images and skills:
   not built, and not shown anywhere in the app until each works.

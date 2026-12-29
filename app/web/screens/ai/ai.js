@@ -12,6 +12,7 @@ import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
 import { LANGUAGES, languageOf, colour } from "../../shared/editor/code.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { hush, pieces, read, reads, voices } from "../../shared/aloud/aloud.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
@@ -390,6 +391,21 @@ function editor(r, comp, close) {
   return { id: r.id, node, focus() { grow(); box.focus(); } };
 }
 
+// reads an answer aloud, and stops; there only where this computer has a voice of its own
+function aloud(id, text) {
+  const none = (lang) => fail(lang ? `This computer has no voice of its own for ${new Intl.DisplayNames(["en"], { type: "language" }).of(lang)}` : "This computer's voice stopped");
+  const b = el("c-iconbutton", { className: "ai-aloud", size: "small", onclick: () => (reads(id) ? hush() : read(id, pieces(text), none)) });
+  b.paint = () => {
+    const held = b.contains(document.activeElement);
+    b.hidden = !voices().length;
+    b.update({ icon: reads(id) ? "stop" : "sound", label: reads(id) ? "Stop reading" : "Read aloud, with this computer's own voice" });
+    if (held) b.focus();
+  };
+  b.paint();
+  return b;
+}
+window.addEventListener("commonty-aloud", () => { for (const b of document.querySelectorAll(".ai-aloud")) b.paint(); });
+
 function message(chat, c, r, comp, redraw, edit) {
   if (r.role === "user") {
     if (edit.now?.id === r.id) return edit.now.node;
@@ -409,9 +425,10 @@ function message(chat, c, r, comp, redraw, edit) {
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
   const wide = worth(words(r)) ? el("c-iconbutton", { icon: "full", label: "Open beside", size: "small", className: "ai-wide", onclick: () => openBeside(wide.closest(".ai-page"), { title: titled(words(r), c.meta.title), text: words(r), lang: null, draw: () => body(words(r), { sources: r.sources, chat }) }, wide) }) : null;
+  const text = words(r) ? body(words(r), { ...r, chat }) : null;
   return el("div", { className: "ai-answer" },
     withoutOf(r),
-    words(r) ? body(words(r), { ...r, chat }) : null,
+    text,
     sourcesOf({ ...r, chat }),
     thingsOf(r),
     ...projectsOf(r),
@@ -423,6 +440,7 @@ function message(chat, c, r, comp, redraw, edit) {
         `${at + 1}/${sib.length}`,
         el("c-iconbutton", { className: "ai-next", icon: "back", label: "Next answer", size: "small", disabled: at === sib.length - 1, onclick: () => { if (sib[at + 1]) { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } } })) : null,
       el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copies(words(r)) }),
+      text ? aloud(r.id, text) : null,
       el("c-iconbutton", { icon: "again", label: "Answer again", size: "small", onclick: () => comp.send({ again: r }) }),
       wide,
       r.provenance ? el("span", { className: "ai-where", text: provenanceLine(r.provenance) }) : null));
@@ -594,7 +612,7 @@ const aiScreen = {
     const shown = [...ai.project.keys()].at(-1);
     Promise.all([loadState(), loadChats().then(() => (shown && nameOf(shown) ? loadProject(shown) : null))]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
-  leave() { ai.told?.save(); ai.left?.(); ai.left = ai.draw = ai.drop = null; sendNow(); },
+  leave() { hush(); ai.told?.save(); ai.left?.(); ai.left = ai.draw = ai.drop = null; sendNow(); },
 };
 
 // the project a chat is in: from its next question on
