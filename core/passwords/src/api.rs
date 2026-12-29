@@ -257,6 +257,23 @@ impl Api {
         }
     }
 
+    /// What the person gave a day to be deleted on, and that day has passed:
+    /// deleted. `now` as for `empty_trash`; `open`: the Sends whose link still opens
+    pub fn delete_past_sends(&self, now: i64, open: &std::collections::BTreeSet<String>) {
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return };
+        let store = o.store.clone();
+        // one whose link still opens was given a later day on another device, which is not here yet
+        if o.vault.delete_past_sends(store.as_ref(), now, &|id| open.contains(id)) == Ok(true) {
+            self.hub.sync_vault(&o.keys.user);
+        }
+    }
+
+    /// Whether a Send's day may have passed, by this device's clock, while open
+    pub fn has_past_sends(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.sends.values().any(|r| crate::vault::send_over(r, crate::vault::now_ms())))
+    }
+
     /// Whether anything is in Trash, while open
     pub fn has_trash(&self) -> bool {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
@@ -824,7 +841,7 @@ impl Api {
             Some("sends") => {
                 let links = self.host.links();
                 let stands = links.as_ref().map(|l| l.all()).transpose()?.unwrap_or_default();
-                let list: Vec<Value> = o.vault.sends.iter().filter(|(_, r)| !over(r)).map(|(id, r)| {
+                let list: Vec<Value> = o.vault.sends.iter().map(|(id, r)| {
                     let mut v = json!({ "id": r["id"], "type": r["type"], "name": r["name"], "notes": r["notes"], "text": r["text"], "fileName": r["fileName"], "size": r["size"],
                         "hidden": r["textHidden"], "maxAccessCount": r["maxAccessCount"], "disabled": r["disabled"] });
                     // one that ended, or was opened as often as it may be, has none
@@ -1282,7 +1299,7 @@ impl Api {
 
     fn sends_view(&self, o: &Open) -> Vec<Value> {
         let stands = if o.vault.sends.is_empty() { Default::default() } else { self.host.links().and_then(|l| l.all().ok()).unwrap_or_default() };
-        o.vault.sends.iter().filter(|(_, r)| !over(r)).filter_map(|(id, r)| crate::sends::response(r, &o.keys.user_key, stands.get(id).is_some_and(|s| s.password)).ok()).collect()
+        o.vault.sends.iter().filter_map(|(id, r)| crate::sends::response(r, &o.keys.user_key, stands.get(id).is_some_and(|s| s.password)).ok()).collect()
     }
 
     fn folder_view(o: &Open, f: &Value) -> Value {
@@ -1855,11 +1872,6 @@ fn config(base: &str) -> Value {
         "push": { "pushTechnology": 0, "vapidPublicKey": null },
         "settings": { "disableUserRegistration": true },
     })
-}
-
-/// Past the day the person chose for it to go: listed nowhere any more
-fn over(send: &Value) -> bool {
-    send["deletionDate"].as_str().and_then(crate::vault::parse_iso).is_some_and(|at| at <= crate::vault::now_ms())
 }
 
 /// A Send as an app asks for it, unless its link could not do what the app says

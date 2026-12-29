@@ -62,8 +62,10 @@ crate::api: impl Api
 crate::api: impl Api :: pub fn age_made(&self, dir: &std::path::Path, now: i64)
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
+crate::api: impl Api :: pub fn delete_past_sends(&self, now: i64, open: &std::collections::BTreeSet<String>)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn empty_trash(&self, now: i64)
+crate::api: impl Api :: pub fn has_past_sends(&self) -> bool
 crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
 crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
@@ -582,6 +584,7 @@ crate::vault: impl Vault :: pub fn check_attachment(&self, item: &str, att: &str
 crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn delete_past_sends(&mut self, store: &dyn Store, now: i64, open: &dyn Fn(&str) -> bool) -> Result<bool, VaultError>
 crate::vault: impl Vault :: pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn goes_at(&self, id: &str) -> Option<i64>
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
@@ -608,10 +611,12 @@ crate::vault: pub const MOST_ATTACHMENT: u64
 crate::vault: pub const MOST_HELD: u64
 crate::vault: pub fn attachment_of(name: &str) -> Option<(&str, &str)>
 crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
+crate::vault: pub fn file_of_send(name: &str) -> Option<&str>
 crate::vault: pub fn iso(ms: i64) -> String
 crate::vault: pub fn names(entry: &[u8], att: &str) -> Option<bool>
 crate::vault: pub fn now_ms() -> i64
 crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
+crate::vault: pub fn send_over(send: &Value, now: i64) -> bool
 crate::vault: pub fn valid_attachment_id(s: &str) -> bool
 crate::vault: pub struct Buffered<'a>
 crate::vault: pub struct StoredFile

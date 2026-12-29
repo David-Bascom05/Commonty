@@ -138,7 +138,7 @@ impl commonty_passwords::sends::Links for FakeLinks {
         Ok(())
     }
     fn all(&self) -> Result<std::collections::BTreeMap<String, commonty_passwords::sends::Stands>, String> {
-        Ok(self.0.lock().unwrap().iter().map(|(id, (until, _, p))| (id.clone(), commonty_passwords::sends::Stands { link: format!("link-{id}"), address: format!("https://links.example/#{id}"), until: *until, password: !p.is_empty() })).collect())
+        Ok(self.0.lock().unwrap().iter().filter(|(_, l)| l.0 > commonty_passwords::vault::now_ms()).map(|(id, (until, _, p))| (id.clone(), commonty_passwords::sends::Stands { link: format!("link-{id}"), address: format!("https://links.example/#{id}"), until: *until, password: !p.is_empty() })).collect())
     }
     fn made(&self, id: &str) {
         self.1.lock().unwrap().push(id.into());
@@ -1698,6 +1698,46 @@ fn sends_from_the_screen() {
     api.screen(&json!({ "do": "sendDelete", "id": id })).unwrap();
     assert!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"].as_array().unwrap().is_empty());
     assert!(d.host.links.0.lock().unwrap().is_empty());
+}
+
+// Past the day chosen for it a Send is gone for good, from storage too, and is shown until then; one
+// whose day was moved since it was read stays, and so does one whose link still opens
+#[test]
+fn a_send_goes_on_the_day_chosen_for_it() {
+    const DAY: i64 = 86_400_000;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let store = d.host.store.clone();
+    let now = commonty_passwords::vault::now_ms();
+    let made: Vec<String> = ["goes", "moved", "open", "later"].iter().map(|n| api.screen(&json!({ "do": "sendSave", "name": n, "text": "4711", "deleteInDays": 7 })).unwrap()["id"].as_str().unwrap().to_string()).collect();
+    let there = || store.load().unwrap().iter().filter(|s| s.name.starts_with("sends/")).count();
+    // eight days on, for all but the last; and the second got a later day on another device
+    let to = |id: &str, at: i64| {
+        let name = format!("sends/{id}.json");
+        let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+        r["deletionDate"] = commonty_passwords::vault::iso(at).into();
+        store.put(&name, r.to_string().as_bytes()).unwrap();
+    };
+    for id in &made[..3] {
+        to(id, now - DAY);
+    }
+    for id in &made[..2] {
+        d.host.links.0.lock().unwrap().get_mut(id).unwrap().0 = now - DAY;
+    }
+    opened_again(&api);
+    assert!(api.has_past_sends());
+    // shown still, and that it opens no more
+    let list = api.screen(&json!({ "do": "sends" })).unwrap();
+    let first = list["sends"].as_array().unwrap().iter().find(|s| s["id"] == made[0].as_str()).unwrap().clone();
+    assert!(first["address"].is_null() && first["text"] == "4711", "{first}");
+    to(&made[1], now + DAY);
+    let open = [made[2].clone()].into();
+    api.delete_past_sends(now, &open);
+    assert_eq!(there(), 3);
+    assert!(store.get(&format!("sends/{}.json", made[0])).is_err());
+    api.delete_past_sends(now, &open);
+    assert_eq!(there(), 3);
 }
 
 // Emergency access through the screen's API: a grant, its two shares, a refusal, an end

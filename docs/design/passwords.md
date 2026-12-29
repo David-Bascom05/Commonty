@@ -527,8 +527,15 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   the person chose. A password set in Commonty stays through an app's edits,
   and an app can take it off.
 - Turned off in an app, its link ends. Turned on again, it has a new one.
-- Deleting a Send ends its link. Past its deletion day it is listed nowhere and
-  its link has ended; its record stays in `sends/` until the person deletes it.
+- Deleting a Send ends its link.
+- **On the day chosen for it a Send is deleted for good**, as Bitwarden does and
+  as the page says where the day is chosen ("Deleted on ..."): its record with
+  the text, then its sealed file. It goes the next time Passwords is opened
+  after that day, by a time the users service has just confirmed; offline, or
+  with a clock that is off, it stays, and until it goes it is listed as ended.
+  It is read again first: with a later day in any version, or with a link that
+  still opens, it stays. The file goes by the attachments' rule: once no version
+  of its Send is there after every device was heard.
 - Also built: a link to one entry that opens once (links.md, Passwords).
 
 ### Passkeys
@@ -996,6 +1003,13 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
 - A Send link passed on. The key is only in the `#` part; expiry deletes it
   on the boxes, and a password-protected one does not open without it. Tests:
   links.md, Passwords (A Send).
+- A Send deleted before its day, or with something beside it: by a clock that is
+  off, over a later day chosen on another device, or with another Send's file.
+  Tests: `opening_passwords_looks_through_trash` (clocks ahead, behind, and
+  nobody to ask), `a_send_goes_on_the_day_chosen_for_it` and
+  `a_sends_file_goes_with_it_and_no_other_and_stays_with_a_later_day`. Not
+  covered: a day that was itself chosen under a clock far behind has passed as
+  soon as the clock is right.
 - Website icons used to reach the local network or track. Only public
   addresses, size and type checks, cached on the device, and nothing
   through Commonty. Test: `icon_fetch_rules`: names resolving to private,

@@ -9,7 +9,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::links::{From, Want, WHOLE};
 use commonty_passwords::sends::{Given, Links, Stands};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const APP: &str = "passwords";
 const SEND: &str = "send/";
@@ -82,6 +82,11 @@ fn sent(device: &Device, id: &str) -> Result<(String, Vec<Want>), String> {
         }
     };
     Ok((title, vec![one]))
+}
+
+/// The Sends whose link still opens, also while the link page is not there.
+pub(crate) fn sends_open(d: &Device) -> Result<BTreeSet<String>, String> {
+    Ok(d.links_kept(APP)?.into_iter().filter_map(|k| k.from.strip_prefix(SEND).map(str::to_string)).collect())
 }
 
 /// The Sends' links, for the Passwords server.

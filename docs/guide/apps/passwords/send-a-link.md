@@ -27,7 +27,8 @@ devices while Passwords is locked.
 as the Wi-Fi password for guests.
 
 1. Open **Passwords**, then **Shared links**, and press **New link**.
-2. Type a name and the text, and choose when it is deleted.
+2. Type a name and the text, and choose when it is deleted. On that day the
+   link stops, and the text goes for good the next time you open Passwords.
 3. Press **Save**, then **Copy** beside the link.
 
 You can also make one in a Bitwarden app, under **Send**, with a text or a file.

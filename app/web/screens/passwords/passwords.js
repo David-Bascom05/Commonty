@@ -698,7 +698,10 @@ function sendsView(page) {
   const rows = [x.address ? cf({ ...copying("Link", x.address), mono: true }) : said("Link", x.disabled ? "Turned off in the Bitwarden app" : "Ended: it opens for nobody")];
   if (x.type === 0 && x.text) rows.push(said("Text", x.text));
   if (x.type === 1) rows.push(said("File", x.fileName ?? ""));
-  rows.push(said("Last day", day(x.until ? new Date(x.until * 1000).toISOString() : x.deletionDate)));
+  const goes = Date.parse(x.deletionDate) / 1000;
+  // an app may end the link before the day it is deleted
+  if (x.until && when(x.until, false) !== when(goes, false)) rows.push(said("Last day", when(x.until, false)));
+  rows.push(said("Deleted on", when(goes, false)));
   if (x.maxAccessCount) rows.push(said("Opens", x.maxAccessCount === 1 ? "Once" : `${x.maxAccessCount} times in all`));
   if (x.hasPassword) rows.push(said("Password", "Asked for when it is opened"));
   if (x.notes) rows.push(said("Notes", x.notes));
@@ -719,10 +722,13 @@ function sendsView(page) {
 
 function sendEditor(page, x) {
   const days = el("c-select", { label: "Deleted after", options: DAYS.map(([d, w]) => ({ value: String(d), label: w })), value: String(x.deleteInDays) });
-  days.addEventListener("change", (e) => { x.deleteInDays = Number(e.detail); tell(invoke, fail); });
+  const goes = el("p", { className: "meta" });
+  const tellDay = () => { goes.textContent = `Deleted on ${when(Date.now() / 1000 + x.deleteInDays * 86400, false)}, with its link`; };
+  tellDay();
+  days.addEventListener("change", (e) => { x.deleteInDays = Number(e.detail); tellDay(); tell(invoke, fail); });
   const card = el("div", { className: "card pw-form" },
     input("Text", x.text, (v) => { x.text = v; }, { lines: 4 }),
-    days,
+    days, goes,
     input("Most opens (optional)", x.maxAccessCount, (v) => { x.maxAccessCount = v ? Number(v) : null; }, { placeholder: "No limit", type: "number", min: 1, max: 10 }),
     sendPassword(x));
   const name = input("Name", x.name, (v) => { x.name = v; }, { placeholder: "Name" });

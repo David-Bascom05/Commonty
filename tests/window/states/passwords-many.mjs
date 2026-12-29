@@ -89,6 +89,12 @@ await step("shared links: searched, and called so", WIDE, async (p) => {
   // n is a new link here, as the button is
   await p.run(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }))`);
   await p.until(`document.querySelector(".pw-form")?.innerText.includes("Deleted after")`, "a new link");
+  // the day it goes for good is said where it is chosen, and follows the choice
+  const goes = `[...document.querySelectorAll(".pw-form .meta")].map((m) => m.textContent).find((x) => x.startsWith("Deleted on "))`;
+  const first = await p.run(goes);
+  assert.match(first, /^Deleted on .+, with its link$/);
+  await p.run(`document.querySelector(".pw-form c-select").dispatchEvent(new CustomEvent("change", { detail: "30" }))`);
+  assert.notEqual(await p.run(goes), first);
   assert.equal(await p.run(chosen), undefined, "no other link is marked");
   await p.run(`__type(".pw-name-input input", "Gate"); __press("Cancel")`);
   await p.until(`document.querySelector(".c-popup h2")?.textContent === "Save this shared link?"`, "asked");

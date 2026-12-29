@@ -225,6 +225,19 @@ pub fn attachment_of(name: &str) -> Option<(&str, &str)> {
     (valid_id(item) && valid_attachment_id(att)).then_some((item, att))
 }
 
+/// The Send a file of `files/sends/` belongs to
+pub fn file_of_send(name: &str) -> Option<&str> {
+    let id = name.strip_prefix("files/sends/")?;
+    Some(id.strip_suffix(".pub").unwrap_or(id)).filter(|id| valid_id(id))
+}
+
+/// Whether the day the person chose for a Send to be deleted has passed. A day
+/// ten years back was set by a clock that had stopped: nobody chose it
+pub fn send_over(send: &Value, now: i64) -> bool {
+    const NO_DAY: i64 = 10 * 365 * 86_400_000;
+    send["deletionDate"].as_str().and_then(parse_iso).is_some_and(|at| (1..NO_DAY).contains(&now.saturating_sub(at)))
+}
+
 /// Whether an entry's file, read from storage, names the attachment; None
 /// when it cannot be read as an entry, which then has to count as naming it
 pub fn names(entry: &[u8], att: &str) -> Option<bool> {
@@ -759,6 +772,41 @@ impl Vault {
         self.sends.remove(id);
         self.touch();
         Ok(gone)
+    }
+
+    /// The Sends whose day has passed deleted, but for those of `open`, whose
+    /// link still opens; true when any went. Each is read again first: one that
+    /// any device gave a later day stays, and only the versions that were read
+    /// go. Its sealed file goes later, by itself (app/passwords, `let_files_go`).
+    /// `now`: a confirmed time, never only this device's clock
+    pub fn delete_past_sends(&mut self, store: &dyn Store, now: i64, open: &dyn Fn(&str) -> bool) -> Result<bool, VaultError> {
+        let past: Vec<String> = self.sends.iter().filter(|(id, r)| send_over(r, now) && !open(id)).map(|(id, _)| id.clone()).collect();
+        if past.is_empty() {
+            return Ok(false);
+        }
+        let stored = store.load().map_err(VaultError::Storage)?;
+        let mut any = false;
+        for id in past {
+            let name = format!("sends/{id}.json");
+            let there: Vec<&Stored> = stored.iter().filter(|s| s.name == name).collect();
+            if there.is_empty() || !there.iter().all(|s| parse_record(s, "sends").is_some_and(|r| send_over(&r, now))) {
+                continue;
+            }
+            let mut gone = true;
+            for s in there {
+                gone &= match &s.version {
+                    Some(v) => store.delete_version(&name, v),
+                    None => store.delete(&name).map(|()| true),
+                }
+                .map_err(VaultError::Storage)?;
+            }
+            if gone {
+                self.sends.remove(&id);
+                self.touch();
+                any = true;
+            }
+        }
+        Ok(any)
     }
 
     /// Every item, conflict copies included (marked not editable)

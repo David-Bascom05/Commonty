@@ -101,7 +101,7 @@ MAY = {
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {
         CARRIES: "delete delete_one",
-        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read; and a deleted Send's own file, by the same rule": "drop_unnamed",
     },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
@@ -250,6 +250,7 @@ MAY = {
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
         ASKED: "delete_folder delete_grant delete_send",
+        "a Send past the day the person chose for it, in every version there is, and its link opens no more": "delete_past_sends",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
