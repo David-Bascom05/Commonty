@@ -163,7 +163,6 @@ let podcasts = [];
 let servers = [];
 // whether covers and lyrics are looked up online: null until read
 let lookups = null;
-const both = (p) => p.lookups === true && p.covers === true;
 let ticks = 0;
 // Home's rows from the catalogues, as this device has them: { rows, played, asking }; null until read
 let shelves = null;
@@ -328,7 +327,7 @@ function shown(then) {
 function behind() {
   ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
   ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
-  ask({ do: "prefs" }).then((p) => { lookups = both(p); if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
+  ask({ do: "prefs" }).then((p) => { lookups = p.lookups && p.covers === true; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
   // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
   if (!spaceId()) ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
   // what other devices added, behind the first screen
@@ -754,7 +753,7 @@ function lookupChoice() {
   const label = "Look up covers and lyrics online";
   const t = el("c-toggle", { label, checked: lookups });
   t.addEventListener("change", (e) => {
-    ask({ do: "prefs", lookups: e.detail, covers: e.detail }).then((p) => { t.checked = lookups = both(p); }, (x) => { t.checked = lookups; fail(x); });
+    ask({ do: "prefs", lookups: e.detail, covers: e.detail }).then((p) => { t.checked = lookups = p.lookups && p.covers === true; }, (x) => { t.checked = lookups; fail(x); });
   });
   return el("div", { className: "mu-ask" }, t, el("span", {}, el("b", { text: label }), el("small", { text: "MusicBrainz, Cover Art Archive, LRCLIB" })));
 }
@@ -797,7 +796,7 @@ function homeParts(l, played, now) {
 // asked once, when the first albums without a picture are there; the answer is kept, and changed in Music's settings
 function coversAsk() {
   const answer = (on) => ask({ do: "prefs", covers: on }).then((p) => {
-    lookups = both(p);
+    lookups = p.lookups && p.covers === true;
     if (lib) lib = { ...lib, covers: on };
     if (page?.isConnected && lib && view.kind === "home") drawHome();
     if (on) return ask({ do: "lookup" }).then(followLookup);
