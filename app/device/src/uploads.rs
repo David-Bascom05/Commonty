@@ -421,6 +421,11 @@ impl Device {
         self.uploads()
     }
 
+    /// Whether files are being taken in now: work behind the window waits
+    pub fn taking_in(&self) -> bool {
+        queue(self, |q| q.running).unwrap_or(false)
+    }
+
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
         let mut u = queue(self, Queue::view)?;
@@ -428,6 +433,7 @@ impl Device {
         if let Some(c) = self.uploads_cut.lock().unwrap_or_else(|e| e.into_inner()).take() {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
+        u["down"] = self.downloads()?;
         Ok(u)
     }
 

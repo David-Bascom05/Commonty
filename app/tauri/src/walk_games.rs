@@ -73,6 +73,13 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     })
 }
 
+static AGREED: AtomicBool = AtomicBool::new(false);
+
+fn harbor() -> Invited {
+    const KIM: [u8; 32] = [9; 32];
+    Invited { node: "harbor.kim".into(), name: "harbor".into(), owner: "kim".into(), owner_key: KIM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&KIM, "harbor"), place: Place::Player }
+}
+
 fn world() -> std::sync::MutexGuard<'static, World> {
     static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, dropped: vec![], chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
@@ -82,6 +89,9 @@ fn world() -> std::sync::MutexGuard<'static, World> {
         w.boxes.insert("midgard.david".into(), server("valheim-bepinex", &["ana"], vec![json!({ "name": "Jotunn.dll", "on": true })]));
         let mut craft = server("minecraft", &[], vec![]);
         craft.settings = json!({});
+        let mut harbor = server("minecraft", &[], vec![]);
+        harbor.settings = json!({});
+        w.boxes.insert("harbor.kim".into(), harbor);
         w.boxes.insert("craft.sam".into(), craft);
         // two backups of Midgard kept in storage, and a world of a Valheim
         // server deleted since
@@ -236,6 +246,9 @@ impl Source for Stand {
                 s.settings = json!({});
                 s.console.clear();
                 w.boxes.insert(format!("{name}.david"), s);
+                // under way when it is answered, as the controller says it: the
+                // app asks for the list again within seconds, not a minute
+                e["pending"] = json!("create");
                 Ok(e)
             }
             "game-change" => {
@@ -408,7 +421,22 @@ impl Source for Stand {
 
     fn invited(&self) -> Vec<Invited> {
         let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
-        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
+        let craft = Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place };
+        if AGREED.load(Ordering::SeqCst) { vec![craft, harbor()] } else { vec![craft] }
+    }
+
+    // kim is no friend: asked about first
+    fn offers(&self) -> Vec<Invited> {
+        if AGREED.load(Ordering::SeqCst) { vec![] } else { vec![harbor()] }
+    }
+
+    fn agree(&self, _: &str) -> Result<(), String> {
+        AGREED.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        if crate::walk_people::blocked("sam") { vec![SAM] } else { vec![] }
     }
 
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -428,6 +456,8 @@ impl Source for Stand {
     fn members(&self) -> BTreeMap<String, String> {
         let mut m = self.names();
         m.insert(hex::encode([9u8; 32]), "kim".into());
+        // walk_people.rs's cleo
+        m.insert("cc".repeat(32), "cleo".into());
         m
     }
 
@@ -651,7 +681,8 @@ mod tests {
         let name = s["name"].as_str().unwrap();
         assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
-        assert_eq!(full["state"]["state"], "running", "{full}");
+        // made just now, it is under way (pending "create"), so it is said to be starting
+        assert_eq!(full["state"]["state"], "starting", "{full}");
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);

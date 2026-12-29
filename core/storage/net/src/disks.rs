@@ -104,6 +104,13 @@ impl PieceStore for Watched {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
     }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.inner.takes_records()
+    }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.up()?;
+        self.inner.takes_later_kinds()
+    }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.up()?;
         self.inner.space()
