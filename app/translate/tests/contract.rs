@@ -15,7 +15,7 @@ use commonty_translate::standin::Plan;
 use commonty_translate::{Engine, Error, Lang};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -543,6 +543,53 @@ fn without_earbuds_theirs_is_text_unless_the_speaker_is_allowed() {
 }
 
 #[test]
+fn a_line_is_said_again_when_asked_also_after_the_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let said = || std::mem::take(&mut *p.said.lock().unwrap()).into_iter().map(|u| (u.text, u.lang, u.out, u.speed)).collect::<Vec<_>>();
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 3);
+    let of = |n: usize| (lines(&t)[n]["line"].clone(), lines(&t)[n]["said"].as_str().unwrap().to_string());
+    let (theirs, yours) = (of(0), of(1));
+    // the voice is off, and still says what is asked for
+    assert_eq!(said(), []);
+    ask(&t, json!({ "do": "again", "line": theirs.0 }));
+    assert_eq!(said(), [(theirs.1.clone(), Lang::En, Out::Speaker, 100)]);
+    p.earbuds.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(100));
+    ask(&t, json!({ "do": "stop" }));
+    ask(&t, json!({ "do": "again", "line": theirs.0 }));
+    ask(&t, json!({ "do": "again", "line": yours.0 }));
+    assert_eq!(said(), [(theirs.1, Lang::En, Out::Earbuds, 100), (yours.1, Lang::Zh, Out::Speaker, 100)]);
+    // not into a call, and nothing once the words are gone
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    t.held(p.talk.load(Ordering::SeqCst), true);
+    assert!(t.handle(&json!({ "do": "again", "line": of(0).0 })).is_err());
+    t.over();
+    assert!(t.handle(&json!({ "do": "again", "line": 0 })).is_err());
+    assert_eq!(said(), []);
+}
+
+#[test]
+fn a_line_is_not_said_again_with_no_voice_or_aloud_when_only_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { missing: Some(Lang::Zh), ..phone() });
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 2);
+    let of = |n: usize| lines(&t)[n]["line"].clone();
+    assert_eq!(t.handle(&json!({ "do": "again", "line": of(1) })).unwrap_err(), "No offline voice for 中文.");
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    assert_eq!(t.handle(&json!({ "do": "again", "line": of(0) })).unwrap_err(), "Put earbuds in to hear it.");
+    assert_eq!(*p.said.lock().unwrap(), []);
+    p.earbuds.store(true, Ordering::SeqCst);
+    ask(&t, json!({ "do": "again", "line": of(0) }));
+    assert_eq!(p.said.lock().unwrap()[0].out, Out::Earbuds);
+}
+
+#[test]
 fn listening_only_never_speaks_on_the_speaker() {
     let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "listenOnly": true, "ownSpeaker": true }));
     t.stop();
@@ -991,4 +1038,97 @@ fn typed_text_the_translator_breaks_at_says_why_and_a_talk_refuses_it() {
     ask(&t, json!({ "do": "start" }));
     assert!(t.handle(&json!({ "do": "write", "text": TYPED })).is_err());
     assert!(t.running() && p.mic.load(Ordering::SeqCst));
+}
+
+// how often the models were read, and a read that waits until it is let go on
+struct Reads {
+    begun: Arc<AtomicUsize>,
+    go: std::sync::mpsc::Sender<()>,
+}
+
+fn reading(dir: &Path) -> (Arc<Translate>, Reads) {
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (begun, wait) = (Arc::new(AtomicUsize::new(0)), Mutex::new(wait));
+    let count = begun.clone();
+    let load = Box::new(move |_: &Path| {
+        count.fetch_add(1, Ordering::SeqCst);
+        wait.lock().unwrap().recv().unwrap();
+        Engine::stand_in(Plan::default())
+    });
+    let phone = Arc::new(phone());
+    let t = Arc::new(Translate::new(dir.into(), manifest(), load, Box::new(Shared(phone.clone()))));
+    phone.to.set(Arc::downgrade(&t)).unwrap();
+    (t, Reads { begun, go })
+}
+
+fn soon(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_models_are_read_once_when_the_screen_opens_and_start_waits_for_that_read() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, r) = reading(dir.path());
+    // it answers at once, and asked twice it reads once
+    ask(&t, json!({ "do": "warm" }));
+    ask(&t, json!({ "do": "warm" }));
+    soon("read", || r.begun.load(Ordering::SeqCst) == 1);
+    let starter = { let t = t.clone(); std::thread::spawn(move || ask(&t, json!({ "do": "start" }))["running"].clone()) };
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(state(&t)["running"], false);
+    r.go.send(()).unwrap();
+    assert_eq!(starter.join().unwrap(), true);
+    ask(&t, json!({ "do": "stop" }));
+    // a second talk, a finished one closed: still the same read
+    ask(&t, json!({ "do": "clear" }));
+    assert_eq!(ask(&t, json!({ "do": "start" }))["running"], true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(r.begun.load(Ordering::SeqCst), 1);
+    // the screen left: their memory is given back, so the next one reads again
+    ask(&t, json!({ "do": "leave" }));
+    r.go.send(()).unwrap();
+    ask(&t, json!({ "do": "start" }));
+    assert_eq!(r.begun.load(Ordering::SeqCst), 2);
+    ask(&t, json!({ "do": "stop" }));
+}
+
+#[test]
+fn a_screen_left_or_files_deleted_while_the_models_are_read_keep_none() {
+    for how in ["leave", "delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        with_files(dir.path());
+        let (t, r) = reading(dir.path());
+        ask(&t, json!({ "do": "warm" }));
+        soon("read", || r.begun.load(Ordering::SeqCst) == 1);
+        ask(&t, json!({ "do": how }));
+        r.go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        with_files(dir.path());
+        // had they been kept, this would read nothing
+        ask(&t, json!({ "do": "warm" }));
+        soon("read again", || r.begun.load(Ordering::SeqCst) == 2);
+        r.go.send(()).unwrap();
+    }
+}
+
+#[test]
+fn a_phrase_is_said_with_no_model_there_and_only_with_a_voice_that_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    assert_eq!(state(&t)["models"]["ready"], false);
+    ask(&t, json!({ "do": "phrase", "text": "谢谢。", "lang": "zh" }));
+    let said = p.said.lock().unwrap().clone();
+    assert_eq!(said.len(), 1);
+    assert_eq!((said[0].text.as_str(), said[0].lang, said[0].speed), ("谢谢。", Lang::Zh, 100));
+    assert!(t.handle(&json!({ "do": "phrase", "text": "x".repeat(201), "lang": "en" })).is_err());
+    assert!(t.handle(&json!({ "do": "phrase", "text": "x", "lang": "xx" })).is_err());
+    let none = tempfile::tempdir().unwrap();
+    let (t, p) = translator(none.path(), Plan::default(), Phone { missing: Some(Lang::Zh), ..phone() });
+    assert_eq!(t.handle(&json!({ "do": "phrase", "text": "谢谢。", "lang": "zh" })).unwrap_err(), "No offline voice for 中文.");
+    assert!(p.said.lock().unwrap().is_empty());
 }
