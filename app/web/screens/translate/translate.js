@@ -17,6 +17,7 @@ let lines = new Map(); // the talk's, by number
 let opened = new Set(); // lines showing what was said
 let timer = 0;
 let drawn = "";
+let talked = null; // the talk's two halves, while they show
 let typing = null; // the typed text's box and what it means, while they show
 let late = 0;
 let far = ""; // the other language of typed text, not the person's own: Swap goes back to it
@@ -210,12 +211,36 @@ function line(l, lang) {
   return e;
 }
 
-// what one of the two reads: what the other said
+// what one of the two reads: what the other said. It stays the same element
+// for the whole talk, and only the lines that changed are drawn again: one who
+// went back to an earlier line stays there, also with a finger on it
 function pane(reader, lang) {
-  const said = [...lines.values()].filter((l) => l.side && l.side !== reader);
+  const list = el("div", { className: "tr-lines" });
+  const newest = el("div", { className: "tr-newest", hidden: true }, button(lang === "zh" ? "最新" : "Newest", () => { follows = true; toEnd(); }, { variant: "secondary", size: "small" }));
+  const node = el("div", { className: `tr-pane ${reader}` }, list, newest);
+  newest.lang = lang;
+  const shown = new Map(); // line number: its element, and what it was drawn from
+  let follows = true; // the newest line stays in view
+  const toEnd = () => { node.scrollTop = node.scrollHeight; newest.hidden = follows; };
+  node.addEventListener("scroll", () => {
+    follows = node.scrollHeight - node.clientHeight - node.scrollTop < 24;
+    newest.hidden = follows;
+  });
   // nothing yet: that it listens, in the reader's language
-  const waits = !said.length && seen.running && !seen.held ? el("p", { className: "tr-listening", lang, text: lang === "zh" ? "正在听…" : "Listening…" }) : null;
-  return el("div", { className: `tr-pane ${reader}${reader === "theirs" && seen.choices.beside ? " beside" : ""}` }, el("div", { className: "tr-lines" }, ...said.map((l) => line(l, lang)), waits ?? ""));
+  const waits = el("p", { className: "tr-listening", lang, text: lang === "zh" ? "正在听…" : "Listening…" });
+  return { node, draw() {
+    node.classList.toggle("beside", reader === "theirs" && seen.choices.beside);
+    for (const l of lines.values()) {
+      if (!l.side || l.side === reader) continue;
+      const from = JSON.stringify([l, opened.has(l.line)]), was = shown.get(l.line);
+      if (was?.from === from) continue;
+      const e = line(l, lang);
+      if (was) was.e.replaceWith(e); else list.append(e);
+      shown.set(l.line, { e, from });
+    }
+    if (!shown.size && seen.running && !seen.held) list.append(waits); else waits.remove();
+    if (follows) toEnd();
+  } };
 }
 
 // now, as the person's own clock says it, for a saved talk's name; to the second,
@@ -226,9 +251,20 @@ function when() {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
 }
 
+// the talk on the screen: a half for each, and between them what changes
 function talk() {
   const c = seen.choices;
-  const theirs = c.yours === "en" ? "zh" : "en";
+  const top = c.listenOnly ? null : pane("theirs", c.yours === "en" ? "zh" : "en");
+  const between = el("div", { className: "tr-between" }), own = pane("yours", c.yours);
+  return { id: seen.talk, all: [top?.node, between, own.node].filter(Boolean), draw() {
+    between.replaceChildren(...middle().filter(Boolean));
+    top?.draw();
+    own.draw();
+  } };
+}
+
+function middle() {
+  const c = seen.choices;
   const bar = el("div", { className: "tr-bar" },
     seen.running ? button("Stop", () => act({ do: "stop" }), { variant: "danger", size: "small" })
       : button("Start", () => act({ do: "start" }), { size: "small" }),
@@ -241,14 +277,12 @@ function talk() {
     seen.running && seen.voice.can && c.speak ? button("Faster", () => act({ do: "set", faster: !c.faster }), { variant: c.faster ? "primary" : "secondary", size: "small", className: "tr-faster" }) : null,
     seen.running ? null : button("Close", () => act({ do: "clear" }), { variant: "quiet", size: "small" }));
   return [
-    c.listenOnly ? null : pane("theirs", theirs),
     bar,
     ...(seen.running ? [] : stopped()),
     seen.held ? el("c-notice", { tone: "warn", text: "A call or another app has the microphone. This goes on after it." }) : null,
     seen.voice.behind ? el("c-notice", { tone: "warn", text: "The voice is behind the text." })
       : seen.behind ? el("c-notice", { tone: "warn", text: "The phone is falling behind." }) : null,
     seen.lost ? el("c-notice", { tone: "warn", text: "Some speech was not heard." }) : null,
-    pane("yours", c.yours),
   ];
 }
 
@@ -262,6 +296,7 @@ function draw() {
   const able = seen.models.ready && seen.models.enoughMemory;
   if (!talking && able && seen.typed.text) typing ??= typed(); // come back to
   if (talking || !able) typing = null;
+  if (!talking || talked?.id !== seen.talk) talked = null;
   if (typing) {
     page.className = `tr-screen typing size-${seen.choices.textSize}`;
     if (!page.contains(typing.box)) page.replaceChildren(...typing.all);
@@ -269,9 +304,13 @@ function draw() {
     return;
   }
   page.className = `tr-screen${talking ? " talking" : ""}${seen.running ? " running" : ""} size-${seen.choices.textSize}`;
-  page.replaceChildren(...(talking ? talk() : able ? setup() : download(seen.models)).filter(Boolean));
-  // the newest line in view, in both panes
-  for (const p of page.querySelectorAll(".tr-pane")) p.scrollTop = p.scrollHeight;
+  if (talking) {
+    talked ??= talk();
+    if (!page.contains(talked.all[0])) page.replaceChildren(...talked.all);
+    talked.draw();
+    return;
+  }
+  page.replaceChildren(...(able ? setup() : download(seen.models)).filter(Boolean));
 }
 
 const translate = {
@@ -289,6 +328,7 @@ const translate = {
     clearTimeout(timer);
     clearTimeout(late);
     page = null;
+    talked = null;
     typing = null;
     // an idle engine gives its memory back; a running talk goes on
     ask({ do: "leave" }).catch(() => {}); // the screen is gone, and a lock gives the engine back too

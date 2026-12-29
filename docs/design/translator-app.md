@@ -21,7 +21,8 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
+  original. Each half stays at its newest line until its reader goes back;
+  then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
 - **Turn.** Two people opposite each other read with the top half turned round;
   side by side, Turn makes it face the same way as the bottom half. Kept for
