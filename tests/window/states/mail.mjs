@@ -22,7 +22,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
-      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
@@ -964,6 +964,7 @@ await look({
       await press("Drafts");
       await pause();
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
+      if (await p.run(`document.querySelector(".items").innerText.includes("Waiting to send")`)) found.push("a draft nobody sent says that it waits");
       // no key acts on the inbox behind the drafts
       const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
       const before = await p.run("window.__mail.length");

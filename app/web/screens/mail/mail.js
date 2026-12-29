@@ -650,7 +650,7 @@ function drawDrafts() {
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
       d.had?.length ? el("span", { className: "versions", text: `${d.had.join(", ")} ${d.had.length > 1 ? "have" : "has"} it, not everyone` })
-        : d.waits || d.sends * 1000 < Date.now() ? el("span", { className: "versions", text: "Waiting to send" }) : d.sends ? el("span", { className: "versions", text: `Sends ${within(d.sends)}` }) : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
+        : d.waits || (d.sends && d.sends * 1000 < Date.now()) ? el("span", { className: "versions", text: "Waiting to send" }) : d.sends ? el("span", { className: "versions", text: `Sends ${within(d.sends)}` }) : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     row.dataset.id = d.id;
     return row;
