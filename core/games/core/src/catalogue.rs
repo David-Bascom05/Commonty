@@ -5,7 +5,7 @@
 use crate::idle::AutoStop;
 use crate::spec::{AUTO_STOP_MAX, AUTO_STOP_MIN, BACKUP_EVERY, BACKUP_MAX, BACKUP_MIN};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The catalogue this tree carries.
 pub const BUNDLED: &str = include_str!("catalogue.json");
@@ -387,6 +387,42 @@ impl Catalogue {
     }
 }
 
+/// The ports players need, by the names the eggs give them. A name in neither
+/// list is closed to guests and fails a test here, so that a new game's port
+/// is never open to them unread (games.md, How a guest's device reaches its
+/// server).
+pub const PLAYERS: &[&str] = &[
+    "SERVER_PORT", "QUERY_PORT", "SERVER_QUERY_PORT", "STEAM_QUERY_PORT", "VR_QUERY_PORT", "QPORT", "STEAM_PORT", "STEAM_MASTER_PORT",
+    "SERVER_STEAMPORT", "BEACON_PORT", "BLOBSYNC_PORT", "CUBEPORT", "DIRECT_CONNECTION_PORT", "PING_PORT", "QUEUE_PORT", "RELIABLE_PORT",
+    "SERVER_COMM_PORT", "STARTING_PORT", "ENDING_PORT", "UPDATE_PORT",
+    // Eco's own pages, which its game opens for elections and the economy
+    "WEB_PORT",
+];
+/// Its admin's, the server's own way out, and what playing does without
+pub const CLOSED: &[&str] = &[
+    "RCON_PORT", "RCPORT", "VR_RCON_PORT", "TELNET_PORT", "ECHO_PORT", "WEB_ADMIN_PORT", "REMOTEAPI_PORT", "METRICS_PORT", "SHUTDOWN_PORT",
+    "VAC_PORT", "SRCDS_CPORT", "APP_PORT", "TV_PORT",
+];
+
+/// What starts a Source game's server, in its startup line
+const SOURCE: &[&str] = &["srcds", "cs2"];
+
+impl Game {
+    /// The ports its guests reach, TCP and UDP. RCON and the like speak TCP:
+    /// a number they share with the game's own stays open for UDP alone
+    pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>) {
+        let server = self.ports.get("SERVER_PORT").copied().unwrap_or(0);
+        let all = || self.ports.iter().map(|(k, p)| (k, *p)).chain(self.implicit_ports.iter().map(move |(k, off)| (k, server.saturating_add(*off))));
+        let plays = |k: &str| PLAYERS.contains(&k);
+        let udp: BTreeSet<u16> = all().filter(|(k, p)| plays(k) && *p != 0).map(|(_, p)| p).collect();
+        let shut: BTreeSet<u16> = all().filter(|(k, _)| !plays(k)).map(|(_, p)| p).chain(self.rcon.as_ref().map(|r| r.port)).collect();
+        // Source answers RCON over TCP on every port of its own, and is played over UDP
+        let source = SOURCE.iter().any(|s| self.recipe.startup.contains(s));
+        let tcp = if source { vec![] } else { udp.difference(&shut).copied().collect() };
+        (tcp, udp.into_iter().collect())
+    }
+}
+
 /// An environment variable's name, as eggs use them (some are lower case).
 pub fn is_var(s: &str) -> bool {
     !s.is_empty()
@@ -507,6 +543,37 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_port_is_the_players_or_closed_to_guests() {
+        let c = parse(BUNDLED).unwrap();
+        assert!(PLAYERS.iter().all(|p| !CLOSED.contains(p)));
+        for g in &c.games {
+            for k in g.ports.keys().chain(g.implicit_ports.keys()) {
+                assert!(PLAYERS.contains(&k.as_str()) || CLOSED.contains(&k.as_str()), "{}: is {k} for players (PLAYERS) or not (CLOSED)?", g.id);
+            }
+            let (tcp, udp) = g.open_ports();
+            assert!(udp.contains(&g.ports["SERVER_PORT"]), "{}", g.id);
+            for (k, p) in &g.ports {
+                assert!(!CLOSED.contains(&k.as_str()) || !tcp.contains(p), "{}: {k}", g.id);
+            }
+            assert!(g.rcon.as_ref().is_none_or(|r| !tcp.contains(&r.port)), "{}", g.id);
+        }
+        // Valheim answers one above its own
+        let (_, udp) = c.game("valheim").unwrap().open_ports();
+        let at = c.game("valheim").unwrap().ports["SERVER_PORT"];
+        assert!(udp.contains(&at) && udp.contains(&(at + 1)));
+        let (tcp, _) = c.game("minecraft").unwrap().open_ports();
+        assert_eq!(tcp, [25565]);
+        // Source games: RCON is TCP on the game's own port
+        for id in ["counter-strike-2", "counter-strike-source", "left-4-dead-2", "team-fortress-2-classic"] {
+            assert_eq!(c.game(id).unwrap().open_ports(), (vec![], vec![27015]), "{id}");
+        }
+        // a member's own game with a port of another name: closed
+        let mut own = c.game("minecraft").unwrap().clone();
+        own.ports.insert("MAP_PORT".into(), 8123);
+        assert_eq!(own.open_ports().0, [25565]);
+    }
 
     #[test]
     fn the_bundled_catalogue_holds() {

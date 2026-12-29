@@ -678,7 +678,8 @@ Built:
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
-  player reaches only the server; someone the users log dropped, or a
+  player reaches only the server, and a guest only its open ports, which are
+  none until the box is told them; someone the users log dropped, or a
   guest whose grant was revoked, is never heard. The `network-vm` test:
   two homes behind NAT, VM to VM by name, a Postgres standby replicating
   across homes, a laptop through its TUN and a tablet through the app's
@@ -1161,7 +1162,8 @@ stable, and changes are noted here.
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
-    holds about 150 grants before it needs pages.
+    holds about 150 grants; it becomes one record a server (games.md, How
+    a guest's device reaches its server).
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.

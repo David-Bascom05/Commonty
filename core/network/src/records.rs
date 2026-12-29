@@ -188,7 +188,7 @@ pub fn networks(f: &Facts) -> Vec<Network> {
         let mut nodes = vec![hosted(h, &me, Role::Hub)];
         for p in &f.people {
             if may(place_at(f, h, p), Action::Join) {
-                nodes.extend(devices(p, Role::Spoke));
+                nodes.extend(devices(p, if p.guest { Role::Guest } else { Role::Spoke }));
             }
         }
         out.push(Network::new(NetId::of("game", h.thing.as_bytes()), Kind::Game, &me, nodes));
@@ -240,6 +240,8 @@ mod tests {
         let al = game.nodes.iter().position(|n| n.carrier == NodeKey([101; 32])).unwrap();
         let srv = game.nodes.iter().position(|n| n.name == "craft").unwrap();
         assert!(may_send(game, gus, srv) && !may_send(game, gus, al));
+        // held to the open ports as a guest; the member is not
+        assert_eq!((game.nodes[gus].role, game.nodes[al].role), (Role::Guest, Role::Spoke));
         // guests have no network of their own
         assert!(!nets.iter().any(|n| n.id == NetId::of("member", &[3; 32])));
     }

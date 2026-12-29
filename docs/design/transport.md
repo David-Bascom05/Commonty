@@ -103,7 +103,9 @@ record names is closed with code 403 before it is handed on.
   A revoked device can still be served by a relay that has not seen the
   newer chain yet: that costs relay bandwidth only (everything on it is
   encrypted and checked end to end), and each key is rate-limited.
-- Guests (games.md, Guests) show a pass instead of a chain: their
+- Guests: to be replaced by games.md, How a guest's device reaches its
+  server (no pass; the ledger alone decides). As built now, they show a
+  pass instead of a chain: their
   inviter's chain, the invite one of the inviter's devices signed (the
   thing, the link's public key, the box hosting it, until when, at most a
   day), and the link key's signature over the guest's own key. Served

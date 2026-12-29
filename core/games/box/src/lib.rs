@@ -22,13 +22,14 @@
 //   sealed (XChaCha20-Poly1305) under a key derived from the computer's own
 //   disk key, opened only to make a spec or serve a piece.
 
+use commonty_compute_box::attach;
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Record, State};
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
 use commonty_games_core::catalogue::Catalogue;
-use commonty_games_core::spec::{self, Kept, Settings};
+use commonty_games_core::spec::{self, Choice, Kept, Settings};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -50,6 +51,7 @@ pub const PIECE: u64 = 4 << 20;
 pub const COPY_MAX: u64 = 2 << 30;
 /// how often each running server's status is read
 pub const WATCH_EVERY: Duration = Duration::from_secs(5);
+pub const OPEN_EVERY: Duration = Duration::from_secs(30);
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// a server whose status keeps failing is looked at less often, up to this
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
@@ -649,7 +651,45 @@ fn each_alone(games: &Games, list: Vec<Record>, f: impl Fn(Record, Held) + Send 
     }
 }
 
+/// Each game server's open ports said to the box's network, which closes the
+/// rest to guests (games.md, How a guest's device reaches its server). Said
+/// again every OPEN_EVERY: that service may have started since. The faults, in
+/// words
+pub fn say_ports(host: &Mutex<Host>, catalogue: &Catalogue) -> Vec<String> {
+    let (c, list) = {
+        let h = host.lock().unwrap_or_else(|p| p.into_inner());
+        let list: Vec<Record> = h.state.computers.values().filter(|r| r.settings.os == Os::Games && r.running && r.trashed.is_none()).cloned().collect();
+        (h.config.clone(), list)
+    };
+    let one = |r: &Record| -> Result<(), String> {
+        let Some(k) = kept(&c, &r.settings.id)? else { return Ok(()) };
+        let game = match &k.settings.game {
+            Choice::Catalogue(id) => catalogue.game(id).ok_or_else(|| format!("no game {id}"))?,
+            Choice::Custom(g) => g,
+        };
+        let (tcp, udp) = game.open_ports();
+        for n in &r.settings.networks {
+            attach::open(&c.attach, n, &tcp, &udp)?;
+        }
+        Ok(())
+    };
+    list.iter().filter_map(|r| one(r).err().map(|e| format!("game server {}: its ports for guests: {e}", r.settings.id))).collect()
+}
+
 pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>) {
+    // on a thread of its own: a slow network service holds up no server
+    let (h, g) = (host.clone(), games.clone());
+    std::thread::spawn(move || {
+        let mut before = vec![];
+        loop {
+            let faults = say_ports(&h, &g.catalogue);
+            if faults != before {
+                faults.iter().for_each(|f| eprintln!("{f}"));
+                before = faults;
+            }
+            std::thread::sleep(OPEN_EVERY);
+        }
+    });
     loop {
         look(&host, &games);
         std::thread::sleep(WATCH_EVERY);
