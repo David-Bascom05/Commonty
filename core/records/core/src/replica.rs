@@ -943,10 +943,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// of another in whose place another one counts now, as where that folder
     /// was put back from a copy and its log closed
     pub fn own_shut_out(&self) -> Option<u64> {
-        let n = count(&self.fold.applied, &self.log);
-        let b = self.held.get(&(self.log, n)).filter(|v| v.len() == 1).map(|v| &v[0].batch);
+        self.never_from(&self.log)
+    }
+
+    /// The same of any log
+    pub fn never_from(&self, of: &LogId) -> Option<u64> {
+        let n = count(&self.fold.applied, of);
+        let b = self.held.get(&(*of, n)).filter(|v| v.len() == 1).map(|v| &v[0].batch);
         let astray = b.filter(|b| b.seen.iter().any(|(log, c)| self.access.cut(log).is_some() && self.saw_another(&self.fold, b, log, (*c).min(self.upto(log))))).map(|_| n);
-        self.shut_out(&self.log).into_iter().chain(astray).min()
+        self.shut_out(of).into_iter().chain(astray).min()
     }
 
     /// Applies every batch that can be, up to `limit` for each log

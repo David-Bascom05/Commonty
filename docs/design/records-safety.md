@@ -634,6 +634,7 @@ Each was red before its mend.
 | 134 | C1 | The log of a device that had left was closed by another, while this device still went by its note to read nothing more of it. It lacked the last batch that counts, so all that stood on it was hidden for one sync more, its own notes too. Once a log is closed, all of it that counts is read |
 | 135 | C3 | A folder was put back from a copy that held a play made again already in a later log of its own. The part of that log which holds it was under a checkpoint of keys not here, and the play was added once more. Where part of such a log is not here, the person is asked now |
 | 136 | C1 | A folder was put back without the new keys, and sent a note under a number a settled checkpoint covers. Put back once more, only the box had it: nobody read it, and the next clean-up took it off the box with the batches that count. What goes now is what the checkpoint counts, told by its last batch; the rest stays, and its device makes it again |
+| 137 | C1 | A device wrote on what one self of a folder had sent, where another self's counts. It began again in a new log, but never closed the old one, as not all of that counted yet; it never could. What a second device had written on top of it waited for good. Such a log is closed now where it stops counting |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

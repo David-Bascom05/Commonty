@@ -6469,3 +6469,80 @@ fn a_box_is_cleaned_up_after_a_new_start_too() {
         assert!(before >= 6 && after <= 3, "opened again: {again}; {before} batches before, {after} after");
     }
 }
+
+/// One device wrote on what another self of a folder sent, which counts nowhere,
+/// and a second device on top of that. The first makes its own again in a new
+/// log; it must end the old one too, or what the second wrote waits for good
+#[test]
+fn what_stands_on_one_who_began_again_is_not_held_up() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let (mut a, mut b, mut c) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0), open_with_keys(&home("c"), 13, 0));
+        for _ in 0..2 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(0));
+            }
+        }
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(0));
+        add(&mut c, "of c too");
+        add(&mut c, "and one more of c");
+        drop(c);
+        copy_dir(&home("c"), &home("copy"));
+        // one self goes on under the new keys, which a and b lack
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        add(&mut c, "after the copy");
+        sync(&mut c, &boxes, days(0));
+        // which one more has, and writes much under
+        let mut e = open_with_keys(&home("e"), 14, 1);
+        for i in 0..1 + way % 4 {
+            sync(&mut e, &boxes, days(0));
+            add(&mut e, &format!("of e {i}"));
+            sync(&mut e, &boxes, days(0));
+        }
+        sync(&mut c, &boxes, days(0));
+        add(&mut c, "later");
+        sync(&mut c, &boxes, days(0));
+        drop(c);
+        // the other as it was before
+        std::fs::remove_dir_all(home("c")).unwrap();
+        copy_dir(&home("copy"), &home("c"));
+        let mut c = open_with_keys(&home("c"), 13, 1);
+        sync(&mut c, &boxes, days(0));
+        sync(&mut a, &boxes, days(0));
+        add(&mut a, "of a");
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        add(&mut b, "of b");
+        if on(2) {
+            sync(&mut b, &boxes, days(0));
+        }
+        add(&mut b, "of b too");
+        if on(3) {
+            sync(&mut b, &boxes, days(0));
+        }
+        drop((a, b));
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 1), open_with_keys(&home("b"), 12, 1));
+        for _ in 0..5 {
+            let mut all = [&mut a, &mut b, &mut c];
+            if on(4) {
+                all.reverse();
+            }
+            for db in all {
+                sync(db, &boxes, days(1));
+            }
+        }
+        for text in ["of a", "of b", "of b too", "of c"] {
+            let shown = [&a, &b, &c].map(|db| db_has(db, text));
+            if shown != [true; 3] {
+                wrong.push(format!("way {way:05b}: \"{text}\" shows to a, b and c {shown:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
