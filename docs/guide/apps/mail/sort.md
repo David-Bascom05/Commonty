@@ -15,6 +15,12 @@ Open a message first.
 
 After each of these, **Undo** stands in the note at the bottom for a few seconds.
 
+## Many at once
+
+1. Hold **Ctrl** and click messages, or click the box on a row. On a phone, hold a finger on one, then tap the others.
+2. To take all of them, click **All**, then **Select all in Inbox** (it names the folder you are in).
+3. Archive, move, delete or label them above the list. **Mark read** is behind the dots there.
+
 ## Snooze
 
 1. Open an email, or select several, and click **Snooze**.

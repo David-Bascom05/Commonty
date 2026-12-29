@@ -171,8 +171,7 @@ pub(crate) fn star(d: &Device, ids: &[String], on: bool) -> Result<(), String> {
     arrived::settled(d, ids);
     lists::change(d, |index| {
         let mut any = false;
-        for id in ids {
-            let Some(e) = index.get_mut(id) else { continue };
+        for e in lists::those(index, ids) {
             any = true;
             e.labels.retain(|l| l != STARRED);
             if on {
