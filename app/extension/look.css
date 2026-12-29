@@ -30,6 +30,11 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .parts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px 48px; }
 .parts .quiet { padding: 0 10px; }
 .parts[hidden] { display: none; }
+.own { margin: 0 10px 8px 48px; padding: 8px 12px; border: 1px solid #E3E6E1; border-radius: 9px; }
+.field { display: flex; align-items: center; gap: 8px; }
+.field .words { flex: 1; min-width: 0; }
+.own .said { display: block; margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.own p.said { max-height: 160px; overflow: auto; }
 .kinds { display: flex; gap: 24px; }
 .kinds input, #set input { width: 18px; height: 18px; margin: 0; }
 #said { margin: 0; min-height: 21px; font-size: 14px; color: #4A524D; }
@@ -45,6 +50,7 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .name, .sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .name { font-weight: 600; }
 .sub { color: #4A524D; font-size: 13.5px; }
+.sub.whole { white-space: normal; overflow-wrap: anywhere; }
 .note { display: flex; align-items: center; gap: 12px; padding: 8px 10px; min-height: 52px; font-weight: 600; }
 .note span { flex: 1; }
 .go { background: #1D5C42; color: #fff; font-weight: 600; height: 36px; padding: 0 16px; border-radius: 9px; }
@@ -58,11 +64,13 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .keep input:focus-visible, .keep select:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
 .keep footer { display: flex; justify-content: flex-end; gap: 8px; }
 .never { margin-right: auto; padding: 0 4px; }
+#kinds { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+#kinds legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 8px; }
 .sites { display: grid; gap: 2px; }
 .sites h2 { font-size: 14px; margin: 4px 0; }
 .sites div { display: flex; align-items: center; gap: 8px; }
 .sites span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sites[hidden], #set label[hidden] { display: none; }
+.sites[hidden], #set label[hidden], #gen label[hidden] { display: none; }
 .quiet { height: 36px; padding: 0 14px; border-radius: 9px; font-weight: 600; color: #1D4470; }
 .quiet:hover { background: #E3ECF5; }
 .keep .note { padding: 0; min-height: 36px; }

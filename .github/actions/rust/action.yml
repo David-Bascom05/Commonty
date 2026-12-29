@@ -1,0 +1,20 @@
+name: rust
+description: the Rust that rust-toolchain.toml names, the same as on everybody's own computer
+inputs:
+  targets:
+    description: other systems to build for, separated by commas
+    default: ""
+runs:
+  using: composite
+  steps:
+    - id: named
+      shell: bash
+      run: |
+        channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+        [[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "rust-toolchain.toml names no version: $channel" >&2; exit 1; }
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      with:
+        toolchain: ${{ steps.named.outputs.channel }}
+        targets: ${{ inputs.targets }}
+        components: clippy, rustfmt
