@@ -259,7 +259,7 @@ pub enum Parsed {
     Op(Op),
 }
 
-fn kind_name(k: Kind) -> &'static str {
+pub(crate) fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Family => "family",
         Kind::Work => "work",
@@ -340,6 +340,14 @@ const FIRST: usize = 7;
 pub fn hide_json(names: &[String]) -> Value {
     let (first, more): (Vec<&String>, Vec<&String>) = names.iter().partition(|n| !HIDEABLE[FIRST..].contains(&n.as_str()));
     if more.is_empty() { json!({ "do": "hide", "apps": first }) } else { json!({ "do": "hide", "apps": first, "more": more }) }
+}
+
+/// The words in the `more` of the last `hide` among a record's changes that this
+/// version has no name for: whoever makes the next one hands them on
+pub fn unknown_hidden<'a>(ops: impl DoubleEndedIterator<Item = &'a str>) -> Vec<String> {
+    let last = ops.rev().filter_map(|o| serde_json::from_str::<Value>(o).ok()).find(|v| v["do"] == "hide");
+    let more = last.as_ref().and_then(|v| v["more"].as_array()).into_iter().flatten().filter_map(|n| n.as_str());
+    more.filter(|n| !HIDEABLE.contains(n)).map(String::from).collect()
 }
 
 /// A hidden mask as the apps' names
@@ -729,6 +737,8 @@ pub struct Book {
     // the latest time of any change: names records are never dated before it
     pub latest_at: u64,
     pub pages: BTreeMap<String, String>,
+    // invitations read from storage for each answer, as the object does, in a test
+    pub reads: bool,
     // SNAPSHOT_MAX, but for tests
     pub snapshot_max: Option<usize>,
     // the names key, which signs each change's place (`Stored::attest`)
@@ -824,7 +834,7 @@ impl Book {
 
     // a stored value the object read because a request needed it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(SNAPSHOT) {
+        if [SNAPSHOT, crate::invited::STORED, crate::invited::YES].iter().any(|p| key.starts_with(p)) {
             self.cold.insert(key.to_string(), value.unwrap_or_default());
         }
     }
@@ -895,7 +905,18 @@ impl Book {
         if !back && snap.len() + headroom > self.snapshot_max.unwrap_or(SNAPSHOT_MAX) {
             return Err(refused(access::Refused::Full));
         }
-        let mut w = Writes::default();
+        // nobody comes into an organisation without their own yes (invited.rs):
+        // the last check, as what it reads is not kept
+        let mut w = match (self.chains.get(&id).map(|h| h.access.clone()), op_from(&s.change.op)?) {
+            (Some(before), Parsed::Op(op)) => match self.agreed(st, &id, cr.kind, &before, &held.access, &account, &op, now) {
+                Ok(w) => w,
+                Err(asks) => return *asks,
+            },
+            _ => Writes::default(),
+        };
+        for k in &w.delete {
+            self.cold.remove(k);
+        }
         w.put.insert(stored_key(&id, index), text.clone());
         // who belongs to it, for `mine`, changed only where it changed
         let after = people(&held.access, &cr.whose);
@@ -1044,12 +1065,25 @@ impl Book {
         } else {
             self.cold.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
         };
-        let list: Vec<Value> = keys
+        let ids: Vec<Key> = keys.iter().filter_map(|k| hex32(k.strip_prefix(&prefix)?).ok()).filter(|id| self.index.contains_key(id)).collect();
+        // whether somebody said yes to coming in (invited.rs)
+        let yes = match self.said_yes(&ids) {
+            Ok(y) => y,
+            Err(ask) => {
+                self.listed = Some((prefix, keys));
+                return Ok(*ask);
+            }
+        };
+        let list: Vec<Value> = ids
             .iter()
-            .filter_map(|k| hex32(k.strip_prefix(&prefix)?).ok())
-            .filter_map(|id| {
-                let ix = self.index.get(&id)?;
-                Some(json!({ "record": hex::encode(id), "whose": hex::encode(ix.whose), "kind": kind_name(ix.kind) }))
+            .zip(yes)
+            .filter_map(|(id, yes)| {
+                let ix = self.index.get(id)?;
+                let mut v = json!({ "record": hex::encode(id), "whose": hex::encode(ix.whose), "kind": kind_name(ix.kind) });
+                if yes {
+                    v["accepted"] = json!(true);
+                }
+                Some(v)
             })
             .collect();
         Ok(Reply::json(json!(list)))
@@ -1067,7 +1101,7 @@ impl Book {
                 book.pages.insert(k, v);
                 continue;
             }
-            if k.starts_with(SNAPSHOT) || k.starts_with(MARK) {
+            if [SNAPSHOT, MARK, crate::invited::STORED, crate::invited::MARK, crate::invited::YES].iter().any(|p| k.starts_with(p)) {
                 book.cold.insert(k, v);
                 continue;
             }

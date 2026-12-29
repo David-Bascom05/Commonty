@@ -19,11 +19,16 @@ If your provider's server is not found, look up its name for IMAP and type it in
 On a computer, Mail also reads `.mbox` files, and the `.zip` that Google Takeout makes.
 
 1. In "Mail settings", beside **Files**, click **Choose files**.
-2. Choose one or more files.
+2. Choose one or more files. If Google Takeout gave you several, choose them all at once.
 
 ## While it runs
 
-You can go on using Commonty. Keep it open and unlocked until it says "Done". **Stop** ends it, and what has come in stays. Start it again the same way and only the missing mail is added. The password is not saved, so you type it again.
+You can go on using Commonty until it says "Done". **Stop** ends it, and what has come in stays. Start it again the same way and only the missing mail is added.
+
+If you lock or close Commonty before that:
+
+- Files go on by themselves after you unlock. Leave them where they are.
+- Another mailbox has to be connected again, because the password is not saved.
 
 ## What you get
 

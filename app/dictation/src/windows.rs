@@ -5,14 +5,14 @@
 //! `SendInput`; where Windows takes none of it (a window that runs as administrator)
 //! it says so, and where an app drops the events the clipboard and Ctrl+V are used.
 use super::command::{self, Commands, There};
-use super::host::{Hosted, Platform, Typist};
+use super::host::{Asked, Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing;
-use commonty_voice_typewin::{active_app, go_to, keys_held, select_back, selected, takes_text, to_the_end, window, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
+use commonty_voice_typewin::{active_app, go_to, keys_held, select_back, secret, selected, takes_text, to_the_end, window, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
 struct Win<'a>(&'a Sitting);
@@ -61,6 +61,10 @@ impl Platform for Win<'_> {
 
     fn keys_held(&mut self) -> bool {
         keys_held()
+    }
+
+    fn secret(&mut self) -> Option<Asked> {
+        Some(Box::new(secret()))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -123,14 +127,11 @@ pub(crate) fn run(sitting: &Sitting) {
             if which == 1 {
                 return commands.edge(sitting, &id, &mut platform, there, edge);
             }
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));
             std::thread::sleep(Duration::from_secs(5));
         }
-    }
-    if let Some(rec) = device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten() {
-        rec.cancel();
     }
 }

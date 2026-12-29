@@ -112,7 +112,7 @@ pub(super) fn make(d: &mut Doc, block: &str, t: &Value, to: &dyn Fn(&str) -> Opt
     d.set_block_type(block, "table").map_err(err)?;
     d.splice(block, 0, 0, NOTE).map_err(err)?;
     // (what is written at a mark's start is in it for some)
-    for k in MARKS.iter().chain(VALUED).chain(&[links::LINK]) { d.mark(block, 0, utf16(NOTE), k, &Value::Null).map_err(err)?; }
+    for k in MARKS.iter().chain(VALUED).chain(&[links::LINK, links::LINE]) { d.mark(block, 0, utf16(NOTE), k, &Value::Null).map_err(err)?; }
     for k in ["header", "side"] { if t[k] == true { d.set_block_prop(block, k, &json!(true)).map_err(err)?; } }
     let cols = (0..n).map(|_| d.add_block(Some(block), usize::MAX, "col").map_err(err)).collect::<Result<Vec<_>, _>>()?;
     for r in rows {
@@ -136,7 +136,12 @@ fn write(d: &mut Doc, id: &str, from: &Value, to: &dyn Fn(&str) -> Option<String
         let end = at + utf16(s["text"].as_str().unwrap_or_default());
         for m in s["marks"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) { d.mark(id, at, end, m, &json!(true)).map_err(err)?; }
         for k in VALUED { if !s[*k].is_null() { d.mark(id, at, end, k, &s[*k]).map_err(err)?; } }
-        if let Some(p) = s["page"].as_str() { d.mark(id, at, end, links::LINK, &json!(to(p).unwrap_or_else(|| p.to_string()))).map_err(err)?; }
+        if let Some(p) = s["page"].as_str() {
+            let there = to(p);
+            // (the lines of a page's copy have names of their own)
+            if let (None, Some(l)) = (&there, s["line"].as_str().filter(|l| links::a_line(l))) { d.mark(id, at, end, links::LINE, &json!(l)).map_err(err)?; }
+            d.mark(id, at, end, links::LINK, &json!(there.unwrap_or_else(|| p.to_string()))).map_err(err)?;
+        }
         at = end;
     }
     Ok(())

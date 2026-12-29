@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { learning } from "./learn.js";
 import { rewritePage } from "./rewrite.js";
 
 const ask = (action) => invoke("dictation", { action });
@@ -259,13 +260,42 @@ function modelsCard() {
   return card;
 }
 
+// the dictations being put right, each by its id: a list loaded again keeps their rows, with what is typed there
+const righting = new Map();
+
 function historyRow(r) {
-  const row = el("div", { className: "dic-row" },
-    el("div", { className: "dic-text" }, el("span", { className: "dic-say", text: r.text }),
-      el("span", { className: "dic-meta", text: [when(r.at), r.app, r.lang].filter(Boolean).join(" · ") })),
+  const say = el("span", { className: "dic-say", text: r.text });
+  const words = el("div", { className: "dic-text" }, say,
+    el("span", { className: "dic-meta", text: [when(r.at), r.app, r.lang].filter(Boolean).join(" · ") }));
+  const correct = () => {
+    const text = el("textarea", { className: "dic-edit dic-right", value: r.text, ariaLabel: "Text", spellcheck: true }); // its spelling is checked: c-field's is not
+    const close = () => { righting.delete(r.id); form.replaceWith(say); pen.disabled = false; };
+    const save = el("c-button", { label: "Save", size: "small", onclick: async () => {
+      if (text.value.trim() === r.text.trim()) return close();
+      save.disabled = true;
+      try {
+        const now = await ask({ do: "correct", id: r.id, text: text.value });
+        say.textContent = r.text = now.record.text;
+        close();
+        const lines = now.ask.map((p) => learning(r.id, p, () => { if (!words.querySelector(".dic-learn")) righting.delete(r.id); }));
+        words.append(...lines);
+        if (lines.length) righting.set(r.id, row);
+      } catch (e) { fail(e); }
+      save.disabled = false;
+    } });
+    const form = el("div", { className: "dic-righting" }, text,
+      el("div", { className: "dic-tools" }, save, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: close })));
+    for (const l of words.querySelectorAll(".dic-learn")) l.remove();
+    say.replaceWith(form);
+    pen.disabled = true;
+    righting.set(r.id, row);
+    text.focus();
+  };
+  const pen = el("c-iconbutton", { icon: "pen", label: "Correct", size: "small", onclick: correct });
+  const row = el("div", { className: "dic-row" }, words, pen,
     el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copy(r.text) }),
     el("c-iconbutton", { icon: "note", label: "Save as a note", size: "small", onclick: () => saveNote(r) }),
-    el("c-iconbutton", { icon: "trash", label: "Delete", size: "small", onclick: async () => { try { await ask({ do: "deleteHistory", id: r.id }); row.remove(); } catch (e) { fail(e); } } }));
+    el("c-iconbutton", { icon: "trash", label: "Delete", size: "small", onclick: async () => { try { await ask({ do: "deleteHistory", id: r.id }); righting.delete(r.id); row.remove(); } catch (e) { fail(e); } } }));
   return row;
 }
 
@@ -284,6 +314,7 @@ export const dictation = {
   settings: "dictationSettings",
   search: false,
   render() {
+    righting.clear();
     const list = el("div", { className: "dic-list" });
     let asked = 0;
     const query = el("c-search", { label: "Search what you said", wait: 120, oninput: () => load() });
@@ -293,7 +324,9 @@ export const dictation = {
         const { records } = await ask({ do: "history", query: query.value.trim() });
         // an earlier question's answer that came late is not this one's
         if (mine !== asked) return;
-        list.replaceChildren(...(records.length ? records.map(historyRow) : [nothing(query.value ? "Nothing found" : "What you dictate shows up here")]));
+        const at = document.activeElement;
+        list.replaceChildren(...(records.length ? records.map((r) => righting.get(r.id) ?? historyRow(r)) : [nothing(query.value ? "Nothing found" : "What you dictate shows up here")]));
+        if (list.contains(at)) at.focus();
       } catch (e) { fail(e); }
     };
     const recorder = el("div", {});

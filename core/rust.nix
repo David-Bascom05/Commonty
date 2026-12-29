@@ -46,14 +46,29 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # the ggml engine's C and C++, as core/ai/engine/build.rs builds it, once: the
+  # crate itself is built several times over (as shipped, for its own tests, for
+  # the tests of what stands on it), and each took these ten minutes again
+  engine = pkgs.stdenv.mkDerivation {
+    name = "commonty-ai-engine-native";
+    src = lib.fileset.toSource {
+      root = ./ai/engine;
+      fileset = lib.fileset.unions [
+        ./ai/engine/native
+        ./ai/engine/vendor
+      ];
+    };
+    nativeBuildInputs = [ pkgs.cmake ];
+    dontUseCmakeConfigure = true;
+    buildPhase = ''
+      cmake -S native -B out -DCMAKE_BUILD_TYPE=Release -DCOMMONTY_VULKAN=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      cmake --build out --config Release --target commonty_engine -j "$NIX_BUILD_CORES"
+    '';
+    installPhase = "find out -name '*.a' -exec install -Dm644 -t $out {} +";
+  };
   # what a member's build needs beside its source: crate name -> attributes
   needs = {
-    # the ggml engine builds its vendored source with CMake, which configures
-    # nothing by itself (core/ai/engine/build.rs)
-    commonty-ai-engine = {
-      nativeBuildInputs = [ pkgs.cmake ];
-      dontUseCmakeConfigure = true;
-    };
+    commonty-ai-engine.COMMONTY_ENGINE_BUILT = "${engine}";
     # the app's version, and the fleet it is built for
     commonty-app-device = {
       src = lib.fileset.toSource {

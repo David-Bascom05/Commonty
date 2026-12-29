@@ -271,7 +271,7 @@ export function rulesPage(host, repo) {
   const show = (sets, note) => {
     const open = (set) => body.replaceChildren(editor(host, repo, set, sets.map((s) => s.name), (said) => load(said)));
     body.replaceChildren(
-      el("div", { className: "rule-bar" }, el("span", { className: "saved", role: "status", text: note }),
+      el("div", { className: "rule-bar" }, el("h1", { text: "Branch and tag rules" }), el("span", { className: "saved", role: "status", text: note }),
         el("c-button", { label: "New rule", onclick: () => open(null) })),
       el("div", { className: "card" }, sets.length ? sets.map((s) => el("div", { className: "setting" },
         el("h3", { text: s.name }),
