@@ -210,8 +210,7 @@ export const fileChip = (f, off) => el("span", { className: "ai-file" }, icon("f
 export const looks = (pin) => Boolean(pin?.provider && pin.provider !== CHATGPT);
 // A picture as it goes: drawn anew, so that where and with what it was taken stays here, and no larger than is looked at
 export async function pictureOf(f) {
-  const i = new Image();
-  i.src = `data:${f.type};base64,${await dataOf(f)}`;
+  const i = el("img", { src: `data:${f.type};base64,${await dataOf(f)}` });
   try { await i.decode(); } catch { throw new Error(`${f.name} can't be opened`); }
   const by = Math.min(1, 2048 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(i.naturalWidth * by));
