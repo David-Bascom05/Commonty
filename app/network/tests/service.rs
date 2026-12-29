@@ -78,9 +78,31 @@ fn within(dir: &Path, own: &Path) {
     std::fs::rename(own.join("mine"), own.join("mine2")).unwrap();
     std::fs::remove_file(own.join("mine2")).unwrap();
     assert!(std::fs::read("/etc/hosts").is_ok());
+    // a program that would act for it, as the person's systemd: files' limits
+    // alone let it through
+    let asks = |at: &Path| {
+        let mut s = std::os::unix::net::UnixStream::connect(at)?;
+        let mut said = String::new();
+        s.read_to_string(&mut said).map(|_| said)
+    };
+    let beside = dir.join("other.sock");
+    assert_eq!(asks(&beside).unwrap(), "secret");
+    limits::no_way_to_others().unwrap();
+    let refused = |r: std::io::Result<()>| r.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    use std::os::unix::net::{UnixDatagram, UnixStream};
+    assert!(refused(asks(&beside).map(drop)));
+    assert!(UnixStream::pair().is_ok() && refused(UnixDatagram::pair().map(drop)) && refused(UnixDatagram::unbound().map(drop)));
+    // SAFETY: refused before it looks at its arguments; were it not, they are none
+    let asked = |n: libc::c_long| refused(if unsafe { libc::syscall(n, 0, 0, 0, 0, 0) } < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    for n in [libc::SYS_io_uring_setup, libc::SYS_io_uring_enter, libc::SYS_io_uring_register, libc::SYS_keyctl, libc::SYS_add_key, libc::SYS_request_key] {
+        assert!(asked(n), "{n}");
+    }
+    let internet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::net::TcpStream::connect(internet.local_addr().unwrap()).unwrap();
+    assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_ok());
     // a thread begun after is no freer
     let f = app.join("account");
-    assert!(std::thread::spawn(move || std::fs::read(f).is_err()).join().unwrap());
+    assert!(std::thread::spawn(move || std::fs::read(f).is_err() && UnixStream::connect(beside).is_err()).join().unwrap());
     println!("\nheld");
 }
 
@@ -117,6 +139,12 @@ fn it_reaches_no_file_of_the_apps_and_starts_no_program() {
     for f in ["keys/device-key.tpm", "network-records.json", "account"] {
         std::fs::write(app.join(f), b"secret").unwrap();
     }
+    let other = std::os::unix::net::UnixListener::bind(dir.path().join("other.sock")).unwrap();
+    std::thread::spawn(move || {
+        for s in other.incoming() {
+            s.unwrap().write_all(b"secret").unwrap();
+        }
+    });
     let out = started("limits", dir.path()).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("\nheld"), "{out:?}");
     assert_eq!(std::fs::read(app.join("account")).unwrap(), b"secret");
@@ -194,6 +222,19 @@ async fn its_own_code_opens_nothing_of_the_apps_where_the_kernel_would_let_it() 
     for other in [app.clone(), own.path().join("..").join("app"), dir.path().join("app.network/../app.network")] {
         assert!(Own::open(&other).is_err(), "{other:?}");
     }
+    // files come and go while it looks
+    let (f, stop) = (own.path().join("tmp/passing"), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let s2 = stop.clone();
+    let passing = std::thread::spawn(move || {
+        while !s2.load(std::sync::atomic::Ordering::SeqCst) {
+            std::fs::write(&f, b"x").unwrap();
+            std::fs::remove_file(&f).unwrap();
+        }
+    });
+    let opened = (0..3000).map(|_| Own::open(own.path()).map(drop)).find(|r| r.is_err());
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    passing.join().unwrap();
+    assert!(opened.is_none(), "{opened:?}");
     for name in ["../app/network.json", "a/b", "..", ".", "", "/etc/passwd"] {
         assert!(own.file(name).is_err(), "{name}");
     }

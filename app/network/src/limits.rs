@@ -4,6 +4,9 @@
 //! person's files and other programs' memory are out of its reach, though it
 //! runs as the same user. It cannot be undone, and a kernel without it runs no
 //! service
+mod calls;
+
+pub use calls::no_way_to_others;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -25,7 +28,9 @@ const VERSION: libc::c_ulong = 1;
 const PATH_BENEATH: libc::c_int = 1;
 
 /// read alone, where they are: libraries, names of hosts, interfaces
-const SYSTEM: &[&str] = &["/usr", "/lib", "/lib64", "/etc", "/nix/store", "/sys", "/proc", "/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf", "/run/nscd", "/dev/null", "/dev/urandom", "/dev/random"];
+const SYSTEM: &[&str] = &["/usr", "/lib", "/lib64", "/etc", "/nix/store", "/sys", "/proc", "/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf", USERS, "/dev/null", "/dev/urandom", "/dev/random"];
+/// where systemd says of each user whether they are signed in
+const USERS: &str = "/run/systemd/users";
 /// opened to be used: the networks' interfaces, and the TPM
 const DEVICES: &[&str] = &["/dev/net/tun", "/dev/tpmrm0"];
 
@@ -49,7 +54,7 @@ fn made(r: libc::c_long) -> io::Result<libc::c_long> {
 /// Whether this kernel has them
 pub fn offered() -> bool {
     // SAFETY: asks for the version alone, with no attributes
-    unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<Ruleset>(), 0usize, VERSION) > 0 }
+    calls::offered() && unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<Ruleset>(), 0usize, VERSION) > 0 }
 }
 
 /// A program so started gets its standard input and output and nothing else
@@ -95,6 +100,19 @@ pub fn only(own: &[&Path]) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the person signed out of the computer. Their systemd ends the
+/// service then, but not where it is told to linger after a sign-out. Not
+/// known is no: nothing of this is there without systemd
+pub fn signed_out() -> bool {
+    // SAFETY: asks for this process's user, no pointers
+    let me = unsafe { libc::geteuid() };
+    std::fs::read_to_string(Path::new(USERS).join(me.to_string())).is_ok_and(|s| gone(&s))
+}
+
+fn gone(says: &str) -> bool {
+    says.lines().any(|l| matches!(l, "STATE=lingering" | "STATE=closing"))
+}
+
 // one the system does not have needs no rule
 fn there(r: io::Result<()>) -> io::Result<()> {
     match r {
@@ -117,4 +135,16 @@ fn allow(set: &OwnedFd, path: &Path, rights: u64) -> io::Result<()> {
     // SAFETY: `rule` is what this kind of rule is, and outlives the call
     made(unsafe { libc::syscall(libc::SYS_landlock_add_rule, set.as_raw_fd(), PATH_BENEATH, &rule, 0) })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_user_with_no_session_left_is_signed_out() {
+        for (says, out) in [("NAME=ann\nSTATE=lingering\nSTOPPING=no\n", true), ("STATE=closing\n", true), ("STATE=active\n", false), ("STATE=online\n", false), ("STATE=opening\n", false), ("", false)] {
+            assert_eq!(gone(says), out, "{says}");
+        }
+    }
 }

@@ -19,6 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
+// how often it looks whether the person signed out
+const LOOKS: Duration = Duration::from_secs(10);
+
 /// Where the network key is
 pub enum KeyAt {
     /// sealed in its folder, for this device alone
@@ -34,6 +37,7 @@ pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
     let door = Listener::bind(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     let beside = socket.parent().ok_or("no folder")?;
     limits::only(&[folder, beside]).map_err(|e| format!("this system cannot keep it from the app's data: {e}"))?;
+    limits::no_way_to_others().map_err(|e| format!("this system cannot keep it from other programs: {e}"))?;
     begin(folder, door, key)
 }
 
@@ -71,6 +75,16 @@ fn begin(folder: &Path, door: Listener, key: KeyAt) -> Result<Ended, String> {
         }
     }
     Ok(ended)
+}
+
+async fn signed_out() {
+    loop {
+        tokio::time::sleep(LOOKS).await;
+        #[cfg(target_os = "linux")]
+        if limits::signed_out() {
+            return;
+        }
+    }
 }
 
 fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
@@ -130,6 +144,8 @@ fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 e
             }
+            // its key stays where hardware keeps it, for the next sign-in
+            _ = signed_out() => Ended::Unknown,
         }
     });
     joins.leave();

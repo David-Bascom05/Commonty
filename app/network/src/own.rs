@@ -76,10 +76,16 @@ fn within(folder: &Path, deep: usize) -> io::Result<()> {
     for f in std::fs::read_dir(folder)? {
         let f = f?;
         // the entry's own kind: a link to a folder is no folder
-        if f.file_type()?.is_dir() && deep == 0 {
-            within(&f.path(), 1)?;
-        } else {
-            whole(&f.path())?;
+        let r = match f.file_type() {
+            Ok(k) if k.is_dir() && deep == 0 => within(&f.path(), 1),
+            Ok(_) => whole(&f.path()),
+            Err(e) => Err(e),
+        };
+        match r {
+            // written whole and renamed since the folder was read: what is
+            // opened later is looked at then
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            r => r?,
         }
     }
     Ok(())
