@@ -5543,5 +5543,5 @@ fn a_note_a_box_has_outlasts_a_folder_put_back_and_syncs_broken_off() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{} {:#?}", wrong.len(), &wrong);
+    assert!(wrong.is_empty(), "{} {:#?}", wrong.len(), wrong);
 }
