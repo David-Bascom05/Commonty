@@ -35,7 +35,8 @@
     "rev": 1, "series": "9", "memory": 128, "disk": 300, "port": 6379, "opens": 6379, "web": false, "user": "default",
     "containers": [
       { "name": "main", "image": "sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d", "from": ["ghcr.io/valkey-io/valkey", "docker.io/valkey/valkey"], "tag": "9",
-        "keeps": { "data": "/data" }, "env": { "VALKEY_EXTRA_FLAGS": "--appendonly yes --requirepass @password" },
+        "keeps": { "data": "/data" }, "env": {},
+        "conf": ["dir /data", "appendonly yes", "requirepass @password"], "command": ["valkey-server", "/etc/commonty.conf"],
         "up": ["valkey-cli", "ping"] }
     ] },
   { "id": "node-red", "name": "Node-RED", "for": "Automations, drawn as a flow", "licence": "Apache-2.0", "source": "https://github.com/node-red/node-red/blob/master/LICENSE",

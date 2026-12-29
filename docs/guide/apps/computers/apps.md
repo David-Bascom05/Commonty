@@ -15,7 +15,9 @@ Many apps ask for a name and a password when you first open them. That is an acc
 
 ## Updates
 
-Commonty updates an app within its version by itself, once a day while Commonty is open and unlocked. If the new version does not start, the one before comes back with its data, and the page says so.
+Commonty updates an app within its version by itself, once a day while Commonty is open and unlocked. If the new version does not start, the one before comes back with its data, and the page says so. An update cut off half way, as by a power cut, leaves the app off until Commonty next looks at it. To have it back at once, click **Start**.
+
+An update needs room for a copy of the app's data while it runs.
 
 ## Your data
 
@@ -27,6 +29,8 @@ To remove an app, choose **Remove** in its menu. Its data stays unless you switc
 
 - **Install** is off: the line below the app says what the computer lacks, such as room on its disk.
 - It did not start: the line says why. Click **Try again**.
+
+- "Its data here is of a newer version": another of your devices has a newer Commonty. Update Commonty on this one.
 
 ## Related
 

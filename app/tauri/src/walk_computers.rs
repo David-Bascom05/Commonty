@@ -68,7 +68,7 @@ static APPS: Mutex<std::collections::BTreeMap<String, (&'static str, u32, &'stat
 fn apps_said(w: &std::collections::BTreeMap<String, (&'static str, u32, &'static str)>) -> String {
     let all = commonty_app_computers::apps::recipes().unwrap_or_default();
     let of = |app: &str| all.iter().find(|r| r.id == app).map_or(("1", 1), |r| (r.series.as_str(), r.opens));
-    w.iter().fold("room 4096 3000 6000 20000 debian\n".to_string(), |s, (app, (state, rev, why))| s + &format!("{app} {state} {rev} {} {} {why}\n", of(app).0, of(app).1))
+    w.iter().fold("room 4096 3000 6000 20000 debian\n".to_string(), |s, (app, (state, rev, why))| s + &format!("{app} {state} {rev} {} {} {} {why}\n", of(app).0, of(app).1, u8::from(why.starts_with("the update"))))
 }
 
 /// The app's own daily look at a computer with an old PostgreSQL, a FreshRSS

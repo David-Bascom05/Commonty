@@ -14,6 +14,7 @@ crate: pub mod saves
 crate::apps: #[derive(Deserialize)] pub struct Container
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub as_owner: bool
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub command: Vec<String>
+crate::apps: #[derive(Deserialize)] pub struct Container :: pub conf: Vec<String>
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub env: BTreeMap<String, String>
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub from: Vec<String>
 crate::apps: #[derive(Deserialize)] pub struct Container :: pub image: String

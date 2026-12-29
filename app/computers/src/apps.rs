@@ -66,6 +66,10 @@ pub struct Container {
     /// settings; `@password` and `@key` are made on the computer, the same
     /// in all of one app's
     pub env: BTreeMap<String, String>,
+    /// the lines of a settings file it finds at `/etc/commonty.conf`, for what
+    /// a program would otherwise be told on its command line
+    #[serde(default)]
+    pub conf: Vec<String>,
     /// as the computer's owner themselves, with no other right: root inside is
     /// the owner outside, and nothing else is given. Not Podman's `keep-id`,
     /// which wants the folder of all images open to everyone
@@ -91,7 +95,7 @@ impl Recipe {
     /// Nothing in it can mean more to a shell or a unit than its own words
     pub fn check(&self) -> Result<(), String> {
         let no = |what: &str| Err(format!("{}: {what}", self.id));
-        if !plain(&self.id, "-") || !plain(&self.series, ".") || self.rev == 0 || self.opens < 1024 || self.port == 0 {
+        if !plain(&self.id, "-") || !plain(&self.series, ".") || !plain(&self.name, " -.") || self.rev == 0 || self.opens < 1024 || self.port == 0 {
             return no("its numbers");
         }
         if self.containers.is_empty() || self.containers.last().is_some_and(|c| c.name != "main") {
@@ -112,6 +116,9 @@ impl Recipe {
             if !c.env.iter().all(|(k, v)| plain(k, "_") && (made(v) || plain(v, "-._/:, '$[]();") && !v.contains("$("))) {
                 return no("a setting");
             }
+            if !c.conf.iter().all(|l| made(l) || plain(l, "-._/ ")) {
+                return no("a settings file");
+            }
             // only where the owner's own user writes
             if !c.writes.iter().all(|(at, lines)| {
                 let into = at.split_once('/').is_some_and(|(k, f)| c.keeps.contains_key(k) && plain(f, "-.") && !f.starts_with('.'));
@@ -127,7 +134,7 @@ impl Recipe {
     }
 
     fn password(&self) -> bool {
-        self.containers.iter().any(|c| c.env.values().any(|v| v.ends_with("@password")))
+        self.containers.iter().any(|c| c.env.values().chain(&c.conf).any(|v| v.ends_with("@password")))
     }
 
     fn local(&self, c: &Container) -> String {
@@ -161,6 +168,9 @@ impl Recipe {
         for (k, at) in &c.keeps {
             u += &format!("Volume=%h/apps/{id}/{k}:{at}:Z\n");
         }
+        if !c.conf.is_empty() {
+            u += &format!("Volume=%h/.config/commonty-apps/{id}/conf-{}:/etc/commonty.conf:ro,Z\n", c.name);
+        }
         for (k, v) in c.env.iter().filter(|(_, v)| !made(v)) {
             u += &format!("Environment=\"{k}={v}\"\n");
         }
@@ -173,8 +183,11 @@ impl Recipe {
         // after a cut of the power all are still in the store, and the first is
         // not replaced while another names it
         let clear = if n == 0 && self.containers.len() > 1 { format!("ExecStartPre=-/usr/bin/podman rm -f -i --depend {}\n", named(c)) } else { String::new() };
+        // on data that is not settled only the job that settles it starts it
+        // (apps.sh), never the computer coming on
+        let settled = format!("ExecCondition=/bin/sh -c '[ -e %t/commonty-apps-{id} ] || [ -e %h/.config/commonty-apps/{id}/is -a ! -e %h/apps/.{id}.before ]'\n");
         // with its image gone it waits for the app instead of failing for ever
-        u + &format!("[Service]\nExecCondition=/usr/bin/podman image exists {}\n", self.local(c)) + &clear + "Environment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
+        u + &format!("[Service]\nExecCondition=/usr/bin/podman image exists {}\n", self.local(c)) + &settled + &clear + "Environment=CONTAINERS_STORAGE_CONF=%h/.config/commonty-apps/storage.conf\nRestart=always\nRestartSec=5\nTimeoutStartSec=300\n[Install]\nWantedBy=default.target\n"
     }
 
     // what apps.sh reads of it
@@ -182,11 +195,12 @@ impl Recipe {
         let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
         let lines = |f: &dyn Fn(&Container) -> Vec<String>| quoted(&self.containers.iter().flat_map(f).collect::<Vec<_>>().join("\n"));
         let units: Vec<String> = (0..self.containers.len()).map(|n| format!("### commonty-{}-{}.container\n{}", self.id, self.containers[n].name, self.unit(n))).collect();
-        format!("rev={} series={} opens={}\nimages={}\nenvs={}\nkeeps={}\nfiles={}\nups={}\nunits={}\n", self.rev, self.series, self.opens,
+        format!("rev={} series={} opens={}\nimages={}\nenvs={}\nkeeps={}\nfiles={}\nconfs={}\nups={}\nunits={}\n", self.rev, self.series, self.opens,
             lines(&|c| vec![format!("{} {} {}", self.local(c), c.image, c.from.join(" "))]),
             lines(&|c| c.env.iter().filter(|(_, v)| made(v)).map(|(k, v)| format!("{} {k} {v}", c.name)).collect()),
             lines(&|c| c.keeps.keys().cloned().collect()),
             lines(&|c| c.writes.iter().map(|(at, l)| format!("### {at}\n{}", l.join("\n"))).collect()),
+            lines(&|c| if c.conf.is_empty() { vec![] } else { vec![format!("### {}\n{}", c.name, c.conf.join("\n"))] }),
             lines(&|c| vec![format!("{}\t{}", c.name, c.up.join(" "))]),
             quoted(units.join("").trim_end()))
     }
@@ -211,19 +225,22 @@ struct Is<'a> {
     rev: u32,
     series: &'a str,
     port: u16,
+    /// the version that last did not start on it
+    tried: u32,
     why: String,
 }
 
 // a line of its answer, read as from a stranger
 fn is(line: &str) -> Option<Is<'_>> {
-    let mut w = line.splitn(6, ' ');
+    let mut w = line.splitn(7, ' ');
     let (app, state) = (w.next()?, w.next()?);
-    if !["installing", "updating", "removing", "running", "starting", "down", "stopped", "gone", "failed"].contains(&state) {
+    if !["installing", "updating", "removing", "running", "starting", "down", "stopped", "gone", "failed", "cut"].contains(&state) {
         return None;
     }
     let (rev, series, port) = (w.next()?.parse().ok()?, w.next()?, w.next()?.parse().ok()?);
+    let tried = w.next()?.parse().ok()?;
     let why = w.next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect::<String>();
-    Some(Is { app, state, rev, series, port, why: why.trim().into() })
+    Some(Is { app, state, rev, series, port, tried, why: why.trim().into() })
 }
 
 /// Whether what this app has may take the place of what is there: never an
@@ -262,9 +279,11 @@ pub fn shown(said: &str) -> Result<Value, String> {
             "user": r.user, "password": r.password() });
         match here.iter().find(|i| i.app == r.id) {
             Some(i) => {
-                v["state"] = json!(i.state);
+                // Start puts the version before back, and starts it
+                let (state, why) = if i.state == "cut" { ("down", "Its update was cut off, and the version before is still there") } else { (i.state, i.why.as_str()) };
+                v["state"] = json!(state);
                 v["port"] = json!(i.port);
-                v["why"] = json!(i.why);
+                v["why"] = json!(why);
             }
             None => v["not"] = json!(no_room(r, memory, left, disk)),
         }
@@ -279,10 +298,15 @@ pub fn due(said: &str) -> Vec<(String, &'static str)> {
     said.lines().skip(1).filter_map(is).filter_map(|i| {
         let r = all.iter().find(|r| r.id == i.app)?;
         match i.state {
+            // cut off half way: what it was is put back, then tried again
+            "cut" if follows(r, &i) && r.rev > i.rev.max(i.tried) => Some((i.app.to_string(), "update")),
+            "cut" => Some((i.app.to_string(), "start")),
+            // a version that did not start is not tried again by itself, a
+            // later one is
+            _ if !follows(r, &i) || r.rev <= i.tried => None,
             // a Reset took its images and Podman; tried each day until it is back
-            "gone" if follows(r, &i) => Some((i.app.to_string(), "install")),
-            // one that failed is not tried again by itself with the same recipe
-            "running" | "down" if i.why.is_empty() && follows(r, &i) && r.rev > i.rev => Some((i.app.to_string(), "update")),
+            "gone" => Some((i.app.to_string(), "install")),
+            "running" | "down" if r.rev > i.rev => Some((i.app.to_string(), "update")),
             _ => None,
         }
     }).collect()
@@ -334,6 +358,10 @@ fn password(said: &str) -> Result<String, String> {
     if p.len() == 32 && p.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(p.into()) } else { Err("it has no password".into()) }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "apps_tests.rs"]
+mod cut;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +402,11 @@ mod tests {
         for (at, line) in [("data/../a", "x"), ("data/.profile", "x"), ("a.js", "x"), ("other/a.js", "x"), ("data/a.js", "### b"), ("data/a.js", "a\nb"), ("data/a.js", "")] {
             bad(&writes(at, line));
         }
+        for name in ["", "a\nb", "a%h", "a\\", "$(id)"] {
+            bad(&|r| r.name = name.into());
+        }
+        bad(&|r| r.containers[0].conf = vec!["a\nb".into()]);
+        bad(&|r| r.containers[0].conf = vec!["### b".into()]);
         bad(&|r| r.id = "../x".into());
         assert!(doing("install", "$(id)").is_err());
     }
@@ -394,13 +427,17 @@ mod tests {
             // several come back after a cut of the power
             assert_eq!(units[0].contains("ExecStartPre=-/usr/bin/podman rm -f -i --depend "), units.len() > 1);
             // nothing of its owner's but its own folders
-            assert!(all.lines().filter(|l| l.starts_with("Volume=")).all(|l| l.starts_with(&format!("Volume=%h/apps/{}/", r.id))));
+            assert!(all.lines().filter(|l| l.starts_with("Volume=")).all(|l| l.starts_with(&format!("Volume=%h/apps/{}/", r.id)) || l.starts_with(&format!("Volume=%h/.config/commonty-apps/{}/conf-", r.id))));
+            // a word made here is on no command line, which every user can read
+            assert!(r.containers.iter().all(|c| !c.command.iter().any(|w| w.contains('@')) && !c.env.iter().any(|(k, v)| k.ends_with("FLAGS") && made(v))));
+            // its services are named by their beginning when it is cut off
+            assert!(recipes().unwrap().iter().all(|o| o.id == r.id || !o.id.starts_with(&format!("{}-", r.id))) && !r.id.starts_with("apps"));
         }
     }
 
     #[test]
     fn what_a_computer_says_of_them_is_read_as_a_strangers() {
-        let v = shown("room 8000 6000 9000 9000 ubuntu\npostgres running 1 18 5433 \nuptime-kuma failed 0 - 0 E: no \u{1b}[31mroom\nevil running 1 1 1 \npaperless-ngx owned 1 1 1\n").unwrap();
+        let v = shown("room 8000 6000 9000 9000 ubuntu\npostgres running 1 18 5433 0 \nuptime-kuma failed 0 - 0 0 E: no \u{1b}[31mroom\nevil running 1 1 1 0 \npaperless-ngx owned 1 1 1 0\n").unwrap();
         let of = |id: &str| v["apps"].as_array().unwrap().iter().find(|a| a["id"] == id).cloned().unwrap();
         assert_eq!((of("postgres")["state"].as_str(), of("postgres")["port"].as_u64()), (Some("running"), Some(5433)));
         assert_eq!(of("uptime-kuma")["why"], "E: no [31mroom");
@@ -410,6 +447,10 @@ mod tests {
             assert!(shown(said).is_err(), "{said}");
         }
         assert!(shown("room 8000 6000 9000 9000 nixos").unwrap()["not"].is_string());
+        // cut off half way: off, and Start is what the page offers
+        let v = shown("room 8000 6000 9000 9000 ubuntu\npostgres cut 1 18 5433 0\n").unwrap();
+        let a = &v["apps"][0];
+        assert!(a["state"] == "down" && a["why"].as_str().unwrap().contains("the version before is still there"), "{a}");
         // no room is said in numbers, before anything is fetched
         let v = shown("room 8000 6000 1000 9000 debian").unwrap();
         assert_eq!(v["apps"][0]["not"], "it needs 1.2 GB of the system's disk, and 1.0 GB are free");
@@ -421,7 +462,8 @@ mod tests {
     fn an_update_is_taken_forwards_and_within_its_series_alone() {
         let r = recipe("postgres").unwrap();
         let (rev, series) = (r.rev, &r.series);
-        let go = |state: &str, rev: u32, series: &str, why: &str| due(&format!("room 1 1 1 1 debian\npostgres {state} {rev} {series} 5432 {why}\n"));
+        let line = |state: &str, rev: u32, series: &str, tried: u32, why: &str| due(&format!("room 1 1 1 1 debian\npostgres {state} {rev} {series} 5432 {tried} {why}\n"));
+        let go = |state: &str, rev: u32, series: &str, why: &str| line(state, rev, series, 0, why);
         assert_eq!(go("gone", rev, series, ""), [("postgres".to_string(), "install")]);
         assert_eq!(go("gone", rev, series, "no network"), [("postgres".to_string(), "install")]);
         assert_eq!(go("running", rev, series, ""), []);
@@ -429,7 +471,13 @@ mod tests {
         assert_eq!(go("gone", rev + 1, series, ""), []);
         assert_eq!(go("running", rev - 1, series, ""), [("postgres".to_string(), "update")]);
         assert_eq!(go("running", rev - 1, "17", ""), [], "its files are another version's");
-        assert_eq!(go("running", rev - 1, series, "it did not start"), [], "not tried again and again");
+        assert_eq!(line("running", rev - 1, series, rev, "it did not start"), [], "not tried again and again");
+        assert_eq!(line("gone", rev, series, rev, "it did not start"), []);
+        assert_eq!(line("running", rev - 1, series, rev - 1, "it did not start"), [("postgres".to_string(), "update")], "a later one is");
+        assert_eq!(go("running", rev - 1, series, "no network"), [("postgres".to_string(), "update")]);
+        assert_eq!(go("cut", rev - 1, series, ""), [("postgres".to_string(), "update")]);
+        assert_eq!(go("cut", rev, series, ""), [("postgres".to_string(), "start")]);
+        assert_eq!(go("cut", rev + 1, "19", ""), [("postgres".to_string(), "start")], "what was there is put back whatever this app has");
         assert_eq!(go("stopped", rev - 1, series, ""), []);
     }
 
@@ -484,11 +532,34 @@ mod tests {
         assert_eq!(settled()["state"], "running");
         let first = password();
         assert_eq!((says("set a 42").as_str(), says("get a").as_str()), ("OK", "42"));
-        let update = |change: &dyn Fn(&mut Recipe)| {
+        let begin = |what: &str, change: &dyn Fn(&mut Recipe)| {
             let mut r = recipe("valkey").unwrap();
             change(&mut r);
-            login().said_up_to(MOST_SAID, &done("update", &r)).unwrap();
+            login().said_up_to(MOST_SAID, &done(what, &r)).unwrap();
+        };
+        let update = |change: &dyn Fn(&mut Recipe)| {
+            begin("update", change);
             settled()
+        };
+        // what kills the job once `when` is true there, by itself: a login is
+        // not held that long. Then whether it did
+        let kills = |when: &str| {
+            let watch = format!("rm -f /tmp/cut; n=0; until {when}; do n=\\$((n + 1)); if [ \\$n -gt 9000 ]; then echo late >/tmp/cut; exit; fi; sleep 0.05; done; systemctl --user kill -s KILL commonty-apps-valkey.service && echo killed >/tmp/cut");
+            login().said(&format!("rm -f /tmp/cut; systemd-run --user -q --collect --expand-environment=no sh -c \"{watch}\"")).unwrap();
+        };
+        let killed = || {
+            for _ in 0..200 {
+                let said = login().said("cat /tmp/cut 2>/dev/null; true").unwrap_or_default();
+                if !said.is_empty() {
+                    return said.trim() == "killed";
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            false
+        };
+        let broken = |rev: u32| move |r: &mut Recipe| {
+            r.rev = rev;
+            r.containers[0].command = vec!["false".into()];
         };
         let v = update(&|r| r.rev += 1);
         assert_eq!((&v["state"], &v["why"], says("get a").as_str()), (&json!("running"), &json!(""), "42"));
@@ -498,19 +569,48 @@ mod tests {
         });
         assert_eq!((&v["state"], says("get a").as_str()), (&json!("running"), "42"));
         assert!(v["why"].as_str().unwrap().contains("the version before is back"), "{v}");
+        // cut off while the copy is made, while the new one starts, and on the
+        // way back: it does not run, and is what it was once it is looked at
+        for when in ["[ -e ~/apps/.valkey.copying ]", "[ -e ~/apps/.valkey.before ]", "[ -e ~/.config/commonty-apps/valkey/tried ]"] {
+            login().said("rm -f ~/.config/commonty-apps/valkey/tried").unwrap();
+            kills(when);
+            begin("update", &broken(9));
+            assert!(killed(), "{when}");
+            std::thread::sleep(Duration::from_secs(5));
+            let v = settled();
+            eprintln!("{when}: {v}");
+            if v["state"] != "running" {
+                ask(json!({ "do": "appStart", "app": "valkey" }));
+            }
+            assert_eq!((&settled()["state"], says("get a").as_str()), (&json!("running"), "42"), "{when}");
+        }
         ask(json!({ "do": "appStop", "app": "valkey" }));
         assert_eq!(settled()["state"], "stopped");
         ask(json!({ "do": "appStart", "app": "valkey" }));
         assert_eq!(settled()["state"], "running");
         ask(json!({ "do": "appRemove", "app": "valkey", "wipe": false }));
         assert_eq!(settled()["state"], "none");
+        // a broken version over the data it left, and one that may not
+        begin("install", &broken(9));
+        let v = settled();
+        assert!(v["state"] == "failed" && v["why"].as_str().unwrap().contains("its data is as it was"), "{v}");
+        begin("install", &|r| r.series = "8".into());
+        assert!(settled()["why"].as_str().unwrap().contains("version 8 cannot read it"));
+        begin("install", &|r| r.rev += 1);
+        assert_eq!((&settled()["state"], says("get a").as_str()), (&json!("running"), "42"));
+        ask(json!({ "do": "appRemove", "app": "valkey", "wipe": false }));
+        assert_eq!(settled()["state"], "none");
         ask(json!({ "do": "appInstall", "app": "valkey" }));
+        assert!(settled()["why"].as_str().unwrap().contains("of a newer version than this Commonty has"));
+        begin("install", &|r| r.rev += 1);
         assert_eq!((&settled()["state"], says("get a").as_str(), password()), (&json!("running"), "42", first));
         // another app with the same image keeps it
         let shared = "export CONTAINERS_STORAGE_CONF=$HOME/.config/commonty-apps/storage.conf; I=$(podman images --format '{{.Repository}}:{{.Tag}}' | grep /valkey-main)";
         login().said(&format!("{shared}; podman tag \"$I\" localhost/commonty/another-valkey:1")).unwrap();
         ask(json!({ "do": "appRemove", "app": "valkey", "wipe": true }));
         assert_eq!(settled()["state"], "none");
+        // on no command line
+        assert_eq!(login().said("ps -eo args | grep -c [r]equirepass; true").unwrap().trim(), "0");
         assert_eq!(login().said("ls -A ~/apps ~/.config/commonty-apps | grep -c valkey; true").unwrap().trim(), "0");
         let left = login().said("export CONTAINERS_STORAGE_CONF=$HOME/.config/commonty-apps/storage.conf; podman images --format '{{.Repository}}' | grep valkey; podman rmi localhost/commonty/another-valkey:1 >/dev/null").unwrap();
         assert!(left.contains("another-valkey") && !left.contains("/valkey-main"), "{left}");

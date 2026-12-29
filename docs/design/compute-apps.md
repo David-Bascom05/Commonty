@@ -61,8 +61,8 @@ computer fetches each from its maker, unchanged.
 Nothing signs in to Commonty, to a registry or to the app's maker. Where an
 app has a first page that makes its owner, that page opens. Where it wants a
 password before it starts (the databases, WordPress's own database, Node-RED),
-the computer makes one, keeps it there readable by its owner alone, and the
-page has **Copy password**. The makers see a download from the box's address.
+the computer makes one, keeps it there readable by its owner alone and never
+on a command line, and the page has **Copy password**. The makers see a download from the box's address.
 What an app sends its maker by itself (a look for updates, usage counts) is
 switched off by the recipe where the app allows it, and named where not.
 
@@ -89,10 +89,40 @@ starts. Both have a switch in their own settings.
 2. The owner's app sees at its daily look that a computer has an older hash.
    It stops that app, copies its folder, starts the new image, and waits until
    it is up. If it is not, the copy and the old image are put back, and the
-   page says so. The copy goes once the new one is up.
+   page says so. The copy goes once the new one is up. A version that did not
+   start is not tried again by itself; a later one is.
 3. A new major version of a database is never taken by itself: its files do
    not carry over. It is to be offered, with a dump and a load (not built).
 4. **Remove** stops it and asks whether its data goes too.
+
+## Its data is never the only one there is
+
+A version that starts may change the data for good. So before any version
+starts on data that was there (an update, an install after a Reset, an install
+over data a removal kept) a whole copy of it is made, and one rule holds:
+**while `~/apps/.<app>.before` stands, the data is not settled.**
+
+- The copy gets that name only once it is whole and on the disk, together with
+  the units and numbers of what ran before (`before` in the app's folder of
+  `~/.config/commonty-apps`). It loses it in one step, when the new version is
+  up: from then on the data is the new version's.
+- Whatever is done to an app begins with putting such a copy back. That can be
+  cut off and done again: the copy keeps its name until it is the data.
+- While it stands nothing but the job may start the app, not even the computer
+  coming on (`ExecCondition` in its unit). Otherwise somebody could work for a
+  day in data that is then replaced. The app is off for so long; the next look,
+  or **Start**, brings the version before back.
+- What is replaced is moved aside first and deleted last.
+- The data keeps the version it is of, also after a removal. An older version,
+  or one of another series, is refused on it, in a plain sentence.
+- With no room for a copy nothing is begun, and the page says how much it
+  takes. Only the very version that wrote the data goes on without one.
+- A first start that had to begin twice is begun anew on empty folders: a
+  database cut off while it makes its files runs after that, and lets nobody in.
+
+`apps_tests.rs` runs the script against a pretend Podman and systemd, and kills
+the job or cuts the power at every one of its steps, before it and half way
+through it.
 
 Podman's own updates (`AutoUpdate=registry`) are not used: whoever holds a
 maker's registry account could then run a program on every computer the same
