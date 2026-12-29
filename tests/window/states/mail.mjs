@@ -24,8 +24,6 @@ const APP = `(() => {
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits && !window.__sends, waits: window.__waits, sends: window.__sends ?? null }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       attachPasted: a.do === "attachPasted" && [...a.files, ...a.pasted.map((f) => ({ name: f.name, mime: "image/png", size: f.base64.length, hash: "" }))],
-      // what another app gave, once
-      shared: a.do === "shared" && (([s]) => s ?? null)([window.__share, window.__share = null]),
       attachShared: a.do === "attachShared" && [...a.files, { id: "s1", name: "IMG_2041.jpg", mime: "image/jpeg", size: 4.1e6, hash: "" }],
       attach: a.do === "attach" && [...a.files, { id: "p" + a.files.length, name: a.photos ? "from the gallery.jpg" : "a file.pdf", mime: "image/jpeg", size: 3.2e6, hash: "" }],
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
@@ -137,6 +135,8 @@ const APP = `(() => {
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "opened_note") return pressed(args.done);
+    // what another app gave, once
+    if (name === "mail" && args.action.do === "shared") { const given = window.__share ?? null; window.__share = null; return Promise.resolve(given); }
     if (name === "mail") {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
@@ -207,7 +207,7 @@ await look({
         await seen("shared");
         await p.run(`import("./app.js").then((m) => m.refresh())`);
         await p.settled();
-        if (await p.run(`window.__mail.filter((a) => a.do === "attachShared").length`) !== 1) found.push("a share is taken twice");
+        if (await p.run(`window.__mail.filter((a) => a.do === "attachShared").length`) !== 1 || !await p.run(`document.querySelector("#compose-body").value.startsWith("Look at this")`)) found.push("a share is taken twice");
         // Attach asks where from
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Attach").querySelector("button").click()`);
         await has(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.includes("Photos"))`, "Attach on a phone does not offer the photos");

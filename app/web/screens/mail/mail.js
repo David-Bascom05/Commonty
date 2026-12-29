@@ -1880,7 +1880,7 @@ function writer(p, over, under = null) {
     const sign = () => {
       if (p.draft || stamp || mine.closed || !signature) return;
       // words another app gave stand above it
-      if (p.shared?.text && body.value === p.shared.text) body.value += `\n\n${signature}`;
+      if (p.shared?.text && body.value === p.shared.text) { body.value += `\n\n${signature}`; body.setSelectionRange(0, 0); }
       if (body.value) return;
       signed = body.value = `\n\n${signature}`;
       body.setSelectionRange(0, 0);
