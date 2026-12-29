@@ -121,9 +121,11 @@ mod tests {
             let l = look(&mut p, home["id"].as_str().unwrap());
             assert!(l["cover"]["file"].is_string(), "{l}");
             // and its first line, a picture, stands as it did
-            let l = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"].clone();
-            assert_eq!((&l[1]["type"], &l[1]["text"], &l[1]["language"]), (&json!("code"), &json!("let x = 1;"), &json!("rust")));
-            let b = l[0].clone();
+            let lines = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"].clone();
+            // (the older app typed in the code and wrote a line above it; the page made there has one too)
+            assert_eq!((lines.as_array().unwrap().len(), &lines[1]["text"]), (4, &json!("theirs")));
+            assert_eq!((&lines[2]["type"], &lines[2]["text"], &lines[2]["language"]), (&json!("code"), &json!("let x = 1; // old"), &json!("rust")));
+            let b = &lines[0];
             assert_eq!((&b["type"], &b["width"], &b["align"], &b["caption"], &b["alt"]), (&json!("file"), &json!(40), &json!("center"), &json!("The sea"), &json!("Waves")));
             assert_eq!((&l["cover"]["y"], &l["font"], &l["small"], &l["wide"], &l["lock"]), (&json!(30), &json!("serif"), &json!(true), &json!(true), &json!(true)));
         }
