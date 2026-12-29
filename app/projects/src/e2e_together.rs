@@ -122,7 +122,7 @@ fn people(role: &str) -> People {
     let family = id(org(&ann, json!({ "do": "found", "name": "family", "kind": "family" })));
     if !role.is_empty() {
         org(&ann, json!({ "do": "add", "id": family, "username": "ravi", "role": role, "pin": PIN }));
-        org(&ravi, json!({ "do": "answer", "id": family, "yes": true }));
+        commonty_app_org::testing::agree(&ravi, family.as_str());
         org(&ann, json!({ "do": "read", "id": family }));
     }
     // as the app does by itself: from then on he can be given a namespace's keys

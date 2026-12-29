@@ -150,7 +150,7 @@ fn a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
     org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
     // he says yes to it, and her app takes him in
-    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": family, "yes": true })).unwrap()).unwrap();
+    commonty_app_org::testing::agree(ravi, family.as_str());
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     let people = org(json!({ "do": "read", "id": family }));
     let him = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();

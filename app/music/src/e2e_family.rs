@@ -81,7 +81,7 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     let home = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     org(json!({ "do": "add", "id": home, "username": "ravi", "role": "member", "pin": PIN }));
     // he says yes to it, and her app takes him in
-    ravi.org(&serde_json::from_value::<Org>(json!({ "do": "answer", "id": home, "yes": true })).unwrap()).unwrap();
+    commonty_app_org::testing::agree(&ravi, home.as_str());
     let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     assert_eq!(org(json!({ "do": "read", "id": home }))["people"].as_array().unwrap().len(), 2);
 

@@ -35,6 +35,7 @@ sha2 = "0.10"
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-app-org = { path = "../org", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-storage-net = { path = "../../core/storage/net" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

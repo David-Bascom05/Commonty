@@ -10,6 +10,7 @@ import { popup } from "../../kit/popup.js";
 import { invoke, fail, size, status, toast, when } from "../../app.js";
 import { appSettings, block, section, toggle } from "../appsettings.js";
 import { filterRows } from "./filters.js";
+import { groupRows } from "./groups.js";
 
 const ask = (action) => invoke("mail", { action });
 
@@ -168,13 +169,13 @@ function addresses() {
 }
 
 // drawn again by themselves once one is changed
-async function filters() {
-  const part = section("Filters");
-  const draw = async () => { try { part.lastChild.replaceChildren(...await filterRows(draw)); } catch (e) { fail(e); } };
-  part.lastChild.replaceChildren(...await filterRows(draw));
+async function drawn(title, rows) {
+  const part = section(title);
+  const draw = async () => { try { part.lastChild.replaceChildren(...await rows(draw)); } catch (e) { fail(e); } };
+  part.lastChild.replaceChildren(...await rows(draw));
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await filters(), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await drawn("Filters", filterRows), await drawn("Groups", groupRows), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };

@@ -1,4 +1,5 @@
 # commonty-app-org: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(test, feature = "testing"))] pub mod testing
 crate: pub mod org
 crate: pub mod prelude
 crate::org: impl OrgExt for Device
@@ -17,6 +18,7 @@ crate::org: pub struct Names<'a> :: pub person: &'a dyn Fn(&str) -> Option<Key>
 crate::org: pub struct Read
 crate::org: pub struct Read :: pub access: Access
 crate::org: pub struct Read :: pub next: u64
+crate::org: pub struct Read :: pub unknown: Vec<String>
 crate::org: pub struct Read :: pub whose: Key
 crate::org: pub trait OrgExt
 crate::org: pub trait OrgExt :: fn load_access_seen(&self, users: &Users) -> Result<(), String>
@@ -39,3 +41,4 @@ crate::org: pub type AskAgain<'a> = dyn Fn(&Option<Zeroizing<String>>) -> Result
 crate::org: pub type Pins = std::collections::BTreeMap<Key, Key>
 crate::org: pub use commonty_app_device::shared::ORGANISATIONS
 crate::prelude: pub use crate::org::OrgExt
+crate::testing: pub fn agree(d: &Device, id: &str) -> Value

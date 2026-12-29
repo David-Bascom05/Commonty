@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asked, goneWords, linkOf, pageIn, pagesFor, places } from "./links.js";
+import { asked, goneWords, linkOf, pageIn, pagesFor, places, lineIn } from "./links.js";
 
 test("a page is asked for behind @ and [[, right before the cursor", () => {
   const ask = (t, at = t.length) => asked(t, at);
@@ -48,4 +48,10 @@ test("a page goes inside any other of its section, never itself, what is in it, 
   // lines go to any page but their own and those that go along, also to the one theirs is in
   assert.ok(ids("reno", "", 50, []).includes("home") && !ids("reno", "", 50, []).includes("reno"));
   assert.ok(!ids("home", "", 50, ["reno"]).some((i) => ["home", "reno", "tiles"].includes(i)));
+});
+
+test("a link to one line says the page and the line", () => {
+  const page = "ab".repeat(16), to = linkOf(page, "12@345");
+  assert.equal(to, `commonty://page/${page}#12@345`);
+  assert.deepEqual([pageIn(to), lineIn(to), lineIn(linkOf(page)), pageIn(`${linkOf(page)}#x`)], [page, "12@345", null, null]);
 });

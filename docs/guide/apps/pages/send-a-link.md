@@ -14,6 +14,7 @@ In the window that opens you can set an end date or a password.
 
 They see the page and the files you put into it, and can download both. They
 don't see comments, earlier versions, or pages inside that you didn't choose.
-When you change the page, the link shows the change.
+A database shows what its first tab shows: columns, rows and groups you hid
+there stay hidden. When you change the page, the link shows the change.
 
 All your links are in Files, under Links, where you can end each one.
