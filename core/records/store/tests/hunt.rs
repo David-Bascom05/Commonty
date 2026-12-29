@@ -4970,3 +4970,94 @@ fn what_is_written_where_a_record_was_cleaned_up_shows_the_same_everywhere() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A record is deleted and one device has cleaned it up already. It is written
+/// there again, as from a window still open. Each app is closed as a sync ends,
+/// before it has read what that brought: opened again, all show the same
+#[test]
+fn what_is_written_where_a_record_was_cleaned_up_shows_everywhere_though_the_app_closes() {
+    let mut wrong = Vec::new();
+    for (way, writer) in (0..4).flat_map(|w| (0..3).map(move |d| (w, d))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+        let round = |all: &mut Vec<Db>| all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
+        let id = add(&mut all[0], "one");
+        round(&mut all);
+        round(&mut all);
+        all[0].edit(&T, |e| e.delete(id)).unwrap();
+        round(&mut all);
+        round(&mut all);
+        // the clean-up is offered, and one or all go on
+        for i in 0..=way {
+            all[i % 3].checkpoint(&boxes).unwrap();
+            all[i % 3].refresh().unwrap();
+        }
+        all[writer].edit(&T, |e| e.put(id, A, "written on")).unwrap();
+        for _ in 0..6 {
+            for i in 0..3 {
+                all[i].syncer().unwrap().sync_at(&boxes, days(1)).unwrap();
+                drop(all.remove(i));
+                all.insert(i, open(&d.path().join(i.to_string()), 11 + i as u8));
+            }
+        }
+        all.iter_mut().for_each(|db| db.refresh().unwrap());
+        let shows: Vec<Option<String>> = all.iter().map(|db| db.text(&T, id, A).filter(|_| db.list(&T, 9).contains(&id))).collect();
+        let settled: Vec<bool> = all.iter().map(|db| db.store().unwrap().replica.settled().is_some_and(|c| !c.floor.is_empty())).collect();
+        if shows.iter().any(|s| *s != shows[0]) {
+            wrong.push(format!("way {way}, writer {writer}: {shows:?}, cleaned up {settled:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A record without a text is deleted and cleaned up while another device names
+/// it, and a third brings it back: all show the same name in the end
+#[test]
+fn a_record_named_and_brought_back_shows_the_same_everywhere() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = DirStore::create_local(&d.path().join("box")).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let id = [9; 16];
+        let mut all: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+        let offer = |db: &mut Db| {
+            db.checkpoint(&boxes).unwrap();
+            db.refresh().unwrap();
+        };
+        if on(0) {
+            all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
+        }
+        all[2].edit(&T, |e| e.restore(id)).unwrap();
+        all[2].edit(&T, |e| e.delete(id)).unwrap();
+        sync(&mut all[2], &boxes, days(1));
+        sync(&mut all[1], &boxes, days(1));
+        offer(&mut all[0]);
+        all[1].edit(&T, |e| e.put(id, A, "named")).unwrap();
+        if on(1) {
+            sync(&mut all[1], &boxes, days(1));
+        }
+        if on(2) {
+            offer(&mut all[2]);
+        }
+        if on(3) {
+            offer(&mut all[1]);
+        }
+        if on(4) {
+            sync(&mut all[0], &boxes, days(1));
+        }
+        all[0].edit(&T, |e| e.restore(id)).unwrap();
+        for _ in 0..5 {
+            all.iter_mut().for_each(|db| sync(db, &boxes, days(1)));
+        }
+        let shows: Vec<(bool, Option<String>)> = all.iter().map(|db| (db.list(&T, 9).contains(&id), db.text(&T, id, A))).collect();
+        let held: Vec<Vec<String>> = all.iter().map(|db| db.store().unwrap().replica.cells().record("notes", &id).iter().map(|(k, _)| k.field.to_string()).collect()).collect();
+        if shows.iter().any(|s| *s != shows[0]) {
+            wrong.push(format!("way {way:05b}: {shows:?}; fields in the database {held:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}

@@ -876,3 +876,22 @@ fn what_is_written_while_the_list_lacks_a_writer_counts_after_it() {
     exchange(&mut a, &mut b);
     assert_eq!([&a, &b].map(|d| value(d, "f")), [(); 2].map(|()| Some("meanwhile".to_string())), "a may write on: {:?}", a.write(vec![op("f", "later")], 0));
 }
+
+/// A member says it saw a batch of another's log, under a number no higher than
+/// that one's. What an honest device writes having read it still shows to all
+#[test]
+fn a_member_who_numbers_low_hides_no_ones_changes() {
+    let (one, two, liar) = ([1; 16], [2; 16], [3; 16]);
+    let acc = access(&[one, two, liar]);
+    let (mut a, mut b, mut l) = (device(one, &acc), device(two, &acc), Liar::new(liar));
+    put(&mut a, "first", "of a");
+    exchange(&mut a, &mut b);
+    l.say(1, &[(one, 1)], None, vec![op("lie", "x")], &mut [&mut a, &mut b]);
+    put(&mut b, "honest", "of b");
+    for _ in 0..3 {
+        exchange(&mut a, &mut b);
+    }
+    assert_eq!(value(&b, "honest").as_deref(), Some("of b"));
+    assert_eq!(value(&a, "honest"), value(&b, "honest"), "b's change never shows to a");
+    assert_eq!(value(&a, "lie"), value(&b, "lie"), "the member's own differs");
+}
