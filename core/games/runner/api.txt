@@ -23,6 +23,7 @@ crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool)
 crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>>
 crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn settled(&self, rel: &str) -> std::io::Result<[u8; 32]>
 crate::confined: impl Folder :: pub fn sub(&self, rel: &str) -> std::io::Result<Folder>
 crate::confined: impl Folder :: pub fn top(&self) -> std::io::Result<Vec<String>>
 crate::confined: impl Folder :: pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()>
@@ -39,7 +40,7 @@ crate::console: pub const LOG_MAX: u64
 crate::control: #[derive(Debug, Deserialize)] pub enum Request
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: AutoStop { enabled: bool, after_secs: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupRead { save: u64, offset: u64 }
-crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupWrite { offset: u64, bytes_b64: String, end: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupWrite { offset: u64, bytes_b64: String, end: bool, sha256: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Backups
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Ban { name: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Command { line: String }
@@ -52,6 +53,7 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { na
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: MoveIn { save: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Restore { save: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Rollback { save: u64 }
@@ -65,7 +67,7 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Stop
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Whitelist { names: Vec<String> }
 crate::control: impl Control
 crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result<String, String>
-crate::control: impl Control :: pub fn handle(&self, req: Request) -> Result<Value, String>
+crate::control: impl Control :: pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value, String>
 crate::control: impl Control :: pub fn idle_look(&self) -> bool
 crate::control: impl Control :: pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control>
 crate::control: impl Control :: pub fn players(&self) -> Option<Vec<String>>
@@ -192,4 +194,5 @@ crate::world: pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<V
 crate::world: pub fn prune(saves: &Folder, keep: usize) -> std::io::Result<()>
 crate::world: pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
 crate::world: pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>
+crate::world: pub fn restore_whole(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>
 crate::world: pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<(u64, usize)>

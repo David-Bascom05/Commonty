@@ -32,7 +32,7 @@ const LIVE_EVERY: u64 = 3;
 /// My servers asks each server's box at most this often
 const STATUS_EVERY: u64 = 30;
 /// a box's answer to a look at a server
-const LOOK_WAIT: Duration = Duration::from_secs(8);
+pub(crate) const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// a box's answer to a change: a stop is the game's minute, then its world
 const CHANGE_WAIT: Duration = Duration::from_secs(200);
 /// how long a box may say nothing before the person is asked whether a server
@@ -182,6 +182,8 @@ struct Kept {
     heard: BTreeMap<String, Heard>,
     #[serde(default)]
     configuring: BTreeMap<String, Form>,
+    #[serde(default)]
+    putting: BTreeMap<String, (String, String)>,
 }
 
 impl Heard {
@@ -219,7 +221,7 @@ impl Form {
 }
 
 /// The number of a form made now, after the one its box was last heard to have
-fn next_number(now: u64, heard: &Value) -> u64 {
+pub(crate) fn next_number(now: u64, heard: &Value) -> u64 {
     now.saturating_mul(1000).max(heard["number"].as_u64().unwrap_or(0).saturating_add(1))
 }
 
@@ -243,6 +245,10 @@ struct State {
     // a new server's settings, until its box has them: kept with the list,
     // sealed (the form may carry a password), so a lock loses none
     configuring: BTreeMap<String, Form>,
+    // a kept world waiting to be put on a new server: of which, which version
+    putting: BTreeMap<String, (String, String)>,
+    // the moves this app carries, and what stands in the way of each
+    carrying: BTreeMap<String, Option<String>>,
     // backups taken into storage: a pass under way, when the last ended,
     // and why a server's last was not taken
     taking: bool,
@@ -442,6 +448,9 @@ pub fn port(g: &Game, settings: &Value) -> u16 {
 pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     let out = |state: &str, label: &str, tone: &str, why: Option<String>| json!({ "state": state, "label": label, "tone": tone, "why": why });
     if let Some(c) = c {
+        if c["moving"].is_object() {
+            return out("moving", "moving", "working", None);
+        }
         if c["purging"] == true {
             return out("purging", "deleting", "working", None);
         }
@@ -493,7 +502,7 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
 }
 
 /// A refusal in its words, without the controller's code for it
-fn said(e: String) -> String {
+pub(crate) fn said(e: String) -> String {
     let Some((_, words)) = e.split_once("not-changed: ") else { return e };
     match words {
         PAST_ALLOWANCE => "That is more than you may use on other people's boxes now. Make this server smaller, or stop something else of yours there.".into(),
@@ -550,7 +559,7 @@ impl State {
     }
 
     fn under_way(&self) -> bool {
-        self.games().iter().any(|g| g["pending"].is_string() || g["purging"] == true)
+        self.games().iter().any(|g| g["pending"].is_string() || g["purging"] == true || g["moving"].is_object())
     }
 
     /// whether the controller is due to be asked again, paced as the
@@ -598,7 +607,7 @@ impl State {
                 o.remove("secrets");
             }
         }
-        Kept { who: self.who.clone(), list: self.list.clone(), heard, configuring: self.configuring.clone() }
+        Kept { who: self.who.clone(), list: self.list.clone(), heard, configuring: self.configuring.clone(), putting: self.putting.clone() }
     }
 }
 
@@ -617,7 +626,7 @@ pub struct Known {
     pub entry: Option<Value>,
 }
 
-fn key32(hex_key: &str) -> Option<[u8; 32]> {
+pub(crate) fn key32(hex_key: &str) -> Option<[u8; 32]> {
     hex::decode(hex_key).ok().and_then(|k| k.try_into().ok())
 }
 
@@ -655,18 +664,22 @@ impl Games {
                 st.list = k.list;
                 st.heard = k.heard;
                 st.configuring = k.configuring;
+                st.putting = k.putting;
             }
             let all = st.configuring.len();
             st.configuring.retain(|_, f| !f.over(src.now()));
-            Some((all > st.configuring.len(), st.configuring.keys().cloned().collect::<Vec<_>>()))
+            Some((all > st.configuring.len(), st.configuring.keys().cloned().collect::<Vec<_>>(), st.putting.keys().cloned().collect::<Vec<_>>()))
         });
-        let Ok(Some((gone, waiting))) = waiting else { return };
+        let Ok(Some((gone, waiting, putting))) = waiting else { return };
         if gone {
             self.save(&**src);
         }
         // settings a lock or a quit kept from their box: given on
         for id in waiting {
             self.configure_later(src, &id);
+        }
+        for id in putting {
+            self.put_later(src, &id);
         }
     }
 
@@ -680,7 +693,7 @@ impl Games {
     }
 
     /// the controller asked again behind the screen, when due
-    fn list_later(&'static self, src: &Arc<dyn Source>) {
+    pub(crate) fn list_later(&'static self, src: &Arc<dyn Source>) {
         let now = src.now();
         let due = self.at(&**src, |st| {
             let due = !st.listing && st.list_due(now);
@@ -840,6 +853,7 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         self.list_later(src);
+        self.moves_on(src);
         let (mine, heard, joining, failed, listed) =
             self.at(&**src, |st| (st.games(), st.heard.clone(), st.joining.clone(), st.failed.clone(), st.list.is_some()))?;
         // one this person lent memory to stays: it is taken back on its page
@@ -883,6 +897,7 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         let k = self.known(&**src, id)?;
+        self.moves_on(src);
         self.look_later(src, id, true);
         let (heard, joining, list, rolling, took) = self.at(&**src, |st| {
             (st.heard.get(id).cloned().unwrap_or_default(), st.joining.contains_key(id), st.list.clone().unwrap_or(Value::Null), st.rolling.get(id).cloned(), st.took.get(id).cloned())
@@ -891,6 +906,21 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
+        // a page for its owner on a move, and where its box is gone
+        if let Some(c) = &k.entry {
+            let word = |v: &Value| v.as_str().filter(|w| !w.is_empty()).map(String::from);
+            p["moving"] = if c["moving"].is_object() {
+                let said = self.carrying(&**src, |m| m.get(id).cloned().flatten()).flatten();
+                json!({ "step": c["moving"]["step"], "box": c["moving"]["box"], "ours": c["moving"]["ours"], "said": said })
+            } else {
+                Value::Null
+            };
+            p["moveTo"] = c["move"].clone();
+            p["moveFailed"] = json!(word(&c["moveFailed"]));
+            p["left"] = c["left"].clone();
+            // the newest of the backups in storage, for a new server
+            p["fromBackup"] = if crate::games_moves::unreachable(c) { p["worlds"]["kept"][0]["at"].clone() } else { Value::Null };
+        }
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a runner is as old as its server: one from before knows no mods for
@@ -963,6 +993,10 @@ fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
     // its owner, or a player's packet to an asleep one, brings it up
     let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false;
     let asleep = h.status["asleep"] == true;
+    // on its way to another box nothing changes it: its page says how far it is
+    if c.is_some_and(|c| c["moving"].is_object()) {
+        return json!({ "worlds": may(p, Action::Worlds), "console": may(p, Action::Console), "settings": may(p, Action::Settings), "mods": may(p, Action::Mods), "invite": may(p, Action::Invite) });
+    }
     json!({
         "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
         "schedule": may(p, Action::Settings) && (h.status["planned"].is_object() || h.plan.is_object()),
@@ -1165,6 +1199,8 @@ impl Games {
                 k.entry.as_ref().ok_or("only the server's owner may")?;
                 self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
+            what @ ("move" | "moveStay" | "moveAgain") => self.moving(&src, id, what),
+            "fromBackup" => self.from_backup(&src, id),
             "configure" => self.configure(&*src, id, a),
             "schedule" => {
                 let k = self.known(&*src, id)?;
@@ -1400,7 +1436,10 @@ impl Games {
         let (me, _) = src.me()?;
         self.load(src, &me);
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
-        let settings = settings_ask(&g.id, a)?;
+        self.make(src, g, settings_ask(&g.id, a)?, a["placement"].as_str().unwrap_or("any"))
+    }
+
+    pub(crate) fn make(&'static self, src: &Arc<dyn Source>, g: &Game, settings: Value, place: &str) -> Result<Value, String> {
         let key = src.ssh_key()?;
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
@@ -1409,13 +1448,13 @@ impl Games {
         let c = loop {
             let mut ending = [0u8; 3];
             getrandom::getrandom(&mut ending).map_err(|e| e.to_string())?;
-            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
+            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, place, &key)) {
                 // a computer of theirs has that very name
                 Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
                 Ok(c) => break c,
                 Err(e) => {
                     let list = src.controller("games", &Value::Null).unwrap_or_default();
-                    return Err(refused(e, g, a["placement"] == "mine", &list));
+                    return Err(refused(e, g, place == "mine", &list));
                 }
             }
         };
@@ -1467,7 +1506,7 @@ impl Games {
 
     // a server's settings given to its box, which takes no form older than
     // the one it has. A box of before the numbers knows no such word
-    fn give(&self, src: &dyn Source, k: &Known, number: u64, settings: &Value) -> Result<Value, String> {
+    pub(crate) fn give(&self, src: &dyn Source, k: &Known, number: u64, settings: &Value) -> Result<Value, String> {
         let ask = |v: Value| self.ask(src, k, box_ask(&k.node, v), LOOK_WAIT);
         match ask(json!({ "do": "configure", "settings": settings, "number": number })) {
             Err(e) if e.contains("unknown field `number`") => ask(json!({ "do": "configure", "settings": settings })),
@@ -1753,6 +1792,39 @@ impl Games {
     pub fn worlds_due(&self, src: &dyn Source) -> bool {
         let every = crate::games_worlds::PASS_EVERY;
         self.at(src, |st| !st.taking && src.now() >= st.passed.saturating_add(every)) == Ok(true)
+    }
+
+    /// The member's servers that move, by id
+    pub(crate) fn under_move(&self, src: &dyn Source) -> Vec<String> {
+        let all = self.at(src, |st| st.games()).unwrap_or_default();
+        all.iter().filter(|c| c["moving"].is_object()).filter_map(|c| c["id"].as_str().map(String::from)).collect()
+    }
+
+    pub(crate) fn carrying<R>(&self, src: &dyn Source, f: impl FnOnce(&mut BTreeMap<String, Option<String>>) -> R) -> Option<R> {
+        self.at(src, |st| f(&mut st.carrying)).ok()
+    }
+
+    /// What the controller said of a server's move is the list's newest word
+    pub(crate) fn moved_on(&self, src: &dyn Source, id: &str, c: &Value) -> Result<(), String> {
+        self.at(src, |st| {
+            st.changed(src.now(), c);
+            st.look_again(id);
+        })?;
+        self.save(src);
+        Ok(())
+    }
+
+    /// The kept world a new server waits for
+    pub(crate) fn to_put(&self, src: &dyn Source, id: &str) -> Option<(String, String)> {
+        self.at(src, |st| st.putting.get(id).cloned()).ok().flatten()
+    }
+
+    pub(crate) fn put_kept(&self, src: &dyn Source, id: &str, world: Option<(String, String)>) {
+        let _ = self.at(src, |st| match world {
+            Some(w) => st.putting.insert(id.into(), w),
+            None => st.putting.remove(id),
+        });
+        self.save(src);
     }
 
     pub fn list_asked(&self, src: &dyn Source) -> Option<u64> {

@@ -205,13 +205,14 @@ pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Resul
 /// missing now: a roll back takes none away and changes none. The server must
 /// be stopped.
 pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
-    put_in(game, server, saves, n).map(|files| files.len())
+    put_in(game, server, saves, n, false).map(|files| files.len())
 }
 
-/// `restore`, and every file it put in read back from the disk: an error
-/// unless each is what the save holds
+/// `restore` on a server made anew on another box: the save's settings files
+/// take the place of the install's own, and every file put in is read back
+/// from the disk. An error unless each is what the save holds
 pub fn restore_whole(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
-    let files = put_in(game, server, saves, n)?;
+    let files = put_in(game, server, saves, n, true)?;
     for rel in &files {
         if server.settled(rel)? != saves.settled(&format!("{}/{rel}", dir_of(n)))? {
             return Err(invalid(&format!("{rel} is not on the disk as it came")));
@@ -221,7 +222,7 @@ pub fn restore_whole(game: &Game, server: &Folder, saves: &Folder, n: u64) -> st
 }
 
 // the files put in, by their paths in the server's folder
-fn put_in(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Vec<String>> {
+fn put_in(game: &Game, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Vec<String>> {
     let dir = dir_of(n);
     if !saves.exists(&format!("{dir}/.complete")) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no complete save by that number"));
@@ -237,7 +238,7 @@ fn put_in(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Resu
     for (path, _) in files {
         let rel = &path[dir.len() + 1..];
         let world = game.world.iter().any(|w| within(rel, w));
-        let beside = of_mods.iter().any(|m| m == rel) || (!game.world.is_empty() && settings(game).any(|s| s == rel) && server.exists(rel));
+        let beside = of_mods.iter().any(|m| m == rel) || (!anew && !game.world.is_empty() && settings(game).any(|s| s == rel) && server.exists(rel));
         if rel == ".complete" || (beside && !world) {
             continue;
         }
@@ -254,6 +255,25 @@ fn put_in(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Resu
 mod tests {
     use super::*;
     use commonty_games_core::catalogue::bundled;
+
+    // on another box the install has laid its own settings file already: the
+    // server's own takes its place there, and in no roll back
+    #[test]
+    fn a_moved_server_keeps_its_settings_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("minecraft").unwrap().clone();
+        server.write("world/level.dat", b"v1").unwrap();
+        server.write("server.properties", b"motd=theirs").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        let there = Folder::open(&tmp.path().join("there")).unwrap();
+        there.write("server.properties", b"motd=new").unwrap();
+        restore(&game, &there, &saves, 1).unwrap();
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=new");
+        assert_eq!(restore_whole(&game, &there, &saves, 1).unwrap(), 2);
+        assert_eq!(there.read("server.properties").unwrap(), b"motd=theirs");
+    }
 
     #[test]
     fn save_and_roll_back() {

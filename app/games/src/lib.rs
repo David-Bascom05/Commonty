@@ -6,6 +6,7 @@ mod e2e_guests;
 pub mod games;
 pub mod games_covers;
 pub mod games_mods;
+mod games_moves;
 pub mod games_worlds;
 pub mod guests;
 

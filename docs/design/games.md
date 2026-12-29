@@ -338,8 +338,50 @@ its config like any other setting.
   - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
     whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
-- A server's VM can be rebuilt or moved to another box at any time: its
-  world comes from storage.
+- A server's VM can be rebuilt at any time: its world comes from storage. It
+  moves to another box as below.
+
+## Moving a server
+
+Decided 2026-12-29 (David). The owner moves a server to a box with room, from
+its Settings. A world is never written on two boxes and never on none:
+
+1. One home: the controller keeps one home box for each server, and signs
+   orders to start it for that box alone.
+2. Stopped first: a move begins only once the home has confirmed that the
+   server is off and its world taken out. An order that was only sent does not
+   count.
+3. Locked: until the move ends the controller refuses to start, resize or
+   delete it, and the home refuses to start it, also after a restart of the
+   box. Only keeping it where it was works.
+4. Copied out: the owner's app puts the world as that stop left it into the
+   owner's storage and checks its size and SHA-256. A world over 2 GB can't be
+   taken out whole, so the server stays.
+5. Prepared: the new box holds room and installs the game, under an address of
+   its own that only the owner reaches. Nobody can join, the game is not
+   started and no backups are made. The home is still the old box.
+6. Put in place: the new box takes the world, checks the same SHA-256, lays it
+   out and reads every file of it back from the disk.
+7. Switched: only once the new box has confirmed that does the controller
+   change the home and the server's address, in one step.
+8. The old copy: the old box moves its disks to its Trash and can't start
+   them, also when it was away meanwhile. They stay until the server has
+   started on the new box, for 30 days, and until a backup made there is in
+   the owner's storage.
+9. Cut off: before the switch, whatever stops or goes away leaves the server
+   at home, stopped and whole. The app goes on from what the boxes have when
+   it runs again, or the owner keeps the server where it was.
+10. A home that can't be reached: no move, since nobody can know whether the
+    server still runs there. Its page offers a new server, with a name of its
+    own, from the last backup in storage, and says of when that is and what is
+    missing: what was played after it, passwords this device has not seen, and
+    who was invited.
+
+- The server is off for the whole move, and the app must run for steps 4 to 6.
+- With the world go the server's settings with their passwords, its mods and
+  its settings files. The RCON password is made anew.
+- Both boxes must say that they can (`games-move` among their release's
+  capabilities); the controller names the box with room, as for a new server.
 
 ## Where they run, and the allowance
 
@@ -873,6 +915,7 @@ Not yet:
   record sent with the request, and placed on the organisation's own boxes
   or its pool on other people's, which waits on how members contribute to
   that pool (compute.md, Open).
+- A server's planned stops do not go along to another box.
 - The warning to players before a server stops for a chip-in taken back,
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).

@@ -188,13 +188,13 @@ pub struct Kept {
     pub resize_failed: bool,
     /// a game server on its way to another box (moves.rs): `box_id` stays its
     /// home, where it is off, until the new box has the whole world
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub moving: Option<crate::moves::Move>,
     /// a move of it ended: its box is told to let it start again
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip)]
     pub staying: bool,
     /// why its last move ended, until the next one or a start
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(skip)]
     pub move_failed: String,
 }
 
@@ -299,6 +299,7 @@ pub struct Counted {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "crate::moves::Stored", into = "crate::moves::Stored")]
 pub struct Computers {
     /// by id
     pub kept: BTreeMap<String, Kept>,
@@ -321,7 +322,6 @@ pub struct Computers {
     pub closed_seen: BTreeMap<String, (u64, u64)>,
     /// what boxes hold of game servers whose home they are not, by server
     /// and box (moves.rs)
-    #[serde(default)]
     pub left: BTreeMap<String, crate::moves::Left>,
     /// addresses a move gave or took back since the engine last looked
     #[serde(skip)]

@@ -8,6 +8,7 @@
 use crate::compute::{Candidate, Computers, Kept, Policy, KIND_GAME, MOST_WAITING};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// what a box's release says when it can take part in a move
 pub const CAPABILITY: &str = "games-move";
@@ -86,6 +87,62 @@ pub struct Left {
     /// when its order was last sent
     #[serde(default)]
     pub asked: u64,
+}
+
+/// What `Kept` holds of a move, stored beside it
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OfMove {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moving: Option<Move>,
+    #[serde(default)]
+    staying: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    failed: String,
+}
+
+/// `Computers` as stored. A controller from before moves refuses a table and
+/// a server's field it does not know, and there must be a way back to it: what
+/// moves add is beside them, where it is passed over, and only when there is any
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Stored {
+    kept: BTreeMap<String, Kept>,
+    boxes: BTreeMap<String, crate::compute::BoxOrders>,
+    #[serde(default)]
+    closed_seen: BTreeMap<String, (u64, u64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    moves: BTreeMap<String, OfMove>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    left: BTreeMap<String, Left>,
+}
+
+/// `moves` and `left` are in one record with the rest of the controller's
+/// state, 256 KiB at most: no move begins once they are this large
+pub const MOVES_MAX: usize = 96 * 1024;
+
+fn of_moves(kept: &BTreeMap<String, Kept>) -> BTreeMap<String, OfMove> {
+    kept.iter()
+        .filter(|(_, k)| k.moving.is_some() || k.staying || !k.move_failed.is_empty())
+        .map(|(id, k)| (id.clone(), OfMove { moving: k.moving.clone(), staying: k.staying, failed: k.move_failed.clone() }))
+        .collect()
+}
+
+impl From<Computers> for Stored {
+    fn from(c: Computers) -> Stored {
+        Stored { moves: of_moves(&c.kept), kept: c.kept, boxes: c.boxes, closed_seen: c.closed_seen, left: c.left }
+    }
+}
+
+impl From<Stored> for Computers {
+    fn from(s: Stored) -> Computers {
+        let mut c = Computers { kept: s.kept, boxes: s.boxes, closed_seen: s.closed_seen, left: s.left, ..Computers::default() };
+        for (id, m) in s.moves {
+            if let Some(k) = c.kept.get_mut(&id) {
+                (k.moving, k.staying, k.move_failed) = (m.moving, m.staying, m.failed);
+            }
+        }
+        c
+    }
 }
 
 impl Left {
@@ -171,6 +228,11 @@ impl Computers {
         let member = crate::compute::label(member);
         if member.is_empty() {
             return Err("your name makes no network name".into());
+        }
+        let size = |v: Result<String, serde_json::Error>| v.map_or(usize::MAX, |s| s.len());
+        let (moves, left) = (size(serde_json::to_string(&of_moves(&self.kept))), size(serde_json::to_string(&self.left)));
+        if moves.saturating_add(left) > MOVES_MAX {
+            return Err("too many servers move at the moment, so it stays: ask again in some days".into());
         }
         let to = self.move_to(id, boxes, policy)?;
         self.push(k.box_id, &k.box_key, json!({ "do": "leave", "id": id }), now)?;
@@ -335,6 +397,11 @@ impl Computers {
             for l in self.left.values_mut().filter(|l| l.server == id) {
                 l.started = true;
             }
+        }
+        // its home keeps it off for a move that is not known here any more (a
+        // controller from before moves ran in between): it may start again
+        if k.moving.is_none() && k.box_id == box_id && what == "start" && refused.as_ref().is_some_and(|e| e.contains("moving to another box")) {
+            k.staying = true;
         }
         let Some(m) = k.moving.as_mut() else { return false };
         match (what, m.step) {
@@ -752,6 +819,52 @@ mod tests {
         assert!(no(&[cand(HOME), old(ATTIC)]).contains("no other box"));
         let full = Candidate { capabilities: ["compute", CAPABILITY, "compute-cpu:1000", "compute-memory:1024"].map(String::from).into(), ..cand(ATTIC) };
         assert!(no(&[cand(HOME), full]).contains("needs 2 GB"));
+    }
+
+    // there is a way back: a controller from before moves opens the state at
+    // every step, and forgets the move. The world stays at home, and this
+    // controller, back again, lets the server start there
+    #[test]
+    fn a_controller_from_before_moves_ran_in_between() {
+        for cut in 0..=length() {
+            let mut f = Fleet::new();
+            f.go();
+            for _ in 0..cut {
+                f.onward();
+            }
+            let v = serde_json::to_value(&f.c).unwrap();
+            // what it does not pass over: a server's fields
+            for word in ["moving", "staying", "moveFailed", "move_failed"] {
+                assert!(v["kept"][ID].get(word).is_none(), "{word}");
+            }
+            assert_eq!(serde_json::to_value(serde_json::from_value::<Computers>(v.clone()).unwrap()).unwrap(), v);
+            let mut old = v;
+            for gone in ["moves", "left"] {
+                old.as_object_mut().unwrap().remove(gone);
+            }
+            f.c = serde_json::from_value(old).unwrap();
+            for _ in 0..2 {
+                f.now += 10;
+                f.c.change_game(&A, "alice", ID, "start", None, &[cand(HOME), cand(ATTIC)], &Policy::default(), f.now).unwrap();
+                while f.step() {}
+            }
+            let home = f.c.kept[ID].box_id;
+            assert!(f.boxes[&home].running && f.c.kept[ID].running, "after {cut}: {:?}", f.boxes);
+        }
+    }
+
+    // the moves share a record with the rest of the state: none begins that
+    // could make it too large to write
+    #[test]
+    fn moves_never_outgrow_their_record() {
+        let mut f = Fleet::new();
+        let l = Left { server: "f".repeat(16), owner: "a".repeat(64), box_id: 9, box_key: "b".repeat(64), fate: Fate::Trash, since: 100, trashed: true, started: true, asked: 0 };
+        for i in 0..400 {
+            f.c.left.insert(format!("{i:016x}/9"), l.clone());
+        }
+        let e = f.c.move_game(&A, "alice", ID, &[SSH.into()], &[cand(HOME), cand(ATTIC)], &Policy::default(), f.now).unwrap_err();
+        assert!(e.contains("too many servers move"), "{e}");
+        assert!(f.c.kept[ID].running);
     }
 
     // what a moved server left on its old box goes with the server, and with

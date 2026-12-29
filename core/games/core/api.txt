@@ -216,6 +216,10 @@ crate::settings: pub struct Form<'a>
 crate::settings: pub struct Form<'a> :: pub more: Vec<&'a Setting>
 crate::settings: pub struct Form<'a> :: pub ours: Vec<&'a Setting>
 crate::settings: pub type Env = BTreeMap<String, String>
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Arrive
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Leave
+crate::spec: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Purpose :: Play
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Catalogue(String)
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Custom(Box<Game>)
@@ -235,6 +239,7 @@ crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub stru
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub env: Env
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub game: Game
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub memory_mib: u32
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub purpose: Purpose
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub update_on_start: bool
 crate::spec: impl From<Spec> for Told
 crate::spec: impl From<Told> for Spec

@@ -72,7 +72,8 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Templates: from a devcontainer.json or from a saved computer.
 - An optional dotfiles folder in Files, applied to each new computer.
 - Boxes report the largest computer they can hold. A computer moves only
-  when its box fails or leaves.
+  when its box fails or leaves; a game server also when its owner asks
+  (games.md, Moving a server).
 - No GPU or vGPU access yet.
 - Windows computers (decided by David 2026-12-15): only on the owner's own
   box with a Windows licence in its firmware, holding that box's one

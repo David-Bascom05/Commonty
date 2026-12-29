@@ -636,6 +636,13 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
         let Ok(st) = st else { return };
         note_arrived(&c, &r, &st);
         if st["spec"] == false {
+            // as it is now: an order since this look began may have made one
+            // that arrived the server, and its spec says whether it plays
+            let now = {
+                let h = host::lock(&host);
+                h.state.computers.get(&id).filter(|_| !h.is_busy(&id)).cloned()
+            };
+            let Some(r) = now else { return };
             if let Err(e) = give_spec(&c, &r, &g.catalogue) {
                 eprintln!("game server {id}: its spec: {e}");
             }

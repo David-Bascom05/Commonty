@@ -12,6 +12,7 @@ use crate::games::{Games, Known, Source};
 use commonty_games_core::catalogue::bundled as catalogue;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::Arc;
@@ -30,7 +31,7 @@ const PASS_MOST: usize = 8;
 pub const PASS_EVERY: u64 = 300;
 /// versions an index names, at most
 const INDEX_MOST: usize = 2000;
-const PIECE_WAIT: Duration = Duration::from_secs(200);
+pub(crate) const PIECE_WAIT: Duration = Duration::from_secs(200);
 /// no pass writes to its file for longer without a word from it
 const PART_MOST: Duration = Duration::from_secs(86_400);
 const LOOK_WAIT: Duration = Duration::from_secs(8);
@@ -129,7 +130,7 @@ fn stored_index(src: &dyn Source, id: &str) -> Result<Stored, String> {
 
 /// The list, or none yet. One that does not read is made again from the
 /// versions of the world storage holds, with the name and game it still says
-fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
+pub(crate) fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
     let odd = match stored_index(src, id)? {
         Stored::Missing => return Ok(None),
         Stored::Read(i) => return Ok(Some(i)),
@@ -172,9 +173,10 @@ fn write_index(src: &dyn Source, id: &str, index: &Index) -> Result<(), String> 
     src.store_write(&index_path(id), &serde_json::to_vec(index).map_err(|e| e.to_string())?)
 }
 
-// one of a server's backups, whole, from its box into `f`: its size
-fn fetch(src: &dyn Source, carrier: &[u8; 32], k: &Known, save: u64, f: &mut std::fs::File) -> Result<u64, String> {
+// one of a server's backups, whole, from its box into `f`: its size and hash
+fn fetch(src: &dyn Source, carrier: &[u8; 32], k: &Known, save: u64, f: &mut std::fs::File) -> Result<(u64, String), String> {
     let mut offset = 0u64;
+    let mut sum = sha2::Sha256::new();
     loop {
         let p = src.ask(carrier, &box_ask(&k.node, json!({ "do": "backup-get", "save": save, "offset": offset })), PIECE_WAIT)?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(p["bytes_b64"].as_str().unwrap_or_default()).map_err(|_| "an odd piece of the backup")?;
@@ -183,9 +185,10 @@ fn fetch(src: &dyn Source, carrier: &[u8; 32], k: &Known, save: u64, f: &mut std
             return Err("an odd piece of the backup".into());
         }
         f.write_all(&bytes).map_err(|e| e.to_string())?;
+        sum.update(&bytes);
         offset += bytes.len() as u64;
         if p["end"] == true {
-            return Ok(offset);
+            return Ok((offset, hex::encode(sum.finalize())));
         }
         if bytes.is_empty() {
             return Err("the backup ended early".into());
@@ -207,6 +210,7 @@ impl Games {
             let r = src.controller("games", &Value::Null);
             self.list_heard(&**src, r);
         }
+        self.moves_on(src);
         let ids: Vec<String> = match only {
             Some(id) => vec![id.to_string()],
             None => self.owned(&**src).into_iter().take(PASS_MOST).collect(),
@@ -229,11 +233,19 @@ impl Games {
         let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
-        let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
+        let Some((save, at, _)) = to_take(&list, &index) else {
+            self.clear_old(src, k, &index);
+            return Ok(());
+        };
         // a file of this pass alone, gone with it whatever becomes of it
         let part = Part::new(&src.scratch()?, &k.id)?;
         let mut f = std::fs::File::create(&part.0).map_err(|e| e.to_string())?;
-        let offset = fetch(src, &carrier, k, save, &mut f)?;
+        let (offset, sha256) = fetch(src, &carrier, k, save, &mut f)?;
+        // a stopped server's copy says its hash
+        let said = list["backups"].as_array().into_iter().flatten().find(|b| b["save"] == save).and_then(|b| b["sha256"].as_str());
+        if said.is_some_and(|s| s != sha256) {
+            return Err("the backup did not come whole".into());
+        }
         f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
         let version = src.store_put(&world_path(&k.id), &part.0)?;
@@ -242,6 +254,45 @@ impl Games {
         index.game = k.game.clone();
         add_world(&mut index, World { version, save, at, bytes: offset });
         write_index(src, &k.id, &index)
+    }
+
+    /// The world as a stopped server's box took it out, in storage: its
+    /// version there and its hash. Taken now if no pass took it yet
+    pub(crate) fn taken_out(&self, src: &dyn Source, k: &Known) -> Result<(String, String), String> {
+        let carrier = k.carrier.ok_or("the app has not found its box yet")?;
+        let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
+        let last = list["backups"].as_array().and_then(|b| b.iter().find(|b| b["final"] == true)).ok_or("its old box has no copy of the stopped world")?;
+        let (save, at) = (last["save"].as_u64(), last["at"].as_u64().unwrap_or(0));
+        let sha256 = last["sha256"].as_str().ok_or("its old box did not say what its copy is")?.to_string();
+        self.take(src, k)?;
+        let index = read_index(src, &k.id)?.unwrap_or_default();
+        let w = index.worlds.iter().rfind(|w| Some(w.save) == save && w.at == at).ok_or("its world is not in your storage yet")?;
+        Ok((w.version.clone(), sha256))
+    }
+
+    /// A kept world given to a server's box, a piece at a time: the backup it
+    /// is there. With `sha256` the box keeps nothing else
+    pub(crate) fn put_on(&self, src: &dyn Source, to: &Known, path: &str, version: &str, sha256: Option<&str>) -> Result<u64, String> {
+        let carrier = to.carrier.ok_or("the app has not found its box yet")?;
+        let mut offset = 0u64;
+        loop {
+            let (bytes, total) = src.store_piece(path, version, offset, PIECE as usize)?;
+            let end = offset + bytes.len() as u64 >= total;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let mut put = json!({ "do": "backup-put", "offset": offset, "bytes_b64": b64, "end": end });
+            // a box of before this knows no such word
+            if let Some(s) = sha256 {
+                put["sha256"] = json!(s);
+            }
+            let r = src.ask(&carrier, &box_ask(&to.node, put), PIECE_WAIT)?;
+            offset += bytes.len() as u64;
+            if end {
+                return r["save"].as_u64().ok_or_else(|| "the box kept no backup".into());
+            }
+            if bytes.is_empty() {
+                return Err("the world ended early".into());
+            }
+        }
     }
 
     /// The Worlds section: the backups kept in storage, newest first, those
@@ -258,10 +309,12 @@ impl Games {
             None => vec![],
         };
         let mine: Vec<String> = self.owned(src);
+        // one whose box cannot be reached gives its worlds to another too
+        let away = |o: &str| self.known(src, o).ok().and_then(|k| k.entry).is_some_and(|c| crate::games_moves::unreachable(&c));
         let mut others = vec![];
         for name in src.store_list(FOLDER) {
             let Some(other) = name.strip_prefix(FOLDER).and_then(|r| r.strip_suffix("/worlds.json")) else { continue };
-            if other == id || mine.iter().any(|m| m == other) {
+            if other == id || (mine.iter().any(|m| m == other) && !away(other)) {
                 continue;
             }
             let Some(i) = read_index(src, other)? else { continue };
@@ -270,7 +323,7 @@ impl Games {
             }
             let w = shown(&i, &src.store_versions(&world_path(other))?, other);
             if !w.is_empty() {
-                others.push(json!({ "id": other, "name": i.name, "worlds": w.into_iter().take(10).collect::<Vec<_>>() }));
+                others.push(json!({ "id": other, "name": i.name, "away": away(other), "worlds": w.into_iter().take(10).collect::<Vec<_>>() }));
             }
         }
         Ok(json!({ "kept": kept, "others": others }))
@@ -312,7 +365,7 @@ impl Games {
         Ok(json!({ "rolling": true }))
     }
 
-    fn rolled(&self, src: &dyn Source, k: &Known, what: Result<(String, String), u64>) -> Result<(), String> {
+    pub(crate) fn rolled(&self, src: &dyn Source, k: &Known, what: Result<(String, String), u64>) -> Result<(), String> {
         let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let up = |st: &Value| st["vm"] == true && st["spec"] == true;
         let mut st = src.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT)?;
@@ -341,21 +394,7 @@ impl Games {
         let save = match what {
             Err(save) => save,
             Ok((from, version)) => {
-                let path = world_path(&from);
-                let mut offset = 0u64;
-                loop {
-                    let (bytes, total) = src.store_piece(&path, &version, offset, PIECE as usize)?;
-                    let end = offset + bytes.len() as u64 >= total;
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    let r = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backup-put", "offset": offset, "bytes_b64": b64, "end": end })), PIECE_WAIT)?;
-                    offset += bytes.len() as u64;
-                    if end {
-                        break r["save"].as_u64().ok_or("the box kept no backup")?;
-                    }
-                    if bytes.is_empty() {
-                        return Err("the world ended early".into());
-                    }
-                }
+                self.put_on(src, k, &world_path(&from), &version, None)?
             }
         };
         src.ask(&carrier, &node_ask(&k.node, json!({ "do": "rollback", "save": save })), PIECE_WAIT)?;
