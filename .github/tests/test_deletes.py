@@ -43,12 +43,23 @@ MAY = {
     "app/core/src/files.rs": {OWN: "replace_file"},
     "app/device/src/account.rs": {
         "the step was taken, can never be, or waited a day": "send_root_step",
-        "a new try of the person's, which starts clean": "sign_in_again",
-        "signed in, and everything saved while locked moved out": "again_taken",
     },
     "app/device/src/account/add.rs": {ASKED: "stop_joining"},
+    "app/device/src/again.rs": {
+        "storage a sign-in made that did not go through; one that did was put in place first": "begin",
+        "a replaced storage once each folder to carry was listed and is empty; not listed keeps it": "emptied",
+        "the same bytes, or a later one an app keeps here, are in place; what does not read is set aside, a write never finished goes": "move_all",
+        SPENT: "not_taken taken",
+    },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
+    "app/device/src/box_keys.rs": {"a conflict copy read whole, once the file has every key in it": "join_box_keys"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
+    "app/device/src/devkey.rs": {
+        "Passwords' keys for this device's apps, made again when gone: only once this PIN opened the device key and not them, and no unfinished entry or password made lately is sealed with them": "passwords_out",
+        "the second copy of Passwords' keys, while a new PIN is put in place: the one in place was read back the same, or is the one the device's PIN opens": "change_pin next_in_place",
+        "a spare of the device key: the device's own opened with this PIN, and no sign-in still needs the spare": "spares_out",
+        SPENT: "not_one_pin",
+    },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
@@ -62,6 +73,7 @@ MAY = {
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
+        "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
@@ -71,6 +83,9 @@ MAY = {
     "app/git/src/beside.rs": {CARRIES: "delete"},
     "app/git/src/ci.rs": {OWN: "send_to_box store_run unrun_run"},
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
+    "app/keystore/src/file.rs": {CARRIES: "delete_key"},
+    "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
+    "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
     "app/mail/src/drafts.rs": {
         ASKED: "remove",
         SPENT: "keep_open not_sent",
@@ -117,6 +132,8 @@ MAY = {
         "closed, not restored, and the log's time is past its last day": "expire_due",
         "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
+    "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
@@ -182,9 +199,10 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
-        OWN: "move_to_with named_in pack_reached transfer_lfs",
+        OWN: "in_packs move_to_with pack_reached transfer_lfs",
         ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
@@ -238,6 +256,12 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/rejoin.rs": {
+        "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+    },
+    "core/records/store/src/store.rs": {
+        "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+    },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
@@ -257,6 +281,9 @@ MAY = {
         "a newer record is published": "put_record",
         "no record or staging names it, all of them read, past the days old ones are kept": "sweep_checked",
     },
+    "core/storage/net/src/records.rs": {
+        "a copy was put aside; and one put aside 90 days ago by the box's clock and the asking device's, no date ahead of now": "drop_one",
+    },
     "core/storage/net/src/removed.rs": {CARRIES: "erase_space", "a signed decision that the account is erased": "erase_noted"},
     "core/storage/net/src/server.rs": {
         CARRIES: "answer_now",
@@ -268,6 +295,11 @@ MAY = {
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},
+    "core/storage/store/src/backup.rs": {
+        ASKED: "backup_abort",
+        "the backup is committed: its upload's own notes": "backup_commit",
+        "an upload's own notes, untouched for 14 days": "backup_expire",
+    },
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",
