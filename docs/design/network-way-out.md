@@ -214,7 +214,7 @@ it on again.
 | the page reaches the app or the person's files, opens another program, saves something, or is kept | `commonty-app --signin-test` (`app/tauri/src/signintest.rs`): a page that tries each, a site with a false certificate, and a second window after it |
 | it opens while locked | the locked app's door test |
 
-### On a phone (design, 2026-12-29: not built, not decided)
+### On a phone (decided 2026-12-29, not built)
 
 **What holds it: the networks' own service**, `NetworkVpn` (`Vpn.kt`), in a
 process of its own, which is there already while Commonty is locked or closed.
@@ -223,9 +223,10 @@ locked" stays on beside it. No second service: a phone has one VPN.
 
 **The one VPN when the own networks are on already.** The same VPN carries both.
 Turning it on makes a new interface with the networks' addresses and a route for
-everything, IPv4 and IPv6. Android passes over from the old one without a gap,
-and keeps the old one if the new one fails; the page then says it is not on.
-Turning it off is the same the other way round. The service tells the packets
+everything, IPv4 and IPv6. Android passes over from the old one almost without a
+gap: in the trial 2 of 2,966 packets went out beside it. It keeps the old one if
+the new one fails; the page then says it is not on. Turning it off is the same
+the other way round. The service tells the packets
 apart: to the networks' addresses as today, all else to the box.
 
 - **An organisation's networks** work inside Commonty only, as already decided.
@@ -268,22 +269,28 @@ and opens Android's setting.
 profile and other users of the phone, which have a VPN each, and a few checks of
 Android's own. The page says the first two.
 
-**To try first, on an emulator, before any other code**, as Android's pages do
-not say: that the service's connections go directly beside its own VPN, relays
-and names included; what the blocking setting does to them, to the sign-in page
-and to the internet while this is off; the change of interface without a gap; a
-kill, an update and a restart, everything that leaves recorded as in
-`way-out-device.py`. If the first does not hold, Commonty as a whole is left out
-of the VPN: then what the app loads from elsewhere, as podcasts and covers, is
-seen by the Wi-Fi.
+**Tried on an emulator** (`tests/android/vpn.sh`, `android-vpn-vm`, run by hand),
+with a small app that makes its VPN as ours does, and a made-up name server,
+site, relay and box:
 
-**To decide (David)**
+| Asked | Seen |
+|---|---|
+| names while the own networks are on | none of the others is found while our name server refuses them; all are when it passes them on. So it must pass them on, before any phone gets this |
+| the service's own connections | beside its VPN once its process is tied to the phone's network (`bindProcessToNetwork`), names included; else they run back into it. It must be tied anew at each change of network |
+| everything through home | apps, programs and names went through home, IPv4 and IPv6, and nothing else left by the Wi-Fi |
+| the service killed, the app updated | out by the Wi-Fi meanwhile: 163 and 41 of 200 packets. After a kill it was not back within the test |
+| the same with "Block connections without VPN" | none |
+| that setting with only the own networks on | every other app is without internet. The page has to say so |
+| the box off | nothing beside |
 
-1. **Android's blocking setting**: suggested, and asked for when this is first
-   turned on, or required? Suggested here: asked for, and "Not now" allowed, with
-   the page saying what is missing.
-2. **After the phone's restart**: on a computer it is then off. Suggested here: a
-   phone goes on with it, or it would go out by the Wi-Fi without a word.
+Not known yet: the hotel's page while a VPN is on, the phone's restart, and what
+starts a killed service again.
+
+**Decided (David)**
+
+1. Android's blocking setting is asked for when this is first turned on, with
+   "Not now". The page says what is missing without it.
+2. After the phone's restart it goes on.
 
 ## So that it does not crowd out the box
 
