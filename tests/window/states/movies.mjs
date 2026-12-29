@@ -53,6 +53,7 @@ await look({
       await p.settled();
       await p.run(`document.querySelector('.mv-card[data-id="${id}"]').click()`);
       await see("document.querySelector('.mv-t-actions .mv-t-play button')", `${id} does not open`);
+      await see("document.activeElement?.closest('.mv-t-play')", `${id} opens without the keyboard on its first button`);
       await p.settled();
       const out = await p.run(`(() => { const box = document.querySelector(".mv-title").getBoundingClientRect(), all = [...document.querySelectorAll(".mv-t-actions > *, .mv-t-close")].map((e) => [e.textContent || e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width);
         const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
