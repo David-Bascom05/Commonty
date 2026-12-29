@@ -26,14 +26,17 @@ function address([label, value]) {
   } }));
 }
 
-// one computer by its short name, the whole one under it, its addresses behind a press
-function computer({ name, v6, v4, hosted }, { meta = name, ...more }) {
+// one computer by its short name, the whole one under it, its addresses behind
+// a press: the whole name is then the first of them, and not said twice
+function computer({ name, v6, v4, hosted }, { also, system, ...more }) {
   let shown = null;
-  const row = el("c-row", { icon: hosted ? "box" : "laptop", title: name.split(".")[0], meta, action: "Addresses", ...more });
+  const says = () => [shown ? null : name, also].filter(Boolean).join("\n");
+  const row = el("c-row", { icon: hosted ? "box" : "laptop", title: name.split(".")[0], meta: says(), action: "Addresses", ...more });
   row.onaction = () => {
-    if (shown) { shown.remove(); shown = null; return; }
-    shown = el("div", { className: "at" }, ...[["Name", name], ["IPv4", v4], ["IPv6", v6]].filter(([, value]) => value).map(address));
+    if (shown) { shown.remove(); shown = null; row.update({ meta: says() }); return; }
+    shown = el("div", { className: "at" }, ...[["Name", name], ["IPv4", v4], ["IPv6", v6], ["Interface", system]].filter(([, value]) => value).map(address));
     row.after(shown);
+    row.update({ meta: says() });
   };
   return row;
 }
@@ -44,7 +47,7 @@ function network(n) {
     // connected is as it should be, and not said
     [kind[n.kind] && el("span", { className: "net-kind", text: kind[n.kind] }), n.joined ? null : el("c-badge", { text: "Connecting", tone: "amber" })],
     el("div", { className: "card rows" },
-      computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", meta: n.joined?.system ? `${me}\nUsed by every program, ${n.joined.system}` : me }),
+      computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", also: n.joined?.system && "Used by every program", system: n.joined?.system }),
       // a link is made when something is sent: without one a computer is not down
       ...n.nodes.map((x) => computer(x, x.connected ? { badge: "Connected" } : { badge: "Idle", badgeTone: "grey" }))));
 }
