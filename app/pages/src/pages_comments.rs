@@ -65,7 +65,7 @@ impl Pages {
         self.every_page().into_iter().map(|(p, _)| p).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
     }
 
-    fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
+    pub(super) fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
         let pid = unhex(page).ok_or("not a page")?;
         if self.find(page).is_none() { return Err("no such page".into()); }
         let cid = comments_id(&pid);

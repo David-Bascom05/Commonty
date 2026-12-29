@@ -653,6 +653,7 @@ export function editor(host) {
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      ...(host.acts?.lineaddress ? [{ label: b.type === "page" ? "Copy link" : "Copy link to line", icon: "clip", onpick: () => host.acts.lineaddress(b, mirror) }] : []),
       ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
       ...(host.synced && !["page", "synced"].includes(b.type) ? [{ label: "Turn into synced block", icon: "again", onpick: () => host.acts.synced(b, mirror) }] : []),
       ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),

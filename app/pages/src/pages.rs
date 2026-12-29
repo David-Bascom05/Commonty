@@ -213,6 +213,7 @@ impl Pages {
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
+            Some("line_name") => self.line_name(action),
             Some("undo") => self.back(action, true),
             Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
@@ -1022,7 +1023,7 @@ impl Pages {
             Some("link") => {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
                 let b = text_of(self, s("block")?)?;
-                self.link(page, &b, start, end, s("page")?)?;
+                self.link(page, &b, start, end, s("page")?, e["line"].as_str())?;
             }
             Some("set_type") => {
                 let b = text_of(self, s("block")?)?;
@@ -1351,7 +1352,11 @@ fn drawn_json(b: &Block) -> Value {
         let mut s = json!({ "text": sp.text, "marks": marks });
         // (one another device wrote is looked at too: this one is what opens it)
         for k in VALUED { if let Some(x) = sp.marks.get(*k).and_then(|x| x.as_str()).filter(|x| fits(k, x)) { any = true; s[*k] = json!(x); } }
-        if let Some(p) = sp.marks.get(links::LINK).filter(|p| p.is_string()) { any = true; s["page"] = p.clone(); }
+        if let Some(p) = sp.marks.get(links::LINK).filter(|p| p.is_string()) {
+            any = true;
+            s["page"] = p.clone();
+            if let Some(l) = sp.marks.get(links::LINE).and_then(|l| l.as_str()).filter(|l| links::a_line(l)) { s["line"] = json!(l); }
+        }
         s
     }).collect();
     if any { v["spans"] = json!(spans); }
@@ -4445,6 +4450,31 @@ pub(crate) mod tests {
         assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
         assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
+    }
+
+    #[test]
+    fn a_link_leads_to_one_line() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let (to, l) = first(&mut p);
+        edit(&mut p, &to, json!([{ "do": "set_title", "title": "Tiles" }, { "do": "add_block", "after": l, "new": "n", "type": "text" }]));
+        // the window's own name for a new line becomes its lasting one
+        let line = p.handle(&json!({ "do": "line_name", "page": to, "block": "n" })).unwrap()["line"].clone();
+        assert!(links::a_line(line.as_str().unwrap()), "{line}");
+        edit(&mut p, &page, json!([{ "do": "link", "block": b, "start": 0, "end": 0, "page": to, "line": line }]));
+        let s = spans(&mut p, &page, 0)[0].clone();
+        assert_eq!((&s["page"], &s["line"], &s["title"]), (&json!(to), &json!("n"), &json!("Tiles")), "by the name the window knows");
+        // one put into it leads to the page alone
+        edit(&mut p, &page, json!([{ "do": "link", "block": b, "start": 2, "end": 2, "page": to }]));
+        let n = spans(&mut p, &page, 0).as_array().unwrap().iter().filter(|s| s["page"].is_string() && s["line"].is_null()).count();
+        assert_eq!(n, 1);
+        // a copy of the page that has it leads there too
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(spans(&mut p, &copy, 0)[0]["line"], "n");
+        assert!(p.handle(&json!({ "do": "line_name", "page": to, "block": "none" })).is_err());
+        for bad in ["n", "1", "1@", "@1", "1@2@3", "1@x"] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "link", "block": b, "start": 0, "end": 0, "page": to, "line": bad }] })).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -312,6 +312,7 @@
 .pages-screen .cthread { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-radius: var(--r); }
 .pages-screen .cthread.resolved { opacity: .6; }
 .pages-screen .cmsg { margin: 0; display: flex; flex-direction: column; font-size: 14px; }
+.pages-screen .blk.led { border-radius: 4px; background: var(--mark); }
 .pages-screen .cmsg .cwho { display: flex; align-items: center; gap: 0 8px; min-height: 32px; }
 .pages-screen .cmsg .cmore { margin-left: auto; }
 .pages-screen .cedit { display: flex; flex-direction: column; gap: 6px; }

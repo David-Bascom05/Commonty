@@ -38,7 +38,7 @@ import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { waiting } from "./waiting.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
-import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, goneWords, inside as beneath, lineIn, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { pageTop } from "./look.js";
 import { synced } from "./synced.js";
@@ -55,7 +55,7 @@ import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { daysFor, say } from "../../shared/editor/dates.js";
-import { depths } from "../../shared/editor/nest.js";
+import { depths, over } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -217,7 +217,7 @@ function drawOne(v, data) {
   }
   const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.colwidth, b.inline, b.kind, b.button, b.preview, b.shown, b.synced, b.width, b.align, b.caption, b.alt, b.language, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.line, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = document.activeElement?.closest(".blocks") === ed.body ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -1539,7 +1539,7 @@ async function commentsPanel(block = null, at = null) {
 }
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
-const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
+const copyAddress = (page, line = null) => navigator.clipboard.writeText(linkOf(page, line)).then(() => toast("Link copied"), () => fail("Could not copy"));
 
 // Who has the page, and asking others in. The first time it goes among the shared ones, and
 // is read anew there
@@ -1713,11 +1713,21 @@ const markOf = (n) => (n.own ? () => signOf.image(n) : n.icon);
 
 // where the person came from, each with the place it is left at
 const came = [], ahead = [];
-function stepInto(page, from, block, focus = false) {
+function stepInto(page, from, block, focus = false, line = null) {
   came.push({ page: from, block, top: document.getElementById("view").scrollTop });
   if (came.length > 50) came.shift();
   ahead.length = 0;
-  go("pages", { page, focus });
+  go("pages", { page, focus, line });
+}
+// one line of the page brought into sight and marked for a moment; what hides it is opened
+function showLine(root, id, mirror = null) {
+  const at = mirror?.blocks.findIndex((b) => b.id === id) ?? -1, hid = at < 0 ? [] : over(mirror.blocks, at).filter((t) => shut.has(t.id));
+  if (hid.length) { for (const t of hid) shut.delete(t.id); mirror.v.ed.redraw(mirror); }
+  const row = root.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!row) { toast("The line this link leads to was deleted"); return; }
+  row.scrollIntoView({ block: "center" });
+  row.classList.add("led");
+  setTimeout(() => row.classList.remove("led"), 2500);
 }
 function stepBack() {
   let to = came.pop();
@@ -1985,9 +1995,9 @@ window.addEventListener("commonty-drop", (e) => {
 });
 
 // "@" and what was typed behind it becomes a link, with the cursor behind that
-async function linkTo(b, mirror, page, start, end) {
+async function linkTo(b, mirror, page, start, end, line = null) {
   const title = tree.find((n) => n.id === page)?.title.trim() ? tree.find((n) => n.id === page).title : "Untitled";
-  mirror.v.send({ do: "link", block: b.id, start, end, page });
+  mirror.v.send({ do: "link", block: b.id, start, end, page, ...(line ? { line } : {}) });
   await flush();
   await takeIn();
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
@@ -2130,9 +2140,10 @@ const shut = new Set((() => { try { return JSON.parse(localStorage.getItem(SHUT)
 function linkEl(sp, words, v) {
   const now = `${sp.icon ? `${sp.icon} ` : ""}${(sp.gone ? sp.text : sp.title) || "Untitled"}`;
   const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
-    title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
+    title: sp.gone ? "This page is deleted" : sp.line ? "To one line of this page" : "", onclick: (e) => {
       if (sp.gone) return;
-      stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id);
+      if (sp.line && sp.page === v.mirror.id) { showLine(v.ed.body, sp.line, v.mirror); return; }
+      stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id, false, sp.line);
     } }, el("span", {}, words));
   // (nothing may stand in it but its text: the picture is behind it)
   if (sp.own && !sp.gone) pictureOf(ask, sp.own).then((src) => {
@@ -2340,12 +2351,13 @@ const hostOf = (v, aside) => ({
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
+    lineaddress: (b, mirror) => (b.type === "page" ? copyAddress(b.page) : flush().then(() => ask({ do: "line_name", page: mirror.id, block: b.id })).then((r) => copyAddress(mirror.id, r.line)).catch(fail)),
   },
   // a page's link, or files
   pasted(e, into, at, mirror) {
     if (addressAlone(e, into, at, mirror)) return true;
     const to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
-    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end); return true; }
+    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end, lineIn(e.clipboardData.getData("text/plain"))); return true; }
     if (syncs.paste(e.clipboardData?.getData("text/plain") ?? "", into, mirror)) return true;
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return false;
@@ -2560,6 +2572,7 @@ export const pages = {
         const { data, copy } = got;
         const whole = pageView(page, data), fixed = only || data.look?.lock, body = fixed ? await readEl(page, data) : whole;
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), tops.get(page).cover, body].filter(Boolean));
+        if (p.line) showLine(body, p.line, fixed ? null : view.mirror);
         if (fixed) return;
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken

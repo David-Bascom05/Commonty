@@ -41,7 +41,7 @@ fn corrupt<E: std::fmt::Debug>(e: E) -> Error {
 
 // marks that grow when typing at their end; the rest stay put
 pub const GROWING: &[&str] = &["bold", "italic", "underline", "strike", "color", "highlight"];
-pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment", "emoji"];
+pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "pageline", "comment", "emoji"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Span {
