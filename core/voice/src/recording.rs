@@ -225,6 +225,13 @@ mod tests {
     }
 
     #[test]
+    fn subtitles_keep_the_sounds_that_are_no_speech() {
+        let ears = Scripted::answering(vec![vec![seg(0.0, 3.0, "[Music]", "en")]]);
+        let t = transcribe(&ears, &vec![0.1f32; dictate::RATE * 4], &[Speech { start: 0.0, end: 3.0 }], &Device::default(), &Vocabulary::default(), &|| true).unwrap();
+        assert!(t.vtt.contains("[Music]"));
+    }
+
+    #[test]
     fn only_plain_recordings_in_the_members_own_space_may_be_asked_for() {
         for ok in ["Calls/a.m4a", "x.wav", "a/b/c.MKV", "dictation/a letter.m4a"] {
             assert!(path_ok(ok), "{ok}");

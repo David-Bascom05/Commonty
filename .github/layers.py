@@ -56,6 +56,8 @@ LAYERS = {
     "core/pdf": CORE,
     # the words in a file, for every app's search (docs/design/search.md)
     "core/words": CORE,
+    # Excel's files changed cell by cell (docs/design/sheets-edit.md)
+    "core/sheets": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
     # the model runtime and the engine: Dictation and AI stand on them, and boxes will
@@ -99,6 +101,7 @@ LAYERS = {
     "core/photos": "photos",
     "core/projects": "projects",
     "core/voice": "dictation",
+    "core/translate": "translate",
 }
 
 

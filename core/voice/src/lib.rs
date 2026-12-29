@@ -14,6 +14,7 @@ pub mod field;
 pub mod history;
 pub mod keys;
 pub mod library;
+pub mod marks;
 pub mod meeting;
 pub mod models;
 pub mod pauses;

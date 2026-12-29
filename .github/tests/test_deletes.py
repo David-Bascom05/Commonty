@@ -126,6 +126,9 @@ MAY = {
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
     "app/tauri/src/monty.rs": {ASKED: "memory"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
+    "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
+    "app/translate/src/models.rs": {OWN: "one take"},
+    "app/translate/src/selftest.rs": {OWN: "run"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
     "core/accounts/keys/src/content_recovery.rs": {
@@ -391,6 +394,7 @@ MAY = {
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
+    "core/voice/src/models.rs": {ASKED: "choose"},
 }
 
 # On its way in open pull requests, which so need not touch this file: a line

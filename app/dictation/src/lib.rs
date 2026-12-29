@@ -200,6 +200,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 fn role_name(r: Role) -> &'static str {
     match r {
         Role::Small => "small",
+        Role::Base => "base",
         Role::Ears => "ears",
         Role::Projector => "projector",
         Role::Whisper => "whisper",
@@ -209,7 +210,7 @@ fn role_name(r: Role) -> &'static str {
 }
 
 fn role_of(s: &str) -> Option<Role> {
-    [Role::Small, Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
+    [Role::Small, Role::Base, Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
 }
 
 fn new_id(device: &str) -> String {
@@ -414,13 +415,13 @@ fn model_state(device: &Device) -> Result<Value, String> {
     let wants_whisper = models::needs_whisper(&languages);
     let hears = models::hears(&store, &languages);
     let shown = |r: &Role| match r {
-        Role::Small => hears.is_none_or(|h| h == Role::Small),
+        Role::Small | Role::Base => hears.is_none_or(|h| matches!(h, Role::Small | Role::Base)),
         Role::Whisper => wants_whisper,
         // it comes with the small one
         Role::Voice => hears.is_some(),
         _ => true,
     };
-    let models: Vec<Value> = [Role::Small, Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(shown).map(|role| {
+    let models: Vec<Value> = [Role::Small, Role::Base, Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(shown).map(|role| {
         // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
         let files = models::files(role);
         let first = &files[0];
@@ -432,8 +433,11 @@ fn model_state(device: &Device) -> Result<Value, String> {
             "role": role_name(role), "name": first.name, "licence": first.licence, "size": size,
             "ready": ready,
             // one speech model is the one thing dictation cannot do without, and the small one is enough; the others make it better
-            "required": role == Role::Small,
-            "note": match role { Role::Small => "speech, in 99 languages. Makes many mistakes in Chinese", Role::Whisper => "fewer mistakes in the language you chose", Role::Ears => "fewer mistakes, in 30 languages. The one to choose for Chinese, with 22 dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
+            "required": role == Role::Small && hears.is_none(),
+            // what hears now, and what a person may have in its place
+            "hears": Some(role) == hears,
+            "instead": hears.is_some() && matches!(role, Role::Small | Role::Base),
+            "note": match role { Role::Base => "faster, with more mistakes, above all when others talk nearby", Role::Small => "speech, in 99 languages. Makes many mistakes in Chinese", Role::Whisper => "fewer mistakes in the language you chose", Role::Ears => "fewer mistakes, in 30 languages. The one to choose for Chinese, with 22 dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
             "from": first.file.url.split('/').nth(2).unwrap_or(""),
             "got": active,
             "kept": kept,
@@ -495,7 +499,7 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
                 models::get(&store, w.role, &Source { stop: stop.clone() }, &mut |n| progress(before + n)).map_err(|e| e.to_string())?;
                 before += w.file.size;
             }
-            Ok(())
+            models::choose(&store, role).map_err(|e| e.to_string())
         });
         if let Err(e) = result {
             // a pause is not a failure

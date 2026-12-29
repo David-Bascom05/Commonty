@@ -223,7 +223,7 @@ function modelsCard() {
     if (asking) return;
     asking = true;
     try {
-      const need = (await ask({ do: "models" })).models.filter((m) => !m.ready).sort((a, b) => Number(b.required) - Number(a.required));
+      const need = (await ask({ do: "models" })).models.filter((m) => !m.ready && (!m.instead || m.got != null || m.paused)).sort((a, b) => Number(b.required) - Number(a.required));
       const going = need.some((m) => m.got !== null && m.got !== undefined);
       const is = JSON.stringify(need.map((m) => [m.role, m.got !== null && m.got !== undefined, !!m.paused]));
       if (is !== drawn) {
