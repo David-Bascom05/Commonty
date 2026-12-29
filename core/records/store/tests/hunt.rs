@@ -7230,7 +7230,7 @@ fn two_settled_states_become_one_as_the_keys_come() {
 #[test]
 fn a_note_joined_to_one_that_counts_already_is_not_taken_for_it() {
     let mut wrong = Vec::new();
-    // by the ids drawn the one or the other comes first
+
     for way in 0..12 {
         let on = |bit: u32| way >> bit & 1 == 1;
         let d = tempfile::TempDir::new().unwrap();
@@ -7283,6 +7283,92 @@ fn a_note_joined_to_one_that_counts_already_is_not_taken_for_it() {
             let asked = a.unsent().iter().any(|u| u.value.as_deref() == Some(text.as_bytes()));
             if (text != "and one more" || on(1)) && !(db_has(&a, text) && db_has(&b, text)) && !asked {
                 wrong.push(format!("way {way:06b}: \"{text}\" shows to a {}, to b {}", db_has(&a, text), db_has(&b, text)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// Two selves of one folder, each put back from another copy: the one makes
+/// again an older line that it finds on the box, while the other has written a
+/// newer one and not sent it. The newer stays
+#[test]
+fn an_older_line_made_again_does_not_replace_a_newer() {
+    let mut wrong = Vec::new();
+    for (way, call) in (0..32).flat_map(|w| (25..32).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = |n: &str| d.path().join(n);
+        let line = |db: &mut Db, text: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            db.edit(&T, |e| e.put([7; 16], A, text)).unwrap()
+        };
+        let put_back = |copy: &str| {
+            std::fs::remove_dir_all(home("a")).unwrap();
+            copy_dir(&home(copy), &home("a"));
+            open_with_keys(&home("a"), 11, 0)
+        };
+        let (mut a, mut b) = (open_with_keys(&home("a"), 11, 0), open_with_keys(&home("b"), 12, 0));
+        line(&mut a, "first");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut b, &boxes, days(0));
+        }
+        if on(0) {
+            add(&mut a, "of the copy");
+        }
+        drop(a);
+        copy_dir(&home("a"), &home("old"));
+        let mut a = open_with_keys(&home("a"), 11, 0);
+        add(&mut a, "gone on");
+        if on(1) {
+            line(&mut a, "second");
+        }
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        drop(a);
+        let mut a = put_back("old");
+        line(&mut a, "third");
+        // on the box under a number that is taken there, and made again in a new
+        // log here, but that may not be there yet
+        let going = Going(&place, call.into());
+        let _ = a.syncer().unwrap().sync_at(&[&going], days(0));
+        a.refresh().unwrap();
+        if on(2) {
+            sync(&mut b, &boxes, days(0));
+        }
+        line(&mut a, "fourth");
+        if on(3) {
+            line(&mut a, "fifth");
+        }
+        let newest = if on(3) { "fifth" } else { "fourth" };
+        drop(a);
+        copy_dir(&home("a"), &home("new"));
+        // what is made again there comes after this, and so ranks higher
+        sync(&mut b, &boxes, days(0));
+        for _ in 0..3 {
+            add(&mut b, "of b");
+            sync(&mut b, &boxes, days(0));
+        }
+        let mut a = put_back("old");
+        if on(4) {
+            add(&mut a, "beside");
+        }
+        sync(&mut a, &boxes, days(0));
+        sync(&mut b, &boxes, days(0));
+        drop(a);
+        let mut a = put_back("new");
+        for _ in 0..4 {
+            sync(&mut a, &boxes, days(0));
+            sync(&mut b, &boxes, days(0));
+        }
+        let asked = a.unsent().iter().any(|u| u.value.as_deref() == Some(newest.as_bytes()));
+        for (name, db) in [("a", &a), ("b", &b)] {
+            let shows = db.text(&T, [7; 16], A);
+            if shows.as_deref() != Some(newest) && !asked {
+                wrong.push(format!("way {way:05b}, cut at {call}: {name} shows {shows:?}, not {newest}"));
             }
         }
     }

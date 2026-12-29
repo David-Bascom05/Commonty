@@ -1839,13 +1839,35 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         along
     }
 
-    /// What this log took out and its writer has made again since: it stood in a
+    /// What of this log its writer has undone since without knowing, to be made
+    /// again. What this log took out and its writer has made again: it stood in a
     /// batch that counts nowhere, which this device had read without knowing.
     /// To be taken out once more, as the person did. It is the same where its
     /// writer, its time and what it says are; `same` tells whether two logs are
     /// one writer's
     pub fn taken_again(&self, same: impl Fn(&LogId, &LogId) -> bool) -> Vec<Op> {
         let mut out: Vec<Op> = Vec::new();
+        // what it wrote stands under an older one of its writer's: another
+        // self of the folder, put back from a copy, made that again beside it.
+        // One clock wrote both times
+        let another = self.held.keys().any(|(log, _)| *log != self.log && same(log, &self.log));
+        let mut last: BTreeMap<Key, (&Held, Op)> = BTreeMap::new();
+        for ((_, n), v) in self.held.range((self.log, 0)..(self.log, self.upto(&self.log))).filter(|_| another) {
+            for h in v.iter().filter(|h| h.own) {
+                for o in self.ops(&self.log, *n, h).iter().filter(|o| o.kind == Kind::Latest && o.field != DELETED) {
+                    last.insert(Key { table: o.table.as_str().into(), record: o.record, field: o.field.as_str().into(), member: o.member.clone(), kind: o.kind }, (h, o.clone()));
+                }
+            }
+        }
+        for (key, (h, o)) in last {
+            let Some(there) = self.fold.cells.get(&key).and_then(|v| v.last().cloned()) else { continue };
+            let older = there.at.log != self.log && same(&there.at.log, &self.log) && there.at.n >= h.batch.saw(&there.at.log) && there.time < o.time;
+            let deleted = || self.fold.cells.record(&o.table, &o.record).iter().any(|(k, v)| &*k.field == DELETED && v.last().is_some_and(|v| v.bytes == [1]));
+            if older && o.value.is_some() && o.value.as_ref() != Some(&there.bytes) && !deleted() {
+                out.push(Op { replaces: Vec::new(), ..o });
+            }
+        }
+        // what it took out
         if !self.held.keys().any(|(log, n)| *log != self.log && *n >= self.upto(log)) {
             return out;
         }
