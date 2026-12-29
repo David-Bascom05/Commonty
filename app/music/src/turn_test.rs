@@ -75,6 +75,17 @@ pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>
 }
 /// Two devices, two boxes and the door of the links. The turn goes last: `let (_turn, w) =`
 pub(crate) fn links_world() -> (impl Sized, testing::links::LinkWorld) { (Turn::take(), testing::links::world()) }
+/// The device's own two tests of an app's writes, which make their devices themselves
+#[cfg(unix)]
+pub(crate) fn ended_at_every_step(before: &dyn Fn(&Device), change: testing::Change, shows: &(dyn Fn(&Device) -> String + Sync)) {
+    let _turn = Turn::take();
+    testing::ended_at_every_step(before, change, shows);
+}
+#[cfg(unix)]
+pub(crate) fn a_copy_stays_beside_a_write(name: &str, other: &str, put: testing::Put, get: testing::Get) {
+    let _turn = Turn::take();
+    testing::a_copy_stays_beside_a_write("music", name, other, put, get);
+}
 /// Several devices of one account
 pub(crate) fn world(make: impl FnOnce() -> World) -> Alone<World> { with_turn(make) }
 
