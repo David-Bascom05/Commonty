@@ -1391,7 +1391,7 @@ impl Device {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Device {
     /// A password written down, and nothing done about it: with no line.
     pub(crate) fn test_link_set(&self, id: &str, password: &str) {
