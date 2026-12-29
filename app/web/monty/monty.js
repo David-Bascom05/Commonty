@@ -5,7 +5,7 @@
 // only its own code and asks the shell for words and button ids (docs/design/
 // monty.md). Text from Monty is drawn with textContent only.
 
-import { el, icon } from "../kit/dom.js";
+import { el } from "../kit/dom.js";
 import { empty, member, words, guided, applyAll, asked, chip, failed } from "./model.js";
 import { out, watch, wears } from "./corner.js";
 import { helps } from "./help.js";
@@ -61,11 +61,11 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   // a company is told the open app's name alone, and not Passwords'
   const sees = () => { const app = page(); return who?.away ? { app: app === "Passwords" ? "" : app, title: app } : where(); };
   const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(sees()); } });
-  const stop = el("button", { className: "m-x", type: "button", ariaLabel: "Close", onclick: () => toggle(false) }, icon("x"));
-  const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) }, icon("full"));
+  const stop = el("c-iconbutton", { className: "m-x", icon: "x", label: "Close", size: "small", onclick: () => toggle(false) });
+  const expand = el("c-iconbutton", { className: "m-x", icon: "full", label: "Open in the AI app", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) });
   // while he writes it is Stop; typed words send, and end what he was writing
-  const sendBtn = el("button", { className: "m-send", type: "submit", text: "Send" });
-  const button = () => { sendBtn.textContent = st.working && !input.value.trim() ? "Stop" : "Send"; };
+  const sendBtn = el("c-button", { type: "submit", label: "Send", size: "small" });
+  const button = () => { sendBtn.label = st.working && !input.value.trim() ? "Stop" : "Send"; };
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
     el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, withEl, log,
     el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, speak(input), sendBtn));
@@ -78,7 +78,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     log.replaceChildren(...st.lines.map((l) => el("p", { className: `m-line m-${l.who}`, text: l.text })));
     if (st.saying.trim()) log.append(el("p", { className: "m-line m-monty", text: st.saying.trimStart() }));
     else if (st.working) log.append(el("p", { className: "m-line m-step", text: "Working…" }));
-    for (const b of st.buttons) log.append(el("button", { className: "m-opt", type: "button", text: b.label, onclick: () => press(b.id) }));
+    for (const b of st.buttons) log.append(el("c-button", { className: "m-opt", label: b.label, variant: "secondary", size: "small", onclick: () => press(b.id) }));
     if (st.ask) {
       const a = st.ask;
       if (offer?.id !== a.id) offer = offering(a);
