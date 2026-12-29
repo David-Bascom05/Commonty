@@ -54,11 +54,11 @@ fn on_this_machine(address: &str) -> bool {
     address.strip_prefix("http://127.0.0.1:").is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
-/// For a process given no pinned address: `address` (on this machine) is
-/// what `name` says
-pub fn stand_in(name: &'static str, address: &'static str) {
-    assert!(on_this_machine(address), "{address}: a test asks this machine only");
-    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, address));
+/// For a process given no pinned address: `said` is what `name` says. An
+/// address must be on this machine; a key or a name may be any
+pub fn stand_in(name: &'static str, said: &'static str) {
+    assert!(!PINNED.contains(&name) || on_this_machine(said), "{name}: a test asks this machine only");
+    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, said));
 }
 
 pub fn refused() -> bool {
@@ -417,6 +417,12 @@ pub fn device_name() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[should_panic(expected = "linksUrl: a test asks this machine only")]
+    fn a_stand_in_for_an_address_is_on_this_machine() {
+        super::stand_in("linksUrl", "https://links.commonty.org");
+    }
+
     // a made-up device in a test, with no address set for it: every address
     // fleet.json pins is refused before anything is opened
     #[test]
