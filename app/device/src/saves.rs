@@ -681,7 +681,7 @@ impl Folder {
     // could not be read then looked for again each time. A damaged file is
     // said and left; one long done with goes
     fn held<'a>(&self, s: &'a mut State) -> &'a mut Held {
-        let held = &mut s.held;
+        let (held, turns) = (&mut s.held, &s.turns);
         if held.unread.as_ref().is_some_and(BTreeSet::is_empty) {
             return held;
         }
@@ -715,7 +715,10 @@ impl Folder {
                     }
                 }
                 Ok(Ok(Some(k))) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
-                    let _ = std::fs::remove_file(path);
+                    // a name being saved is left alone
+                    if turns.get(&file).is_none_or(|t| !t.busy) {
+                        let _ = std::fs::remove_file(path);
+                    }
                 }
                 Ok(Ok(_)) => {}
                 Ok(Err(why)) => {
@@ -3763,6 +3766,37 @@ mod tests {
             assert!(text.parse::<u64>().unwrap() >= said, "kept {said}, found {text}");
             at(&a).remove("mail", N, t.stamp).unwrap();
         }
+    }
+
+    // Saved again and again while the folder is tidied: each save is in its file
+    #[test]
+    fn tidying_leaves_a_name_alone_while_it_is_being_saved() {
+        let tmp = crate::testing::in_memory();
+        let (a, _) = Client::init(tmp.path(), "laptop").unwrap();
+        let (f, file) = (at(&a), file_of(N));
+        let (gen, sealed) = f.seal(N, 0, None, b"").unwrap();
+        let done = Kept { gen, sealed, at: 1, since: 1, ..Kept::none("mail") }.encode();
+        // (its folder is there from the first save on)
+        f.save("mail", N, b"new", None).unwrap();
+        let (over, began) = (std::sync::atomic::AtomicBool::new(false), Instant::now());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::SeqCst) && began.elapsed() < Duration::from_secs(60) {
+                    f.look_again();
+                    f.waits(None);
+                    // the one that saves gets its turn
+                    std::thread::sleep(Duration::from_micros(20));
+                }
+            });
+            let there = (0..2000).filter(|_| {
+                std::fs::write(a.dir().join(&file), &done).unwrap();
+                f.save("mail", N, b"new", None).unwrap();
+                a.dir().join(&file).exists()
+            });
+            let there = there.count();
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(there, 2000);
+        });
     }
 
     // Home's order and which apps are on: kept at once, and there after
