@@ -478,6 +478,7 @@ crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
 crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String>
+crate::hooks: pub fn links_open_so_often(name: &str) -> bool
 crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register<S: Service>(name: &'static str, service: &'static S)
@@ -503,6 +504,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>>
+crate::hooks: pub trait Service: Sync + Send :: fn links_open_so_often(&self) -> bool
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
@@ -559,7 +561,7 @@ crate::links: #[cfg(any(test, feature = "testing"))] impl Device
 crate::links: #[derive(Debug, Deserialize)] pub enum Action
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: End { id: String }
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: List {}
-crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Make { app: String, from: Vec<String> }
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Make { app: String, from: Vec<String>, opens: u32, until: u64}
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: On {}
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Set { id: String, until: u64, password: Option<String>, adds: bool}
 crate::links: impl Device

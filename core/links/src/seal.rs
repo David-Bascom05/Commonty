@@ -68,6 +68,14 @@ pub struct List {
     /// Whoever opens it may add files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds: Option<Adds>,
+    /// How many may open it, each once, so that the page asks first; 0 for any
+    /// number.
+    #[serde(default, skip_serializing_if = "no_count")]
+    pub opens: u32,
+}
+
+fn no_count(n: &u32) -> bool {
+    *n == 0
 }
 
 fn none(n: &u64) -> bool {

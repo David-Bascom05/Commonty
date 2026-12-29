@@ -8,6 +8,7 @@ import { el, icon } from "../kit/dom.js";
 import "../kit/button.js";
 import "../kit/field.js";
 import "../kit/iconbutton.js";
+import "../kit/copyfield.js";
 import { kindOf, iconOf, languageOf, endOf } from "../shared/kinds.js";
 import { read, Opened, Gone, Locked, Later, Newer } from "./opens.js";
 import { saveOne, saveAll, base } from "./save.js";
@@ -58,13 +59,17 @@ function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
   // photos are shown by their pictures, in the order they were taken
   list.photos = got.kind === "photos";
-  for (const i of list.items) for (const small of ["tile", "screen", "songs", "lines"]) if (!sound(i.parts[small])) delete i.parts[small];
+  for (const i of list.items) for (const small of ["tile", "screen", "songs", "lines", "rows"]) if (!sound(i.parts[small])) delete i.parts[small];
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
+  list.opens = Number.isSafeInteger(got.opens) && got.opens > 0;
   document.title = list.title || "Commonty";
   folder = "";
-  if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
+  // looking at what it is costs nothing: only the button opens it. (what a
+  // program that follows links fetches has no key, and is not this)
+  if (list.opens && list.items.length && !list.coming) once();
+  else if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
   else if (got.kind === "pages" && list.items[0]?.parts.lines) written(list.items[0]);
   else if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
   if (list.coming) more(opened);
@@ -144,6 +149,31 @@ async function songs(item) {
       el("span", { className: "n", text: String(n + 1) }),
       el("div", {}, el("b", { text: word(s.title) }), el("span", { text: [word(s.artist), word(s.album)].filter(Boolean).join(" · ") })),
       el("span", { className: "n", text: Number.isFinite(s.ms) ? clock(s.ms) : "" }))))));
+}
+
+// what opens once: said before it is, and then shown for as long as the page is open
+function once() {
+  const button = el("c-button", { label: "Open it", full: true, onclick: async () => {
+    const mine = opened, item = list.items[0];
+    button.busy = true;
+    mine.open();
+    try {
+      const rows = item.parts.rows ? JSON.parse(await new Blob(await mine.whole(item.parts.rows)).text()) : null;
+      if (mine === opened) entry(item, rows);
+    } catch (e) { if (mine === opened) failed(e); }
+  } });
+  card(list.title, el("p", { text: "This opens once. Have somewhere ready to keep it." }), button);
+}
+function entry(item, rows) {
+  if (!Array.isArray(rows)) { one(list.items, 0); return; }
+  const row = ({ label, value, secret }) => {
+    if (typeof label !== "string" || typeof value !== "string") return null;
+    const f = el("c-copyfield", { label, value, secret: secret === true, mono: secret === true });
+    f.addEventListener("copy", () => navigator.clipboard.writeText(value).then(() => { f.copy = "Copied"; setTimeout(() => { f.copy = "Copy"; }, 2000); }, () => { f.copy = "Select it"; }));
+    return f;
+  };
+  card(list.title, el("div", { className: "lk-entry" }, rows.map(row)), el("p", { text: "Close this page and it is gone." }));
+  view.querySelector(".lk-card").classList.add("wide");
 }
 
 // a page: its lines, with the pictures put into it, and its other files to save

@@ -532,6 +532,10 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   `/api/sends` endpoints (list, make, the file upload, change, delete,
   remove password) are implemented for this.
 
+- Built: a link to one entry that opens once (links.md, Passwords), from the
+  entry in the Passwords screen. Sends of the Bitwarden apps are not yet
+  Commonty links.
+
 ### Passkeys
 
 - The Bitwarden extension, desktop app (Windows 11's passkey manager) and

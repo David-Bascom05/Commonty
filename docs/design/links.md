@@ -16,7 +16,8 @@ what is shown and how its page draws it.
 | Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
 | Photos: a photo, one's own album (`app/photos/src/photos_links.rs`) | built |
 | Photos: an album shared in an organisation | to do |
-| Passwords: Sends (passwords.md) | to do |
+| Passwords: a login or a secure note, opened once (`app/passwords/src/passwords_links.rs`) | built |
+| Passwords: Sends made in a Bitwarden app (passwords.md) | to do |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
 | Pages: a page, alone or with the pages inside (`app/pages/src/pages_shown.rs`) | built |
 | Movies: a film | to do |
@@ -230,6 +231,38 @@ What waits whole is never dropped for its age.
 | A link shows a page inside that was not chosen, or a comment | the two tests named in pages.md, T13 |
 | A page's words are run by a stranger's browser | `tests/links/page.mjs`, `written` |
 
+## Passwords
+
+A link to one login or secure note opens **once**, and not after seven days
+unless the person chooses another end.
+
+- It gives the name, the user name, the password and the websites, or the
+  note's text. The rest stays out of it: what signs in as the member for good (the key to one-time codes, passkeys), a login's
+  notes, hidden fields, files and older passwords.
+- It gives what the entry was when the link was made. Later changes do not
+  reach it, and it opens while Passwords is closed. Its address and its sealed
+  copy lie in the account's storage, outside the Passwords lock, until it was
+  opened, ended or is past its end. The window where the link is made says so.
+- Each link is for one person: "Copy a link" makes a new one each time.
+- The page first says that it opens once, and only its button opens it. A
+  browser makes up a number for its opening and gets the content again with it
+  for ten minutes, should an answer be cut short. The door writes the opening
+  down before it sends a byte, so a restart gives it to nobody else.
+- Such a link is ordered only once the links site has answered how often the
+  member's links were opened: a door from before that was counted would give it
+  to anyone.
+- Eleven minutes later the first of the member's devices that is on ends the
+  link, and the list of links says for 30 days when it was opened. If the person
+  did not expect that, someone else had the link.
+- **It is a promise an honest box keeps, not a lock.** Whoever opened it may have
+  kept it, and a second door would count for itself (Later).
+
+| Threat | Test |
+| --- | --- |
+| It opens twice: two at once, a restart, another browser | `a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more` |
+| More than the login is given; a link to a secret stays open; its owner is not told | `a_password_opens_once_and_is_gone` (`app/passwords/tests/links.rs`) |
+| Looking at the page uses it up | `tests/links/page.mjs`, `once` |
+
 ## An app's part
 
 An app says what a link shows (`Service::linked`, `app/device/src/hooks.rs`): a
@@ -365,7 +398,8 @@ list has no number a browser could check. It cannot mix two states.
 
 ## Later
 
-- Two doors sharing one answer of the Worker, before there is a second. The app
+- Two doors sharing one answer of the Worker, and one count of openings, before
+  there is a second. The app
   sends its index to the one hostname, `linksUrl` in `fleet.json`.
 - A link that goes along when what it shows is renamed or moved. The app renames
   nothing yet; till then a renamed folder reads as emptied.

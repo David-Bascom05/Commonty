@@ -155,7 +155,7 @@ pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, digest: &Key) -> [u8
 }
 
 /// What a device asks a door about what was added through its links, as its
-/// signature has it. `what` is the request, `list`, or `get` or `drop` with the
+/// signature has it. `what` is the request, `list`, `opened`, or `get` or `drop` with the
 /// link and the file. The file's number is used once, so the same request again
 /// does nothing new.
 pub fn waiting(what: &str) -> Key {

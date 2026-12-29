@@ -156,7 +156,7 @@ impl World {
         let mut next = 0;
         let n = 0;
         let mut pack = Vec::new();
-        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new(), coming: 0, adds: None };
+        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new(), coming: 0, adds: None, opens: 0 };
         for (name, data) in files {
             let whole = seal_part(n, pack.len() as u64, &mut data.as_slice(), &mut pack).unwrap();
             let parts = BTreeMap::from([(WHOLE.to_string(), whole)]);
@@ -203,7 +203,7 @@ impl World {
 
     /// What a browser gets of a pack, or what the door says.
     fn fetch(&self, door: &Door, pieces: &Pieces, id: &Key, (pack, from, to): (Option<u32>, u64, u64), now: u64) -> Result<Vec<u8>, String> {
-        let req = Request { id: *id, pack, from, to, proof: None, address: [192, 0, 2, 1].into() };
+        let req = Request { id: *id, pack, from, to, proof: None, opening: None, address: [192, 0, 2, 1].into() };
         match door.serve(&req, now) {
             Answer::Bytes(given) => {
                 let Given { account, chunks, seat: _seat, .. } = *given;
@@ -346,7 +346,7 @@ fn a_device_with_an_old_list_does_not_bring_an_ended_link_back() {
 #[test]
 fn what_no_door_would_read_is_never_ordered() {
     let w = World::new();
-    let entry = Listed { until: 0, lock: None, parts: hex::encode([1; 32]), parts_len: 9, adds: false };
+    let entry = Listed { until: 0, lock: None, parts: hex::encode([1; 32]), parts_len: 9, adds: false, opens: 0 };
     let next = |n: usize, entry: &Listed| {
         let links = (0..n).map(|i| (hex::encode(digest(&i.to_be_bytes())), entry.clone())).collect();
         Next::new(&w.users, &w.owner, None, links)
@@ -498,7 +498,7 @@ fn only_a_members_own_device_gives_a_door_anything() {
 }
 
 fn door_is_quiet(door: &Door) -> bool {
-    let req = Request { id: [1; 32], pack: None, from: 0, to: 1, proof: None, address: [192, 0, 2, 1].into() };
+    let req = Request { id: [1; 32], pack: None, from: 0, to: 1, proof: None, opening: None, address: [192, 0, 2, 1].into() };
     matches!(door.serve(&req, ASK), Answer::Later(_) | Answer::Nothing)
 }
 
@@ -731,6 +731,11 @@ fn what_a_browser_adds_reaches_a_device_of_the_owners_and_nobody_else() {
         door.get(path, &by.each_ref().map(|(k, v)| (*k, v.as_str())))
     };
     assert_eq!(ask(&list, &key(66), "list").0, 404, "another member's device");
+    // nor to which links were opened, also with what was signed for something else
+    let opened = format!("/v1/opened/{account}");
+    assert_eq!((door.get(&opened, &[]).0, ask(&opened, &key(66), "opened").0, ask(&opened, &w.way, "list").0), (404, 404, 404));
+    let (status, _, told) = ask(&opened, &w.way, "opened");
+    assert_eq!((status, told.as_slice()), (200, b"{}".as_slice()));
     let (status, _, told) = ask(&list, &w.way, "list");
     assert!(status == 200 && String::from_utf8(told).unwrap() == format!(r#"{{"files":[{{"link":"{link}","id":"{file}","size":{of}}}],"more":false}}"#));
     let what = format!("get {link} {file}");

@@ -33,6 +33,13 @@ pub struct Entry {
     /// Whoever opens it may add files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adds: bool,
+    /// How many may open it, each once; 0 for any number.
+    #[serde(default, skip_serializing_if = "any")]
+    pub opens: u32,
+}
+
+fn any(opens: &u32) -> bool {
+    *opens == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +102,7 @@ impl Parts {
     /// What a link's entry says of them.
     pub fn entry(&self, until: u64, lock: Option<Key>) -> Entry {
         let bytes = self.bytes();
-        Entry { until, lock: lock.map(hex::encode), parts: hex::encode(digest(&bytes)), parts_len: bytes.len() as u64, adds: false }
+        Entry { until, lock: lock.map(hex::encode), parts: hex::encode(digest(&bytes)), parts_len: bytes.len() as u64, adds: false, opens: 0 }
     }
 
     /// How long a pack is; None where there is none.

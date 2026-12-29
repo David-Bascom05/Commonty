@@ -60,6 +60,7 @@ pub fn opened(site: &str, address: &str, password: Option<&str>) -> Result<(List
 /// `meanwhile`: what the app's own clock does
 pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn Fn()) -> Result<(List, BTreeMap<String, Vec<u8>>), u16> {
     let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+    let opening = hex::encode(Link::new().unwrap().id());
     let keys = Link::read(address).unwrap().keys(password);
     let end = Instant::now() + Duration::from_secs(75);
     let get = |pack: &str, from: u64, to: u64| loop {
@@ -68,7 +69,7 @@ pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &
         if let Some(p) = keys.proof {
             r = r.header("link-proof", hex::encode(p));
         }
-        let mut r = r.header("cf-connecting-ip", "192.0.2.7").call().unwrap();
+        let mut r = r.header("link-opening", &opening).header("cf-connecting-ip", "192.0.2.7").call().unwrap();
         match r.status().as_u16() {
             200 => return Ok((r.headers()["link-length"].to_str().unwrap().parse::<u64>().unwrap(), r.body_mut().with_config().limit(1 << 26).read_to_vec().unwrap())),
             429 | 503 => {

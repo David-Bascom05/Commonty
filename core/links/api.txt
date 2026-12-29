@@ -4,6 +4,7 @@ crate: pub mod door
 crate: pub mod inbox
 crate: pub mod index
 crate: pub mod link
+crate: pub mod opens
 crate: pub mod pieces
 crate: pub mod seal
 crate::added: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Adds
@@ -33,6 +34,7 @@ crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub address: IpAddr
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub from: u64
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub id: Key
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub opening: Option<&'a Key>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub pack: Option<u32>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub proof: Option<&'a Key>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub to: u64
@@ -64,6 +66,7 @@ crate::door: impl Door :: pub fn adding(&self, req: &Adding, now: u64) -> Result
 crate::door: impl Door :: pub fn chunks(&self) -> HashSet<String>
 crate::door: impl Door :: pub fn index_with(&self, account: &Key, digest: &Key) -> Option<Vec<u8>>
 crate::door: impl Door :: pub fn new(dir: PathBuf, most: u64, worker: Box<dyn Worker>) -> io::Result<Door>
+crate::door: impl Door :: pub fn opened(&self, account: &Key) -> BTreeMap<String, (usize, u64)>
 crate::door: impl Door :: pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64>
 crate::door: impl Door :: pub fn serve(&self, req: &Request, now: u64) -> Answer
 crate::door: impl Door :: pub fn stage(&self, account: &Key, bytes: &[u8]) -> Result<Vec<String>, Refused>
@@ -88,6 +91,7 @@ crate::door: pub const WINDOW_REQUESTS: u32
 crate::door: pub const WRONG: u32
 crate::door: pub struct Door
 crate::door: pub struct Door :: pub inbox: Inbox
+crate::door: pub struct Door :: pub opens: Opens
 crate::door: pub trait Worker: Send + Sync
 crate::door: pub trait Worker: Send + Sync :: fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)>
 crate::inbox: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waits
@@ -126,6 +130,7 @@ crate::inbox: pub struct Inbox
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub adds: bool
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub lock: Option<String>
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub opens: u32
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub parts: String
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub parts_len: u64
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub until: u64
@@ -166,6 +171,12 @@ crate::link: pub struct Keys :: pub id: Key
 crate::link: pub struct Keys :: pub list: Zeroizing<Key>
 crate::link: pub struct Keys :: pub proof: Option<Key>
 crate::link: pub type Key = [u8; 32]
+crate::opens: impl Opens
+crate::opens: impl Opens :: pub fn opened(&self, links: &mut dyn Iterator<Item = &String>) -> BTreeMap<String, (usize, u64)>
+crate::opens: impl Opens :: pub fn over(&self, link: &Key, most: u32, now: u64) -> bool
+crate::opens: pub const LASTS: u64
+crate::opens: pub const MOST_OPENS: u32
+crate::opens: pub struct Opens
 crate::pieces: impl Chunks for Here<'_>
 crate::pieces: impl Kept
 crate::pieces: impl Pieces
@@ -182,6 +193,7 @@ crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub coming: u64
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub items: Vec<Item>
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub kind: String
+crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub opens: u32
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub title: String
 crate::seal: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sealed
 crate::seal: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sealed :: pub at: u64

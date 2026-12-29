@@ -8,7 +8,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, toast, go, take, isOpen } from "../../app.js";
+import { invoke, fail, toast, go, size, take, when, isOpen } from "../../app.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings, setUpApps } from "./settings.js";
 import { popup } from "../../kit/popup.js";
@@ -28,6 +29,11 @@ import { within } from "../../kit/within.js";
 import { lockCancel, escCancels } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
+
+// a link to one entry for someone without Commonty: it opens once, and not after a week
+let linking = false;
+const WEEK = 7 * 86400;
+const linkFor = (r) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("passwords", [`item/${r.id}`], { opens: 1, until: Math.floor(Date.now() / 1000) + WEEK }); };
 
 // what the screen holds while open: drawn from it at once, refreshed behind
 let data = null;
@@ -455,8 +461,9 @@ function detail(page, r) {
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" }, toList(page, () => { picked = null; }),
     el("div", { className: "pw-ihead" }, tile(r),
-      el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
+      linking && r.editable && !r._shared && !trashed && (r.type === 1 || (r.type === 2 && r.notes)) ? el("c-iconbutton", { className: "pw-link", icon: "link", label: "Copy a link that opens once", onclick: () => linkFor(r) }) : null,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
@@ -651,6 +658,7 @@ async function load(page) {
   const d = await ask({ do: "items" });
   data = d;
   // Shared links are in the sidebar only where the link page exists
+  linking = (await offered()).on;
   sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
   if (!picked && !editing) picked = first();
   redraw(page);

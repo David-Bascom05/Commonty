@@ -66,6 +66,11 @@ pub trait Service: Sync + Send {
     fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
         None
     }
+    /// Its links hold secrets: each is made for so many openings, never for any
+    /// number
+    fn links_open_so_often(&self) -> bool {
+        false
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -420,6 +425,11 @@ pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), S
 #[allow(clippy::type_complexity)]
 pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String> {
     services().into_iter().find(|(n, _)| *n == name).and_then(|(_, s)| s.linked(device, from)).ok_or("this app makes no links")?
+}
+
+/// Whether the links of the app `name` are each made for so many openings
+pub fn links_open_so_often(name: &str) -> bool {
+    services().into_iter().any(|(n, s)| n == name && s.links_open_so_often())
 }
 
 /// What the recently viewed copies of every service but those named hold; a

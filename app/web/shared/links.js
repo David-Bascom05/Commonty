@@ -33,6 +33,7 @@ const files = (n) => (n === 1 ? "1 file" : `${n} files`);
 // how it stands, in words
 export function stateOf(l) {
   if (l.state === "ending") return "Ending: it stops as soon as this device is online";
+  if (l.state === "opened") return `Opened ${when(l.openedAt, false)}. It opens no more`;
   if (l.state === "gone") return "What it showed is deleted";
   if (l.opens && !l.holds) return `Changing: until then it opens as it did${l.failed ? `. Waiting: ${l.failed}` : ""}`;
   if (l.state === "ready") return "Ready";
@@ -51,8 +52,8 @@ const howAdded = (l) => {
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
-const holds = (l) => (l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : files(l.files));
-export const about = (l) => [holds(l), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
+const holds = (l) => (l.times ? "opens once" : l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : files(l.files));
+export const about = (l) => (l.state === "opened" ? stateOf(l) : [holds(l), l.times ? null : size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · "));
 
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,
@@ -67,7 +68,7 @@ const dayOf = (s) => { const d = new Date(s * 1000); return [d.getFullYear(), St
 export function options(link, changed) {
   let l = link;
   const said = el("p", { className: "lk-said", role: "status", text: stateOf(l) });
-  const address = el("c-copyfield", { label: "Anyone with this link can open it", value: l.address, mono: true });
+  const address = el("c-copyfield", { label: l.times ? "Whoever opens this link first sees it, once" : "Anyone with this link can open it", value: l.address, mono: true });
   address.addEventListener("copy", async () => { if (!await copyLink(l)) toast("The link could not be copied", { tone: "error" }); });
 
   const switched = (label, on, field) => {
@@ -85,6 +86,11 @@ export function options(link, changed) {
   const open = el("c-button", { label: "Open folder", icon: "folder", variant: "secondary", size: "small", onclick: () => { p.close(); go("files", { folder: l.added.folder }); } });
   open.hidden = !l.added?.count || !go;
   const adds = switched("Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
+
+  adds.row.hidden = Boolean(l.times);
+
+  // said where it is made and where it is changed: the Passwords lock does not hold it (links.md, Passwords)
+  const outside = l.app === "passwords" ? el("p", { className: "lk-said", text: "Until this link is opened or has ended, it can also be opened from Files on your devices while Passwords is locked." }) : null;
 
   const save = el("c-button", { label: "Save", onclick: async () => {
     const password = locks.t.checked ? word.value.normalize("NFC") : null;
@@ -109,7 +115,7 @@ export function options(link, changed) {
     } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
-  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row, adds.row), foot: [end, save] });
+  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, outside, ends.row, locks.row, adds.row), foot: [end, save] });
   const again = setInterval(async () => {
     if (!p.el.isConnected) { clearInterval(again); return; }
     try {
@@ -122,10 +128,10 @@ export function options(link, changed) {
   return p;
 }
 
-// a link to these things of `app`, copied, with its options
-export async function linkPopup(app, from) {
+// a link to these things of `app`, copied, with its options; `made`: how it is made, `opens` and `until`
+export async function linkPopup(app, from, made = {}) {
   try {
-    const r = await ask({ do: "make", app, from });
+    const r = await ask({ do: "make", app, from, ...made });
     const l = r.links.find((x) => x.id === r.made);
     options(l);
     await copyLink(l);

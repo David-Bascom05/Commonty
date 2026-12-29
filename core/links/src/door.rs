@@ -12,6 +12,7 @@
 use crate::inbox::{Inbox, Took};
 use crate::index::{digest, Entry, Index, Parts};
 use crate::link::{locks, Key};
+use crate::opens::Opens;
 use commonty_buckets::public::Chunk;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
@@ -79,6 +80,9 @@ pub struct Request<'a> {
     pub from: u64,
     pub to: u64,
     pub proof: Option<&'a Key>,
+    /// The number a browser made up for its opening of a link that opens so
+    /// many times.
+    pub opening: Option<&'a Key>,
     /// Counted in memory only, never kept.
     pub address: IpAddr,
 }
@@ -246,6 +250,8 @@ pub struct Door {
     seats: Arc<Mutex<Seats>>,
     /// What was added and waits for its owner.
     pub inbox: Inbox,
+    /// Who opened the links that open so many times.
+    pub opens: Opens,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -267,7 +273,7 @@ fn id_of(hex: &str) -> Key {
     out
 }
 
-fn read(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     std::fs::File::open(path)?.take(most + 1).read_to_end(&mut out)?;
     (out.len() as u64 <= most).then_some(out).ok_or_else(|| io::Error::other("a file too large to be the door's"))
@@ -315,6 +321,7 @@ impl Door {
         };
         let door = Door {
             inbox: Inbox::new(dir.join("added"), most)?,
+            opens: Opens::new(dir.join("opens"))?,
             worker,
             dir,
             members: Mutex::new(members),
@@ -438,6 +445,7 @@ impl Door {
         if taken != members.taken && self.keep_taken(&taken).is_ok() {
             members.taken = taken;
         }
+        self.opens.keep(&|link| ids.contains_key(&id_of(link)));
         members.ids = ids;
         let named: HashSet<&str> = members
             .all
@@ -529,6 +537,15 @@ impl Door {
         if dropped {
             self.sweep(&mut members);
         }
+    }
+
+    /// How often each link of a member that opens so many times was opened,
+    /// and when last.
+    pub fn opened(&self, account: &Key) -> BTreeMap<String, (usize, u64)> {
+        let members = lock(&self.members);
+        let links = members.all.get(account).and_then(|m| m.current.as_ref()).map(|h| h.index.clone());
+        drop(members);
+        links.map(|i| self.opens.opened(&mut i.links.iter().filter(|(_, e)| e.opens > 0).map(|(id, _)| id))).unwrap_or_default()
     }
 
     /// Ends what the Worker says has ended, also with nobody reading: call it
@@ -631,6 +648,9 @@ impl Door {
                 return refused;
             }
         }
+        if entry.opens > 0 && self.opens.over(&req.id, entry.opens, now) {
+            return Answer::Nothing;
+        }
         let bytes = req.to.saturating_sub(req.from);
         if bytes == 0 || bytes > MOST_BYTES {
             return Answer::Nothing;
@@ -640,6 +660,14 @@ impl Door {
         let pack = req.pack.unwrap_or(parts.list);
         let (Some(chunks), Some(length)) = (parts.range(pack, req.from, req.to), parts.len_of(pack)) else { return Answer::Nothing };
         let Some(mut seat) = self.seat(req.id, account, address) else { return Answer::Later(1) };
+        // the list says what there is, and may be read before it is opened
+        if entry.opens > 0 && pack != parts.list {
+            match req.opening.map(|o| self.opens.open(&req.id, o, entry.opens, now)) {
+                Some(Ok(true)) => {}
+                Some(Err(_)) => return Answer::Later(ASK),
+                None | Some(Ok(false)) => return Answer::Nothing,
+            }
+        }
         let mut c = lock(&self.counts);
         let used = |of: &HashMap<Key, u64>, key: &Key| of.get(key).copied().unwrap_or(0).saturating_add(bytes);
         if used(&c.links, &req.id) > LINK_DAY || used(&c.accounts, &account) > ACCOUNT_DAY {

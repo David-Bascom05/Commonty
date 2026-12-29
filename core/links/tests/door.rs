@@ -4,7 +4,7 @@
 use commonty_buckets::public::{Chunk, Chunks};
 use commonty_links::door::*;
 use commonty_links::inbox::*;
-use commonty_links::index::{digest, Index, Parts, MOST_LINKS};
+use commonty_links::index::{digest, Entry, Index, Parts, MOST_LINKS};
 use commonty_links::link::{Key, Link};
 use commonty_links::pieces::{Pieces, ASKS_A_DAY, SHARE};
 use std::collections::{BTreeMap, HashMap};
@@ -129,7 +129,7 @@ fn from(n: u32) -> IpAddr {
 }
 
 fn ask(id: Key) -> Request<'static> {
-    Request { id, pack: None, from: 0, to: 10, proof: None, address: from(1) }
+    Request { id, pack: None, from: 0, to: 10, proof: None, opening: None, address: from(1) }
 }
 
 fn served(a: &Answer) -> bool {
@@ -776,4 +776,35 @@ fn nobody_fills_a_boxs_disk_through_a_link() {
     assert_eq!(door.inbox.take(&ANN, &[8; 32], &id(u32::MAX), (0, of), &[0], 0), Took::Have(1));
     // the bytes for one link and one member are bounded too
     const { assert!(LINK_WAITS < ACCOUNT_WAITS && MOST_SEALED <= LINK_WAITS) };
+}
+
+#[test]
+fn a_link_made_for_one_opening_gives_what_it_holds_to_one_browser_and_no_more() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[4096, 3000]);
+    let once = |opens| Index { number: 1, links: BTreeMap::from([(hex::encode([9; 32]), Entry { opens, ..p.entry(0, None) })]) };
+    w.publish(&[&door], ANN, &once(1), &[&p]);
+    let now = w.at(1000);
+    let list = ask([9; 32]);
+    let held = |opening| Request { pack: Some(1), opening, ..ask([9; 32]) };
+    // to look at the list costs nothing, and without a number nothing is given
+    assert!((0..3).all(|_| served(&door.serve(&list, now))));
+    assert!(matches!(door.serve(&held(None), now), Answer::Nothing));
+    assert!(door.opened(&ANN).is_empty());
+    // many at once: it is one's
+    let numbers: Vec<Key> = (1..=12).map(|n| [n; 32]).collect();
+    let got: Vec<bool> = std::thread::scope(|s| numbers.iter().map(|n| s.spawn(|| served(&door.serve(&held(Some(n)), now)))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+    assert_eq!(got.iter().filter(|g| **g).count(), 1, "{got:?}");
+    let who = &numbers[got.iter().position(|g| *g).unwrap()];
+    assert_eq!(door.opened(&ANN), BTreeMap::from([(hex::encode([9; 32]), (1, now))]));
+    // an answer cut short: that one gets it again, for a while, also from a
+    // door that was started again; and nobody else does
+    drop(door);
+    let door = w.door("a");
+    let soon = w.at(now + 60);
+    assert!(served(&door.serve(&held(Some(who)), soon)) && served(&door.serve(&list, soon)));
+    assert!(matches!(door.serve(&held(Some(&[77; 32])), soon), Answer::Nothing));
+    let after = w.at(now + commonty_links::opens::LASTS);
+    assert!([list, held(Some(who)), held(Some(&[78; 32]))].iter().all(|r| matches!(door.serve(r, after), Answer::Nothing)), "gone, for whoever opened it too");
 }

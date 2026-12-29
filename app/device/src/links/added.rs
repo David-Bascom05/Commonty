@@ -15,6 +15,9 @@ use zeroize::Zeroizing;
 
 /// Where it goes: `Added by link/<what the link is called>/`.
 const FOLDER: &str = "Added by link/";
+/// A link opened as often as it may be is ended so long after: longer than a box
+/// gives it again (`commonty_links::opens::LASTS`).
+const AGAIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "testing")) { 2 } else { 660 });
 /// How much may come through one link until the person turns it on again.
 const MOST_ADDED: u64 = if cfg!(test) { 3_000_000 } else { 20_000_000_000 };
 
@@ -125,7 +128,7 @@ impl Device {
         let was = self.link_taking(seen, id)?;
         let folder = match &was {
             Some(t) => t.folder.clone(),
-            None => format!("{FOLDER}{}/", safe_name(&seen.of(self, r)?.0)),
+            None => format!("{FOLDER}{}/", safe_name(&seen.of(self, r, &Shown::default())?.0)),
         };
         let secrets = match &was {
             Some(t) => t.secrets.clone(),
@@ -181,12 +184,23 @@ impl Device {
         Ok(json!({ "count": t.count, "broken": t.broken, "folder": t.folder.trim_end_matches('/'), "full": t.bytes >= MOST_ADDED, "most": MOST_ADDED, "failed": stuck }))
     }
 
+    /// Whether the site counts openings: one from before they were counted would
+    /// give such a link to anyone, again and again.
+    pub(super) fn link_counts(&self) -> Result<(), String> {
+        match self.link_waits("GET", &self.account_key()?, "opened", "")?.0 {
+            200 => Ok(()),
+            404 => Err("the links site does not count openings yet, or does not know this device yet".into()),
+            other => Err(format!("the links site answered {other}")),
+        }
+    }
+
     pub(crate) fn link_waits(&self, method: &str, account: &[u8; 32], what: &str, at: &str) -> Result<(u16, Vec<u8>), String> {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let way = Speak(key.as_ref());
         let signature = hex::encode(sign(&*self.users()?, account, &way, &waiting(what)));
         let by = [("link-by", hex::encode(commonty_accounts::Speaker::public(&way))), ("link-signature", signature)];
-        ask(method, &format!("/v1/waiting/{}{at}", hex::encode(account)), &by, &[])
+        let which = if what == "opened" { what } else { "waiting" };
+        ask(method, &format!("/v1/{which}/{}{at}", hex::encode(account)), &by, &[])
     }
 
     /// Whether this device has the key the index in force gives strangers. Two
@@ -207,11 +221,42 @@ impl Device {
 
     pub(super) fn link_collect(&self, s: &Sitting) {
         let Ok(_one) = self.collecting_links.try_lock() else { return };
+        if let Err(e) = self.link_opened(s) {
+            if s.now() {
+                eprintln!("links, what was opened: {e}");
+            }
+        }
         if let Err(e) = self.link_collects(s) {
             if s.now() {
                 eprintln!("links, what was added: {e}");
             }
         }
+    }
+
+    /// Ends the links that were opened as often as they may be: their sealed
+    /// copies go, and the person is told when it was.
+    fn link_opened(&self, s: &Sitting) -> Result<(), String> {
+        let seen = self.links_seen()?;
+        let some: BTreeMap<String, Record> = self.link_records(&seen)?.into_iter().filter(|(_, r)| r.opens > 0 && !r.ended).collect();
+        if some.is_empty() || site().is_empty() {
+            return Ok(());
+        }
+        let (status, told) = self.link_waits("GET", &self.account_key()?, "opened", "")?;
+        if status != 200 {
+            return Err(format!("the links site answered {status}"));
+        }
+        let told: BTreeMap<String, (u32, u64)> = serde_json::from_slice(&told).map_err(|e| e.to_string())?;
+        for (id, r) in some.iter().filter(|(id, r)| told.get(*id).is_some_and(|t| t.0 >= r.opens)) {
+            // whoever opened it gets it again for a while, were it cut short
+            if s.memory(|l: &mut Looking| l.since.entry(format!("{id}/opened")).or_insert_with(Instant::now).elapsed() < AGAIN) != Some(false) {
+                continue;
+            }
+            let title = self.link_shown(&seen, id)?.map(|x| x.title).unwrap_or_default();
+            // by this device's clock: a box may have another
+            self.keep_link(&path(id, "link"), &Record { ended: true, opened: Some((now(), title)), by: self.link_device()?, ..r.clone() })?;
+            s.memory(|l: &mut Looking| (l.next, l.again) = (None, true));
+        }
+        Ok(())
     }
 
     /// Fetches what waits for this account, one file after another.

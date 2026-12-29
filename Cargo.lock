@@ -2004,6 +2004,7 @@ dependencies = [
 name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",

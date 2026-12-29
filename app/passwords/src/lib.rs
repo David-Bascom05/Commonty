@@ -5,6 +5,7 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod icons;
 pub mod passwords;
+mod passwords_links;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -36,6 +37,12 @@ impl Service for Passwords {
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
+    }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(passwords_links::linked(device, from))
+    }
+    fn links_open_so_often(&self) -> bool {
+        true
     }
 }
 

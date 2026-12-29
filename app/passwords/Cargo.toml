@@ -15,6 +15,7 @@ commonty-passwords = { path = "../../core/passwords" }
 commonty-loopback = { path = "../../core/loopback" }
 commonty-storage = { path = "../../core/storage/store" }
 serde_json = "1"
+blake3 = "1"
 # the website icons, over the device's own connection (icons.rs)
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 

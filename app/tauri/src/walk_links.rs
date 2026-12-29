@@ -7,7 +7,7 @@ static LINKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 fn link(id: &str, app: &Value, from: &Value, state: &str) -> Value {
     let first = from[0].as_str().unwrap_or_default().trim_end_matches('/');
-    let title = if app == "photos" { "Grandma 90" } else { first.rsplit('/').next().unwrap_or_default() };
+    let title = if app == "photos" { "Grandma 90" } else if app == "passwords" { "Bank" } else { first.rsplit('/').next().unwrap_or_default() };
     json!({ "id": id, "app": app, "from": from, "title": title, "files": 3, "size": 20_400_000, "made": 1_797_000_000,
         "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null, "adds": true,
         "added": { "count": 4, "broken": 1, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
@@ -25,7 +25,11 @@ pub fn links(action: &Value) -> Result<Value, String> {
     let mut made = Value::Null;
     match action["do"].as_str() {
         Some("make") => {
-            all.insert(0, link("2", &action["app"], &action["from"], "sending"));
+            let mut l = link("2", &action["app"], &action["from"], "sending");
+            if action["opens"] == 1 {
+                (l["times"], l["until"], l["adds"]) = (json!(1), action["until"].clone(), json!(false));
+            }
+            all.insert(0, l);
             made = json!("2");
         }
         Some("set") => all.iter_mut().filter(|l| l["id"] == action["id"]).for_each(|l| {

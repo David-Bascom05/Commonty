@@ -54,6 +54,8 @@ const MOST: u64 = 32 * MIB;
 const SHOW: Duration = Duration::from_secs(60);
 /// What went away is kept so long: another device's change may come in halves.
 const GRACE: Duration = Duration::from_secs(if cfg!(any(test, feature = "testing")) { 2 } else { 120 });
+/// That a link was opened is told for so long, in seconds.
+const TOLD_FOR: u64 = 30 * 86_400;
 /// A pack nothing names is let go of once it is so old, in seconds.
 const ORPHAN: u64 = 86_400;
 /// How often it is looked whether something changed, and the first and the
@@ -79,7 +81,16 @@ pub enum Action {
     /// Whether a link made now would open: the site is there and answers.
     On {},
     /// A link to `from`, by the names the app shows, or the one there is.
-    Make { app: String, from: Vec<String> },
+    /// `opens`: how many may open it, each once; 0 for any number. That and the
+    /// end it has from the start.
+    Make {
+        app: String,
+        from: Vec<String>,
+        #[serde(default)]
+        opens: u32,
+        #[serde(default)]
+        until: u64,
+    },
     /// `until`: seconds since 1970, 0 for no end. `password`: in Unicode's NFC
     /// form, none for none. `adds`: whoever opens it may add files.
     Set {
@@ -157,9 +168,19 @@ impl Seen {
         self.kept.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)).any(|(p, _)| !["link", "adding"].contains(&&p[at.len()..]))
     }
 
-    fn of(&self, d: &Device, r: &Record) -> Result<(String, Vec<Want>), String> {
+    fn of(&self, d: &Device, r: &Record, shown: &Shown) -> Result<(String, Vec<Want>), String> {
+        // what opens so many times is what it was as the link was made: whoever
+        // got the link was given that, also once its app is locked or it changed
+        if r.opens > 0 && !shown.items.is_empty() && shown.coming == 0 {
+            let same = |i: &One| Want { name: i.name.clone(), version: i.version.clone(), size: i.sealed.size, about: i.about.clone(), from: From::Made(Box::new(|_| Err("it is not made again".into()))) };
+            return Ok((shown.title.clone(), shown.items.iter().map(same).collect()));
+        }
         self.shows(d, &r.app, &r.from)
     }
+}
+
+fn no_count(n: &u32) -> bool {
+    *n == 0
 }
 
 /// What the person chose.
@@ -175,6 +196,13 @@ struct Record {
     password: Option<String>,
     #[serde(default)]
     adds: bool,
+    /// How many may open it, each once; 0 for any number.
+    #[serde(default, skip_serializing_if = "no_count")]
+    opens: u32,
+    /// Opened as often as it may be: when, and what it was headed with. It has
+    /// ended, and the person is told so until they take it out of the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened: Option<(u64, String)>,
     /// Kept for good, with nothing else of it: what a device that was away
     /// did to the link meanwhile does not bring it back.
     #[serde(default)]
@@ -310,9 +338,16 @@ impl Device {
         let mut made = None;
         match action {
             Action::List {} | Action::On {} => {}
-            Action::Make { app, from } => {
+            Action::Make { app, from, opens, until } => {
+                if *opens > commonty_links::opens::MOST_OPENS || *until > 0 && *until <= now() {
+                    return Err("A link cannot be made so".into());
+                }
                 let seen = self.links_seen()?;
                 let (_, wants) = seen.shows(self, app, from)?;
+                // what is secret is never given a link that stays open
+                if *opens == 0 && crate::hooks::links_open_so_often(app) {
+                    return Err("A link to this opens once".into());
+                }
                 if from.is_empty() || wants.is_empty() {
                     return Err("There is nothing in it to share".into());
                 }
@@ -320,7 +355,8 @@ impl Device {
                     return Err(format!("A link shows at most {MOST_FILES} files"));
                 }
                 let there = self.link_records(&seen)?;
-                let old = there.iter().find(|(_, r)| r.app == *app && r.from == *from && !r.ended && !past(r));
+                // one that opens once is for one person: the next gets its own
+                let old = there.iter().filter(|_| *opens == 0).find(|(_, r)| r.app == *app && r.from == *from && r.opens == 0 && !r.ended && !past(r));
                 made = Some(match old {
                     Some((id, _)) => id.clone(),
                     None => {
@@ -331,7 +367,7 @@ impl Device {
                         let id = hex::encode(link.id());
                         let host = site().split_once("://").map(|(_, h)| h.to_string()).unwrap_or_default();
                         let address = link.address(&host).to_string();
-                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: 0, password: None, adds: false, ended: false, gone: false, by: self.link_device()? };
+                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: *until, password: None, adds: false, opens: *opens, opened: None, ended: false, gone: false, by: self.link_device()? };
                         self.keep_link(&path(&id, "link"), &r)?;
                         id
                     }
@@ -343,6 +379,9 @@ impl Device {
                 }
                 let seen = self.links_seen()?;
                 let mut r = self.link_record(&seen, id)?.filter(|r| !r.ended).ok_or("This link has ended")?;
+                if *adds && r.opens > 0 {
+                    return Err("Nothing is added through a link that opens once".into());
+                }
                 if *adds && !r.adds {
                     self.link_takes(&seen, id, &r)?;
                 }
@@ -352,7 +391,7 @@ impl Device {
             }
             Action::End { id } => {
                 if let Some(mut r) = self.link_record(&self.links_seen()?, id)? {
-                    r.ended = true;
+                    (r.ended, r.opened) = (true, None);
                     self.keep_link(&path(id, "link"), &r)?;
                 }
             }
@@ -525,6 +564,13 @@ impl Device {
         all.sort_by_key(|(_, r)| std::cmp::Reverse(r.made));
         let mut out = Vec::new();
         for (id, r) in all {
+            if let Some((at, title)) = &r.opened {
+                if at + TOLD_FOR < now() {
+                    continue;
+                }
+                out.push(json!({ "id": id, "app": r.app, "from": [], "title": title, "files": 1, "size": 0, "address": "", "made": r.made, "until": 0, "opens": false, "holds": true, "state": "opened", "openedAt": at }));
+                continue;
+            }
             let shown = self.link_shown(&seen, &id)?;
             // ended for everyone: only its room is still to be given back
             if r.ended && shown.is_none() {
@@ -532,7 +578,7 @@ impl Device {
             }
             let shown = shown.unwrap_or_default();
             let mut how = said.get(&id).cloned().unwrap_or_default();
-            let of = seen.of(self, &r);
+            let of = seen.of(self, &r, &shown);
             // its app cannot be read now: the link is said as it was sent, and can be ended
             if let Err(e) = &of {
                 how.failed = Some(e.clone());
@@ -551,7 +597,7 @@ impl Device {
                 _ => "sending",
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": files, "size": size,
-                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
+                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
                 "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
         }
         Ok(out)
@@ -730,7 +776,7 @@ impl Device {
                     x.parts = Some(parts.clone());
                     self.keep_link(&path(id, "shown"), x)?;
                 }
-                let entry = |id: &str, e: &Entry| new.iter().find(|n| n.0 == id).map(|n| Entry { until: e.until, lock: e.lock.clone(), adds: e.adds, ..n.1.entry(0, None) });
+                let entry = |id: &str, e: &Entry| new.iter().find(|n| n.0 == id).map(|n| Entry { until: e.until, lock: e.lock.clone(), adds: e.adds, opens: e.opens, ..n.1.entry(0, None) });
                 let after = self.link_order(&|links| links.iter_mut().for_each(|(id, e)| if let Some(n) = entry(id, e) { *e = n }))?;
                 for (id, _) in &new {
                     let x = shown.get_mut(id).ok_or("no such link")?;
@@ -780,11 +826,11 @@ impl Device {
 
     /// Brings one link to what it is to show.
     fn link_send(&self, s: &Sitting, seen: &Seen, id: &str, r: &Record, beside: bool) -> Result<(), String> {
-        let (title, wants) = seen.of(self, r)?;
+        let mut shown = self.link_shown(seen, id)?.unwrap_or_default();
+        let (title, wants) = seen.of(self, r, &shown)?;
         if wants.len() > MOST_FILES {
             return Err(format!("A link shows at most {MOST_FILES} files"));
         }
-        let mut shown = self.link_shown(seen, id)?.unwrap_or_default();
         let was_ordered = shown.ordered.is_some();
         let asked: BTreeMap<&str, &Want> = wants.iter().map(|w| (w.version.as_str(), w)).collect();
         let here: BTreeMap<String, One> = shown.items.iter().map(|i| (i.version.clone(), i.clone())).collect();
@@ -1073,7 +1119,7 @@ impl Device {
             parts: o.more.iter().map(|(k, s)| (k.clone(), s.clone())).chain([(WHOLE.to_string(), o.sealed.clone())]).collect(),
             about: o.about.clone(),
         };
-        let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming, adds: shown.adds.clone() };
+        let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming, adds: shown.adds.clone(), opens: r.opens };
         let sealed = list.seal(keys).map_err(|e| e.to_string())?;
         let packs: BTreeSet<u32> = shown.items.iter().flat_map(One::packs).collect();
         // what the index that holds may name, but its list, which is small
@@ -1118,8 +1164,11 @@ impl Device {
     /// Has what was made of a link ordered, with its end.
     fn link_ordered(&self, s: &Sitting, id: &str, r: &Record, shown: &mut Shown) -> Result<(), String> {
         let made = shown.parts.as_ref().ok_or("nothing was made of it")?;
-        let entry = Entry { lock: shown.lock.clone(), adds: shown.adds.is_some(), ..made.entry(r.until, None) };
+        let entry = Entry { lock: shown.lock.clone(), adds: shown.adds.is_some(), opens: r.opens, ..made.entry(r.until, None) };
         let known = shown.ordered.is_some();
+        if r.opens > 0 && !known {
+            self.link_counts()?;
+        }
         let after = self.link_order(&|links| {
             // ended on another device, which is not known here yet: it stays so
             let ended = known && !links.contains_key(id) || self.link_stands(s, id).is_err();
@@ -1221,8 +1270,8 @@ mod tests {
 
     #[test]
     fn a_clock_that_is_ahead_ends_no_link() {
-        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, adds: false, ended, gone: false, by: String::new() };
-        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0, adds: false };
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, adds: false, opens: 0, opened: None, ended, gone: false, by: String::new() };
+        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0, adds: false, opens: 0 };
         // the device thinks it is past, the signed time says not yet
         assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
         assert!(over(&r(1000, false), Some(&e(1000)), 1000));
