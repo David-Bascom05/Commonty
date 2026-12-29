@@ -8,6 +8,7 @@ pub mod game;
 pub mod ids;
 pub mod mods;
 pub mod players;
+pub mod query;
 pub mod rcon;
 pub mod serve;
 pub mod shipped;

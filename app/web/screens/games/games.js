@@ -564,7 +564,7 @@ function endingRow(s, again) {
 
 // most games do not say who is on, which is not the same as nobody: then
 // nothing is said of it. One that is only starting has nobody to tell of yet
-const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now"
+const onNow = (s) => (s.online && (s.on ?? s.online.length) ? `On now (${s.on ?? s.online.length})` : s.online ? "Nobody on now"
   : s.state?.state !== "running" ? "Who is on shows here once it runs" : s.counts ? "The game has not answered who is on" : null);
 
 function playersSection(s, again) {
