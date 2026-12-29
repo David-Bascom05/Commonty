@@ -105,7 +105,7 @@ pub fn scanned_code(text: &str) -> Option<String> {
 }
 
 /// What a mail's notice on a phone was pressed for
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Noted {
     pub id: String,
     /// "open", "archive" or "reply"

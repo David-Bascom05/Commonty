@@ -191,7 +191,7 @@ export const mail = {
     drawReader();
     document.addEventListener("keydown", onKey);
     $("header").addEventListener("input", onTyped);
-    load().then(() => { if (p.act) fromNotice(p); else if (p.open) open(p.open); });
+    load().then(() => (p.act ? fromNotice(p) : p.open ? open(p.open) : null)).finally(() => p.did?.());
     if (!p.open && !p.query) resume(screen);
     return root;
   },
@@ -559,11 +559,11 @@ async function fromNotice({ open: id, act }) {
   if (!entryFor(id)) await takeIn();
   if (screen !== mine) return;
   const e = entryFor(id);
-  if (act === "archive" && e) { if (!archived(e)) putAway(e); return; }
+  if (act === "archive" && e) { if (!archived(e)) await putAway(e); return; }
   await open(id);
   if (screen !== mine || mine.message?.entry.id !== id) return;
   if (act === "reply") reply();
-  if (act === "archive" && !archived(mine.message.entry)) putAway(mine.message.entry);
+  if (act === "archive" && !archived(mine.message.entry)) await putAway(mine.message.entry);
 }
 
 // `from`: the rows from there on are added, those above stay as they are

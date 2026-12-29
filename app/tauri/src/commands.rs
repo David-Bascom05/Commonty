@@ -487,25 +487,23 @@ pub fn opened_code() -> Option<String> {
     }
 }
 
-/// What a mail's notice was pressed for, once: the page opens the message,
-/// and archives or answers it. Refused while locked, and kept until then
+/// What a mail's notice was pressed for: the page opens the message, and
+/// archives or answers it. It stays until the page says it is `done`, so
+/// neither a lock nor another press takes it away; several come one by one
 #[tauri::command(async)]
-pub fn opened_note(device: State<'_, Device>) -> Result<Option<Noted>, String> {
+pub fn opened_note(device: State<'_, Device>, done: Option<Noted>) -> Result<Option<Noted>, String> {
     #[cfg(target_os = "android")]
-    {
-        note_for_the_window(&device, commonty_app_device::android::opened_note, commonty_app_device::android::note_taken)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        note_for_the_window(&device, || None, |_| false)
-    }
+    commonty_app_device::android::gather_presses();
+    device.in_one_sitting(|| Ok(next_press(&device, &commonty_app_device::presses::OPENED, done)))
 }
 
-// taken only once a lock can take the answer away no more: a lock while it is
-// asked for leaves the notice for the next sitting
-fn note_for_the_window(device: &Device, look: impl FnOnce() -> Option<Noted>, take: impl FnOnce(&Noted) -> bool) -> Result<Option<Noted>, String> {
-    let note = device.in_one_sitting(|| Ok(look()))?;
-    Ok(note.filter(|n| take(n)))
+// what the page says is done once the app is locked may have failed for that:
+// it comes again after the unlock
+fn next_press(device: &Device, presses: &commonty_app_device::presses::Presses, done: Option<Noted>) -> Option<Noted> {
+    if let Some(done) = done.filter(|_| device.unlocked_here().is_ok()) {
+        presses.done(&done);
+    }
+    presses.first()
 }
 
 /// Settings, an organisation (docs/design/accounts.md, Organisations): the
@@ -1594,29 +1592,40 @@ mod sitting_tests {
         }
     }
 
-    // a mail's notice pressed on the phone, and the app locked as the window asks for it
+    // mails' notices pressed on the phone, and the app locked around the page's asking
     #[cfg(unix)]
     #[test]
-    fn a_mails_notice_waits_while_the_app_is_locked() {
-        use super::{note_for_the_window, Noted, Why};
+    fn a_mails_notice_waits_until_the_page_has_done_it() {
+        use super::{next_press, Noted};
+        use commonty_app_core::lock::Why;
+        use commonty_app_device::presses::Presses;
         use commonty_app_device::testing::{alone, PIN};
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(tmp.path());
-        let pressed = Noted { id: "ab".repeat(16), act: "reply".into() };
-        let phone = std::cell::RefCell::new(Some(pressed.clone()));
-        let ask = |meanwhile: &dyn Fn()| {
-            let look = || {
+        let note = |id: &str| Noted { id: id.repeat(16), act: "archive".into() };
+        let (first, second, phone) = (note("ab"), note("cd"), Presses::new());
+        for n in [&first, &second] {
+            phone.add(n.clone(), std::time::Duration::ZERO);
+        }
+        let ask = |done: Option<&Noted>, meanwhile: &dyn Fn()| {
+            d.in_one_sitting(|| {
                 meanwhile();
-                phone.borrow().clone()
-            };
-            note_for_the_window(&d, look, |n| phone.borrow_mut().take_if(|p| p == n).is_some())
+                Ok(next_press(&d, &phone, done.cloned()))
+            })
         };
-        assert_eq!(ask(&|| ()), Err("locked".into()));
-        d.unlock(Some(PIN)).unwrap();
-        assert_eq!(ask(&|| d.lock(Why::Asked)), Err("locked".into()));
-        d.unlock(Some(PIN)).unwrap();
-        assert_eq!(ask(&|| ()), Ok(Some(pressed)));
-        assert_eq!(ask(&|| ()), Ok(None), "once");
+        let unlock = || d.unlock(Some(PIN)).map(|_| ()).unwrap();
+        assert_eq!(ask(None, &|| ()), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| d.lock(Why::Asked)), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| ()), Ok(Some(first.clone())));
+        // handed over, and locked before the page did it
+        d.lock(Why::Asked);
+        assert_eq!(ask(Some(&first), &|| ()), Err("locked".into()));
+        unlock();
+        assert_eq!(ask(None, &|| ()), Ok(Some(first.clone())), "a press handed over before the lock is lost");
+        assert_eq!(ask(Some(&first), &|| ()), Ok(Some(second.clone())), "the second press is lost");
+        assert_eq!(ask(Some(&second), &|| ()), Ok(None));
         d.lock(Why::Asked);
     }
 }

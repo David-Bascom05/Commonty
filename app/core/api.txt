@@ -310,6 +310,9 @@ crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub 
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct MailSnooze
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct MailSnooze :: pub ids: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct MailSnooze :: pub until: Option<u64>
+crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Noted
+crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Noted :: pub act: String
+crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Noted :: pub id: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub admin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub checkpoint_due: bool
@@ -414,9 +417,6 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member :: pub owner: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member :: pub proposed: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member :: pub purged: bool
-crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Noted
-crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Noted :: pub act: String
-crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Noted :: pub id: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite :: pub email: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct OpenInvite :: pub key: String
