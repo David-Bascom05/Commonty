@@ -130,7 +130,7 @@ object Phone {
     private var link: String? = null
 
     // What a mail's notice was pressed for: {id, act}. Kept in memory, a few
-    // minutes at most, until the unlocked app takes it, once
+    // minutes at most, until the unlocked app has taken it (`noteTaken`)
     private class Note(val id: String, val act: String, val at: Long)
 
     @Volatile
@@ -151,8 +151,14 @@ object Phone {
         else JSONObject().put("id", n.id).put("act", n.act).toString()
 
     @JvmStatic
-    fun openedNote(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
-        val n = mailNote
+    fun openedNote(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = taken(mailNote)
+
+    // It goes to the window now: `note` is its id and what was pressed.
+    // Nothing, when another ask had it or another notice was pressed since
+    @JvmStatic
+    @Synchronized
+    fun noteTaken(@Suppress("UNUSED_PARAMETER") context: Context, note: String): String {
+        val n = mailNote?.takeIf { "${it.id} ${it.act}" == note } ?: return ok()
         mailNote = null
         return taken(n)
     }

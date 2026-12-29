@@ -51,6 +51,7 @@ crate: pub mod trust
 crate: pub mod tv_page
 crate: pub mod tvs
 crate: pub mod uploads
+crate: pub use commonty_accounts::away
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
 crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
@@ -135,6 +136,7 @@ crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>)
 crate::android: pub fn note(note: &Value)
 crate::android: pub fn note_pressed() -> Option<String>
+crate::android: pub fn note_taken(note: &commonty_app_core::commands::Noted) -> bool
 crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(said: Value)

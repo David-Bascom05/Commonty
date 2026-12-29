@@ -51,6 +51,7 @@
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",
+    "allow-git-add",
     "allow-open-git-pdf",
     "allow-file-token",
     "allow-projects",
