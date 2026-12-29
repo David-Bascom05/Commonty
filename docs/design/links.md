@@ -345,12 +345,17 @@ The rest is `links.rs`'s. Its tests run against the door's own program with
 On a poor line and a phone (`tests/links/page.mjs`, `phone`):
 
 - `index.html` names every script, so they are fetched side by side and not
-  one after another, and something moves from the first answer on.
+  one after another. `first.css` is all that something moving waits for; the
+  kit's styles come after it. The door sends its scripts and styles packed
+  (gzip) to a browser that takes that.
 - A photo is shown by its small picture until the large one is here, in the
   same place. The next photo is fetched meanwhile.
 - A film's picture comes first, then 256 KiB of the film, then twice as much
   each time.
-- What is fetched whole before it is shown says how much of it is here.
+- What is fetched whole before it is shown says how much of it is here, and so
+  does a download, in bytes: a percent of an album stands still for minutes.
+- What did not come can be tried again where it is, and what a browser cannot
+  show has its download in its place.
 - The browser's Back goes from a photo to its album, where it was left, and
   from a folder to the one above. The history holds the folder and the file's
   name for this, in the visitor's own browser only.

@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { browser, page } from "../window/corner.mjs";
 
 const [files, core, chromium, ffmpeg, pictures] = process.argv.slice(2);
@@ -76,7 +76,10 @@ const door = createServer(async (req, res) => {
   if (url.pathname === "/") return say(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": rules, "referrer-policy": "no-referrer" }, await readFile(join(files, "index.html")));
   const file = /^\/_\/([\w./-]+)$/.exec(url.pathname)?.[1];
   if (file && !file.includes("..") && TYPES[extname(file)]) {
-    return readFile(join(files, file)).then((b) => say(200, { "content-type": TYPES[extname(file)], "service-worker-allowed": "/" }, b), () => say(404));
+    const head = { "content-type": TYPES[extname(file)], "service-worker-allowed": "/" };
+    const small = /\bgzip\b/.test(req.headers["accept-encoding"]) && await readFile(join(files, `${file}.gz`)).catch(() => null);
+    if (small) return say(200, { ...head, "content-encoding": "gzip" }, small);
+    return readFile(join(files, file)).then((b) => say(200, head, b), () => say(404));
   }
   const [, into, given] = /^\/v1\/added\/([0-9a-f]{64})\/([0-9a-f]{64})$/.exec(url.pathname) ?? [];
   if (into) {
@@ -416,6 +419,61 @@ async function adds() {
 }
 const all1 = all;
 
+// ---- as someone outside sees it, on a phone
+
+async function outside() {
+  const size = { width: 390, height: 780 }, down = "[...document.querySelectorAll('.lk-stage c-button')].find((b) => b.textContent.trim() === 'Download')";
+  const trip = await link({ title: "Trip", items: [["Plans/a.txt", Buffer.from("a")], ["Plans/Old/b.txt", Buffer.from("b")], ["budget.xlsx", Buffer.alloc(2_000_000, 7)], ["code.py", Buffer.from("def a():\n    return 1\n")],
+    ["notes.md", Buffer.from("# Boat\n\n| Day | Tide |\n| --- | --- |\n| Fri | 14:10 |\n")], ["song.webm", film, { length: 40_000 }, { tile: items[0][1] }], ["tide.mp3", Buffer.alloc(3000)], ["words.txt", Buffer.from("under the blue pot")]] });
+  const none = await link({ title: "Nothing yet", items: [] });
+  for (const l of [trip, none]) links.set(l.id, l);
+  const e = await open(none.hash, size);
+  await e.until("document.querySelector('.lk-top h1')", "the empty one");
+  check("an empty one says so", (await words(e)).includes("Nothing is in it") && !await e.run("Boolean(document.querySelector('.lk-list'))"));
+  await e.close();
+
+  const p = await open(trip.hash, size);
+  const show = async (name) => { await p.until(row(name), name); await press(p, row(name)); await settled(p); };
+  await p.until(row("Plans"), "the list");
+  await press(p, "document.querySelector('[aria-label=\"Download Plans\"]')");
+  await p.until("saved.length === 1", "a folder saved");
+  const zip = Buffer.from(await p.run("saved[0].blob.arrayBuffer().then((b) => btoa(String.fromCharCode(...new Uint8Array(b))))"), "base64").toString("latin1");
+  check("a folder is saved alone, from its row", await p.run("saved[0].name") === "Plans.zip" && zip.includes("Plans/Old/b.txt") && zip.includes("Plans/a.txt") && !zip.includes("words.txt"));
+  // light words on dark, dark words on light
+  const reads = (what) => p.run(`(() => { const light = (c) => { const [r, g, b] = c.match(/[\\d.]+/g).map(Number); return (r + g + b) / 765; }; let e = document.querySelector(${JSON.stringify(what)}); const ink = light(getComputedStyle(e).color);
+    while (/^(transparent|rgba\\(0, 0, 0, 0\\))$/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement; return Math.abs(ink - light(getComputedStyle(e).backgroundColor)); })()`);
+  for (const [name, what] of [["code.py", ".lk-stage .t"], ["words.txt", ".lk-stage .plain"], ["notes.md", ".lk-stage td"], ["budget.xlsx", ".lk-none b"]]) {
+    await show(name);
+    const got = await reads(what);
+    check(`${name} can be read`, got > 0.5, got);
+    if (name === "code.py") check("and what is above it", await reads(".lk-stage .count") > 0.5);
+    if (name !== "budget.xlsx") await back(p);
+  }
+  check("what is not shown has its download in its place", await p.run(`Boolean(${down})`));
+  // what is said below stands under it
+  thin = 200;
+  await press(p, `${down}.querySelector('button')`);
+  await p.until("/^[1-9][\\d.]* .*of 2.0 MB$/.test(document.querySelector('.lk-saving').children[2].textContent)", "how much of it is here");
+  check("it lies over nothing", await p.run("document.querySelector('.lk-stage').getBoundingClientRect().bottom <= document.querySelector('.lk-saving').getBoundingClientRect().top && document.querySelector('.lk-saving').getBoundingClientRect().bottom <= innerHeight && document.documentElement.scrollHeight <= innerHeight"));
+  await shot(p, "outside-saving");
+  await press(p, "document.querySelector('.lk-saving button')");
+  thin = 0;
+  await back(p);
+  await show("song.webm");
+  await p.until("document.querySelector('.lk-stage video')?.poster", "a film's picture, whoever shared it");
+  await back(p);
+  // a part that does not come, and then does
+  await p.until(row("words.txt"), "the list");
+  const packs = links.get(trip.id).packs;
+  links.get(trip.id).packs = { 0: Buffer.alloc(packs[0].length) };
+  await press(p, row("words.txt"));
+  await p.until("[...document.querySelectorAll('.lk-stage c-button')].some((b) => b.textContent.trim() === 'Try again')", "a way to try again", 40);
+  links.get(trip.id).packs = packs;
+  await press(p, "document.querySelector('.lk-stage c-button button')");
+  await p.until("document.querySelector('.lk-text')?.textContent === 'under the blue pot'", "what did not come before");
+  await p.close();
+}
+
 // ---- a page
 
 async function written() {
@@ -562,6 +620,9 @@ async function phone() {
   const ahead = [...html.matchAll(/modulepreload" href="\/_\/([^"]+)"/g)].map((m) => m[1]);
   check("every script is asked for at once, not one after another", ahead.sort().join() === [...wants].sort().join(), { ahead, wants: [...wants].sort() });
   check("something moves before any script is here", /<main id="view">.*c-spin/.test(html));
+  const before = html.slice(0, html.indexOf("<main")), styles = [...before.matchAll(/rel="stylesheet" href="\/_\/([^"]+)"/g)].map((m) => m[1]);
+  check("it waits for one small style", styles.join() === "site/first.css" && (await readFile(join(files, styles[0]))).length < 1500, styles);
+  check("what is sent packed is the same", (await Promise.all(["kit/kit.css", "site/page.js"].map(async (f) => gunzipSync(await readFile(join(files, `${f}.gz`))).equals(await readFile(join(files, f)))))).every(Boolean));
 
   const tile = items[0][1], many = Array.from({ length: 60 }, (_, i) => [`IMG_${100 + i}.jpg`, png(300, 200), { w: 300, h: 200 }, { tile, screen: cat(png(600, 400)) }]);
   const album = await link({ title: "Lake", kind: "photos", items: many });
@@ -628,7 +689,7 @@ async function phone() {
   await m.close();
 }
 
-for (const f of [vectors, phone, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, phone, outside, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

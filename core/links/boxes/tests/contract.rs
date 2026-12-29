@@ -548,6 +548,7 @@ impl Running {
         std::fs::create_dir_all(page.join("site")).unwrap();
         std::fs::write(page.join("index.html"), "<script type=\"module\" src=\"/_/site/a.js\"></script>").unwrap();
         std::fs::write(page.join("site/a.js"), "let a;").unwrap();
+        std::fs::write(page.join("site/a.js.gz"), "let a, smaller").unwrap();
         std::fs::write(page.join("site/notes.txt"), "not a page's file").unwrap();
         let listener = w._rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let config = Config {
@@ -643,7 +644,11 @@ fn a_box_answers_a_browser_and_a_device_over_http() {
     let (status, headers, js) = door.get(src, &[]);
     assert!(status == 200 && js == b"let a;" && headers["cache-control"].to_str().unwrap().contains("immutable"));
     assert!(!door.get("/_/site/a.js", &[]).1["cache-control"].to_str().unwrap().contains("immutable"));
-    for not in ["/_/site/notes.txt", "/_/index.html", "/_/..%2fstate", "/_/v-x/..%2f..%2fstate", "/v1/packs/x/0?from=0&to=9", "/anything"] {
+    // smaller for who takes it, and said so
+    let (_, headers, js) = door.get(src, &[("accept-encoding", "br, gzip")]);
+    assert!(js == b"let a, smaller" && headers["content-encoding"] == "gzip" && headers["vary"] == "accept-encoding" && headers["content-type"].to_str().unwrap().starts_with("text/javascript"));
+    assert!(door.get(src, &[("accept-encoding", "br, xgzip")]).1.get("content-encoding").is_none());
+    for not in ["/_/site/a.js.gz", "/_/site/notes.txt", "/_/index.html", "/_/..%2fstate", "/_/v-x/..%2f..%2fstate", "/v1/packs/x/0?from=0&to=9", "/anything"] {
         assert_eq!(door.get(not, &[]).0, 404, "{not}");
     }
 
