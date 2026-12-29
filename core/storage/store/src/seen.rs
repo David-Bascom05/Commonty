@@ -57,7 +57,8 @@ impl Client {
     pub fn put_seen(&mut self, name: &str, reader: impl Read, seen: Option<VersionId>) -> Result<VersionId, Error> {
         let name = usable_name(name)?;
         let base = self.under_its_name(&name, seen)?;
-        self.put_reader_on(&name, reader, base)
+        // the same bytes saved before and changed since are no answer to it
+        self.put_reader_at(name, reader, Base::Seen(base))
     }
 
     /// The file that was seen renamed to `to`, over the version seen there
@@ -67,7 +68,7 @@ impl Client {
         let to = usable_name(to)?;
         let Some(v) = self.as_seen(seen).cloned() else { return Ok(None) };
         let over = if over == Some(seen) { over } else { self.under_its_name(&to, over)? };
-        self.rename_version(v, to, Base::On(over)).map(Some)
+        self.rename_version(v, to, Base::Seen(over)).map(Some)
     }
 
     /// The file that was seen deleted. Whether it was
@@ -118,6 +119,6 @@ impl Client {
         if self.live_head(name).is_some() {
             return Ok(seen);
         }
-        self.rename_version(v, name.to_string(), Base::On(None)).map(Some)
+        self.rename_version(v, name.to_string(), Base::Seen(None)).map(Some)
     }
 }

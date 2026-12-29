@@ -80,7 +80,8 @@ impl Client {
         let parent = target.filter(|t| *t != src.id).or(Some(src.id));
         let gone = self.empty_content();
         let left = self.add_as(src.path.clone(), gone, 0, true, Some(src.id));
-        let id = self.add_as(to.into_bytes(), src.content, src.size, false, parent);
+        let time = self.time_for(&to, parent, base);
+        let id = self.add_at(to.into_bytes(), src.content, src.size, false, parent, time);
         self.commit_new(&[left, id])?;
         Ok(id)
     }
@@ -163,7 +164,10 @@ impl Client {
         let mut made = Vec::with_capacity(2 * plan.len());
         for (v, new, over) in plan {
             made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
-            let now = self.add_as(new, v.content, v.size, false, over.or(Some(v.id)));
+            let parent = over.or(Some(v.id));
+            let base = if over_files { Base::On(parent) } else { Base::Seen(parent) };
+            let time = self.time_for(&String::from_utf8_lossy(&new), parent, base);
+            let now = self.add_at(new, v.content, v.size, false, parent, time);
             made.push(now);
             moved.push((v.id, now));
         }

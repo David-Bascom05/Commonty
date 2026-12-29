@@ -10,6 +10,9 @@ pub(super) enum Base {
     /// the same, for a change to join later: one saved before is the answer
     /// only while nothing was made from it
     Beside(Option<VersionId>),
+    /// the same, for a change made in the folder (seen.rs): it has the name
+    /// from the others there, also where this device's clock is behind
+    Seen(Option<VersionId>),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
@@ -38,11 +41,22 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) | Base::Beside(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Seen(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Beside(None) | Base::Late(_) => None,
+            Base::On(None) | Base::Beside(None) | Base::Seen(None) | Base::Late(_) => None,
+        }
+    }
+
+    // when a new version of `path` is made: now, or for a change made in the
+    // folder just after every other file of its name here, so the last one
+    // made has the name whatever this device's clock says
+    pub(super) fn time_for(&self, path: &str, parent: Option<VersionId>, base: Base) -> u64 {
+        match base {
+            Base::Late(made) => made,
+            Base::Seen(_) => self.heads_of(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max),
+            _ => self.now(),
         }
     }
 
@@ -65,7 +79,7 @@ impl Client {
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
         let mut standing = BTreeSet::new();
         for head in self.heads_of(path) {
-            if matches!(base, Base::Beside(_)) {
+            if matches!(base, Base::Beside(_) | Base::Seen(_)) {
                 standing.insert(head.id);
                 continue;
             }

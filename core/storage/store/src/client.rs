@@ -4318,7 +4318,7 @@ impl Client {
             parent,
             content,
             size,
-            time: if let Base::Late(made) = base { made } else { self.now() },
+            time: self.time_for(path, parent, base),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));

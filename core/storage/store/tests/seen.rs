@@ -251,3 +251,35 @@ fn a_save_still_on_its_way_is_not_what_a_file_became() {
         assert_eq!((w.c.became(v1), w.c.became(v2)), (None, Some(v2)));
     }
 }
+
+// The very bytes that were saved on the same version before, and changed
+// since: this save is a new one and is listed, not taken for that one
+#[test]
+fn threat_the_same_bytes_as_an_earlier_save_are_saved() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    let v2 = w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    assert_eq!(w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap(), v2, "given again: the same");
+    w.c.put_seen("a.txt", &b"three"[..], Some(v2)).unwrap();
+    w.c.put_seen("a.txt", &b"two"[..], Some(v1)).unwrap();
+    assert_eq!(stored(&w.c), files(&[("a.txt", b"three"), ("a.txt", b"two")]));
+}
+
+// This device's clock far behind the other's: what a person saves, renames or
+// moves here has the name they gave it, not a conflict copy's
+#[test]
+fn a_change_made_last_has_the_name_whatever_the_clock_says() {
+    let mut w = world();
+    let (holds, _) = w.two_of_a_name();
+    let other = w.c.put("other.txt", b"renamed").unwrap();
+    w.c.put("new/x", b"theirs").unwrap();
+    let x = w.c.put("old/x", b"moved").unwrap();
+    w.c.clock = Some(5);
+    let saved = w.c.put_seen("a.txt", &b"saved"[..], Some(holds)).unwrap();
+    assert_eq!(w.c.version_at("a.txt"), Some(saved));
+    let renamed = w.c.rename_seen(other, "a.txt", None).unwrap();
+    assert_eq!(w.c.version_at("a.txt"), renamed);
+    w.c.rename_folder_seen("old", "new", &[x]).unwrap().unwrap();
+    assert_eq!(w.c.get("new/x").unwrap(), b"moved");
+    assert_eq!(w.c.list().len(), 5, "each other file is beside it");
+}
