@@ -823,7 +823,7 @@ pub enum Role {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
     /// none in a draft of the version before: its files are kept by hash
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub name: String,
     pub mime: String,

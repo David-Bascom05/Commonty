@@ -76,7 +76,7 @@ const FORM: u8 = 1;
 
 // what the first versions with drafts would lose, or not know of
 fn needs_whole(t: &DraftText) -> bool {
-    !t.cc.is_empty() || !t.bcc.is_empty() || t.begun.is_some() || t.files_of.is_some() || t.answers.is_some() || t.goes
+    !t.cc.is_empty() || !t.bcc.is_empty() || t.begun.is_some() || t.files_of.is_some() || t.answers.is_some() || t.goes || t.files.iter().any(|f| !f.id.is_empty())
 }
 
 pub(crate) fn saves(d: &Device) -> Saves {

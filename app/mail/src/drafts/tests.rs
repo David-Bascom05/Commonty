@@ -359,7 +359,7 @@ fn a_draft_whose_files_are_missing_says_so_until_they_are_in() {
 // an older version opens a draft whole or not at all
 #[test]
 fn a_draft_with_more_than_a_to_is_not_for_older_versions_and_a_plain_one_is_as_before() {
-    let plain = DraftText { to: "bob".into(), subject: "Garden".into(), body: "at ten".into(), files: vec![DraftFile { name: "a.txt".into(), mime: "text/plain".into(), size: 1, hash: "ab".repeat(32) }], ..DraftText::default() };
+    let plain = DraftText { to: "bob".into(), subject: "Garden".into(), body: "at ten".into(), files: vec![DraftFile { id: String::new(), name: "a.txt".into(), mime: "text/plain".into(), size: 1, hash: "ab".repeat(32) }], ..DraftText::default() };
     let had = Had { name: "bob".into(), account: "cd".into(), ..Had::default() };
     let more = [
         DraftText { cc: "carol".into(), ..plain.clone() },
@@ -368,6 +368,8 @@ fn a_draft_with_more_than_a_to_is_not_for_older_versions_and_a_plain_one_is_as_b
         DraftText { files_of: Some("ef".repeat(16)), ..plain.clone() },
         DraftText { begun: Some(Begun { words: "w".into(), had: vec![had] }), ..plain.clone() },
         DraftText { goes: true, ..plain.clone() },
+        // its file is under a name of its own, which they would drop
+        DraftText { files: vec![DraftFile { id: "12".repeat(16), ..plain.files[0].clone() }], ..plain.clone() },
     ];
     for t in &more {
         let bytes = encode(t).unwrap();
@@ -382,7 +384,7 @@ fn a_draft_with_more_than_a_to_is_not_for_older_versions_and_a_plain_one_is_as_b
     next["form"] = 2.into();
     assert!(decode(&serde_json::to_vec(&next).unwrap()).is_none());
     // one of theirs, byte for byte what is saved here
-    let theirs = older::encode(&older::Draft { text: older::DraftText { to: plain.to.clone(), subject: plain.subject.clone(), body: plain.body.clone(), files: plain.files.clone() }, at: 7 });
+    let theirs = older::encode(&older::Draft { text: older::DraftText { to: plain.to.clone(), subject: plain.subject.clone(), body: plain.body.clone(), files: plain.files.iter().map(|f| older::DraftFile { name: f.name.clone(), mime: f.mime.clone(), size: f.size, hash: f.hash.clone() }).collect() }, at: 7 });
     let read = decode(&theirs).unwrap();
     assert_eq!((&read.text, read.at), (&plain, 7));
     assert_eq!(bytes_as_saved(read).unwrap(), theirs);

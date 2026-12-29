@@ -319,7 +319,8 @@ it.
 
 The first versions with drafts know a To, a subject, a text and files, and
 save a draft again with those alone. So one that holds more (Cc, Bcc, what it
-answers, a forward whose files are not in it yet, who already has it), or that
+answers, a forward whose files are not in it yet, who already has it, a file
+kept under a name of its own), or that
 waits or goes by itself at a time, is saved in a form they refuse: `to` is
 null there, and the draft stands beside it under `draft` (`form` 1). They say
 that a draft cannot be read by that version and leave it, and its files, as
