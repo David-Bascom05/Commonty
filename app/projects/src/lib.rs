@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 
 mod beside;
 mod pictures;
+mod projects_here;
 mod log;
 mod tell;
 mod together;
@@ -37,6 +38,8 @@ mod e2e;
 mod e2e_beside;
 #[cfg(all(test, unix))]
 mod e2e_together;
+#[cfg(all(test, unix))]
+mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod tests;
@@ -501,6 +504,9 @@ struct Hooks;
 impl Service for Hooks {
     // nothing is held outside the device's memory
     fn forget(&self, _device: &Device, _ended: u64) {}
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        projects_here::kept_files(device, id)
+    }
     // read before the person looks: the first screen is drawn at once
     fn after_unlock(&self, device: &Device) {
         pictures::kept(device).tidy();

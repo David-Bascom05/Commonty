@@ -78,7 +78,7 @@ pub fn file_token(device: State<'_, Device>) -> Result<String, String> { device.
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
     if commonty_app_pages::attach::is_page_file(&name) { return Ok(commonty_app_core::commands::view(&name, &device.page_file(&name)?)); }
-    if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
+    if device.settings().space.is_some() { return device.space_view(&name, namespace.as_deref()); }
     if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
 })}
@@ -1427,6 +1427,14 @@ mod sitting_tests {
 // a phone's picker gives a file's bytes, all in memory
 #[cfg(target_os = "android")]
 const PHONE_MOST: usize = 500 << 20;
+
+/// "Keep on this device", for every app (docs/design/storage.md, Kept on this
+/// device): what is kept, one thing more, and one let go of
+#[tauri::command(async)]
+pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action["do"] != "list" { device.activity(); }
+    device.here(&action)
+}) }
 
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused

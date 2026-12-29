@@ -6,9 +6,10 @@ import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, inOrg } from "../../space.js";
 import { linkedIssues } from "./issues.js";
 import { el } from "../../kit/dom.js";
+import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
 import { fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
@@ -94,6 +95,9 @@ const host = {
   opened,
   changed,
   threadSide: (p, t) => linkedIssues(p, t, p.owner === me()),
+  // a private repository of the person's own, kept on this device
+  keep: (p, repo) => (repo.public || inOrg() || p.owner !== me() ? []
+    : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
 };
 
 // an issue made from outside Git's own pages (Monty): where it is

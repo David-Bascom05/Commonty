@@ -38,6 +38,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
+    here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "projects", id: "all", title: "Projects", files: 2, bytes: 1300, have: 1300 }]), busy: false }),
     projects: (a) => ({ home, team, moveTeam: () => ({ id: "T" }),
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
@@ -95,6 +96,7 @@ const views = [
   at("inbox", { kind: "inbox" }, ["commented"]),
   at("notify", { kind: "notify" }, ["Assigned to me"]),
   at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
+  at("mine", { kind: "settings" }, ["All of Projects", "Assigned to me"]),
   at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
   at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
   at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
@@ -983,7 +985,7 @@ await look({
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
-    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
+    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "mine", "board", "calendar", "import"].includes(v[0]))) {
       await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);
       const said = await read();
       if (!said.includes(why) || !said.includes("Try again")) found.push(`${name}, with the teams known, says ${JSON.stringify(said.slice(0, 80))}`);
