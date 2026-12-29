@@ -600,10 +600,21 @@ In `proofs/model/Movies/`:
 
 ## Open
 
-- An Android TV app: later.
 - Music: a separate app, later.
 - Whether "Recently added" and "My list" stay as rows or become tabs: with
   the canvas.
+
+## Gaps
+
+What people miss and is not there yet, each with its state (2026-12-28):
+
+| Gap | State |
+| --- | --- |
+| Choosing the soundtrack in the player, beside the subtitles. A film with two languages plays only its first. | Built, not in main yet (#1946, joined in #2001). The choice is kept per person, by language. |
+| A watched folder on a computer: new films and shows appear by themselves, with the name and year found and a wrong match easy to change. Nothing in the folder is ever changed or deleted. | Built, not in main yet (#1977). It uses the watched folder every app shares (#1715) and waits for it. |
+| A family library's films converted on boxes (the owner's and the members'), so a phone can play them. Today the viewer's device converts. | Built for the viewer's own boxes, not in main yet (#2018); it cleans up or moves no shared pieces. The other members' boxes are not built. |
+| Casting a film that needs converting: its converted pieces relayed to the TV. | Built, not in main yet (#1694). |
+| An app on the TV. | Built for Android TV, not in main yet: its run on the emulator is still to come (#1694). |
 
 ## Built and not yet
 
