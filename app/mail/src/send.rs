@@ -223,6 +223,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let Some(draft) = draft.filter(|_| !check) else { return go(d, l, None, draft, check) };
     let files: Vec<_> = l.files.iter().map(|f| (f.name.clone(), blake3::hash(&f.bytes).to_hex().to_string())).collect();
     let of = drafts::content(l.to, l.cc, l.bcc, l.subject, l.body, &files);
+    // a time it had is over: it goes now
+    later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
     if let Err(e) = drafts::wait(d, &draft.id, &of) {
         eprintln!("mail: that a draft waits is not written down: {e}");
     }

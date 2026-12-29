@@ -109,6 +109,8 @@ const OPENS = 16 * 1024 * 1024;
 export const files = {
   frame: "app",
   service: "Files",
+  // only where this computer can show the folder
+  get settings() { return status.filesFolder ? "filesSettings" : ""; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),

@@ -28,6 +28,7 @@ crate: pub use forms::
 crate: pub use join::join
 crate: pub use layered::keep_layers
 crate: pub use lighter::
+crate: pub use linked::
 crate: pub use lock::
 crate: pub use made::
 crate: pub use marks::
@@ -197,6 +198,12 @@ crate::lines: pub const RISE: f64
 crate::lines: pub fn code(c: char) -> Option<u8>
 crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
 crate::lines: pub fn width(s: &str, size: f64) -> f64
+crate::linked: #[derive(Clone, Debug, PartialEq)] pub enum Linked
+crate::linked: #[derive(Clone, Debug, PartialEq)] pub enum Linked :: Off(usize)
+crate::linked: #[derive(Clone, Debug, PartialEq)] pub enum Linked :: On(Bounds, Goal)
+crate::linked: #[derive(Clone, Debug, PartialEq)] pub enum Linked :: To(usize, Option<Bounds>, Option<Goal>)
+crate::linked: pub const LEAST_LINK: f64
+crate::linked: pub fn link(doc: &Document, all: &[(usize, Linked)], cancel: &Cancel) -> Result<Document, Refused>
 crate::lock: pub const MOST_PASSWORD: usize
 crate::lock: pub fn lock(doc: &Document, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Document, Refused>
 crate::lock: pub fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Result<Document, Refused>

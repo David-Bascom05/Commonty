@@ -65,7 +65,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
 }
 
 pub(super) struct Away {
-    lines: [Arc<AtomicU8>; 2],
+    pub(super) lines: [Arc<AtomicU8>; 2],
     pub(super) ann_box: PathBuf,
 }
 
