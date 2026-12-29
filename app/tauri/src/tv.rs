@@ -7,6 +7,7 @@ use commonty_app_device::tv_page::TvPage;
 use commonty_app_movies::movies_on_tv::TvMovies;
 use commonty_app_photos::photos_on_tv::TvPhotos;
 use std::path::Path;
+use tauri::http::header::{HeaderMap, HeaderValue, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use tauri::http::{Request, Response};
 use tauri::Manager;
 
@@ -20,7 +21,7 @@ pub fn is_one() -> bool {
 }
 
 /// Where this can be a TV, which it is is known only once the app runs: the
-/// window waits for that (`window`), as its page is another
+/// window waits for that, as its page is another
 pub fn may_be_one() -> bool {
     cfg!(target_os = "android") || crate::tvtest::on()
 }
@@ -33,8 +34,20 @@ pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()> {
     if let Some(page) = page {
         config.url = tauri::WebviewUrl::App(page.into());
     }
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let policy = app.config().app.security.csp.as_ref().map(ToString::to_string).and_then(|p| HeaderValue::from_str(&p).ok());
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    window.on_web_resource_request(move |_, answer| with_policy(answer.headers_mut(), policy.as_ref())).build()?;
     Ok(())
+}
+
+/// Scripts carry the window's policy too: Tauri sends it with the pages alone,
+/// and a worker goes by what came with its own script. Not with a picture, whose
+/// own styles it would stop
+fn with_policy(headers: &mut HeaderMap, policy: Option<&HeaderValue>) {
+    let script = headers.get(CONTENT_TYPE).and_then(|t| t.to_str().ok()).is_some_and(|t| t.contains("javascript"));
+    if let (true, Some(p)) = (script, policy) {
+        headers.entry(CONTENT_SECURITY_POLICY).or_insert_with(|| p.clone());
+    }
 }
 
 /// Whether the app was started as a TV's

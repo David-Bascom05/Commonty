@@ -472,7 +472,8 @@ analytics, ever. Crash reports only, and off until the person turns them on.
 ## Must hold
 
 - The window runs only the app's own code: a content policy allowing only
-  itself, talking only to the boxes, no outside frames.
+  itself, talking only to the boxes, no outside frames. Scripts carry the
+  window's policy too, so its workers are held to it as well.
 - The window can ask the app for a few narrow things, and nothing else. No
   remote page gets any.
 - Tested on real Windows and Mac machines (GitHub's runners, free for public
