@@ -666,7 +666,6 @@ mod tests {
             ("ark-survival-ascended", ("ShooterGame/Saved", Some("./ShooterGame/Saved/Logs/ShooterGame.log"))),
             ("ark-survival-evolved", ("ShooterGame/Saved", Some("cd ShooterGame/Binaries/Linux"))),
             ("astroneer", ("Astro/Saved/SaveGames", Some("Astro/Saved/Config/WindowsServer/"))),
-            ("don-t-starve-together", ("DoNotStarveTogether/config/server/Master/save", Some("-persistent_storage_root /home/container/DoNotStarveTogether -conf_dir config -cluster server "))),
             ("enshrouded", ("savegame", None)),
             ("factorio", ("saves", Some("--start-server saves/{{SAVE_NAME}}.zip"))),
             ("minecraft", ("world", java)),

@@ -914,10 +914,6 @@ impl Computers {
         if k.staying && matches!(what, "start" | "restart") && !self.waiting(&k, id, "stay", None) {
             self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stay", "id": id }), now)?;
         }
-        if what == "purge" {
-            // what it left on other boxes goes with it
-            self.purge_left(|l| l.server == id, now);
-        }
         let in_trash = k.trashed != 0;
         let (running, trashed, purging) = match what {
             "start" | "stop" | "delete" | "restart" | "rebuild" if in_trash => return Err("that computer is in Trash".into()),
@@ -957,6 +953,10 @@ impl Computers {
         // what was ordered; it is forgotten only once the box says so
         if !k.unmade || what == "purge" {
             self.push(k.box_id, &k.box_key, serde_json::json!({ "do": what, "id": id }), now)?;
+        }
+        if what == "purge" {
+            // what it left on other boxes goes with it, once it goes itself
+            self.purge_left(|l| l.server == id, now);
         }
         let k = Kept { running, trashed, purging, move_failed: String::new(), ..k };
         self.kept.insert(id.to_string(), k.clone());

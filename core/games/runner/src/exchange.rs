@@ -271,7 +271,7 @@ mod tests {
             &[(&one, "day 1"), (&bans, "a"), (&ini, "x")],
             &[(&two, "day 2"), (&caves, "caves"), (&bans, "a b"), (&ini, "y")],
             &[],
-            &[(&one, Some("day 1")), (&two, None), (&caves, None), (&bans, Some("a b")), (&ini, Some("y"))],
+            &[(&one, Some("day 1")), (&two, None), (&caves, None), (&bans, Some("a")), (&ini, Some("x"))],
         );
         // no folder named in the catalogue, and yet no newer save stays
         for id in ["stationeers", "stationeers-bepinex"] {

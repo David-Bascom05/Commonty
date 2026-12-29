@@ -528,12 +528,17 @@ its config like any other setting.
   again. So the disk needs room for the backup and for both worlds; without it
   nothing is touched, and the page says how much larger the disk must be.
   For a game whose world folders the catalogue does not name, the backup's
-  files take their places and files made since stay beside them. Stationeers
-  and Foundry keep numbered saves in one folder: theirs is moved aside whole,
-  as named ones are, while their backups hold all the server has of its own.
+  files take their places and files made since stay beside them. Don't Starve
+  Together, Stationeers and Foundry keep numbered saves: their save folders are
+  moved aside whole, as named ones are, while their backups hold all the server
+  has of its own (mods put in by hand, a token). Nothing goes that the backup
+  of step 1 does not hold: beside named world folders a file that is here
+  stays, and one of the install's that makes way is kept in a file ending in
+  `.before-` and a number.
   Files come back with the times they had, as some games start with the save
   written last; a backup that was in the owner's storage carries no times.
-  Which save those two start with has not been tried on a real server.
+  Which save Stationeers and Foundry start with has not been tried on a real
+  server.
 - Keep old worlds: a new world, or deleting the server, keeps the old world
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
