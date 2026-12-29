@@ -37,6 +37,7 @@ crate: pub mod ficsit
 crate: pub mod modrinth
 crate: pub mod named
 crate: pub mod thunderstore
+crate: pub mod vintage
 crate: pub type Picked = Result<(File, Vec<String>), Error>
 crate::ficsit: #[derive(Clone, Debug)] pub struct Mod
 crate::ficsit: pub const API: &str
@@ -75,3 +76,9 @@ crate::thunderstore: pub fn profile(name: &str, mods: &[(String, [u32; 3])]) -> 
 crate::thunderstore: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
 crate::thunderstore: pub fn search_url(community: &str, q: &str) -> String
 crate::thunderstore: pub fn share(zip_b64: &str) -> Result<Vec<u8>, Error>
+crate::vintage: pub const API: &str
+crate::vintage: pub fn mod_url(project: &str) -> Option<String>
+crate::vintage: pub fn pick(answer: &Value, game: Option<&str>) -> Result<(File, Vec<(String, String)>), Error>
+crate::vintage: pub fn requires(modinfo: &[u8]) -> Vec<String>
+crate::vintage: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
+crate::vintage: pub fn search_url(q: &str) -> String

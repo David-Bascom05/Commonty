@@ -747,7 +747,7 @@ mod tests {
     use std::io::Write;
 
     fn mods() -> Mods {
-        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
+        Mods { source: ModSource::Thunderstore, found: None, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -831,7 +831,7 @@ mod tests {
     }
 
     fn satisfactory() -> Mods {
-        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
+        Mods { source: ModSource::Ficsit, found: None, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
     }
 
     #[test]
@@ -868,7 +868,7 @@ mod tests {
     }
 
     fn by_files(folder: &str, kind: Lies, ext: &[&str]) -> Mods {
-        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None, tell: vec![], ids: None }
+        Mods { source: ModSource::Files, found: None, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None, tell: vec![], ids: None }
     }
 
     fn names(s: &Folder, m: &Mods) -> Vec<String> {

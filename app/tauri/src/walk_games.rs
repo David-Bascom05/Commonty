@@ -167,6 +167,10 @@ pub fn set(value: &Value) {
             let mut s = server("conan-exiles-enhanced", &[], vec![json!({ "name": "Pippi.pak", "on": true })]);
             s.settings = json!({});
             w.boxes.insert("exiles.david".into(), s);
+            w.games.push(entry("00000000000000b8", "hearth", "vintage-story", 3072));
+            let mut s = server("vintage-story", &[], vec![json!({ "name": "carryon_1.9.0.zip", "on": true })]);
+            s.settings = json!({});
+            w.boxes.insert("hearth.david".into(), s);
             w.games.push(entry("00000000000000f6", "knox", "project-zomboid", 6144));
             let mut s = server("project-zomboid", &[], vec![]);
             s.settings = json!({});
@@ -461,7 +465,9 @@ impl Source for Stand {
                     return Err(format!("Laid.pak {}", commonty_games_core::catalogue::NOT_OURS));
                 }
                 if req["end"] == true {
-                    let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
+                    let file = req["name"].as_str().unwrap_or_default();
+                    // Vintage Story's stay as they are
+                    let name = if file.starts_with("carryon_") { file } else { file.trim_end_matches(".zip") };
                     s.mods.retain(|m| m["name"] != name && !req["instead"].as_array().is_some_and(|i| i.contains(&m["name"])));
                     s.mods.push(json!({ "name": name, "on": true, "version": match name { "SML" => Some("3.12.1"), "SmartFoundations" => Some("35.1.8"), _ => None } }));
                 }
@@ -594,6 +600,17 @@ impl Source for Stand {
             return Ok(json!({ "data": { "getMods": { "mods": all } } }).to_string().into_bytes());
         }
         if url.starts_with("https://api.ficsit.app/v1/version/") {
+            return Ok(b"PK a mod".to_vec());
+        }
+        // Vintage Story's own mod site, one mod of it
+        if url.starts_with("https://mods.vintagestory.at/api/mods?") {
+            return Ok(json!({ "statuscode": "200", "mods": [{ "modid": 890, "name": "Carry On", "summary": "Carry chests", "downloads": 9, "type": "mod", "side": "both" }] }).to_string().into_bytes());
+        }
+        if url.starts_with("https://mods.vintagestory.at/api/mod/") {
+            let r = ["1.10.0", "1.9.0"].map(|v| json!({ "mainfile": format!("https://mods.vintagestory.at/download/1/carryon_{v}.zip"), "filename": format!("carryon_{v}.zip"), "modversion": v, "tags": ["1.21.0"] }));
+            return Ok(json!({ "statuscode": "200", "mod": { "modid": 890, "name": "Carry On", "releases": r } }).to_string().into_bytes());
+        }
+        if url.starts_with("https://mods.vintagestory.at/download/") {
             return Ok(b"PK a mod".to_vec());
         }
         if url.contains("/api/cyberstorm/listing/") {

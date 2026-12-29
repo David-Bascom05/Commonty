@@ -934,7 +934,7 @@ function modsSection(s, again) {
     el("span", { text: g.mods === "ids" ? "Restart the server to use the change: it fetches new mods as it starts." : "Restart the server to use the change." }),
     main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
   const changed = () => { if (running) { kept.restart = true; restart.hidden = false; } again(); };
-  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : g.mods === "ficsit" ? "ficsit.app" : "mods"}`, value: kept.q });
+  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : g.mods === "ficsit" ? "ficsit.app" : g.modFound === "vintage-story" ? "Vintage Story's mod site" : "mods"}`, value: kept.q });
   q.addEventListener("input", () => { kept.q = q.value; });
   const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
     doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
@@ -978,7 +978,7 @@ function modsSection(s, again) {
   return el("div", {},
     g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
     s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
-    !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, s.can.modsNow ? restart : null,
+    !s.can.modsNow || g.mods === "files" && !g.modFound ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, s.can.modsNow ? restart : null,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
     s.can.modCode && s.mods.length ? packCode(s, kept) : null,

@@ -45,6 +45,8 @@ crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, 
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Same
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Sent
 crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Some
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum FoundAt
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum FoundAt :: VintageStory
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Bool
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Number
@@ -129,6 +131,7 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub community: Option<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub ext: Vec<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub folder: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub found: Option<FoundAt>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub ids: Option<ModIds>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub kind: Lies
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub list: Option<ModList>

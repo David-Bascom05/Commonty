@@ -1,5 +1,6 @@
 //! Mods from Modrinth (Minecraft), Thunderstore (Valheim and other Unity
-//! games) and ficsit.app (Satisfactory), as games.md, Mods has them: search, the version that matches the
+//! games), ficsit.app (Satisfactory) and Vintage Story's own site, as
+//! games.md, Mods has them: search, the version that matches the
 //! server's loader and game version, its dependencies, and the file,
 //! fetched only from the source's own download hosts and checked against
 //! the hash the source gives. None needs a key. Reading the answers is
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 pub mod ficsit;
 pub mod named;
+pub mod vintage;
 
 pub const USER_AGENT: &str = concat!("commonty-games/", env!("CARGO_PKG_VERSION"), " (+https://commonty.org)");
 const MODRINTH: &str = "https://api.modrinth.com/v2";
@@ -88,6 +90,8 @@ pub fn allowed_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     matches!(host, "cdn.modrinth.com" | "thunderstore.io" | "gcdn.thunderstore.io" | "api.ficsit.app" | "storage.ficsit.app")
+        // its site hands a file on to a host of its own whose name its code leaves out
+        || (host.ends_with(".vintagestory.at") && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
 }
 
 /// A file name safe for the mod folder: the last part of the URL, decoded,
@@ -391,7 +395,7 @@ fn onward(from: &str, to: &str) -> Result<String, Error> {
 
 /// GET a JSON answer, or a file's bytes, from one of the sources.
 pub fn fetch(url: &str) -> Result<Vec<u8>, Error> {
-    let api = url.starts_with(MODRINTH) || url.starts_with(&format!("{THUNDERSTORE}/api/")) || url.starts_with(&format!("{}/v2/query?", ficsit::API));
+    let api = url.starts_with(MODRINTH) || url.starts_with(&format!("{THUNDERSTORE}/api/")) || url.starts_with(&format!("{}/v2/query?", ficsit::API)) || url.starts_with(vintage::API);
     if !api && !allowed_url(url) {
         return Err(Error::NotFromTheSource);
     }

@@ -129,6 +129,10 @@ pub enum Ours {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Mods {
     pub source: ModSource,
+    // where the app looks for them, for those that go in as files: apart from
+    // `source`, whose names a server's older runner has to know
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<FoundAt>,
     // where mods go, under the server's folder; none for mods named by id
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
@@ -158,6 +162,14 @@ pub struct Mods {
     // the server fetches its mods itself, told which by id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<ModIds>,
+}
+
+/// A game's own mod site the app can search.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FoundAt {
+    /// mods.vintagestory.at
+    VintageStory,
 }
 
 /// Mods a game's server fetches itself, and how it is told which.

@@ -16,7 +16,7 @@ use commonty_app_device::invites::Stand;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
 use commonty_accounts_guests::access::{may, Action, Place};
-use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource, Mods, Site};
+use commonty_games_core::catalogue::{bundled, Catalogue, FoundAt, Game, ModSource, Mods, Site};
 use commonty_games_core::state::{word, Status, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1679,7 +1679,7 @@ impl Games {
     }
 
     fn mod_search(&self, src: &dyn Source, id: &str, q: &str) -> Result<Value, String> {
-        use commonty_games_mods::{ficsit, modrinth, thunderstore};
+        use commonty_games_mods::{ficsit, modrinth, thunderstore, vintage};
         let k = self.known(src, id)?;
         let (_, m) = self.mods_of(src, &k)?;
         let get = |url: &str| -> Result<Value, String> { serde_json::from_slice(&src.mods_get(url)?).map_err(|_| "the mod source said something else".to_string()) };
@@ -1695,6 +1695,7 @@ impl Games {
                 let build = self.game_build(&self.mods_on(src, &k)?)?;
                 ficsit::search(&get(&ficsit::search_url(q))?, &build)
             }
+            ModSource::Files if m.found == Some(FoundAt::VintageStory) => vintage::search(&get(&vintage::search_url(q))?),
             ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
             ModSource::Ids => return Err("this game's mods are added by id".into()),
         }
@@ -1776,9 +1777,11 @@ impl Games {
     /// of one of them that is there already gives its place to the new one; a
     /// required one that is there and no older stays
     fn mod_install(&self, src: &dyn Source, id: &str, project: &str) -> Result<Value, String> {
-        use commonty_games_mods::{check, ficsit, modrinth, thunderstore, with_dependencies, Error};
+        use commonty_games_mods::{check, ficsit, modrinth, thunderstore, vintage, with_dependencies, Error};
         let (k, m, on) = self.mods_open(src, id)?;
-        let held = self.mods_held(src, &k, m, &on)?;
+        let mut held = self.mods_held(src, &k, m, &on)?;
+        // read already, to see what it requires
+        let mut here: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut lists = BTreeMap::new();
         let (g, _) = self.mods_of(src, &k)?;
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
@@ -1799,10 +1802,39 @@ impl Games {
                     .filter_map(|m| Some((m["name"].as_str()?.to_string(), m["version"].as_str().unwrap_or_default().to_string()))).collect();
                 ficsit::choose(project, &held, &build, &mut |r| ficsit::read(&get(&ficsit::mods_url(r))?))
             }
+            ModSource::Files if m.found == Some(FoundAt::VintageStory) => {
+                if on["files"] != true {
+                    return Err("this server was made before mods for this game: its Mods tab says how it gets them".into());
+                }
+                let form = self.at(src, |st| st.form_heard(id))?;
+                let game = form["RELEASE_VERSION"].as_str().map(str::trim).filter(|v| !v.is_empty() && *v != "latest");
+                with_dependencies(project, &mut |p| {
+                    let (f, all) = vintage::pick(&get(&vintage::mod_url(p).ok_or(Error::Answer("a mod's name"))?)?, game)?;
+                    // a mod there is known by the name of one of its files
+                    let at = all.iter().position(|a| a.1 == f.version).unwrap_or(0);
+                    let mut stands = BTreeMap::new();
+                    for (n, (name, version)) in all.iter().enumerate().filter(|(_, a)| held.all.contains_key(&a.0) && !lists.contains_key(&f.project)) {
+                        held.known.push(crate::games_mods::Held { name: name.clone(), project: f.project.clone(), version: version.clone() });
+                        stands.insert(version.clone(), at.cmp(&n));
+                    }
+                    lists.entry(f.project.clone()).or_insert(stands);
+                    let bytes = src.mods_get(&f.url).map_err(Error::Network)?;
+                    let deps = crate::games_mods::modinfo(&bytes).map(|i| vintage::requires(&i)).unwrap_or_default();
+                    here.insert(f.url.clone(), bytes);
+                    Ok((f, deps))
+                })
+            }
             ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
             ModSource::Ids => return Err("this game's mods are added by id".into()),
         }
         .map_err(|e| e.to_string())?;
+        // one asked for by its number and required by its name is one
+        if let Some(asked) = files.pop() {
+            files.retain(|f| f.project != asked.project);
+            files.push(asked);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        files.retain(|f| seen.insert(f.project.clone()));
         // each with the older ones it takes the place of
         let mut instead: BTreeMap<String, Vec<String>> = BTreeMap::new();
         if m.source != ModSource::Ficsit {
@@ -1817,7 +1849,10 @@ impl Games {
         // all of it is here before any of it goes
         let mut whole = vec![];
         for f in &files {
-            let bytes = src.mods_get(&f.url)?;
+            let bytes = match here.remove(&f.url) {
+                Some(b) => b,
+                None => src.mods_get(&f.url)?,
+            };
             check(f, &bytes).map_err(|e| e.to_string())?;
             if bytes.len() > MOD_MOST && on["pieces"] != true {
                 return Err(format!("{} is larger than the 6 MB its box takes before its update", f.name));
@@ -2596,6 +2631,18 @@ mod tests {
                     "version_number": version, "download_url": format!("https://thunderstore.io/package/download/A/{name}/{version}/"), "dependencies": needs } }).to_string().into_bytes());
             }
             if url.starts_with("https://thunderstore.io/package/download/A/") { return Ok(b"PK".to_vec()); }
+            // Vintage Story's: Big requires Lib, and Lib requires Big
+            if let Some(p) = url.strip_prefix("https://mods.vintagestory.at/api/mod/") {
+                let (id, name, versions) = match p { "7" | "big" => (7, "Big", ["2.0.0", "1.0.0"]), "lib" => (8, "Lib", ["1.1.0", "1.0.0"]), _ => return Ok(br#"{"statuscode":"404"}"#.to_vec()) };
+                let r = versions.map(|v| json!({ "mainfile": format!("https://mods.vintagestory.at/download/{id}/{name}_{v}.zip"), "filename": format!("{name}_{v}.zip"), "modversion": v, "tags": ["1.20.4"] }));
+                return Ok(json!({ "statuscode": "200", "mod": { "modid": id, "name": name, "releases": r } }).to_string().into_bytes());
+            }
+            if let Some(f) = url.strip_prefix("https://mods.vintagestory.at/download/") {
+                let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+                z.start_file("modinfo.json", zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut z, if f.starts_with('7') { br#"{"dependencies":{"game":"1.20.0","Lib":"1.0.0"}}"# } else { br#"{"dependencies":{"big":""}}"# }).unwrap();
+                return Ok(z.finish().unwrap().into_inner());
+            }
             // Modrinth's map: three versions, the newest a beta; its older one's file is known by its hash
             match url.strip_prefix("https://api.modrinth.com/v2/") {
                 Some("version_file/aa?algorithm=sha512") => return Ok(json!({ "project_id": "map", "id": "v1" }).to_string().into_bytes()),
@@ -2898,6 +2945,36 @@ mod tests {
         assert_eq!(sent(), [("A-Big-1.10.0.zip".into(), true, Value::Null)]);
         let did: Vec<String> = f.did.lock().unwrap().iter().filter(|d| d.starts_with("game mod-") && *d != "game mod-sums").cloned().collect();
         assert_eq!(did, ["game mod-write", "game mod-switch", "game mod-remove"]);
+    }
+
+    // from Vintage Story's own site: what a mod requires, by its own word,
+    // goes first, and an older file of it gives its place
+    #[test]
+    fn a_vintage_story_mod_comes_with_what_it_requires() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "hearth", "game": "vintage-story", "boxKey": hex::encode([2u8; 32]) }] })));
+        let runs = |v: &str| g.at(&*src, |st| { st.heard.insert(id.into(), Heard { settings: json!({ "settings": { "RELEASE_VERSION": v } }), ..Heard::default() }); }).unwrap();
+        let on = |names: &[&str], files: bool| {
+            *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": names.iter().map(|n| json!({ "name": n, "on": true })).collect::<Vec<_>>(), "pieces": true, "updates": true, "files": files })));
+            f.sent.lock().unwrap().clear();
+        };
+        let sent = || f.sent.lock().unwrap().iter().map(|s| (s["name"].as_str().unwrap().to_string(), s["instead"].clone())).collect::<Vec<_>>();
+        runs("latest");
+        on(&["Own.dll"], true);
+        assert_eq!(g.mod_install(&*src, id, "7").unwrap()["installed"], json!(["Lib_1.1.0.zip", "Big_2.0.0.zip"]));
+        assert_eq!(sent(), [("Lib_1.1.0.zip".into(), Value::Null), ("Big_2.0.0.zip".into(), Value::Null)]);
+        on(&["Big_1.0.0.zip", "Lib_1.1.0.zip"], true);
+        assert_eq!(g.mod_install(&*src, id, "7").unwrap()["updated"], json!(["Big_2.0.0.zip"]));
+        assert_eq!(sent(), [("Big_2.0.0.zip".into(), json!(["Big_1.0.0.zip"]))]);
+        on(&["Big_2.0.0.zip", "Lib_1.1.0.zip"], true);
+        assert!(g.mod_install(&*src, id, "7").unwrap_err().contains("no newer version") && sent().is_empty());
+        // none for the server's game version, and a server from before
+        runs("1.18.0");
+        on(&[], true);
+        assert!(g.mod_install(&*src, id, "7").unwrap_err().contains("no version for a server of this game version") && sent().is_empty());
+        on(&[], false);
+        assert!(g.mod_install(&*src, id, "7").unwrap_err().contains("made before mods") && sent().is_empty());
     }
 
     #[test]

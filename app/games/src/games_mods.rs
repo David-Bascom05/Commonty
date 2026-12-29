@@ -36,6 +36,16 @@ pub(crate) struct OnServer {
     pub whole: bool,
 }
 
+/// What a Vintage Story mod says of itself: its zip's modinfo.json
+pub(crate) fn modinfo(zip: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).ok()?;
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.eq_ignore_ascii_case("modinfo.json"))?.to_string();
+    let mut out = vec![];
+    z.by_name(&name).ok()?.take(1 << 20).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
 // a mod's name on the server: a package's folder has no .zip
 fn own_name(file: &str) -> &str {
     file.strip_suffix(".zip").unwrap_or(file)

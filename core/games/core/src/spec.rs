@@ -76,6 +76,7 @@ fn is_play(p: &Purpose) -> bool {
 fn first_known(m: &Mods) -> Option<Mods> {
     matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore | ModSource::Files).then(|| Mods {
         source: m.source,
+        found: None,
         folder: m.folder.clone(),
         loader: m.loader.clone(),
         community: m.community.clone(),

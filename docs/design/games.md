@@ -787,6 +787,15 @@ Decided 2026-12-08 (David).
   person adds it, and nothing is mirrored. Only versions with a LinuxServer
   file for the build of the game the server runs are offered, and SML, the
   loader, comes along as the dependency it is.
+- Vintage Story's mods come from the game's own site, mods.vintagestory.at,
+  by the API the game itself asks: no account and no key. A search leaves out
+  what runs on players' computers only; Add takes the newest release for the
+  server's game version (or the same 1.20, say), with the mods its own
+  `modinfo.json` says it requires. The site gives no hash of a file. Written
+  from the site's public code and not yet tried on the site itself. A newer
+  version is not announced: Add puts it in the old one's place. Next, once
+  their answers can be read: uMod (Rust, which needs Oxide on the server) and
+  Hangar (Paper).
 - Minecraft Bedrock's add-ons come as files (`.mcaddon`, `.mcpack`, a zip or
   a folder). One file is one row, however many packs it holds; each pack lies
   under its own id in `behavior_packs/` or `resource_packs/`, and the server's
