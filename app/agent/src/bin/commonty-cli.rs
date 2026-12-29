@@ -331,15 +331,17 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> 
         "set-up" => {
             let v = now(&repo)?;
             if let Some(instead) = v["plan"]["needsServer"].as_str() {
-                return Err(format!("{} needs a server, and sites are only files for now: {instead}", v["plan"]["framework"].as_str().unwrap_or("this")));
+                let what = v["plan"]["framework"].as_str().unwrap_or("this");
+                return Err(if v["servers"] == true { format!("{what} makes a server of its own only once you {instead}") } else { format!("{what} needs a server, and sites are only files for now: {instead}") });
             }
             // the folder named, as it was found, else the likeliest
             let folder = named.get("folder").map(|f| f.trim_matches('/'));
             let plan = folder.and_then(|f| v["plans"].as_array()?.iter().find(|p| p["folder"] == f)).unwrap_or(&v["plan"]);
             let or = |flag: &str, found: &Value| named.get(flag).cloned().unwrap_or_else(|| found.as_str().unwrap_or("").into());
             Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &plan["install"]),
-                "build": or("build", &plan["build"]), "folder": or("folder", &plan["folder"]), "output": or("output", &plan["output"]) }))
+                "build": or("build", &plan["build"]), "folder": or("folder", &plan["folder"]), "output": or("output", &plan["output"]), "start": or("start", &plan["start"]) }))
         }
+        "start" => Some(json!({ "to": "start", "start": plain.get(1..).filter(|c| !c.is_empty()).ok_or("what starts it?")?.join(" ") })),
         "build" => Some(json!({ "to": "build" })),
         "again" => match plain.get(1).map(String::as_str) {
             Some(every @ ("never" | "hour" | "day" | "week")) => Some(json!({ "to": "again", "every": every })),
@@ -407,6 +409,9 @@ fn site(args: &[String]) -> Result<(), String> {
     say!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
         if s["mineOnly"] == true { "  my hardware only" } else { "" },
         s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
+    if let Some(start) = s["start"].as_str() {
+        say!("its server starts with {}", safe(start));
+    }
     match s["again"].as_str() {
         Some(every @ ("hour" | "day" | "week")) => say!("built again every {every}"),
         Some("own") => say!("built again as site.yml says"),
@@ -1405,15 +1410,17 @@ mod tests {
         let of = |s: &str| site_change(&words(s), now);
         assert_eq!(of("show me/Blog").unwrap(), ("Blog".into(), None));
         assert_eq!(of("set-up blog --output out").unwrap().1.unwrap(),
-            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "folder": "", "output": "out" }));
+            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "folder": "", "output": "out", "start": "" }));
         assert_eq!(of("set-up blog --folder web/").unwrap().1.unwrap()["build"], "pnpm run build");
+        assert_eq!(of("set-up blog --start true").unwrap().1.unwrap()["start"], "true");
+        assert_eq!(of("start blog node server.js").unwrap().1.unwrap(), json!({ "to": "start", "start": "node server.js" }));
         assert_eq!(of("live blog ab1 --hold").unwrap().1.unwrap(), json!({ "to": "live", "id": "ab12", "hold": true }));
         assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
         assert_eq!(of("again blog day").unwrap().1.unwrap(), json!({ "to": "again", "every": "day" }));
-        for wrong in ["again blog", "again blog often", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
+        for wrong in ["again blog", "again blog often", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove", "start blog"] {
             assert!(of(wrong).is_err(), "{wrong}");
         }
-        for changes in ["set-up blog", "build blog", "again blog hour", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog"] {
+        for changes in ["set-up blog", "build blog", "again blog hour", "live blog ab1", "start blog npm", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog"] {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");

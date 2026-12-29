@@ -135,6 +135,11 @@
               default = [ ];
               description = "With ownerOnly, the owner's boxes besides the pinned ones that visitors may come in by, by key.";
             };
+            servers = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "A site may have a server (docs/design/sites.md): the app sets one up only then.";
+            };
             boxes = lib.mkOption {
               type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
               default = [ ];

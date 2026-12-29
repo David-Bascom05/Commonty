@@ -724,6 +724,8 @@ pub struct Local {
     // the domain members' sites stand under (fleet.json `sites`); none: no
     // site can be set up
     pub sites: Option<String>,
+    // and may have a server (fleet.json `sites.servers`)
+    pub site_servers: bool,
     // where GitHub's actions are copied from (https://github.com; a test's
     // own folder)
     pub github: String,
@@ -853,6 +855,7 @@ impl Local {
             username: username.to_string(),
             site: None,
             sites: None,
+            site_servers: false,
             github: "https://github.com".into(),
             github_api: "https://api.github.com".into(),
             counter: None,
@@ -889,6 +892,11 @@ impl Local {
 
     pub fn with_sites(mut self, domain: Option<String>) -> Local {
         self.sites = domain;
+        self
+    }
+
+    pub fn with_site_servers(mut self, on: bool) -> Local {
+        self.site_servers = on;
         self
     }
 

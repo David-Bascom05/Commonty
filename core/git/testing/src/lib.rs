@@ -131,7 +131,7 @@ impl TestAgent {
                 .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()));
             commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built.into_iter().chain(exec)));
         }
-        let mut local = Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into()));
+        let mut local = Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into())).with_site_servers(true);
         // the walk's: without one, a workflow's actions are asked of the live site
         if let Ok(url) = std::env::var("COMMONTY_TEST_GIT_SITE") {
             local = local.with_site(&url);

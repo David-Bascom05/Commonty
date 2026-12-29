@@ -7,7 +7,7 @@
 use commonty_buckets::public::{checked, Answer, Body, Chunk, Chunks, Request};
 use commonty_sites::build::workflow;
 use commonty_sites::bundle::{Bundle, Writer};
-use commonty_sites::detect::{detect, served, Not};
+use commonty_sites::detect::{detect, either, served, Not};
 use commonty_sites::host::{bring, Host, Told};
 use commonty_sites::pack::Pack;
 use commonty_sites::preview;
@@ -238,6 +238,29 @@ fn a_site_with_a_server_is_built_and_started_as_its_framework_does() {
     assert!(w.contains("name: commonty-site-server\n") && !w.contains("name: commonty-site\n"), "{w}");
     assert!(of(r#"{"dependencies":{"express":"5"}}"#, None).is_none());
     assert!(of(r#"{"scripts":{"start":"vite"},"devDependencies":{"vite":"7"}}"#, None).is_none(), "a development server");
+}
+
+#[test]
+fn a_server_is_proposed_only_where_files_are_not_enough() {
+    let of = |files: &[&str], package: &str, packages: bool| either(files, packages, |n| (n == "package.json").then(|| package.to_string()));
+    let start = |package: &str| of(&["package.json"], package, false).unwrap().server.map(|s| s.start.command);
+    assert_eq!(start(r#"{"dependencies":{"next":"16"}}"#).as_deref(), Some("HOSTNAME=0.0.0.0 node server.js"));
+    assert_eq!(start(r#"{"dependencies":{"nuxt":"4"},"scripts":{"build":"nuxt build"}}"#).as_deref(), Some("node server/index.mjs"));
+    assert_eq!(start(r#"{"dependencies":{"nuxt":"4"},"scripts":{"build":"nuxt generate"}}"#), None);
+    assert_eq!(start(r#"{"devDependencies":{"vite":"7"},"scripts":{"start":"vite","build":"vite build"}}"#), None);
+    assert_eq!(start(r#"{"scripts":{"start":"webpack serve","build":"webpack"}}"#), None);
+    let express = r#"{"scripts":{"start":"node index.js"}}"#;
+    assert!(of(&["package.json", "public"], express, false).unwrap().server.is_some());
+    assert!(of(&["package.json", "index.html"], express, false).unwrap().server.is_none());
+    // what is missing for a server, not what would make files of it
+    let svelte = of(&["package.json"], r#"{"devDependencies":{"@sveltejs/kit":"2"}}"#, false);
+    assert_eq!(svelte, Err(Not::NeedsServer("SvelteKit", "use @sveltejs/adapter-node")));
+    // a workspace's package takes all of the workspace with it
+    let of_many = of(&["package.json"], r#"{"dependencies":{"next":"16"},"scripts":{"build":"next build"}}"#, true).unwrap();
+    assert_eq!((of_many.build.as_deref(), of_many.output.as_str()), (Some("npm run build"), ""));
+    let s = of_many.server.clone().unwrap();
+    assert_eq!((s.gather, s.alone, s.start.command.as_str()), (None, None, "npx next start -H 0.0.0.0"));
+    assert!(!workflow(&of_many, "main").unwrap().contains("name: commonty-site\n"));
 }
 
 #[test]

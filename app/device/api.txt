@@ -63,6 +63,7 @@ crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String
 crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
+crate::account: impl Device :: pub fn site_servers(&self) -> bool
 crate::account: impl Device :: pub fn sites_domain(&self) -> Option<String>
 crate::account: impl Device :: pub fn sites_own_boxes(&self, c: &commonty_storage::client::Client) -> Result<std::collections::BTreeSet<[u8; 32]>, String>
 crate::account: impl Device :: pub fn sites_owner_only(&self) -> bool

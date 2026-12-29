@@ -192,7 +192,7 @@ pub const COMMANDS: &[Command] = &[
     // a repository's site
     Command { group: "site", verb: "show", usage: "<repo>", note: "(its deployments, and which is live)", about: "Shows a repository's site.", opts: &[], does: Does::Reads, prints: SITE },
     Command {
-        group: "site", verb: "set-up", usage: "<repo> [--name <name>] [--install <command>] [--build <command>] [--folder <folder>] [--output <folder>]", note: "(asked in the app first)",
+        group: "site", verb: "set-up", usage: "<repo> [--name <name>] [--install <command>] [--build <command>] [--folder <folder>] [--output <folder>] [--start <command>]", note: "(asked in the app first)",
         about: "Gives a repository a site, or changes how its site is built. What you leave out is found from the repository's files.",
         opts: &[
             opt("name", "<name>", "The first part of its address."),
@@ -200,6 +200,7 @@ pub const COMMANDS: &[Command] = &[
             opt("build", "<command>", "What builds it."),
             opt("folder", "<folder>", "Where in the repository the site is."),
             opt("output", "<folder>", "The folder in that one the build leaves its files in."),
+            opt("start", "<command>", "What starts its server, on the port in PORT. Empty for files alone."),
         ],
         does: Does::Asks, prints: SITE,
     },
@@ -209,6 +210,7 @@ pub const COMMANDS: &[Command] = &[
         group: "site", verb: "live", usage: "<repo> <deployment> [--hold]", note: "(asked in the app first)", about: "Puts a deployment live. The start of its id is enough.",
         opts: &[flag("hold", "Later pushes are built and wait until you put one live.")], does: Does::Asks, prints: SITE,
     },
+    Command { group: "site", verb: "start", usage: "<repo> <command>", note: "(asked in the app first)", about: "Changes what starts the site's server, from the next build on.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "previews", usage: "<repo> on | off", note: "(asked in the app first)", about: "Gives pull requests' previews public addresses, or takes them away.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "mine-only", usage: "<repo> on | off", note: "(asked in the app first)", about: "Keeps the site on your own boxes only, or lets other members' boxes hold it too.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "let-back", usage: "<repo>", note: "(asked in the app first)", about: "Lets boxes that were taken out for a wrong answer hold the site again.", opts: &[], does: Does::Asks, prints: SITE },

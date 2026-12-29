@@ -1363,6 +1363,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if value["gitBuilds"].as_bool() == Some(true) {
             walk_git()?.build_site()?;
         }
+        if let Some(repo) = value["gitNext"].as_str() {
+            walk_git()?.push_next(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
         // a page pushed to the repository, and what its build leaves
         if let Some(repo) = value["gitSite"].as_str() {
             walk_git()?.push_site(repo, value["page"].as_str().unwrap_or("a page"))?;
@@ -2684,7 +2688,7 @@ fn desktop() -> Vec<Step> {
         // the Site tab is there only once the fleet has a domain for sites
         still("GitSiteNone", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('c-repohead .tabs a') && ![...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent.trim() === 'Site')", "no computer here holds sites, so no tab may ever show"),
         s("GitSiteTab", "__w.world({ sites: true }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent.trim() === 'Site')"),
-        s("GitSite", "__w.click('c-repohead .tabs a', 'Site')", "=document.querySelector('.site-form c-field input')?.value === 'garden' && document.querySelector('.site-form .note.mono')?.textContent === 'garden--david.sites.example' && [...document.querySelectorAll('.site-form c-field')].at(-1)?.value === '.'"),
+        s("GitSite", "__w.click('c-repohead .tabs a', 'Site')", "=document.querySelector('.site-form c-field input')?.value === 'garden' && document.querySelector('.site-form .note.mono')?.textContent === 'garden--david.sites.example' && [...document.querySelectorAll('.site-form c-field')].at(-2)?.value === '.' && !document.querySelector('.site-server-notes').hasChildNodes()"),
         s("GitSiteBadName", "__w.type('.site-form c-field input', 'Gar den'); __w.click('.site-form c-button button')", "=document.querySelector('.site-form c-notice')?.textContent.includes('lowercase letters') && !document.querySelector('.site-form c-button button').disabled"),
         s("GitSiteNoFolder", "__w.type('.site-form c-field input', 'garden'); __w.type('.site-form c-field:nth-of-type(2) input', 'nowhere'); __w.click('.site-form c-button button')", "=document.querySelector('.site-form c-notice')?.textContent.includes('no folder nowhere') && !document.querySelector('.site-form c-button button').disabled"),
         s("GitSiteMade", "__w.type('.site-form c-field:nth-of-type(2) input', ''); __w.click('.site-form c-button button')", "=document.querySelector('.site-building b')?.textContent === 'Build the site at each push' && document.querySelector('.site-building c-badge').textContent === 'Queued' && [...document.querySelectorAll('.card.set h2')].some((h) => h.textContent === 'garden--david.sites.example')"),
@@ -2711,6 +2715,11 @@ fn desktop() -> Vec<Step> {
         s("GitSiteForgotten", "__w.click('.site-row c-iconbutton button'); setTimeout(() => __w.click('.c-popup-foot button', 'Delete'), 300)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-row b')].map((b) => b.textContent).join() === 'The first page'"),
         s("GitSiteDown", "__w.click('.danger-zone c-button button', 'Take down'); setTimeout(() => __w.click('.c-popup-foot button', 'Take down'), 300)", "=!document.querySelector('.c-popup') && document.querySelector('.site-form c-field input')?.value === 'garden'"),
         s("GitSiteFilesStay", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).sort().join() === '.commonty,README.md,docs,index.html,src'"),
+        // a repository that makes its pages when they are asked for
+        s("GitSiteServer", "__w.world({ gitNext: 'garden' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=document.querySelector('.site-main')?.textContent.includes('Next.js found') && [...document.querySelectorAll('.site-form c-field')].find((f) => f.label === 'Start command')?.value === 'HOSTNAME=0.0.0.0 node server.js' && document.querySelector('.site-server-notes').textContent.includes('no internet')"),
+        s("GitSiteServerMade", "__w.click('.site-form c-button button', 'Make the site')", "=document.querySelector('.site-building c-badge')?.textContent === 'Queued' && document.querySelector('.site-start c-field')?.value === 'HOSTNAME=0.0.0.0 node server.js' && document.querySelector('.site-start c-button button').disabled"),
+        s("GitSiteServerStart", "__w.type('.site-start c-field input', 'node other.js'); __w.click('.site-start c-button button', 'Save')", "=document.querySelector('.site-start c-field')?.value === 'node other.js' && document.querySelector('.site-start c-button button').disabled && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('next build on'))"),
+        s("GitSiteServerDown", "__w.click('.danger-zone c-button button', 'Take down'); setTimeout(() => __w.click('.c-popup-foot button', 'Take down'), 300)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-form c-field')].find((f) => f.label === 'Start command')?.value === 'HOSTNAME=0.0.0.0 node server.js'"),
         s("GitSiteSettings", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", "=[...document.querySelectorAll('.danger-zone button')].some((b) => b.textContent === 'Delete')"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
         s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),

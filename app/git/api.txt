@@ -113,6 +113,7 @@ crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_next(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_site(&self, repo: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String>

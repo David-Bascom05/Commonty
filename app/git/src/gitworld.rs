@@ -115,7 +115,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_site(NO_SITE).with_sites(Some("sites.example".into())).with_shapes(|path, file, beside| commonty_shapes::shapes(path, file, beside, || true))
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_site(NO_SITE).with_sites(Some("sites.example".into())).with_site_servers(true).with_shapes(|path, file, beside| commonty_shapes::shapes(path, file, beside, || true))
     }
 
     pub fn storage(&self) -> PathBuf {
@@ -400,7 +400,7 @@ impl World {
         let left = self.root.join("preview.tar");
         self.stock_git(&work, &["archive", "--format=tar", &format!("--prefix={}/", commonty_sites::build::ARTIFACT), &format!("--add-virtual-file={}/index.html:Beans in rows", commonty_sites::build::ARTIFACT), &format!("--output={}", left.display()), &format!("{branch}^{{tree}}")])?;
         let commit = std::fs::read_to_string(work.join(".git/refs/heads").join(branch)).map_err(|e| e.to_string())?;
-        sites::set_up(&mut c, repo, &format!("{repo}--{}", self.username), "main", Default::default(), &fresh)?;
+        sites::set_up(&mut c, repo, &format!("{repo}--{}", self.username), "main", Default::default(), None, &fresh)?;
         let built = sites::Built { commit: commit.trim(), branch, pull: Some(pull), turn: 1, now: commonty_app_device::device::now(), at_home: true, after: Default::default(), again: false };
         let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
         sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the preview")?;
@@ -409,15 +409,33 @@ impl World {
 
     // `text` pushed as the repository's front page; the commit
     fn push_page(&self, repo: &str, text: &str) -> Result<String, String> {
+        let work = self.latest(repo)?;
+        self.pushed(repo, &work, "index.html", text)
+    }
+
+    /// The repository becomes a Next.js one, without the build it had
+    pub fn push_next(&self, repo: &str) -> Result<(), String> {
+        let work = self.latest(repo)?;
+        let _ = std::fs::remove_file(work.join(commonty_git::siteapp::FILE));
+        self.pushed(repo, &work, "package.json", r#"{"scripts":{"build":"next build"},"dependencies":{"next":"16"}}"#).map(|_| ())
+    }
+
+    // the walk's working copy, at what the repository has now
+    fn latest(&self, repo: &str) -> Result<PathBuf, String> {
         let work = self.root.join(format!("work-{repo}"));
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["checkout", "--quiet", "-B", "site"])?;
         self.stock_git(&work, &["fetch", "--quiet", &remote, "main"])?;
         self.stock_git(&work, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
-        std::fs::write(work.join("index.html"), text).map_err(|e| format!("index.html: {e}"))?;
-        self.stock_git(&work, &["add", "-A"])?;
-        self.stock_git(&work, &["commit", "--quiet", "-m", text])?;
-        self.stock_git(&work, &["push", "--quiet", &remote, "site:main"])?;
+        Ok(work)
+    }
+
+    fn pushed(&self, repo: &str, work: &Path, file: &str, text: &str) -> Result<String, String> {
+        let remote = format!("commonty://{}/{repo}", self.username);
+        std::fs::write(work.join(file), text).map_err(|e| format!("{file}: {e}"))?;
+        self.stock_git(work, &["add", "-A"])?;
+        self.stock_git(work, &["commit", "--quiet", "-m", text])?;
+        self.stock_git(work, &["push", "--quiet", &remote, "site:main"])?;
         std::fs::read_to_string(work.join(".git/refs/heads/site")).map(|c| c.trim().into()).map_err(|e| e.to_string())
     }
 
