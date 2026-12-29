@@ -273,6 +273,11 @@ mod tests {
             &[],
             &[(&one, Some("day 1")), (&two, None), (&caves, None), (&bans, Some("a b")), (&ini, Some("y"))],
         );
+        // no folder named in the catalogue, and yet no newer save stays
+        for id in ["stationeers", "stationeers-bepinex"] {
+            cut_everywhere(id, &[("saves/a/world.xml", "1"), ("saves/a/Backup/world(1).xml", "0"), ("setting.xml", "x")], &[("saves/a/world.xml", "2"), ("saves/a/Backup/world(2).xml", "1"), ("later.txt", "2")], &[], &[("saves/a/world.xml", Some("1")), ("saves/a/Backup/world(2).xml", None), ("setting.xml", Some("x")), ("later.txt", Some("2"))]);
+        }
+        cut_everywhere("foundry", &[("serverfiles/save/My/1", "1")], &[("serverfiles/save/My/2", "2")], &["serverfiles/save/My/1"], &[("serverfiles/save/My/1", Some("1")), ("serverfiles/save/My/2", None)]);
         // V Rising numbers its saves
         cut_everywhere(
             "v-rising",

@@ -168,6 +168,11 @@ impl Folder {
         };
         let mut out = to.create(at)?;
         std::io::copy(&mut from, &mut out)?;
+        // some games start with the save that was written last
+        let out = out.into_std();
+        if let Ok(at) = from.metadata().and_then(|m| m.modified()) {
+            let _ = out.set_modified(at.into_std());
+        }
         out.sync_all()
     }
 

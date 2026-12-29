@@ -191,6 +191,38 @@ fn of_recipe(game: &Game) -> impl Iterator<Item = &str> {
     game.recipe.files.as_object().into_iter().flat_map(|o| o.keys()).map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
 }
 
+// Where a game keeps its numbered saves though the catalogue names no world
+// folder for it. A roll back moves the folder aside whole, so that no newer
+// save is left for the game to pick; its backups go on holding everything the
+// server has of its own, so a wrong place here loses nothing and leaves the
+// roll back as it was.
+// Known: Foundry's own page says a `save` folder, moved by the setting; hosts
+// name `saves` beside Stationeers' server on Linux. Not known, as no real
+// server was tried: which save either starts with after a roll back
+fn numbered_saves(game: &Game, env: &Env) -> Option<String> {
+    let at = match game.id.as_str() {
+        "stationeers" | "stationeers-bepinex" => "saves".to_string(),
+        "foundry" => {
+            let set = env.get("SAVE_PATH").or(game.settings.iter().find(|s| s.var == "SAVE_PATH").map(|s| &s.default))?;
+            let inside = set.strip_prefix("/home/container")?.trim_matches('/');
+            if inside.is_empty() { "save".to_string() } else { format!("{inside}/save") }
+        }
+        _ => return None,
+    };
+    commonty_games_core::catalogue::is_inside(&at).then_some(at)
+}
+
+// the folders that make way for save n: those the catalogue names, else the
+// numbered saves', where the save has some and nothing of the install lies there
+fn making_way(game: &Game, env: &Env, server: &Folder, saved: &[(String, u64)]) -> std::io::Result<Vec<String>> {
+    if !game.world.is_empty() {
+        return Ok(game.world.clone());
+    }
+    let Some(at) = numbered_saves(game, env).filter(|at| server.is_dir(at) && saved.iter().any(|(p, _)| within(p, at))) else { return Ok(vec![]) };
+    let own: BTreeSet<String> = shipped::own(server)?.into_iter().map(|f| f.0).collect();
+    Ok(if server.files_under(&at)?.iter().all(|(p, _)| own.contains(p)) { vec![at] } else { vec![] })
+}
+
 /// The mods and the settings files in `at`, a server or one save of it
 fn beside(game: &Game, at: &Folder) -> std::io::Result<BTreeSet<String>> {
     let mut all: BTreeSet<String> = settings(game).chain([LEFT_OUT]).filter(|p| at.exists(p) && !at.is_dir(p)).map(str::to_string).collect();
@@ -707,10 +739,11 @@ pub fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, a
             beside.push((w.clone(), free));
         }
     }
-    let outside: Vec<String> = files.iter().map(|f| f.0.clone()).filter(|p| !game.world.iter().any(|w| within(p, w))).collect();
+    let folders = making_way(game, env, server, &files)?;
+    let outside: Vec<String> = files.iter().map(|f| f.0.clone()).filter(|p| !folders.iter().any(|w| within(p, w))).collect();
     let of_mods: Vec<String> = back.into_iter().map(|f| f.0).collect();
     let list = game.mods.as_ref().and_then(|m| m.list.as_ref()).map(|l| l.file.as_str());
-    let plan = exchange::Plan { save: n, folders: &game.world, beside: &beside, files: &outside, of_mods: &of_mods, list };
+    let plan = exchange::Plan { save: n, folders: &folders, beside: &beside, files: &outside, of_mods: &of_mods, list };
     let put = exchange::begin(server, plan).and_then(|mut open| {
         for (path, _) in &files {
             saves.copy_to(&format!("{dir}/{path}"), server, path)?;
@@ -777,6 +810,52 @@ mod tests {
         assert_eq!(there.read("server.properties").unwrap(), b"motd=new");
         assert_eq!(restore_whole(&game, &Env::new(), &there, &saves, 1).unwrap(), 2);
         assert_eq!(there.read("server.properties").unwrap(), b"motd=theirs");
+    }
+
+    // the folder follows the setting, and one it can't follow, or that the
+    // install put something in, leaves the roll back as it was
+    #[test]
+    fn numbered_saves_make_way_where_they_are_known_to_lie() {
+        let game = bundled().game("foundry").unwrap().clone();
+        for (set, at, goes) in [(None, "serverfiles/save", true), (Some("/home/container/w"), "w/save", true), (Some("/home/container"), "save", true), (Some("/srv/x"), "serverfiles/save", false), (Some("/home/container/../x"), "serverfiles/save", false)] {
+            for installs in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let server = Folder::open(&tmp.path().join("server")).unwrap();
+                let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+                let env: Env = set.map(|s| ("SAVE_PATH".to_string(), s.to_string())).into_iter().collect();
+                shipped::begin(&server).unwrap();
+                if installs {
+                    server.write(&format!("{at}/read.me"), b"the game's").unwrap();
+                }
+                shipped::end(&server).unwrap();
+                server.write(&format!("{at}/My/1"), b"1").unwrap();
+                save(&game, &server, &saves, 1).unwrap();
+                server.write(&format!("{at}/My/2"), b"2").unwrap();
+                restore(&game, &env, &server, &saves, 1).unwrap();
+                assert!(server.exists(&format!("{at}/My/1")));
+                assert_eq!(server.exists(&format!("{at}/read.me")), installs);
+                assert_eq!(!server.exists(&format!("{at}/My/2")), goes && !installs, "{set:?} {installs}");
+            }
+        }
+    }
+
+    // the save written last is so after a roll back too
+    #[test]
+    fn files_come_back_with_the_times_they_had() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("stationeers").unwrap().clone();
+        let at = |p: &str| tmp.path().join("server").join(p);
+        let time = |s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        for (p, s) in [("saves/a/world.xml", 2_000_000), ("saves/a/zbackup.xml", 1_000_000)] {
+            server.write(p, b"x").unwrap();
+            std::fs::File::options().write(true).open(at(p)).unwrap().set_modified(time(s)).unwrap();
+        }
+        save(&game, &server, &saves, 1).unwrap();
+        restore(&game, &Env::new(), &server, &saves, 1).unwrap();
+        assert_eq!(std::fs::metadata(at("saves/a/world.xml")).unwrap().modified().unwrap(), time(2_000_000));
+        assert_eq!(std::fs::metadata(at("saves/a/zbackup.xml")).unwrap().modified().unwrap(), time(1_000_000));
     }
 
     #[test]
