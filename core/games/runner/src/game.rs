@@ -270,6 +270,10 @@ impl Server {
         self.running.lock().unwrap().is_some()
     }
 
+    fn pid(&self) -> Option<u32> {
+        self.running.lock().unwrap().as_ref().map(|r| r.child.id())
+    }
+
     /// The game's exit, if it has exited.
     pub fn exited(&self) -> Option<String> {
         let mut r = self.running.lock().unwrap();
@@ -311,10 +315,8 @@ impl Server {
     /// then terminate, then kill.
     pub fn stop(&self) {
         *self.stopping.lock().unwrap() = true;
-        if self.exited().is_some() || self.running.lock().unwrap().is_none() {
-            self.say(Status::Stopped);
-            return;
-        }
+        self.exited();
+        let Some(going) = self.pid() else { return self.say(Status::Stopped) };
         self.say(Status::Stopping);
         let stop = self.spec.game.recipe.stop.trim().to_string();
         if stop == "^C" || stop == "^^C" || stop.is_empty() || self.send(&stop).is_err() {
@@ -323,10 +325,17 @@ impl Server {
         for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
             let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
-                if self.exited().is_some() {
-                    self.say(Status::Stopped);
-                    return;
+                // whoever saw it go: the runner's loop looks too, and one
+                // started since is not this one's to end
+                self.exited();
+                let now = self.running.lock().unwrap();
+                match now.as_ref().map(|r| r.child.id()) {
+                    Some(pid) if pid == going => {}
+                    Some(_) => return,
+                    // said with the lock held, so before a next one runs
+                    None => return self.say(Status::Stopped),
                 }
+                drop(now);
                 std::thread::sleep(Duration::from_millis(200));
             }
             self.signal(then);
@@ -484,6 +493,47 @@ mod tests {
         assert!(said(&new, "plays Knox County's"));
         assert_eq!(new.folder.read(".cache/Saves/Multiplayer/Knox County's/map.bin").unwrap(), b"m\nm\n");
         assert!(!new.folder.exists(".cache/Saves/Multiplayer/Pelican"));
+    }
+
+    // the runner's loop looks for the game's exit too, and may see it first
+    #[test]
+    fn a_stop_ends_when_someone_else_saw_the_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let (other, over) = (s.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let done = over.clone();
+        let t = std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                other.exited();
+            }
+        });
+        let from = Instant::now();
+        s.stop();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        t.join().unwrap();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        assert_eq!(s.status(), Status::Stopped);
+    }
+
+    // one started as soon as the other had gone is left alone
+    #[test]
+    fn a_stop_leaves_the_next_game_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(probe(dir.path(), "echo up; read l; exit 0", "", Some("up"), "stop"));
+        s.start(Duration::from_secs(20)).unwrap();
+        let next = s.clone();
+        let t = std::thread::spawn(move || {
+            while next.exited().is_none() {}
+            next.start(Duration::from_secs(20)).unwrap();
+        });
+        let from = Instant::now();
+        s.stop();
+        assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+        t.join().unwrap();
+        assert!(s.up() && s.exited().is_none());
+        assert_eq!(s.status(), Status::Running);
+        s.stop();
     }
 
     // an update that failed half way, one with nothing left to do, play, then
