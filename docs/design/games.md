@@ -194,6 +194,7 @@ Decided 2026-12-08 (David).
   (pasted or dropped onto the library) or from a Dockerfile, built as a
   site's is (compute.md, Sites). They run in the same VM, with the same
   console, worlds and access.
+  How an egg becomes a server is under A server from an egg.
 - Each game carries a new server's auto-stop and backup period: on, after
   15 minutes empty, and a backup every 15 minutes, for every game but ARK's
   two, which stop after 30 minutes as they take many minutes to start. The
@@ -285,6 +286,59 @@ its config like any other setting.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
+
+## A server from an egg
+
+A design, not built. The box and the runner take a game that is not in the
+catalogue already; what is missing is the app's side.
+
+- **Bringing one:** the library's last tile, "From an egg". The member drops
+  or picks the egg's file, or pastes its text: an egg as Pterodactyl or
+  Pelican writes it, in JSON. An address is not fetched, so what runs is what
+  the member has.
+- **Read on the member's device**, into the same shape as a game of the
+  catalogue (`Game`), by the rules `resolve.py` reads the catalogue's eggs
+  with, and held to the same checks (`check_game`), there and again at the
+  box. An egg is at most 1 MB. One that cannot be read says which part, and
+  nothing is made.
+- **What is taken:** name, description, install script, startup line, stop,
+  ready line, the config files it rewrites, and its variables as the settings
+  form. Credentials follow the catalogue's rule: a public default is replaced.
+- **What an egg does not say is asked,** with a start that is likely right:
+  memory and cores (4 GB and 2), the game's port and whether it is TCP or UDP,
+  further ports, and the folder of its world. With none named, a backup holds
+  everything the install did not put there.
+- **What an egg's image would bring:** every server runs in the one image
+  there is. The egg's image names say what it needs: SteamCMD, Wine or Proton,
+  Java, .NET, Mono, Python. One that needs something else is refused by name,
+  before a server is made, not after a failed install.
+- **Shown before the first start:** that the egg comes from outside Commonty,
+  its author as the egg names them, and its install script and startup line to
+  read. The button says "Make this server". Nothing of an egg runs on the
+  member's device or on the box itself: only in that server's own VM, with
+  what any remote computer may reach.
+- **Whose it is:** the egg stays with that server and is seen by its owner
+  only. It is not shared, listed or offered to others. Chipping in, members'
+  access, backups, roll back, moving and rebuilding are any server's.
+- **Guests:** none at first. For the catalogue's games it is known which port
+  takes an admin's commands; for an egg it is not.
+- **Changing it:** a newer file of the same egg takes the old one's place from
+  Settings. The page lists what differs in the scripts, settings keep their
+  values by name, and the world stays. The install runs again only if the
+  owner says so.
+- **Not for an egg:** mods, players shown by name, kick, ban and say, beyond
+  what can be typed in the console; and worlds from another host, whose places
+  are known for the catalogue's games only.
+- **Tested by:** every egg the catalogue is made from, read by the app's
+  reader, gives the recipe the catalogue has; and eggs with a path that climbs
+  out, a variable twice, no port, an unknown image and a script too long are
+  each refused with the reason.
+
+In this order, one small PR each: the reader with its tests; the tile, its form
+and the page before the start; a newer egg for a server that is there. All are
+the app's. A Dockerfile stays for later: it needs a build, as a site's does.
+
+Open, David's to decide: whether an egg may be shared between friends.
 
 ## Where they run, and the allowance
 
