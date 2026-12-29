@@ -65,6 +65,7 @@ crate: pub mod shared_recovery
 crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
+crate: pub mod unsent
 crate: pub mod writes
 crate: pub use client::Client
 crate: pub use client::FleetConfig
@@ -2530,6 +2531,12 @@ crate::time_evidence: pub fn verify_reply(authority: &Authority, request: &[u8],
 crate::time_evidence: pub mod fake
 crate::time_evidence::fake: pub fn evidence(seed: u8, nonce: &[u8; 32], time: u64) -> Evidence
 crate::time_evidence::fake: pub fn policy(seed: u8) -> Policy
+crate::unsent: impl Client
+crate::unsent: impl Client :: pub fn carried(&mut self, path: &str, id: VersionId)
+crate::unsent: impl Client :: pub fn set_carried(&mut self, all: BTreeSet<VersionId>)
+crate::unsent: impl Client :: pub fn told_of(&mut self, path: &str, id: VersionId) -> bool
+crate::unsent: impl Known
+crate::unsent: pub fn files_alone(dir: &Path) -> Option<[usize; 2]>
 crate::usage_index: impl Cache
 crate::usage_index: impl Drop for Cache
 crate::usage_index: impl Drop for Index

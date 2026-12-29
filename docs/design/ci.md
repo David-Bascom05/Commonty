@@ -1261,6 +1261,12 @@ evaluates every check runs for a change to what an evaluation reads or to
 `.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
+A run of `app` started by hand for one system (`only`: `windows`, `linux` or
+`android`, with a `base` for what a change reaches) plans that system's jobs
+alone, passed before or not. It is titled `app by hand only <system>`, and is
+proof for nobody: not the queue, the release gate, or a later run. What lands
+needs a green run titled `app queue/base <main>`.
+
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>`. It is no complete run, so the release gate does not take it for one;
 its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
@@ -1434,6 +1440,11 @@ a comment linking what failed. Fix it and add `queue` again.
 
 Agents open pull requests as drafts, push freely, and queue one when it is
 finished: complete, its tests passing locally, its security review clean.
+
+Before a group is cut by hand, `python3 .github/merges.py [<pull request>]...`
+says in seconds which heads no longer merge with main as it is now, and in which
+files. Without numbers it looks at every open pull request to main that is no
+draft.
 
 ### How a merge is allowed
 
