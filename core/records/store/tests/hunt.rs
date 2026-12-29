@@ -4641,3 +4641,138 @@ fn what_was_sent_under_new_keys_shows_everywhere_though_the_folder_was_put_back(
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder was put back from a copy, so two batches stand on the box under one
+/// number. Another device's sync breaks off at each call in turn, and may have
+/// read but one of them. In the end it shows what the others do
+#[test]
+fn a_sync_that_read_one_of_two_batches_shows_the_same_in_the_end() {
+    let mut wrong = Vec::new();
+    for (way, cut) in (0..16).flat_map(|w| (4..40).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&at, 13));
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        let one = add(&mut c, "one");
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        let two = add(&mut c, "two");
+        c.edit(&T, |e| e.delete(one)).unwrap();
+        sync(&mut c, &boxes, days(1));
+        if on(0) {
+            c.edit(&T, |e| e.delete(two)).unwrap();
+            sync(&mut c, &boxes, days(1));
+        }
+        if on(1) {
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        if on(2) {
+            add(&mut c, "three");
+        }
+        let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+        let _ = b.syncer().unwrap().sync_at(&[&Going(&place, cut.into())], days(1));
+        if on(3) {
+            b.refresh().unwrap();
+        }
+        for _ in 0..4 {
+            for db in [&mut b, &mut c, &mut a] {
+                let _ = db.syncer().unwrap().sync_at(&boxes, days(1));
+                db.refresh().unwrap();
+            }
+        }
+        let shown = [&a, &b, &c].map(|db| db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<BTreeSet<String>>());
+        if shown[0] != shown[1] || shown[0] != shown[2] {
+            wrong.push(format!("way {way:04b}, broken off at {cut}: a, b and c show {shown:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A device silent for long is set aside, and goes on in a new log. Silent there
+/// too, it writes a note and sends it in the middle of the very sync by which
+/// another sets that log aside. Then its folder is put back from a copy made
+/// before it had that log. The note is there still
+#[test]
+fn what_a_new_log_sent_outlasts_its_folder_put_back() {
+    let mut wrong = Vec::new();
+    for (way, call) in (0..32).flat_map(|w| (0..60).map(move |k| (w, k))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&at, 13));
+        add(&mut c, "one");
+        for db in [&mut c, &mut a, &mut b] {
+            sync(db, &boxes, days(1));
+        }
+        if on(0) {
+            add(&mut c, "unsent");
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        if on(1) {
+            sync(&mut b, &boxes, days(60)); // not silent as c is
+        }
+        sync(&mut a, &boxes, days(200)); // hears nothing of c
+        if on(2) {
+            let _ = a.checkpoint(&boxes);
+        }
+        let _ = c.syncer().unwrap().sync_at(&boxes, days(200));
+        c.refresh().unwrap();
+        sync(&mut b, &boxes, days(200)); // hears of the new log
+        if on(3) {
+            sync(&mut a, &boxes, days(390));
+        }
+        add(&mut c, "two");
+        let mut c = Some(c);
+        let mut sent = false;
+        let acted = {
+            let act = || {
+                let mut was = c.take().unwrap();
+                sent = was.syncer().unwrap().sync_at(&boxes, days(400)).is_ok();
+                drop(was);
+                fs::remove_dir_all(&at).unwrap();
+                copy_dir(&kept, &at);
+                c = Some(open(&at, 13));
+            };
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            let _ = b.syncer().unwrap().sync_at(&[&between], days(400));
+            let acted = between.act.lock().unwrap().is_none();
+            acted
+        };
+        if !acted || !sent {
+            continue;
+        }
+        let mut c = c.unwrap();
+        if on(4) {
+            let _ = b.checkpoint(&boxes);
+        }
+        let mut said = Vec::new();
+        for _ in 0..5 {
+            for db in [&mut a, &mut b, &mut c] {
+                said.extend(db.syncer().unwrap().sync_at(&boxes, days(400)).err().map(|e| e.to_string()));
+                db.refresh().unwrap();
+            }
+        }
+        let asked: BTreeSet<Vec<u8>> = c.unsent().into_iter().filter_map(|u| u.value).collect();
+        for (name, db) in [("a", &a), ("b", &b), ("c", &c)] {
+            let there: BTreeSet<String> = db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+            let lacks: Vec<&str> = ["one", "two"].into_iter().filter(|m| !there.contains(*m) && !asked.contains(m.as_bytes())).collect();
+            if !lacks.is_empty() {
+                wrong.push(format!("way {way:05b}, before call {call}: {name} lacks {lacks:?}; {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
