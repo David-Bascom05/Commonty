@@ -8,6 +8,11 @@ use std::io::{self, Read, Seek, SeekFrom};
 const PART: usize = 1 << 16;
 // larger ones are not read as lines
 const TEXT: u64 = 8 << 20;
+// so many bytes in which a few repeat are blank: a page's white, a memo's silence
+const RUN: u64 = 32;
+// a point of colour or sound is 1, 2, 3, 4, 6 or 8 bytes, and each of these
+// divides one of the two
+const STEPS: [usize; 2] = [6, 8];
 
 /// What programs write anew as a whole at each save, and people work on for
 /// long: nothing of the bytes before is left in them
@@ -16,24 +21,34 @@ const WORKED_ON: &[&str] = &[
     "afdesign", "afphoto", "afpub", "ai", "blend", "drawio", "dwg", "indd", "kra", "psd", "xcf", "kdbx", "sqlite", "db",
 ];
 
+/// Whether its bytes say nothing: the same file on the disk (`stayed`), of a
+/// kind that is written anew at each save
+pub(super) fn worked_on(name: &str, stayed: bool) -> bool {
+    stayed && name.rsplit_once('.').is_some_and(|(_, e)| WORKED_ON.contains(&e.to_lowercase().as_str()))
+}
+
 /// `was` the bytes taken, `is` those there now; `stayed`: it is the same file
 /// on the disk, not one made anew under the name
-pub(super) fn same(name: &str, stayed: bool, was: &mut (impl Read + Seek), is: &mut (impl Read + Seek)) -> io::Result<bool> {
-    let end = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
-    if stayed && end.is_some_and(|e| WORKED_ON.contains(&e.as_str())) {
-        return Ok(true);
-    }
+pub(super) fn same(stayed: bool, was: &mut (impl Read + Seek), is: &mut (impl Read + Seek)) -> io::Result<bool> {
     let (had, has) = (was.seek(SeekFrom::End(0))?, is.seek(SeekFrom::End(0))?);
     if had == 0 {
         return Ok(true);
     }
     // three quarters of what was there stand as they did, from its start and
-    // from its end: added to, or changed in one place
-    let enough = had - had / 4;
+    // from its end: added to, or changed in one place. Blank areas do not count
     let least = had.min(has);
     let front = alike(was, is, least, |at| (at, at))?;
-    if front >= enough || front + alike(was, is, least - front, |at| (had - at, has - at))? >= enough {
+    if front == had && had == has {
         return Ok(true);
+    }
+    let back = alike(was, is, least - front, |at| (had - at, has - at))?;
+    let other = telling(was, front, had - back, (front + back) / 3)?;
+    if 3 * other <= front + back {
+        let stands = telling(was, 0, front, u64::MAX)? + telling(was, had - back, had, u64::MAX)?;
+        // one that is all but blank says nothing
+        if stands >= 3 * other && stands > had / 1000 {
+            return Ok(true);
+        }
     }
     // changed in many places: half of its lines are there
     if !stayed || had > TEXT || has > TEXT {
@@ -42,15 +57,59 @@ pub(super) fn same(name: &str, stayed: bool, was: &mut (impl Read + Seek), is: &
     let (Some(was), Some(is)) = (text(was)?, text(is)?) else { return Ok(false) };
     let mut there: HashMap<&str, usize> = HashMap::new();
     is.lines().filter(|l| !l.trim().is_empty()).for_each(|l| *there.entry(l).or_default() += 1);
-    let (mut all, mut left) = (0, 0);
+    let (mut all, mut left) = (0u64, 0);
     for l in was.lines().filter(|l| !l.trim().is_empty()) {
-        all += l.len();
+        let says = l.len() as u64 - blank(l.as_bytes(), &mut Default::default());
+        all += says;
         if let Some(n) = there.get_mut(l).filter(|n| **n > 0) {
             *n -= 1;
-            left += l.len();
+            left += says;
         }
     }
     Ok(all > 0 && 2 * left >= all)
+}
+
+// how many of the bytes there are not blank; no more is read once they are over `most`
+fn telling(f: &mut (impl Read + Seek), from: u64, to: u64, most: u64) -> io::Result<u64> {
+    let (mut buf, mut at, mut n, mut seen) = (vec![0; PART], from, 0, Seen::default());
+    f.seek(SeekFrom::Start(from))?;
+    while at < to && n <= most {
+        let part = &mut buf[..(to - at).min(PART as u64) as usize];
+        f.read_exact(part)?;
+        at += part.len() as u64;
+        // a run may be found out to have begun in the part before
+        n = (n + part.len() as u64).saturating_sub(blank(part, &mut seen));
+    }
+    Ok(n)
+}
+
+// what `blank` knows of the bytes before: the last of them, how many there were,
+// how long each step repeats, and up to where they are counted as blank
+#[derive(Default)]
+struct Seen {
+    last: [u8; 8],
+    at: u64,
+    runs: [u64; 2],
+    told: u64,
+}
+
+// how many bytes of long runs there are, those just before `part` too
+fn blank(part: &[u8], s: &mut Seen) -> u64 {
+    let mut n = 0;
+    for b in part {
+        for (step, run) in STEPS.iter().zip(&mut s.runs) {
+            let as_before = s.at >= *step as u64 && s.last[(s.at as usize - step) % 8] == *b;
+            *run = if as_before { *run + 1 } else { 0 };
+            let long = *run + *step as u64;
+            if as_before && long >= RUN {
+                n += s.at + 1 - s.told.max(s.at + 1 - long);
+                s.told = s.at + 1;
+            }
+        }
+        s.last[s.at as usize % 8] = *b;
+        s.at += 1;
+    }
+    n
 }
 
 fn text(f: &mut (impl Read + Seek)) -> io::Result<Option<String>> {
@@ -90,7 +149,7 @@ mod tests {
     use std::io::Cursor;
 
     fn is(name: &str, stayed: bool, was: &[u8], now: &[u8]) -> bool {
-        same(name, stayed, &mut Cursor::new(was), &mut Cursor::new(now)).unwrap()
+        worked_on(name, stayed) || same(stayed, &mut Cursor::new(was), &mut Cursor::new(now)).unwrap()
     }
     // bytes with nothing in common, as two scans have
     fn scan(seed: u32, len: usize) -> Vec<u8> {
@@ -121,5 +180,33 @@ mod tests {
         assert!(is("a.txt", true, long.as_bytes(), many.as_bytes()));
         // saved anew as a whole by the program it is worked on in
         assert!(is("Report.DOCX", true, &scan(1, 9000), &scan(2, 9000)) && !is("Report.docx", false, &scan(1, 9000), &scan(2, 9000)));
+    }
+
+    // the white of a page, the silence of a memo: the same in any two
+    #[test]
+    fn blank_areas_say_nothing() {
+        // 200 dots to a row of a page, three bytes each; and sound of 16 bits
+        let page = |seed: u32, rows: usize, paper: [u8; 3]| {
+            let row = |i: usize| if i < rows { scan(seed + i as u32, 600) } else { paper.repeat(200) };
+            [b"BM a header of a picture\0\0".to_vec(), (0..300).flat_map(|i| row((i + 250) % 300)).collect()].concat()
+        };
+        let memo = |seed: u32| [b"RIFF WAVE fmt data".to_vec(), scan(seed, 20_000), vec![0; 200_000]].concat();
+        for stayed in [false, true] {
+            for paper in [[255; 3], [250, 240, 200]] {
+                assert!(!is("scan.bmp", stayed, &page(1, 40, paper), &page(500, 40, paper)), "{paper:?}");
+                // a page with next to nothing on it, then a letter
+                let empty = [&page(1, 0, paper)[..], b"."].concat();
+                assert!(!is("scan.bmp", stayed, &empty, &page(500, 40, paper)));
+                // drawn on, it is the one it was
+                let mut drawn = page(1, 40, paper);
+                drawn[30_000..30_090].fill(7);
+                assert!(is("scan.bmp", stayed, &page(1, 40, paper), &drawn));
+            }
+            assert!(!is("memo.wav", stayed, &memo(1), &memo(2)));
+            assert!(is("memo.wav", stayed, &memo(1), &[memo(1), scan(3, 9000)].concat()));
+            // a form's lines are the same in each
+            let form = |who: &str| format!("{}\n", "_".repeat(70)).repeat(20) + who;
+            assert!(!is("form.txt", stayed, form("Ann Smith, 12 May\nthe lease").as_bytes(), form("Bo Jones, 3 June\na bill").as_bytes()));
+        }
     }
 }

@@ -20,7 +20,7 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -262,7 +262,7 @@ impl Taking<'_> {
                 let c = d.read_copy()?;
                 let (at, base) = c.followed(&got.at, VersionId { device: got.device, seq: got.seq });
                 let there = base.map_or_else(|| !c.heads_of(&at).is_empty(), |b| c.since(&at, b) != Since::Gone);
-                if there && same_one(&c, &got, new, born)? { (Some(at), base) } else { (None, None) }
+                if there && same_one(&c, &got, new, born) { (Some(at), base) } else { (None, None) }
             };
             if let Some(at) = at {
                 let id = self.store(new, &at, base)?;
@@ -349,16 +349,36 @@ fn born(p: &Path) -> Option<Duration> {
     std::fs::metadata(p).ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()
 }
 
-// whether `new` is still the document that was taken (same.rs). One whose
-// bytes cannot be had now is looked at again in the next pass
-fn same_one(c: &Client, got: &Got, new: &New, born: Option<Duration>) -> Result<bool, String> {
-    let mut was = match c.reader_of(&got.at, VersionId { device: got.device, seq: got.seq }) {
-        Ok(was) => was,
-        Err(commonty_storage::Error::NotFound(_)) => return Ok(false),
-        Err(e) => return Err(e.to_string()),
-    };
-    let mut is = File::open(&new.path).map_err(|e| e.to_string())?;
-    same::same(&new.name, born.is_some() && born == got.born, &mut was, &mut is).map_err(|e| e.to_string())
+// whether `new` is still the document that was taken (same.rs). Where the
+// bytes of that cannot be had, or not soon, it is not: a scan that waited for
+// them would be lost, as the next one is saved over it
+fn same_one(c: &Client, got: &Got, new: &New, born: Option<Duration>) -> bool {
+    let stayed = born.is_some() && born == got.born;
+    if same::worked_on(&new.name, stayed) {
+        return true;
+    }
+    let Ok(was) = c.reader_of(&got.at, VersionId { device: got.device, seq: got.seq }) else { return false };
+    let Ok(mut is) = File::open(&new.path) else { return false };
+    same::same(stayed, &mut Soon { of: was, until: Instant::now() + SOON }, &mut is).unwrap_or(false)
+}
+
+const SOON: Duration = Duration::from_secs(30);
+
+// no longer read once the time is over: a slow box may take hours for a film
+struct Soon<R> {
+    of: R,
+    until: Instant,
+}
+impl<R: Read> Read for Soon<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if Instant::now() > self.until { return Err(std::io::ErrorKind::TimedOut.into()); }
+        self.of.read(buf)
+    }
+}
+impl<R: Seek> Seek for Soon<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.of.seek(to)
+    }
 }
 
 // the file's bytes, an error where it is no longer the one that was looked at:
