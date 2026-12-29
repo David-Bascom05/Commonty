@@ -506,11 +506,10 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
         }
         if !before.is_empty() {
             let [old, new] = [&before, &had].map(|h| format!("mail/{}.", hex::encode(id_of(h))));
-            // storage has both first: the one before goes only once the one
-            // that names them all is there, and the list knows a message is
-            // gone by its deleted file
+            // what waits here is in storage before any change of it: both are
+            // there, and the one before goes only if the new one is. The list
+            // knows a message is gone by its deleted file
             d.by("mail").with_client_mut(|c| {
-                commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
                 if !c.list().iter().any(|l| l.name.starts_with(&new)) {
                     return Err("the new copy in Sent waits yet".to_string());
                 }

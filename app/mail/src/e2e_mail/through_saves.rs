@@ -41,8 +41,12 @@ fn synced(w: &World, all: &[&Device]) {
     }
 }
 
+// what is in Sent, a conversation's own messages too: the list has one row of it
 fn sent(d: &Device) -> Vec<Value> {
     let l = list(d, MailFilter { sent: true, ..MailFilter::default() });
+    for e in l["entries"].as_array().unwrap() {
+        assert!(e["conversation"].as_array().is_none_or(|c| c.len() < 2), "one mail, twice in Sent: {l}");
+    }
     l["entries"].as_array().unwrap().iter().map(|e| d.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true }).unwrap()).collect()
 }
 
@@ -109,11 +113,10 @@ fn the_copy_in_sent_that_names_more_takes_the_place_of_one_that_waited() {
     let others: Vec<_> = ["bob", "carol"].map(|n| w.member(n)).into();
     pump(&w.svc, &w.mail, now());
     let t = text("bob, carol", "", "", "at ten");
-    let ((), laptop) = cut_after(&w, laptop, |d| {
-        crate::send::stop::after(d, 2);
-        assert_eq!(go(d, &t, super::several::keep(d, &t)).unwrap_err(), "stopped");
-    });
     let sync = hold_client(&laptop);
+    crate::send::stop::after(&laptop, 2);
+    assert_eq!(go(&laptop, &t, super::several::keep(&laptop, &t)).unwrap_err(), "stopped");
+    // cut off once bob's copy was kept: the next try keeps it, then the one of both
     let d = laptop.clone();
     let going = std::thread::spawn(move || again(&d).unwrap());
     std::thread::sleep(std::time::Duration::from_millis(500));
