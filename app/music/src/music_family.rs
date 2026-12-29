@@ -249,12 +249,12 @@ fn kept<T>(lib: &RwLock<Music>, before: commonty_music_store::Before, out: Resul
     out
 }
 
-/// One file into it, its bytes stored with the library free for the screens.
-pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &commonty_shared_take::picked::Picked, now: i64) -> Result<String, String> {
+/// One file into it, none where it is a song of it already, its bytes stored with the library free for the screens.
+pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &commonty_shared_take::picked::Picked, now: i64) -> Result<Option<String>, String> {
     session(device, space, lib, true, |b, _| {
-        let added = crate::music::store_one(lib, b, song, now)?;
+        let Some(added) = crate::music::store_one(lib, b, song, now)? else { return Ok(None) };
         b.commit()?;
-        lib.write().unwrap_or_else(|e| e.into_inner()).added(added)
+        lib.write().unwrap_or_else(|e| e.into_inner()).added(added).map(Some)
     })
 }
 

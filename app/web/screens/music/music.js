@@ -505,7 +505,8 @@ function drawNote() {
   const note = page.querySelector(".mu-note");
   if (!note) return;
   if (s.running) note.textContent = `Adding ${s.done + 1} of ${s.total}…`;
-  else if (s.failed?.length) note.textContent = `${plural(s.added, "song")} added; ${s.failed.length} not taken: ${s.failed.slice(0, 3).map((f) => `${f.file} (${f.why})`).join(", ")}${s.failed.length > 3 ? "…" : ""}`;
+  else if (s.failed?.length || s.there) note.textContent = [`${plural(s.added, "song")} added`, s.there ? `${s.there} here already` : null,
+    s.failed?.length ? `${s.failed.length} not taken: ${s.failed.slice(0, 3).map((f) => `${f.file} (${f.why})`).join(", ")}${s.failed.length > 3 ? "…" : ""}` : null].filter(Boolean).join("; ");
   else note.textContent = "";
 }
 

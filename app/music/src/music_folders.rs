@@ -104,10 +104,6 @@ impl Take for Taking<'_> {
 fn take(lib: &RwLock<Music>, b: &dyn commonty_music_store::Blobs, new: New, now: i64) -> Result<(), String> {
     let named = |e: String| format!("{}: {e}", new.name);
     let song = Picked::at(new.path.clone());
-    let held = || lib.read().unwrap_or_else(|e| e.into_inner());
-    let adder = held().adder(b).map_err(named)?;
-    let print = song.open().and_then(|mut f| adder.print(&mut f)).map_err(|e| named(e.to_string()))?;
-    if held().holds(&print).is_some() { return Ok(()); }
     import_one(lib, b, &song, now).map(|_| ()).map_err(named)
 }
 

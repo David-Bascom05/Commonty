@@ -793,6 +793,8 @@ pub(crate) fn walk_audio(picked: &[PathBuf]) -> (Vec<PathBuf>, Vec<(String, Stri
 #[derive(Default, Debug)]
 pub(crate) struct Imported {
     pub added: Vec<String>,
+    /// how many were songs of the library already, to the byte: those are not added again
+    pub there: usize,
     pub failed: Vec<(String, String)>,
 }
 
@@ -802,7 +804,7 @@ pub(crate) struct Imported {
 pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[Picked], now: i64, progress: &dyn Fn(usize)) -> Imported {
     import_by(lib, files, &|song| import_one(lib, b, song, now), progress)
 }
-fn import_by(lib: &RwLock<Music>, files: &[Picked], one: &dyn Fn(&Picked) -> Result<String, String>, progress: &dyn Fn(usize)) -> Imported {
+fn import_by(lib: &RwLock<Music>, files: &[Picked], one: &dyn Fn(&Picked) -> Result<Option<String>, String>, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     // a big folder writes this device's state every so often, not after each song
     let held = || lib.read().unwrap_or_else(|e| e.into_inner());
@@ -810,7 +812,8 @@ fn import_by(lib: &RwLock<Music>, files: &[Picked], one: &dyn Fn(&Picked) -> Res
     for (i, song) in files.iter().enumerate() {
         progress(i);
         match one(song) {
-            Ok(id) => out.added.push(id),
+            Ok(Some(id)) => out.added.push(id),
+            Ok(None) => out.there += 1,
             Err(e) => out.failed.push((song.name.clone(), e)),
         }
     }
@@ -818,15 +821,19 @@ fn import_by(lib: &RwLock<Music>, files: &[Picked], one: &dyn Fn(&Picked) -> Res
     out
 }
 
-/// One of them: the id of the song it became
-pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<String, String> {
-    let added = store_one(lib, b, song, now)?;
-    lib.write().unwrap_or_else(|e| e.into_inner()).added(added)
+/// One of them: the id of the song it became; none where it is one already
+pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<Option<String>, String> {
+    let Some(added) = store_one(lib, b, song, now)? else { return Ok(None) };
+    lib.write().unwrap_or_else(|e| e.into_inner()).added(added).map(Some)
 }
 
-/// Its bytes and its entry stored, not yet in this device's view of the library
-pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<commonty_music_store::Added, String> {
+/// Its bytes and its entry stored, not yet in this device's view of the library; none, and nothing
+/// stored, where these very bytes are a song of it that is not in Trash
+pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<Option<commonty_music_store::Added>, String> {
     let held = || lib.read().unwrap_or_else(|e| e.into_inner());
+    let adder = held().adder(b)?;
+    let print = song.open().and_then(|mut f| adder.print(&mut f)).map_err(|e| e.to_string())?;
+    if held().holds(&print).is_some() { return Ok(None); }
     let source = || song.open_parts().and_then(FileSource::new).map_err(|e| e.to_string());
     let src = source()?;
     let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
@@ -841,8 +848,7 @@ pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: 
     let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(song.open()?)) };
     let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
     // stored with the library free: the screens and the player go on
-    let adder = held().adder(b)?;
-    adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))
+    adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp)).map(Some)
 }
 
 /// Import, behind the screen: the files that could not be looked at are named with those that did not go in
@@ -863,7 +869,7 @@ fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>, sp
         let one = |song: &Picked| if space == ME { import_one(&o.lib, &store, song, now() as i64) } else { crate::music_family::add(s.device(), &space, &o.lib, song, now() as i64) };
         let done = import_by(&o.lib, &files, &one, &progress);
         let failed = unread.into_iter().chain(done.failed).collect();
-        s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), failed });
+        s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), there: done.there, failed });
     });
     if !began {
         sitting.memory(|st: &mut Importing| *st = Importing::default());
@@ -874,7 +880,7 @@ fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>, sp
 
 /// Where Import has got to, in the sitting's memory: a lock drops it
 #[derive(Default, Clone)]
-struct Importing { running: bool, done: usize, total: usize, added: usize, failed: Vec<(String, String)> }
+struct Importing { running: bool, done: usize, total: usize, added: usize, there: usize, failed: Vec<(String, String)> }
 impl commonty_app_device::sitting::OfSitting for Importing {
     const APP: &'static str = "music";
 }
@@ -1886,7 +1892,7 @@ impl MusicExt for Device {
 
     fn music_import_state(&self) -> Value {
         let s = self.this_sitting().and_then(|s| s.memory(|st: &mut Importing| st.clone())).unwrap_or_default();
-        json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added,
+        json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added, "there": s.there,
             "failed": s.failed.iter().map(|(n, e)| json!({ "file": n, "why": e })).collect::<Vec<_>>() })
     }
 
@@ -2290,6 +2296,28 @@ pub(crate) mod tests {
         // a lock drops the queue and its keys
         p.lock_out();
         assert!(p.status().locked && p.status().track.is_none());
+    }
+
+    // The same album added twice, as when a folder is picked again: each song stands in it once. One put in
+    // Trash comes back by adding it, and another version of a song is another song
+    #[test]
+    fn a_file_added_again_is_the_song_it_is_already() {
+        let (d, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(src.path().join("a.wav"), wav(8000, 2, 0.05)).unwrap();
+        std::fs::write(src.path().join("b.wav"), wav(8000, 2, 0.09)).unwrap();
+        let mem = Mem::default();
+        let lib = RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
+        let add = || { let i = import_files(&lib, &mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {}); assert!(i.failed.is_empty(), "{i:?}"); (i.added.len(), i.there) };
+        let songs = || lib.read().unwrap().tracks().count();
+        assert_eq!((add(), songs()), ((2, 0), 2));
+        std::fs::copy(src.path().join("a.wav"), src.path().join("A copy of it.wav")).unwrap();
+        assert_eq!((add(), songs()), ((0, 3), 2), "none twice, whatever the file is called");
+        std::fs::write(src.path().join("b.wav"), wav(8000, 2, 0.11)).unwrap();
+        assert_eq!((add(), songs()), ((1, 2), 3));
+        let first = lib.read().unwrap().tracks().next().unwrap().id.clone();
+        lib.write().unwrap().remove(&mem, &first, 200).unwrap();
+        add();
+        assert_eq!(songs(), 3, "one in Trash is there again");
     }
 
     // T19: a queue kept whole on this device plays on, within the queue, once

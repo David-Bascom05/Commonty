@@ -108,7 +108,7 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     refresh(&ann, &home, &a).unwrap();
     refresh(&ravi, &home, &r).unwrap();
     assert_eq!(titles(&r), ["Harbour Lights"]);
-    let rope = add(&ravi, &home, &r, &at("Rope.wav", 0.2), t).unwrap();
+    let rope = add(&ravi, &home, &r, &at("Rope.wav", 0.2), t).unwrap().unwrap();
     refresh(&ann, &home, &a).unwrap();
     assert_eq!(titles(&a), ["Harbour Lights", "Rope"]);
     // the other's song read from the boxes, whole
