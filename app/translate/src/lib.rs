@@ -896,17 +896,31 @@ impl Translate {
         (!talk.lines.is_empty()).then(|| talk.text())
     }
 
-    /// The conversation saved as text through `write`, named for `when`
-    /// ("2026-12-23 14.05.09", the person's own clock); only on the person's press
-    pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String> {
+    /// The conversation saved as text through `write`, only on the person's
+    /// press: named for `when` ("2026-12-23 14.05.09", the person's own clock)
+    /// and what they call it. The same talk saved again, with more in it, is the
+    /// same file
+    pub fn save(&self, when: &str, called: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String> {
         if when.is_empty() || when.len() > 20 || !when.bytes().all(|b| b.is_ascii_digit() || b" .-".contains(&b)) {
             return Err("not a time".into());
         }
-        let mut text = self.text().ok_or("Nothing to save.")?;
-        let name = format!("Translations/{when}.txt");
+        let (id, name, mut text) = {
+            let talk = lock(&self.talk);
+            if talk.lines.is_empty() {
+                return Err("Nothing to save.".into());
+            }
+            let name = talk.saved.as_ref().map(|(name, _)| name.clone());
+            (talk.id, name.unwrap_or_else(|| format!("Translations/{}.txt", format!("{when} {}", file_name(called)).trim_end())), talk.text())
+        };
         let written = write(&name, text.as_bytes());
+        let mark = talk::mark(&text);
         text.zeroize();
-        written.map(|()| json!({ "saved": name }))
+        written?;
+        let mut talk = lock(&self.talk);
+        if talk.id == id {
+            talk.saved = Some((name.clone(), mark));
+        }
+        Ok(json!({ "saved": name }))
     }
 
     fn download(self: &Arc<Self>) -> Result<(), String> {
@@ -1035,6 +1049,9 @@ impl Translate {
             "lines": talk.since(from),
             "behind": talk.behind,
             "lost": talk.lost,
+            // the file it is in, and whether something is not in it
+            "file": talk.saved.as_ref().map(|(name, _)| name),
+            "unsaved": !self.running() && talk.unsaved(),
             "noisy": self.running() && talk.noisy,
             // for a minute, once a talk
             "battery": talk.low.filter(|(_, at)| at.elapsed() < self.host.patience() / 5).map(|(left, _)| left),
@@ -1238,4 +1255,10 @@ pub use selftest::run as phone_test;
 pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String> {
     let sitting = device.this_sitting().ok_or("locked")?;
     of(&sitting, || mic::translator(dir, device.clone())).ok_or_else(|| "locked".into())
+}
+
+/// What a person calls a talk, as part of a file's name on every system
+fn file_name(called: &str) -> String {
+    let plain: String = called.chars().map(|c| if c.is_control() || r#"/\<>:"|?*"#.contains(c) { ' ' } else { c }).take(60).collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string()
 }
