@@ -1216,12 +1216,13 @@ const starred = () => stars.map((id) => tree.find((n) => n.id === id)).filter(Bo
 function sideTree(section, title, page) {
   const first = section === STARS;
   const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: childrenOf(n.id, n.section).map(entry) });
-  return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last])", // (Recent is no place to put a page)
+  return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last]), .ptrash", // (Recent is no place to put a page)
     pick: (e) => go("pages", { page: e.path }),
     acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
       tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean),
     move: (id, into, head) => {
-      if (head.dataset.section === STARS || (first && into && isStar(id))) star(id, true, into);
+      if (head.classList.contains("ptrash")) deletePage(id);
+      else if (head.dataset.section === STARS || (first && into && isStar(id))) star(id, true, into);
       else if (into) movePage(id, into, page);
       else if (head.dataset.section === section) movePage(id, null, page);
     } });
@@ -1355,12 +1356,14 @@ function sidebar(page, spaces) {
       for (const [section, title] of groups) {
         const top = childrenOf(null, section);
         if (key === "shared" && !top.length) continue;
+        const reads = key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION);
         parts.push(head(section, title,
-            key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION) ? null : el("span", { className: "pgacts" },
+            reads ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
-          deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
+          // (there from the first page on: a page is also drawn onto it)
+          deleted[section] || (top.length && !reads) ? el("button", { type: "button", className: "plain-btn ptrash", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -1648,7 +1651,7 @@ const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`,
 // what was deleted, each with its way back, beside the button for it: { icon, title, more, back }
 async function goneList(at, title, list) {
   const { popover } = await import("../../kit/popover.js");
-  const p = popover(at, { label: title, className: "pages-pop", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
+  const p = popover(at, { label: title, className: "pages-pop", body: el("div", { className: "pgone" }, list.length ? null : el("span", { className: "empty", text: "Nothing is deleted" }), ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
     el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
     el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
       const b = e.currentTarget;
