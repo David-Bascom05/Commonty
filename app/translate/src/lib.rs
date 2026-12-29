@@ -559,7 +559,7 @@ impl Translate {
     // earbuds the person's is text unless they allowed the speaker, and
     // listening only never uses it
     fn out(&self, c: &Choices, lang: Lang) -> Option<Out> {
-        if self.host.voice().missing(lang) {
+        if self.host.voice().missing(code(lang)) {
             None
         } else if lang != c.yours {
             (!c.listen_only).then_some(Out::Speaker)
@@ -599,11 +599,11 @@ impl Translate {
             return Ok(());
         }
         let lang = if side == Some(talk::Side::Yours) { other(c.yours) } else { c.yours };
-        self.aloud(&c, text, lang)
+        self.aloud(&c, text, lang.into())
     }
 
     // a built-in phrase, as the person picked it: no model is needed for it
-    fn phrase(&self, text: &str, lang: Lang) -> Result<(), String> {
+    fn phrase(&self, text: &str, lang: &'static Tongue) -> Result<(), String> {
         if text.chars().count() > PHRASE {
             return Err("too long a phrase".into());
         }
@@ -611,19 +611,19 @@ impl Translate {
     }
 
     // one text said slowly, for whoever reads that language
-    fn aloud(&self, c: &Choices, mut text: zeroize::Zeroizing<String>, lang: Lang) -> Result<(), String> {
+    fn aloud(&self, c: &Choices, mut text: zeroize::Zeroizing<String>, lang: &'static Tongue) -> Result<(), String> {
         let voice = self.host.voice();
-        let out = if lang == c.yours && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
+        let out = if *lang == *<&Tongue>::from(c.yours) && voice.earbuds() { Out::Earbuds } else { Out::Speaker };
         if self.running() && self.held.load(Ordering::SeqCst) {
             return Err("A call or another app has the microphone.".into());
         }
-        if voice.missing(lang) {
-            return Err(format!("No offline voice for {}.", <&Tongue>::from(lang).name));
+        if voice.missing(lang.code) {
+            return Err(format!("No offline voice for {}.", lang.name));
         }
         if c.listen_only && out == Out::Speaker {
             return Err("Put earbuds in to hear it.".into());
         }
-        lock(&self.speech).again(out, std::mem::take(&mut *text), lang);
+        lock(&self.speech).again(out, std::mem::take(&mut *text), lang.code);
         self.speak();
         Ok(())
     }
@@ -889,7 +889,7 @@ impl Translate {
         // a voice whose answers were late is looked at again while the screen asks
         self.speak();
         let voice = self.host.voice();
-        let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(l)).collect() } else { Vec::new() };
+        let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(code(l))).collect() } else { Vec::new() };
         let late = lock(&self.speech).late(Instant::now());
         let typed = {
             let t = lock(&self.typed);
@@ -981,7 +981,7 @@ impl Translate {
             "warm" => self.warm()?,
             "stop" => self.stop(),
             "again" => self.again(action["line"].as_u64().ok_or("no line")?)?,
-            "phrase" => self.phrase(action["text"].as_str().ok_or("no text")?, serde_json::from_value(action["lang"].clone()).map_err(|_| "no such language")?)?,
+            "phrase" => self.phrase(action["text"].as_str().ok_or("no text")?, action["lang"].as_str().and_then(Tongue::of).ok_or("no such language")?)?,
             // the screen closed on a finished talk: its words go; the models stay
             // for the next one while the screen is open
             "clear" if !self.running() => {
@@ -1014,6 +1014,10 @@ const PHRASE: usize = 200;
 
 /// How often the device is asked for its memory while the models lie idle
 const LOOK: Duration = Duration::from_secs(2);
+
+fn code(lang: Lang) -> &'static str {
+    <&Tongue>::from(lang).code
+}
 
 fn other(lang: Lang) -> Lang {
     match lang {
