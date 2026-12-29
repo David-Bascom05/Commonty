@@ -38,9 +38,13 @@ pub struct Folder {
 /// else wrote since then is never written over, and nothing of theirs is taken out
 pub trait Shared: Send + Sync {
     fn folders(&self) -> Vec<Folder>;
-    /// The record as written; None for a new one. Where another version is there by now,
+    /// The record as written, kept on this device and shown at once, in the folder
+    /// when it can be; None for a new one. Where another version is there by now,
     /// this one goes beside it, under an id and a name of its own
     fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String>;
+    /// One of the member's own written into a folder, there when this returns:
+    /// only then is the own one let go
+    fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String>;
     /// Refused where another version is there by now
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String>;
 }
