@@ -93,6 +93,7 @@ export async function openChat(id) {
 export const words = (r) => r.parts?.filter((p) => p.type === "text").map((p) => p.text).join("\n") ?? "";
 
 window.addEventListener("commonty-ai", ({ detail: d }) => {
+  if (d.aloud) return; // voice.js hears it
   if (d.local) {
     if (d.error) toast(d.error, "error");
     if (d.chatgpt) ai.names.delete("chatgpt"); // another account, other models

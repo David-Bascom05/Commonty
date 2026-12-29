@@ -13,6 +13,7 @@ import { go, fail, toast, status } from "../../app.js";
 import { LANGUAGES, languageOf, colour } from "../../shared/editor/code.js";
 import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, newTo, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { hush, pieces, read, reads, voices } from "../../shared/aloud/aloud.js";
+import { systemVoice } from "./voice.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
@@ -395,6 +396,7 @@ function editor(r, comp, close) {
 // reads an answer aloud, and stops; there only where this computer has a voice of its own
 function aloud(id, text) {
   const none = (lang) => fail(lang ? `This computer has no voice of its own for ${new Intl.DisplayNames(["en"], { type: "language" }).of(lang)}` : "This computer's voice stopped");
+  systemVoice();
   const b = el("c-iconbutton", { className: "ai-aloud", size: "small", onclick: () => (reads(id) ? hush() : read(id, pieces(text), none)) });
   b.paint = () => {
     const held = b.contains(document.activeElement);

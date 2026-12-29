@@ -10,7 +10,7 @@ const voice = (name, lang, localService = true, dflt = false) => ({ name, lang, 
 let have = [], said = [], cancelled = 0;
 globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
 globalThis.speechSynthesis = { getVoices: () => have, speak: (u) => said.push(u), cancel: () => { cancelled++; said.at(-1)?.onerror?.({ error: "interrupted" }); }, addEventListener() {} };
-const { hush, languageOf, pieces, read, reads, voiceFor, voices } = await import("../../app/web/shared/aloud/aloud.js");
+const { hush, languageOf, pieces, read, reads, speakWith, voiceFor, voices } = await import("../../app/web/shared/aloud/aloud.js");
 
 const t = (data) => ({ nodeType: 3, data });
 const n = (tagName, ...childNodes) => ({ nodeType: 1, tagName, childNodes: childNodes.map((c) => (typeof c === "string" ? t(c) : c)) });
@@ -102,4 +102,20 @@ test("a voice that gives up is told once", () => {
   said[0].onerror({ error: "synthesis-failed" });
   assert.deepEqual(failed, [""]);
   assert.equal(reads("a"), false);
+});
+
+test("the system's speech service speaks where the window cannot, and only there", () => {
+  fresh();
+  const does = [], own = voice("espeak", "en-US");
+  speakWith({ getVoices: () => [own], speak: (u) => does.push(u), cancel: () => does.push("cancel") });
+  assert.deepEqual(voices(), [own]);
+  read("a", ["One.", "Two."], never);
+  does[0].onend();
+  hush();
+  assert.deepEqual(does.map((u) => u.text ?? u), ["One.", "Two.", "cancel"]);
+  assert.equal(said.length + cancelled, 0);
+  have = [voice("window", "en-US")];
+  read("a", ["Three."], never);
+  assert.equal(does.length, 3);
+  assert.equal(said[0].voice.name, "window");
 });
