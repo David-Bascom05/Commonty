@@ -36,6 +36,8 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   shows what the other reads. Each half stays at its newest line until its reader goes back;
   then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close. Start goes on under what was said, until Close or a lock;
+  while the phone speaks from its own speaker it does not listen, and both
+  halves say so;
   a talk in which nobody speaks for 5 minutes ends and says so, for the screen
   and the models would run until the battery is empty.
 - **Turn.** Two people opposite each other read with the top half turned round;

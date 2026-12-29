@@ -177,6 +177,8 @@ pub struct Translate {
     refused: AtomicBool,
     /// the phone gives the microphone's sound to a call or another app
     held: AtomicBool,
+    /// the voice comes out of the phone's own speaker: nobody is heard meanwhile
+    speaking: AtomicBool,
     download: Arc<Download>,
     /// when the running talk last counted as use
     used: Mutex<Option<std::time::Instant>>,
@@ -213,6 +215,7 @@ impl Translate {
             over: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             held: AtomicBool::new(false),
+            speaking: AtomicBool::new(false),
             download: Arc::default(),
         }
     }
@@ -661,6 +664,7 @@ impl Translate {
     /// says is not listened to
     pub fn playing(&self, out: Out, on: bool) {
         if out == Out::Speaker {
+            self.speaking.store(on, Ordering::SeqCst);
             if let Some(engine) = self.engine() {
                 engine.mute(on);
             }
@@ -937,6 +941,7 @@ impl Translate {
             "error": talk.error,
             "refused": self.refused.load(Ordering::SeqCst),
             "held": self.running() && self.held.load(Ordering::SeqCst),
+            "speaking": self.running() && self.speaking.load(Ordering::SeqCst),
             "voice": { "can": voice.can(), "missing": missing, "behind": c.speak && self.running() && late, "earbuds": c.speak && voice.earbuds() },
         })
     }

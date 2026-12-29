@@ -253,6 +253,9 @@ function pane(reader, lang) {
   });
   // nothing yet: that it listens, in the reader's language
   const waits = el("p", { className: "tr-listening", lang, text: lang === "zh" ? "正在听…" : "Listening…" });
+  // what the phone says aloud itself it does not hear, nor who talks over it. Its
+  // place is kept while it may come: the lines do not jump at every sentence
+  const speaks = el("p", { className: "tr-speaking", lang, text: lang === "zh" ? "正在朗读，请稍等。" : "Speaking. Please wait a moment." });
   return { node, draw() {
     node.classList.toggle("beside", reader === "theirs" && seen.choices.beside);
     for (const l of lines.values()) {
@@ -265,6 +268,8 @@ function pane(reader, lang) {
       shown.set(l.line, { it, from });
     }
     if (!shown.size && seen.running && !seen.held) list.append(waits); else waits.remove();
+    if (seen.running && (seen.speaking || (seen.choices.speak && !seen.voice.earbuds))) list.append(speaks); else speaks.remove();
+    speaks.classList.toggle("on", seen.speaking);
     if (follows) toEnd();
   } };
 }
@@ -375,7 +380,7 @@ function draw() {
   if (!page || !seen) return;
   const talking = seen.running || lines.size > 0;
   // drawn again only when what shows has changed: a tap is not lost
-  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
+  const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.refused, seen.held, seen.speaking, seen.behind, seen.lost, seen.voice, seen.typed, lines.size]);
   if (now === drawn) return;
   drawn = now;
   const able = seen.models.ready && seen.models.enoughMemory;

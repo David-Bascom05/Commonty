@@ -1231,3 +1231,22 @@ fn a_talk_nobody_speaks_in_ends_and_says_so_but_not_during_a_call() {
     assert_eq!(ask(&t, json!({ "do": "start" }))["error"], json!(null));
     ask(&t, json!({ "do": "stop" }));
 }
+
+#[test]
+fn while_the_phone_speaks_aloud_it_says_that_it_does_not_listen() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    t.playing(Out::Earbuds, true);
+    assert_eq!(state(&t)["speaking"], false, "in the ears it hears on");
+    t.playing(Out::Speaker, true);
+    assert_eq!(state(&t)["speaking"], true);
+    t.playing(Out::Speaker, false);
+    assert_eq!(state(&t)["speaking"], false);
+    // a stop in the middle of a sentence leaves nothing behind for the next talk
+    t.playing(Out::Speaker, true);
+    ask(&t, json!({ "do": "stop" }));
+    assert_eq!(ask(&t, json!({ "do": "start" }))["speaking"], false);
+    ask(&t, json!({ "do": "stop" }));
+}
