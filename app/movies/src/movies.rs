@@ -1455,6 +1455,7 @@ mod kept_when_busy {
             Store(d).put(&gone, b"old").unwrap();
         };
         let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        let mine: commonty_storage::merged::Join = |_, _, b| Some(b.to_vec());
         type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
         let changes: [Step; 9] = [
             &|d| Store(d).put(&one, b"two"),
@@ -1462,8 +1463,8 @@ mod kept_when_busy {
             &|d| Store(d).put(&new, b"new"),
             &|d| Store(d).delete(&gone),
             &|d| Store(d).update(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop),
-            &|d| Store(d).change(&one, newest, None, b"one", b"two").map(drop),
-            &|d| { let _sync = hold_client(d); Store(d).change(&one, newest, None, b"one", b"two").map(drop) },
+            &|d| Store(d).change(&one, mine, None, b"one", b"two").map(drop),
+            &|d| { let _sync = hold_client(d); Store(d).change(&one, mine, None, b"one", b"two").map(drop) },
             &|d| { let _sync = hold_client(d); Store(d).update_here(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop) },
             &|d| { let _sync = hold_client(d); Store(d).put_stamped(&new, b"new").map(drop) },
         ];

@@ -1932,58 +1932,49 @@ impl Saves {
     }
 
     /// `mine`, which a person made from `before`, the version `seen`
-    /// (`merged::stamp`; none when not known): with the client free as
-    /// `merged::change_on` keeps it, with no box asked; else here, joined with
-    /// what is there. The record's stamp in storage, none while it waits here,
-    /// and the record
+    /// (`merged::stamp`; none when not known), joined with what is there: kept
+    /// as `update_joined` keeps it. No box is asked: where another device's
+    /// version is not on this one, it is put beside it (`merged::change_on`).
+    /// The record's stamp in storage, none while it waits here, and the record
     pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
-        let seen = seen.and_then(merged::of_stamp);
-        let kept = self.home(name, |c| merged::change_on(c, name, join, seen, before, mine))?;
-        if let Some((id, now)) = kept {
-            return Ok((Some(merged::stamp(id)), now));
+        let on = seen.and_then(merged::of_stamp);
+        if !self.reads_here(name, on)? {
+            return self.device.by(self.app).change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now));
         }
-        // what it was made from is known: it is not read again, on a box or here
-        let mut read = seen.map(|v| (Stamp::stored(v), Arc::new(before.to_vec())));
-        let kept = self.change(name, &Rules::joined(join), &mut read, |now| {
-            let now = now.ok_or("another device removed it")?;
-            join(Some(before), now, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
-        });
-        match kept {
-            Ok(now) => Ok((None, now.map(Arc::unwrap_or_clone).ok_or("another device removed it")?)),
-            // another version of it is not on this device, and no box gives it:
-            // kept beside that one, once storage is free
-            Err(_) => self.device.by(self.app).change(name, join, seen.map(merged::stamp).as_deref(), before, mine).map(|(stamp, now)| (Some(stamp), now)),
-        }
-    }
-
-    /// `update_joined` of what a person changes: with the client free as
-    /// `merged::update_here` does, with no box asked
-    pub fn update_here(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
-        if let Some(now) = self.home(name, |c| merged::update_here(c, name, join, change))? {
-            return Ok(now);
-        }
-        self.update_joined(name, join, change).or_else(|_| self.device.by(self.app).update_here(name, join, change))
-    }
-
-    /// A new file, and its stamp once storage has it: none while it waits here
-    pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
-        self.owns(name)?;
-        if let Some(id) = self.home(name, |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e)))? {
-            return Ok(Some(merged::stamp(id)));
-        }
-        self.write(name, bytes).map(|()| None)
-    }
-
-    // in storage itself: none, and nothing done, when the client is not free,
-    // something of the name waits all the same, or storage could not write
-    fn home<T>(&self, name: &str, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<Option<T>, String> {
-        self.known().map_err(|e| e.to_string())?;
-        let done = self.device.change_at_once(Some(self.app), |c| {
-            let folder = self.folder();
-            let Some(_busy) = folder.free(name) else { return Ok(None) };
-            Ok(f(c).ok())
+        let gone = "another device removed it";
+        // what it was made from is known, and not read again
+        let mut read = on.map(|v| (Stamp::stored(v), Arc::new(before.to_vec())));
+        let now = self.change(name, &Rules::joined(join), &mut read, |now| {
+            join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
         })?;
-        Ok(done.flatten())
+        let stored = read.and_then(|(s, _)| s.version().filter(|_| !s.waits()));
+        Ok((stored.map(merged::stamp), now.map(Arc::unwrap_or_clone).ok_or(gone)?))
+    }
+
+    /// `update_joined` of what a person changes, with no box asked
+    /// (`merged::update_here`)
+    pub fn update_here(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+        if !self.reads_here(name, None)? {
+            return self.device.by(self.app).update_here(name, join, change);
+        }
+        self.update_joined(name, join, change)
+    }
+
+    /// `write` of a new file, and its stamp once storage has it: none while it
+    /// waits here
+    pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        self.write(name, bytes)?;
+        let c = self.device.read_copy()?;
+        let heads = c.heads_of(name);
+        Ok(heads.first().filter(|_| heads.len() == 1 && self.kept(name).is_ok_and(|k| k.is_none())).map(|v| merged::stamp(v.id)))
+    }
+
+    // whether a change of the record needs nothing from a box: all of it is on
+    // this device, or what it was made from is all there is
+    fn reads_here(&self, name: &str, seen: Option<VersionId>) -> Result<bool, String> {
+        let c = self.device.read_copy()?;
+        let heads = c.heads_of(name);
+        Ok((heads.len() == 1 && Some(heads[0].id) == seen) || merged::here(&c, name))
     }
 
     fn change<T: Clone>(&self, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
