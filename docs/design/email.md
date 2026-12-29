@@ -149,7 +149,7 @@ where the list's one file allows:
 - A search reads the texts this device keeps for it: in small letters, the
   first 64 KB of each message, compressed and sealed to a key of this
   device's, in a file of the app's (`mail-search-<account>`), which is never
-  synced. They are taken when a message is read anyway, and behind the window
+  synced: the index every app's search uses (search.md). They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
   message's text goes with it, and the file lost or damaged is made again.
   Messages it does not have are read themselves, at most 300 a page, newest
@@ -444,7 +444,9 @@ unchanged; the table carries the time it was signed.
   account, or a banned one before its export deadline.
 - On a table older than fifteen minutes the mail Worker allows reading only,
   so keeping the users Worker away does not keep a ban or a removed device
-  out.
+  out. Mail from outside is then told to come again later, as is mail to a
+  member whose mail key is not published: the sender's server tries again. It
+  bounces only where the table states a ban, or at an alias nobody holds.
 - External mail to a banned account is refused, so it cannot keep filling
   the account's storage; a banned member's device cannot send to others.
 - A purge in the table makes the account's hold drop what it keeps, record

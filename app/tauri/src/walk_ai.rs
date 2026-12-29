@@ -10,6 +10,7 @@ use tauri::Manager;
 
 struct World {
     settings: Value,
+    monty: Value,
     keys: Vec<Value>,
     apps: Vec<Value>,
     chats: Vec<Value>,
@@ -18,12 +19,20 @@ struct World {
     drafts: std::collections::BTreeMap<String, (String, u64)>,
     got: u64,
     getting: bool,
+    /// ChatGPT: "", "waiting" for the browser, or "in"
+    chatgpt: &'static str,
+    /// the person's box: none yet, and what it has of its model
+    here: Option<(u64, bool)>,
+    /// whether the person turned AI on there
+    box_on: bool,
     /// the answers being written: their chat and record
     writing: Vec<(String, Value)>,
 }
 
 const LARGE: u64 = 2_740_937_888;
 const MODEL: u64 = 1_280_835_840;
+/// a box's
+const BOX: u64 = 12_109_566_624;
 
 fn local(w: &World) -> Value {
     let m = |id: &str, name: &str, size: u64, got: u64, missing: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size, "missing": missing });
@@ -44,6 +53,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         let prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 12, "output": 40 }, "units": 0, "used": [], "leftOut": [] });
         let c1 = hex(1);
         *w = Some(World {
+            monty: json!({ "pin": null, "known": true }),
             settings: json!({ "on": false, "where": "anywhere", "services": { "mail": { "on": true, "devices": true, "boxes": true, "community": false, "providers": false } }, "at": 1 }),
             keys: vec![],
             apps: vec![json!({ "id": hex(8), "name": "Editor", "limit": { "provider": hex(9) }, "made": 1_797_000_000, "lastUsed": 1_797_100_000, "lastProgram": "code" })],
@@ -59,6 +69,9 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             drafts: Default::default(),
             got: 0,
             getting: false,
+            chatgpt: "",
+            here: None,
+            box_on: false,
             writing: vec![],
         });
     }
@@ -71,10 +84,35 @@ fn tell(detail: Value) {
     }
 }
 
+static GO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
 
 fn next() -> String {
     hex(NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+}
+
+/// AI is on, and the person's box has its model
+pub fn box_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.box_on && w.here == Some((BOX, false)))
+}
+
+/// AI is on, and this device has its model
+pub fn device_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.got == MODEL)
+}
+
+/// The choice for Monty is there and cannot be read
+pub fn monty_unread() -> bool {
+    world().as_ref().is_some_and(|w| w.monty["known"] == false)
+}
+
+/// Who was chosen for Monty: the choice, and its key's name
+pub fn montys() -> Option<(Value, String)> {
+    let g = world();
+    let w = g.as_ref()?;
+    let pin = w.monty["pin"].clone();
+    let name = w.keys.iter().find(|k| k["id"] == pin["provider"])?["name"].as_str()?.to_string();
+    Some((pin, name))
 }
 
 pub fn ai(action: &Value) -> Result<Value, String> {
@@ -133,6 +171,31 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             });
             Ok(json!({ "ok": true }))
         }
+        // the walk's own: a box is the person's from here on
+        Some("walkBox") => {
+            w.here = Some((0, false));
+            drop(g);
+            tell(json!({ "local": true }));
+            Ok(json!({ "ok": true }))
+        }
+        // the walk's own: the provider that is waited for goes on, to thinking and then to being full
+        Some("walkGo") => {
+            GO.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
+        Some(what @ ("boxOn" | "boxOff")) => {
+            w.box_on = what == "boxOn";
+            Ok(json!({ "ok": true }))
+        }
+        // half of it at first, all of it once it is asked for again
+        Some("boxGet") => {
+            w.here = Some(if w.here.is_some_and(|h| h.0 > 0) { (BOX, false) } else { (BOX / 2, true) });
+            Ok(json!({ "ok": true }))
+        }
+        Some("boxStop") => {
+            w.here = w.here.map(|h| (h.0, false));
+            Ok(json!({ "ok": true }))
+        }
         Some("pause") => {
             w.getting = false;
             drop(g);
@@ -144,15 +207,35 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         Some("warm") => Ok(json!({ "ok": true })),
+        // a quarter is read, and the rest a moment later; one that asks to be cancelled waits for that
+        Some("read") => {
+            let (chat, waits) = (action["chat"].clone(), action["text"].as_str().unwrap_or("").starts_with("Cancel"));
+            std::thread::spawn(move || {
+                tell(json!({ "reading": { "chat": chat, "far": 0.25 } }));
+                if !waits {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    tell(json!({ "reading": { "chat": chat, "far": null } }));
+                }
+            });
+            Ok(json!({ "ok": true }))
+        }
+        Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
-            "settings": w.settings, "keys": w.keys, "apps": w.apps,
-            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
+            "settings": w.settings, "monty": w.monty, "keys": w.keys, "apps": w.apps,
+            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p) })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
+            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
+            "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "on": w.box_on, "getting": getting, "error": null,
+                "model": if !w.box_on { Value::Null } else { json!({ "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": BOX, "got": got, "ready": *got == BOX }) } })).collect::<Vec<_>>(),
         })),
         Some("set") => {
             if let Some(on) = action.get("on") {
                 w.settings["on"] = on.clone();
+            }
+            if let Some(x) = action.get("monty") {
+                // (the walk's own: one that cannot be read)
+                w.monty = json!({ "pin": if *x == "unread" { Value::Null } else { x.clone() }, "known": *x != "unread" });
             }
             if let Some(x) = action.get("where") {
                 w.settings["where"] = x.clone();
@@ -160,15 +243,49 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             if let Some(s) = action["service"].as_str() {
                 w.settings["services"][s] = action["routes"].clone();
             }
-            Ok(json!({ "settings": w.settings }))
+            Ok(json!({ "settings": w.settings, "monty": w.monty }))
         }
         Some("chats") => Ok(json!({ "chats": w.chats })),
+        // the browser is the walk's: it comes back by itself, a moment after the second press
+        Some("chatgptSignIn") => {
+            w.chatgpt = "waiting";
+            static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if PRESSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    if let Some(w) = world().as_mut() {
+                        w.chatgpt = "came";
+                    }
+                    tell(json!({ "local": true, "chatgpt": true }));
+                });
+            }
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptAccept") => {
+            w.chatgpt = "in";
+            Ok(json!({ "ok": true }))
+        }
+        // OpenAI "does not confirm" it, and a device with a sign-in was removed
+        Some("chatgptSignOut") => {
+            w.chatgpt = "left";
+            Ok(json!({ "ok": true }))
+        }
+        // given up, it is as if OpenAI had answered something nobody knows
+        Some("chatgptCancel") => {
+            w.chatgpt = "odd";
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptSeen") => {
+            w.chatgpt = "";
+            Ok(json!({ "ok": true }))
+        }
+        Some("models") if action["key"] == "chatgpt" => Ok(json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } })),
         Some("models") => Ok(json!({ "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] })),
         Some("addKey") => {
             let p = commonty_ai::provider::provider(action["provider"].as_str().unwrap_or("")).ok_or("not a provider")?;
             // the first is the one the made-up chats were asked with
             let id = if w.keys.is_empty() { hex(9) } else { next() };
-            let k = json!({ "id": id, "provider": p.id, "providerName": p.name, "name": p.name, "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
+            let k = json!({ "id": id, "provider": p.id, "providerName": p.name, "name": action["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(p.name), "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
             w.keys.push(k.clone());
             Ok(json!({ "key": k, "models": ["model-a", "model-b"] }))
         }
@@ -222,7 +339,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": [{ "type": "text", "text": action["text"] }], "at": 1_797_300_000 })));
             }
             let pin = action.get("pin").filter(|p| !p.is_null()).cloned().unwrap_or(json!({}));
-            let meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
+            let mut meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {
                 Some(m) => m.clone(),
                 None => {
                     let m = json!({ "id": chat, "title": action["text"].as_str().unwrap_or("New chat").chars().take(60).collect::<String>(), "folder": "", "at": 1_797_300_000, "pin": pin });
@@ -230,12 +347,29 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     m
                 }
             };
+            meta["thorough"] = action["thorough"].clone();
+            let busy = action["text"] == "Is it busy?";
             w.drafts.remove(&draft);
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
             let provider = meta["pin"]["provider"].is_string();
+            let own = meta["pin"]["routes"][0] == "own";
             let (chat2, a2, q2) = (chat.clone(), a.clone(), q.clone());
             std::thread::spawn(move || {
+                if busy {
+                    let until = |n| while GO.load(std::sync::atomic::Ordering::SeqCst) < n {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    };
+                    until(1);
+                    tell(json!({ "chat": chat2, "id": a2, "thinking": true }));
+                    until(2);
+                    let r = json!({ "id": a2, "parent": q2, "role": "assistant", "parts": [], "error": "Anthropic is overloaded right now", "at": 1_797_300_001 });
+                    if let Some(w) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        w.writing.retain(|(_, r)| r["id"] != a2.as_str());
+                        w.records.push((chat2.clone(), r.clone()));
+                    }
+                    return tell(json!({ "chat": chat2, "id": a2, "done": r }));
+                }
                 let text = "Measure the shelf twice, then mark the wall with a level. Drill into the studs, not the plaster between them: a stud sounds dull when you knock. Put the first screw in loosely, hang the shelf, and check the level again before you tighten both.";
                 let mut said = String::new();
                 for word in text.split_inclusive(' ') {
@@ -253,6 +387,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     tell(json!({ "chat": chat2, "id": a2, "text": word }));
                 }
                 let mut prov = json!({ "route": "device", "name": "", "proof": "own", "model": { "id": "qwen3.5-2b", "quant": "Q4_K_M", "sha256": "" }, "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
+                if own {
+                    prov["route"] = json!("own");
+                    prov["name"] = json!("home");
+                    prov["model"]["id"] = json!("gpt-oss-20b");
+                }
                 if provider {
                     prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 }

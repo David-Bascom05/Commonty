@@ -23,6 +23,9 @@ zeroize = { version = "1", features = ["serde"] }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
+# the box's side of what a device hands it
+commonty-network = { path = "../../core/network" }
+commonty-transport = { path = "../../core/transport" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ed25519-dalek = "2"

@@ -17,5 +17,8 @@
   },
   "size": {
     "app/web/screens/projects/projects.css": 89
+  },
+  "worked": {
+    "app/web/screens/projects/charts.js": 1
   }
 }
