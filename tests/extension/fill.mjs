@@ -614,6 +614,7 @@ test("a menu under what went back to full screen takes no press", async () => {
   await p.click("#u");
   const box = await (await (await menuUp(p)).frameElement()).boundingBox(); await wait(400);
   await p.evaluate(() => { a.className = "through"; return a.requestFullscreen(); }); await now("a"); await wait(300);
+  assert.ok(!menuOf(p), "the menu is gone");
   for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
   assert.deepEqual(await values(p), ["", ""]);
 });
