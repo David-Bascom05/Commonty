@@ -624,6 +624,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.iter().flat_map(|((log, n), v)| v.iter().map(move |h| (*log, *n, h.sealed.as_slice())))
     }
 
+    /// How many of this log's first batches came from a box: an earlier self of
+    /// this folder had sent them
+    pub fn came_back(&self) -> u64 {
+        let settled = count(&self.base.checkpoint.frontier, &self.log);
+        (settled..).find(|n| self.held.get(&(self.log, *n)).is_none_or(|v| v.iter().all(|h| h.own))).unwrap_or(settled)
+    }
+
     /// Whether `sealed`, held at `(log, n)`, was written here
     pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool {
         self.held.get(&(*log, n)).is_some_and(|v| v.iter().any(|h| h.own && h.sealed == sealed))

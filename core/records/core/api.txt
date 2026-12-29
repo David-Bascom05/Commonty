@@ -181,6 +181,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) ->
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn behind_itself(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn came_back(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier, base: Option<Hash>) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)>

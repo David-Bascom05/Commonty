@@ -268,7 +268,7 @@ impl Store {
         // from there; if that is closed below it, it is made again then
         let left = match closing {
             true => rules::Left { from: ends.unwrap_or(0), sure: true },
-            false => rules::leave(rules::Leaving { ends: ends.unwrap_or(u64::MAX), sent: self.sent(), tried: self.tried(), whole: self.replica.own_whole_to() }),
+            false => rules::leave(rules::Leaving { ends: ends.unwrap_or(u64::MAX), sent: self.sent().max(self.replica.came_back()), tried: self.tried(), whole: self.replica.own_whole_to() }),
         };
         self.note_fork(left.from)?;
         self.close_later(&self.replica.log, left.from)?;
