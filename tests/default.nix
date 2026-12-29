@@ -962,6 +962,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -1029,8 +1040,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1047,6 +1063,10 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
   # friends: the list, and what travels between two people
   people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # and whole, over two made-up members, the real users Worker and a made-up clock
@@ -1103,6 +1123,15 @@ in
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window = inBrowser "tips-window" [ ] ''
     node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
     cat log
     mv log $out
   '';

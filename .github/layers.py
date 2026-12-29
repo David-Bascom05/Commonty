@@ -60,6 +60,8 @@ LAYERS = {
     "core/sheets": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     # what every app's Monty tools are written against
     "core/monty/api": CORE,
     # a viewer the apps share (docs/design/pdf.md, The viewer's door): below the apps, above core, never back
@@ -87,6 +89,8 @@ LAYERS = {
     "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
+    "core/calendar": "calendar",
+    "core/contacts": "contacts",
     "core/games": "games",
     "core/git": "git",
     "core/mail": "mail",
@@ -98,6 +102,8 @@ LAYERS = {
     "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/voice": "dictation",
+    "core/translate": "translate",
 }
 
 
@@ -142,9 +148,9 @@ def now():
 
 
 WINDOW = "app/tauri"
-# crates of core that run in the window's process with a person's pictures and
-# films, moved there from Photos and Movies: looked at as those are
-WATCHED = ("core/storage/ffmpeg", "core/storage/media")
+# crates that run in the window's process with a person's pictures and films,
+# moved from Photos and Movies to where apps share them: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media", "app/shared/cast")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"

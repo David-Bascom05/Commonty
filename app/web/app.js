@@ -33,14 +33,19 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as dictationScreens from "./screens/dictation/dictation.js";
+import { talkButton } from "./screens/dictation/talk.js";
 import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as dictationSettingsScreens from "./screens/dictation/settings.js";
+import * as translateScreens from "./screens/translate/translate.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
+import * as translateSettingsScreens from "./screens/translate/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -116,7 +121,7 @@ const screens = {
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
-  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, tvChange: settings.tvChange, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, testRecovery: settings.testRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   whatsNew: about.whatsNew, bugReport: about.bugReport,
@@ -129,15 +134,19 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...dictationScreens.screens,
   ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...translateScreens.screens,
   ...peopleScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...dictationSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
+  ...translateSettingsScreens.screens,
 };
 
 let current = null;
@@ -151,7 +160,7 @@ function syncMonty() {
         // who else can answer as him, asked for only when one did not
         others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
         use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
-      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }));
+      }, () => ({ on: (s) => hasScreen(s) && screenOn(screens[s].service), inSpace: Boolean(currentSpace()?.id), readOnly: Boolean(status?.gitReadOnly) }), talkButton);
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;

@@ -273,6 +273,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-dictation" = rec {
+      packageId = "commonty-app-dictation";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-dictation";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-files" = rec {
       packageId = "commonty-app-files";
       build = internal.buildRustCrateWithFeatures {
@@ -403,6 +413,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-translate" = rec {
+      packageId = "commonty-app-translate";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-translate";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-updater" = rec {
       packageId = "commonty-app-updater";
       build = internal.buildRustCrateWithFeatures {
@@ -437,6 +457,16 @@ rec {
       packageId = "commonty-buckets-files";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-buckets-files";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-calendar" = rec {
+      packageId = "commonty-calendar";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-calendar";
       };
 
       # Debug support which might change between releases.
@@ -517,6 +547,16 @@ rec {
       packageId = "commonty-compute-program";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-compute-program";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-contacts" = rec {
+      packageId = "commonty-contacts";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-contacts";
       };
 
       # Debug support which might change between releases.
@@ -1153,6 +1193,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-cast" = rec {
+      packageId = "commonty-shared-cast";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-cast";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-shared-notify" = rec {
       packageId = "commonty-shared-notify";
       build = internal.buildRustCrateWithFeatures {
@@ -1243,6 +1293,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-translate" = rec {
+      packageId = "commonty-translate";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-translate";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-transport" = rec {
       packageId = "commonty-transport";
       build = internal.buildRustCrateWithFeatures {
@@ -1277,6 +1337,76 @@ rec {
       packageId = "commonty-vmm";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-vmm";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice" = rec {
+      packageId = "commonty-voice";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-mic" = rec {
+      packageId = "commonty-voice-mic";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-mic";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-portal" = rec {
+      packageId = "commonty-voice-portal";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-portal";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-run" = rec {
+      packageId = "commonty-voice-run";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-run";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-typemac" = rec {
+      packageId = "commonty-voice-typemac";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typemac";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-typewin" = rec {
+      packageId = "commonty-voice-typewin";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typewin";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-typex" = rec {
+      packageId = "commonty-voice-typex";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typex";
       };
 
       # Debug support which might change between releases.
@@ -6262,6 +6392,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-dictation";
+            packageId = "commonty-app-dictation";
+          }
+          {
             name = "commonty-app-files";
             packageId = "commonty-app-files";
           }
@@ -6312,6 +6446,10 @@ rec {
           {
             name = "commonty-app-projects";
             packageId = "commonty-app-projects";
+          }
+          {
+            name = "commonty-app-translate";
+            packageId = "commonty-app-translate";
           }
           {
             name = "commonty-app-updater";
@@ -6427,8 +6565,22 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            target = { target, features }: (!("android" == target."os" or null));
+            features = [ "stand-in" ];
+          }
+          {
             name = "commonty-transport";
             packageId = "commonty-transport";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
           }
           {
             name = "commonty-words";
@@ -6654,9 +6806,10 @@ rec {
           }
         ];
         features = {
+          "stand-in" = [ "commonty-app-translate/stand-in" "commonty-translate/stand-in" ];
           "vulkan" = [ "commonty-app-ai/vulkan" ];
         };
-        resolvedDefaultFeatures = [ "vulkan" ];
+        resolvedDefaultFeatures = [ "stand-in" "vulkan" ];
       };
       "commonty-app-ai" = rec {
         crateName = "commonty-app-ai";
@@ -7254,6 +7407,79 @@ rec {
           "testing" = [ "dep:tempfile" ];
         };
         resolvedDefaultFeatures = [ "home-loss-protection" "testing" ];
+      };
+      "commonty-app-dictation" = rec {
+        crateName = "commonty-app-dictation";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/dictation; };
+        libName = "commonty_app_dictation";
+        dependencies = [
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "commonty-voice-mic";
+            packageId = "commonty-voice-mic";
+          }
+          {
+            name = "commonty-voice-portal";
+            packageId = "commonty-voice-portal";
+            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
+          }
+          {
+            name = "commonty-voice-run";
+            packageId = "commonty-voice-run";
+          }
+          {
+            name = "commonty-voice-typemac";
+            packageId = "commonty-voice-typemac";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "commonty-voice-typewin";
+            packageId = "commonty-voice-typewin";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "commonty-voice-typex";
+            packageId = "commonty-voice-typex";
+            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
       };
       "commonty-app-files" = rec {
         crateName = "commonty-app-files";
@@ -7854,6 +8080,10 @@ rec {
             packageId = "commonty-movies-store";
           }
           {
+            name = "commonty-shared-cast";
+            packageId = "commonty-shared-cast";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7864,26 +8094,6 @@ rec {
           {
             name = "hex";
             packageId = "hex";
-          }
-          {
-            name = "num-bigint";
-            packageId = "num-bigint 0.5.1";
-          }
-          {
-            name = "ring";
-            packageId = "ring";
-          }
-          {
-            name = "rustls";
-            packageId = "rustls";
-            usesDefaultFeatures = false;
-            features = [ "ring" "std" "tls12" "logging" ];
-          }
-          {
-            name = "rustls-webpki";
-            packageId = "rustls-webpki";
-            usesDefaultFeatures = false;
-            features = [ "ring" "std" ];
           }
           {
             name = "serde";
@@ -7943,14 +8153,6 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
-          }
-          {
-            name = "rcgen";
-            packageId = "rcgen";
-          }
-          {
-            name = "rsa";
-            packageId = "rsa";
           }
           {
             name = "tempfile";
@@ -8234,6 +8436,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/passwords; };
         libName = "commonty_app_passwords";
         dependencies = [
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
           {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
@@ -8619,6 +8825,74 @@ rec {
         ];
 
       };
+      "commonty-app-translate" = rec {
+        crateName = "commonty-app-translate";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/translate; };
+        libName = "commonty_app_translate";
+        dependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            features = [ "stand-in" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+        features = {
+          "stand-in" = [ "commonty-translate/stand-in" ];
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
+      };
       "commonty-app-updater" = rec {
         crateName = "commonty-app-updater";
         version = "0.1.0";
@@ -8903,6 +9177,21 @@ rec {
             packageId = "ssh-key";
             usesDefaultFeatures = false;
             features = [ "std" "ed25519" "p256" ];
+          }
+        ];
+
+      };
+      "commonty-calendar" = rec {
+        crateName = "commonty-calendar";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/calendar; };
+        libName = "commonty_calendar";
+        dependencies = [
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
+            features = [ "tzdb-bundle-always" ];
           }
         ];
 
@@ -9364,6 +9653,20 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-contacts" = rec {
+        crateName = "commonty-contacts";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/contacts; };
+        libName = "commonty_contacts";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
           }
         ];
 
@@ -12161,6 +12464,59 @@ rec {
         ];
 
       };
+      "commonty-shared-cast" = rec {
+        crateName = "commonty-shared-cast";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/cast; };
+        libName = "commonty_shared_cast";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint 0.5.1";
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+          }
+        ];
+
+      };
       "commonty-shared-notify" = rec {
         crateName = "commonty-shared-notify";
         version = "0.1.0";
@@ -12498,6 +12854,10 @@ rec {
             packageId = "commonty-accounts-guests";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -12652,6 +13012,41 @@ rec {
           "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
         };
         resolvedDefaultFeatures = [ "home-loss-protection" ];
+      };
+      "commonty-translate" = rec {
+        crateName = "commonty-translate";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/translate; };
+        libName = "commonty_translate";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
       };
       "commonty-transport" = rec {
         crateName = "commonty-transport";
@@ -12869,6 +13264,217 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-voice" = rec {
+        crateName = "commonty-voice";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice; };
+        libName = "commonty_voice";
+        dependencies = [
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-voice-mic" = rec {
+        crateName = "commonty-voice-mic";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/mic; };
+        libName = "commonty_voice_mic";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "cpal";
+            packageId = "cpal";
+          }
+        ];
+
+      };
+      "commonty-voice-portal" = rec {
+        crateName = "commonty-voice-portal";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/portal; };
+        libName = "commonty_voice_portal";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            features = [ "blocking-api" "async-io" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            features = [ "blocking-api" "async-io" ];
+          }
+        ];
+
+      };
+      "commonty-voice-run" = rec {
+        crateName = "commonty-voice-run";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-voice-stand-in";
+            path = "src/bin/commonty-voice-stand-in.rs";
+            requiredFeatures = [ ];
+          }
+          {
+            name = "commonty-voice-worker";
+            path = "src/bin/commonty-voice-worker.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/run; };
+        libName = "commonty_voice_run";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typemac" = rec {
+        crateName = "commonty-voice-typemac";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typemac; };
+        libName = "commonty_voice_typemac";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-app-kit";
+            packageId = "objc2-app-kit";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" "NSWorkspace" "NSRunningApplication" "NSPasteboard" ];
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" "NSString" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typewin" = rec {
+        crateName = "commonty-voice-typewin";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typewin; };
+        libName = "commonty_voice_typewin";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typex" = rec {
+        crateName = "commonty-voice-typex";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typex; };
+        libName = "commonty_voice_typex";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "libloading";
+            packageId = "libloading 0.8.9";
           }
         ];
 
@@ -26005,6 +26611,11 @@ rec {
             target = { target, features }: false;
           }
           {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 1.0.0";
+            optional = true;
+          }
+          {
             name = "jiff-tzdb-platform";
             packageId = "jiff-tzdb-platform 1.0.0";
             optional = true;
@@ -26065,7 +26676,7 @@ rec {
           "tzdb-concatenated" = [ "std" ];
           "tzdb-zoneinfo" = [ "std" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-always" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
       };
       "jiff-core 0.1.8" = rec {
         crateName = "jiff-core";

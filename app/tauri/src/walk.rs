@@ -91,6 +91,11 @@ struct World {
     took: bool,
     /// the digits are there to compare, on both sides
     compared: bool,
+    /// it is a TV that asks, and the TVs let in
+    tv: bool,
+    tvs: Vec<&'static str>,
+    tv_pin: bool,
+    tv_albums: Vec<String>,
     /// "Test my recovery", as the status shows it
     recovery_test: Value,
     holding: Option<String>,
@@ -129,6 +134,10 @@ static WORLD: Mutex<World> = Mutex::new(World {
     camera: cfg!(target_os = "android"),
     took: false,
     compared: false,
+    tv: false,
+    tvs: Vec::new(),
+    tv_pin: false,
+    tv_albums: Vec::new(),
     recovery_test: Value::Null,
     holding: None,
     update_ready: false,
@@ -173,15 +182,16 @@ fn joining(w: &World) -> Value {
 }
 
 // the approving side, as the app tells it
-fn adding(state: &str) -> Value {
+fn adding(state: &str, tv: bool) -> Value {
     let shows = state == "waiting";
     let asks = !shows && state != "expired";
     json!({ "adding": {
         "state": state,
         "code": if shows { SHORT } else { "" },
         "qr": if shows { commonty_app_device::signin::qr(&format!("{}{SHORT}", commonty_app_core::commands::ADD_LINK)) } else { Vec::new() },
-        "name": if asks { "Pixel 9" } else { "" },
-        "kind": if asks { "phone" } else { "" },
+        "name": match (asks, tv) { (false, _) => "", (_, false) => "Pixel 9", _ => "Living room" },
+        "kind": match (asks, tv) { (false, _) => "", (_, false) => "phone", _ => "TV" },
+        "tv": tv,
         "check": (state == "ready" || state == "added").then_some(CHECK),
         "older": false,
     }, "done": state == "added" })
@@ -236,14 +246,19 @@ fn status_now() -> Value {
 
 // the apps the walk's account has: the build's own list, whole
 fn walk_apps() -> Vec<&'static str> {
-    commonty_app_core::apps::BUILT.to_vec()
+    let mut apps = commonty_app_core::apps::BUILT.to_vec();
+    // the walk's scripted translator, on a computer too
+    if !apps.contains(&"translate") {
+        apps.push("translate");
+    }
+    apps
 }
 
 /// Home's apps by name, in the catalog's order (apps.js): every one, always,
 /// but those the person turned off in Settings, Apps; and Friends. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 13] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Friends", "Computers", "Passwords"];
+pub(crate) const HOME: [&str; 15] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Dictation", "AI", "Games", "Friends", "Computers", "Passwords", "Translate"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -452,11 +467,14 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
+        "translate" => true,
         "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         "music" => what == "open",
+        // what was said and written is in the device's own copy, the recorder in its memory
+        "dictation" => true,
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
@@ -544,6 +562,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
         "music" => crate::walk_music::music(&args["action"]),
+        "dictation" => crate::walk_dictation::dictation(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -566,6 +585,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
+        "translate" => crate::walk_translate::translate(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
@@ -733,6 +753,7 @@ fn lock() {
     w.unlocked = false;
     // an update came while it was open
     w.update_ready = true;
+    crate::walk_translate::locked();
 }
 
 fn sign_in(way: Value) -> Result<Value, String> {
@@ -781,17 +802,41 @@ fn manage(action: Value) -> Result<Value, String> {
         "offer" => {
             let mut w = world();
             (w.compared, w.took) = (false, false);
-            Ok(adding("waiting"))
+            Ok(adding("waiting", w.tv))
         }
         "watch" => {
             let w = world();
-            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }))
+            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }, w.tv))
         }
         "read" => {
-            world().took = true;
-            Ok(adding("asking"))
+            let mut w = world();
+            w.took = true;
+            Ok(adding("asking", w.tv))
         }
-        "allow" => Ok(adding("added")),
+        "allow" => {
+            let mut w = world();
+            if w.tv { w.tvs.push("Living room"); }
+            Ok(adding("added", w.tv))
+        }
+        "tvs" => {
+            let w = world();
+            Ok(json!({ "tvs": w.tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000, "pin": w.tv_pin, "albums": w.tv_albums })).collect::<Vec<_>>() }))
+        }
+        "tvPin" => {
+            if action["pin"].as_str().is_some_and(|p| p != "204816") {
+                return Err("another PIN than was typed".into());
+            }
+            world().tv_pin = action["pin"].is_string();
+            Ok(json!({ "done": true }))
+        }
+        "tvPhotos" => {
+            world().tv_albums = action["albums"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+            Ok(json!({ "done": true }))
+        }
+        "removeTv" => {
+            world().tvs.clear();
+            Ok(json!({ "done": true }))
+        }
         "deny" => {
             world().compared = false;
             Ok(json!({ "done": false }))
@@ -1231,6 +1276,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             w.recovery_test = t.clone();
         }
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
+        w.tv = value["tv"].as_bool().unwrap_or(w.tv);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
@@ -1798,6 +1844,9 @@ fn desktop() -> Vec<Step> {
         s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
         s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6 && document.activeElement === document.querySelector('#create-pin input')"),
         s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
+        // the call by which Android's page fetches a large answer goes through
+        // the frame: Tauri answers it, here that nothing waits under the number
+        s("HomeLargeAnswer", "window.__large = ''; window.__TAURI__.core.invoke('plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '999999' } }).catch((e) => { window.__large = String(e); })", "=(window.__note = window.__large || 'no answer', window.__large === 'data not found')"),
         // every app's tile a colour of its own: no two within a clear distance
         s("HomeEvenRows", "", "=(() => { const rows = {}; for (const t of document.querySelectorAll('.home-page .app')) rows[t.offsetTop] = (rows[t.offsetTop] ?? 0) + 1; const n = Object.values(rows); window.__note = `rows of ${n.join(', ')}`; return n.length === 1 || (n[n.length - 1] > 1 && n[0] - n[n.length - 1] < n.length); })()"),
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
@@ -2012,7 +2061,7 @@ fn desktop() -> Vec<Step> {
         // an old address with the tab leads to the app's own page, and no app has a tab in Commonty's Settings
         s("MusicOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'music' }))", "=!!document.querySelector('.aset[data-app=music]')"),
         s("MusicOldBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mu-page')"),
-        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
+        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords', 'Dictation'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // a person's first look: nothing in the library, and Home full of records all the same
@@ -2153,6 +2202,37 @@ fn desktop() -> Vec<Step> {
         s("MusicWideRecord", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r3' } }))", "=document.querySelectorAll('.mu-table tbody tr').length > 1"),
         still("MusicWideMeasured", "0", "=(window.__note = JSON.stringify(window.__wide)) && ['home', 'row'].every((k) => [1280, 1440, 1600, 1920, 2560].every((w) => window.__wide[k][w]) && Object.values(window.__wide[k]).every((x) => x.w >= 130 && x.fit && x.full && x.go && x.line))", "the steps before were measured at every size as they were walked"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Dictation (dictation.md, The app): the model it needs, a recording from the
+        // page and one the shortcut started, what was said found again, a text
+        // opened and changed, and Dictation in Settings with its way back
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Whisper small · 191 MB · from huggingface.co,Whisper base · 61 MB · from huggingface.co · optional,Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        // no speech model here: said before anything is recorded
+        s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
+        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent).join() === 'Qwen3-ASR 0.6B · 1.0 GB · from huggingface.co · optional' && !document.querySelector('.dic-hint')"),
+        s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
+        s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),
+        // by the shortcut, with the page open: what was said is on it without a click
+        s("DictationSaidElsewhere", "(async () => { const ask = (a) => window.__TAURI__.core.invoke('dictation', { action: a }); await ask({ do: 'start', mode: 'dictate' }); await ask({ do: 'stop' }); })()", "=document.querySelectorAll('.dic-row').length === 4 && !document.querySelector('.dic-rec.live')"),
+        // typing goes on in the field while its answers come in
+        s("DictationSearch", "document.querySelector('.dic-column c-search input').focus(); __w.type('.dic-column c-search input', 'ferry')", "=document.querySelectorAll('.dic-row').length === 1 && document.activeElement === document.querySelector('.dic-column c-search input')"),
+        s("DictationShortcut", "window.__TAURI__.core.invoke('dictation', { action: { do: 'start', mode: 'dictate' } }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page') && !document.querySelector('.dic-float').hidden && document.querySelector('.dic-fheard').textContent === 'good morning' && document.querySelector('.dic-float c-button').textContent === 'Stop'"),
+        s("DictationShortcutStop", "__w.click('.dic-float c-button button', 'Stop')", "=document.querySelector('.dic-float').hidden"),
+        s("DictationNotes", "import('./app.js').then((m) => m.go('dictationNotes'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Travel,Shopping'"),
+        s("DictationFolder", "__w.click('.dic-file', 'Travel')", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Ferry' && document.querySelector('.dic-crumbs').textContent === 'NotesTravel'"),
+        s("DictationText", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value.startsWith('Seven') && document.querySelector('.dic-name-edit input').value === 'Ferry'"),
+        s("DictationTyped", "__w.type('.dic-edit', 'Eight now.')", "=document.querySelector('.dic-tools [role=status]').textContent === 'Saved'"),
+        s("DictationTextBack", "__w.click('.dic-tools c-button button', 'Notes')", "=!document.querySelector('.dic-edit') && document.querySelectorAll('.dic-file').length === 1"),
+        s("DictationKept", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value === 'Eight now.'"),
+        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Your notes of a meeting that was not saved,Harbour plan'"),
+        s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
+        s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
+        s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
+        // the faster of the two small speech models, chosen in the place of the other, and back
+        s("DictationFaster", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'base'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper base: faster, with more mistakes'))"),
+        s("DictationExact", "{ const e = document.querySelector('.aset select[aria-label=\"Speech model\"]'); e.value = 'small'; e.dispatchEvent(new Event('change', { bubbles: true })); }", "=[...document.querySelectorAll('.aset c-row')].some((r) => r.textContent.includes('Whisper small: speech, in 99 languages'))"),
+        s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
+        // Settings opens on its last tab: the first, for the steps after
+        s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
@@ -2438,6 +2518,10 @@ fn desktop() -> Vec<Step> {
         // casting lets it go at once
         s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
             r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // the window is the TV's remote: a jump, a pause and a subtitle chosen go there, a pause made
+        // with the TV's own remote shows here, and the film goes on here where the TV left it
+        s("PlayerCasts", r#"(async () => { const p = __prep, st = () => p.ask({ do: 'castState' }), until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return true; await p.wait(100); } return false; }; const c = window.__cast = {}; c.here = await until(() => __mv.v().paused && __mv.b('Play on a TV').ariaPressed === 'true'); p.go(100); c.jump = await until(async () => (await st()).at === 100); __mv.b('Subtitles').click(); await p.wait(300); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); c.sub = await until(async () => typeof (await st()).sub === 'number'); c.none = !document.querySelector('.mv-subs').textContent; __mv.b('Pause').click(); c.pause = await until(async () => !(await st()).playing); await p.wait(2300); await p.ask({ do: 'castControl', what: 'play' }); c.remote = await until(() => __mv.b('Pause')); __mv.b('Play on a TV').click(); c.back = await until(() => !__mv.v().paused && !__mv.v().seeking && __mv.v().currentTime >= 100 && __mv.v().currentTime < 115); c.off = (await st()).on === null; c.kept = __mv.b('Subtitles').ariaPressed === 'true'; c.done = true; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(() => { const c = window.__cast; window.__note = JSON.stringify(c); return c?.done && c.here && c.jump && c.sub && c.none && c.pause && c.remote && c.back && c.off && c.kept; })()"#),
         // closing the player, and next the lock (which ends the player), let it go at once
         s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
@@ -2966,9 +3050,9 @@ fn desktop() -> Vec<Step> {
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
-        s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
+        s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year path[class]')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
         // the account's own year: this one repository's, and the way back to it
-        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year path[class]')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
         s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
@@ -3204,7 +3288,21 @@ fn desktop() -> Vec<Step> {
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
-        s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
+        // a TV's code: what it may play is said before the press, and it is
+        // listed apart from the devices, to be removed
+        s("AddTvAsks", "__w.world({ camera: false, tv: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('settings', { tab: 'account' }); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); setTimeout(() => __w.world({ compared: true }), 900); }))", "=document.querySelector('.adding h2')?.textContent === 'Let this TV play your films?' && document.querySelector('.adding .who')?.textContent.includes('Living room') && document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No'"),
+        s("AddTvAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Your films will appear on it')"),
+        s("TvListed", "__w.click('.adding c-button button', 'Done')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.querySelector('c-row .title')?.textContent === 'Living room'"),
+        // an album turned on for it; its PIN, set and then taken away
+        s("TvChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow h1')?.textContent === 'Living room' && [...document.querySelectorAll('.flow c-toggle button')].some((b) => b.ariaLabel === 'Grandma 90' && b.ariaChecked === 'false')"),
+        s("TvAlbumOn", "document.querySelector('.flow c-toggle button').click(); setTimeout(() => __w.click('.back-link'), 300)", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Shows photo albums')"),
+        s("TvPin", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow c-toggle button')?.ariaChecked === 'true' && document.querySelector('c-pin#tv-pin') && !document.querySelector('.flow').textContent.includes('Remove PIN')"),
+        s("TvPinSet", "__w.type('#tv-pin input', '204816'); __w.click('.flow c-button button', 'Save PIN')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Asks for a PIN')"),
+        s("TvPinChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow')?.textContent.includes('Remove PIN')"),
+        s("TvPinOff", "__w.click('.flow c-button button', 'Remove PIN')", "=(() => { const t = [...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent; return t?.includes('Shows photo albums') && !t.includes('Asks for a PIN'); })()"),
+        s("TvRemoveAsks", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act:last-child').click()", "=[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').textContent.includes('will stop playing within seconds')"),
+        s("TvRemoved", "__w.click('.sect c-row .acts .danger', 'Remove')", "=!document.querySelector('.tab').textContent.includes('Living room') && [...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').hidden"),
+        s("AddKey", "__w.world({ camera: false, tv: false, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "=document.querySelector('c-pin#again') && [...document.querySelectorAll('h1')].some((h) => h.textContent === 'Add a passkey')"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         // the recovery key tested behind the window: a wrong one refused, then
@@ -3297,6 +3395,14 @@ fn desktop() -> Vec<Step> {
         s("AiReadingBack", "__w.click('.home-page .app', 'AI')", "=!document.querySelector('.ai-reading').hidden && document.querySelector('.ai-composer textarea').value === 'Cancel it too. '.repeat(100)"),
         s("AiReadingDeleted", "__w.type('.ai-composer textarea', ''); window.__ended = document.querySelector('.ai-reading').hidden", "=window.__ended && document.querySelector('.ai-reading').hidden"),
         s("AiTyped", "__w.click('.ai-side c-sidenav button', 'New chat'); setTimeout(() => { __w.type('.ai-composer textarea', 'How do I hang'); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300); }, 400)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang' && document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-pick select').selectedOptions[0]?.textContent === 'Qwen3.5 2B · this device' && document.querySelector('.ai-attach').hidden"),
+        // spoken into the message, after what is typed, and not sent; Monty's own field too
+        s("AiSpeak", "window.__TAURI__.core.invoke('dictation', { action: { do: 'download' } }).then(() => __w.click('.ai-side c-sidenav button', 'Settings')); setTimeout(() => __w.click('.ai-side c-sidenav button', 'New chat'), 500); setTimeout(() => document.querySelector('.ai-composer .talk button').click(), 1200)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang good morning' && document.querySelector('.ai-composer .talk.live button').ariaLabel === 'Stop speaking' && document.querySelector('.dic-float').hidden"),
+        s("AiSpoken", "document.querySelector('.ai-composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang Good morning.' && !document.querySelector('.ai-composer .talk.live') && !document.querySelector('.ai-you')"),
+        s("AiMontySpeak", "document.querySelector('#monty .m-btn').click(); setTimeout(() => document.querySelector('#monty .talk button').click(), 300)", "=document.querySelector('#monty .m-in').value === 'good morning' && document.querySelector('#monty .talk.live')"),
+        s("AiMontySpoken", "document.querySelector('#monty .talk button').click(); setTimeout(() => { window.__spoken = document.querySelector('#monty .m-in').value; document.querySelector('#monty .m-in').value = ''; document.querySelector('#monty [aria-label=Close]').click(); }, 600)", "=window.__spoken === 'Good morning.' && document.querySelector('#monty .m-panel').hidden"),
+        // however his panel goes while he listens, the recording ends with it; and so when the AI page is left
+        s("AiMontyCloses", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), at = (q) => document.querySelector('#monty ' + q), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; window.__ends = []; const esc = () => at('.m-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); for (const close of [() => at('[aria-label=Close]').click(), esc, () => at('.m-btn').click(), () => at('.m-arrow').click()]) { if (at('.m-panel').hidden) at('.m-btn').click(); await rest(200); at('.talk button').click(); await rest(700); const on = await run(); close(); await rest(150); __ends.push(on === 1 && await run() === null && at('.m-panel').hidden && !at('.talk.live')); } at('.m-arrow').click(); at('.m-in').value = ''; await rest(1500); window.__endsDone = true; })()", "=window.__endsDone && window.__ends.join() === 'true,true,true,true' && !document.querySelector('#monty.m-tucked') && document.querySelector('#monty .m-panel').hidden"),
+        s("AiSpeakLeft", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), run = async () => (await window.__TAURI__.core.invoke('dictation', { action: { do: 'level' } })).run; document.querySelector('.ai-composer .talk button').click(); await rest(700); const on = await run(); __w.click('.ai-side c-sidenav button', 'Settings'); await rest(300); window.__left = [on, await run()]; __w.click('.ai-side c-sidenav button', 'New chat'); })()", "=window.__left?.[0] === 1 && window.__left[1] === null && document.querySelector('.ai-composer textarea') && !document.querySelector('.talk.live')"),
         s("AiTypedLock", "__w.type('.ai-composer textarea', 'How do I hang a shelf?'); __w.menu('Lock')", "=document.querySelector('.locked c-pin#pin, .locked c-button') && !document.body.textContent.includes('Kettle')"),
         // nothing of the person's is left in the page meanwhile
         s("AiForgotten", "import('./screens/ai/state.js').then((m) => { window.__ai = [m.ai.state, m.ai.chats, m.ai.opened.size, m.ai.live.size]; })", "=window.__ai?.join() === ',,0,0'"),
@@ -4283,6 +4389,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
+        // what is kept on this device is under the PIN before: asked for, and the next step gives it
+        s("PasswordsEarlierPin", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'earlierPin' } })).then(() => { __w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button'); })", "=(() => { const v = document.querySelector('.locked.over'), n = [...(v?.querySelectorAll('c-button') ?? [])].map((b) => b.textContent.trim()).join(); return !!v?.textContent.includes('Enter the PIN you had before to keep 2 unfinished entries') && n === 'Keep them,Open without them,Cancel'; })()"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
         // the entry discarded at Close now is gone, not back as an unfinished one
         still("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')", "what must not come back"),
@@ -4344,8 +4452,22 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFiftyLinkEdit", "__w.click('.pw-ihead c-button', 'Edit'); setTimeout(() => { __w.type('.pw-name-input', 'Wifi'); __w.click('.pw-ihead c-button', 'Cancel'); }, 300)", "=document.querySelector('.c-popup h2')?.textContent === 'Save this shared link?' && [...document.querySelectorAll('.c-popup c-button')].map((b) => b.textContent.trim()).join() === 'Keep editing,Discard,Save'"),
         s("PasswordsFiftyLinkGone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form')"),
         s("PasswordsFiftyLinkSearch", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('#pw-list c-empty b')?.textContent === 'Nothing matches \u{201c}zzzz\u{201d}'"),
+        // weak and reused passwords: a list of their own, and said on the entry with the others that have it
+        s("PasswordsWeakList", "__w.click('.pw-side c-sidenav button', 'Weak or reused')", "=[...document.querySelectorAll('#pw-list c-listitem')].map((r) => r.querySelector('.title').textContent).join() === 'Bakery,Bank,Bike shop' && /Weak/.test(document.querySelector('#pw-list c-listitem').textContent)"),
+        s("PasswordsReused", "__w.click('#pw-list c-listitem', 'Bank')", "=document.querySelector('.pw-item c-notice')?.textContent.includes('The same password is on Bike shop.') && !document.querySelector('.pw-item c-notice').textContent.includes('violet')"),
+        s("PasswordsChecksLeft", "__w.click('.pw-side c-sidenav button', 'Logins')", "=[...document.querySelectorAll('#pw-list c-listitem .title')].some((r) => r.textContent === 'Airline')"),
+        s("PasswordsStrongOne", "__w.click('#pw-list c-listitem', 'Dentist')", "=document.querySelector('.pw-it h1')?.textContent === 'Dentist' && !document.querySelector('.pw-item c-notice')"),
         s("PasswordsFiftyOver", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: false } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=[...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('Bank')) && document.querySelectorAll('#pw-list c-listitem').length < 5"),
+        // two devices changed one entry: each part is chosen, and one entry is made of the two
+        s("PasswordsTwo", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'two' } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=[...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('conflict, phone'))"),
+        s("PasswordsTwoPick", "[...document.querySelectorAll('#pw-list c-listitem')].find((r) => r.textContent.includes('conflict, phone')).click()", "=[...document.querySelectorAll('.pw-item c-row .title')].some((r) => r.textContent === 'Two devices changed this entry')"),
+        s("PasswordsTwoChoose", "[...document.querySelectorAll('.pw-item c-row button')].find((b) => b.textContent.trim() === 'Choose').click()", "=(() => { const b = document.querySelector('.pw-choose'); return !!b && ['Which Bank?', 'ana@new.example', 'From phone', 'Kept from both', 'key.txt', 'As it is now', 'Only from phone'].every((w) => b.innerText.includes(w)) && !b.innerText.includes('made up on the phone'); })()"),
+        s("PasswordsTwoCancel", "__w.click('.c-popup c-button', 'Cancel')", "=!document.querySelector('.pw-choose') && document.querySelector('.pw-it h1').textContent.includes('conflict')"),
+        s("PasswordsTwoAgain", "[...document.querySelectorAll('.pw-item c-row button')].find((b) => b.textContent.trim() === 'Choose').click(); setTimeout(() => document.querySelector('.pw-choose section[aria-label=Username] input[value=other]').click(), 400)", "=document.querySelector('.pw-choose section[aria-label=Username] input[value=other]')?.checked === true && document.querySelector('.pw-choose section[aria-label=Password] input[value=now]')?.checked === true"),
+        s("PasswordsTwoSaved", "__w.click('.c-popup c-button', 'Save this entry')", "=!document.querySelector('.pw-choose') && document.querySelector('.pw-it h1')?.textContent === 'Bank' && ![...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('conflict'))"),
         s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        // looking for leaked passwords is off until somebody turns it on, and names who is asked
+        s("PasswordsLeaksOff", "", "=(() => { const r = [...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title')?.textContent === 'Look for leaked passwords'); return !!r && r.textContent.includes('haveibeenpwned.com') && r.querySelector('c-toggle')?.checked === false; })()"),
         // all of it kept on this device, and let go of
         s("PasswordsKept", "document.querySelector('.pw-set c-keep button').click()", "=!!document.querySelector('.pw-set c-keep.kept')"),
         s("PasswordsLetGo", "document.querySelector('.pw-set c-keep button').click()", "=!!document.querySelector('.pw-set c-keep') && !document.querySelector('.pw-set c-keep.kept')"),
@@ -4363,6 +4485,20 @@ fn desktop() -> Vec<Step> {
         s("PasswordsExportNowhere", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save', cancel: true } }).then(() => { __w.type('#export-password input', 'open sesame'); __w.click('c-button', 'Export as JSON'); setTimeout(async () => { window.__asked = await window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_saved' } }); }, 4000); })", "=window.__asked?.dialogs === 1 && document.querySelector('#export-password').value === 'open sesame' && !document.querySelector('.c-toast')"),
         s("PasswordsExported", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save' } }).then(() => { __w.kept('commonty-passwords.json'); __w.click('c-button', 'Export as JSON'); })", "=window.__kept?.text === '{\"protected\":true}' && document.querySelector('#export-password').value === ''"),
         s("PasswordsExportedZip", "__w.kept('commonty-passwords.zip'); __w.click('c-button', 'Export with attachments (zip)')", "=window.__kept?.text === 'PK zip'"),
+        // somebody who switches: a 1Password export with every kind of entry, read by the app's own import, says
+        // what it would add; then each entry stands in the list and opens with what was typed in it
+        s("PasswordsImportShown", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_1pux' } }).then((r) => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(r.file), (c) => c.charCodeAt(0))], 'ana.1pux')); document.querySelector('#import-file').files = d.files; __w.click('c-button', 'Show what would be added'); })", "=document.querySelector('.import-result')?.innerText.includes('24 to add · 3 logins · 19 notes · 1 card · 1 identity · 3 attachments') && !document.querySelector('.import-result details')"),
+        s("PasswordsImported", "__w.click('.import-result c-button', 'Add 24 items')", "=document.querySelector('.import-result')?.innerText.includes('Added 24 items') && document.querySelector('.import-result').innerText.includes('3 attachments')"),
+        s("PasswordsImportList", "import('./app.js').then((m) => m.go('passwords')).then(() => __w.click('c-sidenav [role=tab]', 'All'))", "=document.querySelectorAll('.pw c-listitem').length === 26 && [...document.querySelectorAll('.pw c-listitem .title')].filter((t) => t.textContent === 'Flat contract').length === 2"),
+        s("PasswordsImportEach", "(async () => { const want = { 'Corner shop': 'https://s24.shop.example', 'Blue card': 'Lake Bank', 'Alarm steps': 'The end of it.', 'Ana Moreno': '1 Lake Road', 'Old router page': 'http://router.example', 'Flat contract': 'contract.txt', 'Photo editor': 'MADE-UP-0001', 'Lake Bank': 'MADEUPXX', 'Stock database': 'db.example', 'Driving licence': '2031-07', 'Fishing licence': 'Perch', 'Library card': '2019-09', 'Passport': '1955-01-01', 'Bakery points': 'P-0000', 'Social insurance': 'Ana Moreno', 'Shop Wi-Fi': 'wpa3', 'Till server': 'till.example', 'Shop mail': 'imap.example', 'Parcel service': 'bearer', 'Checkup': 'Dr Example', 'Deploy key': 'ssh-ed25519 MADEUP', 'Savings wallet': 'made-up-address', 'Sign in with the shop': 'Corner shop' }; const bad = []; for (const [name, text] of Object.entries(want)) { __w.click('.pw c-listitem', name); await new Promise((r) => setTimeout(r, 60)); if (document.querySelector('.pw-it h1')?.textContent !== name || !document.querySelector('.pw-item').innerText.includes(text)) bad.push(name); } document.body.dataset.each = Object.keys(want).length + ' seen' + bad.map((b) => ', not ' + b).join(''); })()", "=document.body.dataset.each === '23 seen'"),
+        s("PasswordsImportCard", "__w.click('.pw c-listitem', 'Blue card')", "=document.querySelector('.pw-it h1')?.textContent === 'Blue card'"),
+        s("PasswordsImportIdentity", "__w.click('.pw c-listitem', 'Ana Moreno')", "=document.querySelector('.pw-it h1')?.textContent === 'Ana Moreno'"),
+        s("PasswordsImportPassport", "__w.click('.pw c-listitem', 'Passport')", "=document.querySelector('.pw-it h1')?.textContent === 'Passport'"),
+        s("PasswordsImportKey", "__w.click('.pw c-listitem', 'Deploy key')", "=document.querySelector('.pw-it h1')?.textContent === 'Deploy key'"),
+        s("PasswordsImportFile", "__w.click('.pw c-listitem', 'Flat contract')", "=document.querySelector('.pw-it h1')?.textContent === 'Flat contract' && [...document.querySelectorAll('.pw c-row .title')].some((x) => x.textContent === 'contract.txt')"),
+        s("PasswordsImportLogin", "__w.click('.pw c-listitem', 'Corner shop')", "=document.querySelector('.pw-it h1')?.textContent === 'Corner shop' && /1 older password kept/.test(document.querySelector('.pw-foot')?.textContent ?? '')"),
+        // the same file again adds nothing twice
+        s("PasswordsImportAgain", "import('./app.js').then((m) => m.go('passwordsSettings')).then(() => new Promise((r) => setTimeout(r, 400))).then(() => { [...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click(); return window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_1pux' } }); }).then((r) => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(r.file), (c) => c.charCodeAt(0))], 'ana.1pux')); document.querySelector('#import-file').files = d.files; __w.click('c-button', 'Show what would be added'); })", "=document.querySelector('.import-result')?.innerText.includes('24 already here') && document.querySelector('.import-result').innerText.includes('Nothing to add')"),
         s("PasswordsOldLink", "window.__left = false; import('./app.js').then((m) => { m.go('home'); window.__left = !document.querySelector('.pw-set-head'); m.go('settings', { tab: 'passwords' }); })", "=window.__left && !!document.querySelector('.pw-set-head h1')"),
         s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
         // the app's mark is the padlock where the apps are listed too, and the Lock action is not it
@@ -4420,6 +4556,30 @@ fn desktop() -> Vec<Step> {
         s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
+        // Translate (translate.js): the files asked for and downloaded, two
+        // people's words in each other's language, a lock that keeps nothing
+        s("TranslateHome", "__w.click('c-header .home')", ".home-page .app[data-key=translate]"),
+        s("TranslateOpen", "__w.click('.apps .app[data-key=translate]')", "=/^Translation files: 3\\.5 MB to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
+        // no network, then a connection lost half way: said, and gone on from
+        s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection.') && !!document.querySelector('.tr-screen .tr-said')"),
+        s("TranslateHalf", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'half' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=/ of 3\\.5 MB still to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Resume')"),
+        s("TranslateDownload", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'fine' } })).then(() => __w.click('.tr-screen c-button button', 'Resume'))", "=!!document.querySelector('.tr-langs') && [...document.querySelectorAll('.tr-who b')].map((b) => b.textContent).join() === 'English,中文'"),
+        s("TranslateTalk", "__w.click('.tr-screen c-button button', 'Start')", "=(() => { const y = document.querySelector('.tr-pane.yours')?.textContent ?? '', t = document.querySelector('.tr-pane.theirs')?.textContent ?? ''; return y.includes('Hello, is there a subway station nearby?') && y.includes('About how long is the walk?') && t.includes('有，直走，到银行左转。') && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none'); })()"),
+        s("TranslateOriginal", "__w.click('.tr-pane.yours .tr-line')", "=document.querySelector('.tr-pane.yours .tr-original')?.textContent === '你好，请问附近有没有地铁站？'"),
+        s("TranslateBigger", "__w.click('.tr-size')", ".tr-screen.size-2 .tr-original"),
+        s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
+        s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=/^Saved to Files: Translations\\/\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.txt/.test(document.querySelector('.c-toast:last-child')?.textContent)"),
+        s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '你好，请问附近有没有地铁站？\\n太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Hello, is there a subway station nearby?\\nGreat, thank you!' && document.querySelector('.tr-screen c-field textarea').value.startsWith('你好') && !document.querySelector('.tr-copy').disabled"),
+        s("TranslateTypeKept", "__w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 400); __w.typedBox = document.querySelector('.tr-screen c-field')", "=document.querySelector('.tr-screen c-field') && document.querySelector('.tr-screen c-field') !== __w.typedBox && document.querySelector('.tr-screen c-field textarea').value.endsWith('谢谢你！') && document.querySelector('.tr-means .solid')?.textContent.endsWith('thank you!')"),
+        s("TranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
+        s("TranslateSpeak", "__w.click('.tr-switch c-toggle button[aria-label=\"Speak\"]')", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-switch span')].some((s) => s.textContent === 'Without earbuds, speak theirs on this phone')"),
+        s("TranslateListenOnly", "__w.click('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400)", "=!document.querySelector('.tr-pane.theirs') && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?')"),
+        s("TranslateLock", "__w.menu('Lock')", ".locked c-pin#pin"),
+        s("TranslateNothingKept", "__w.type('#pin input', '123456'); __w.click('.locked c-button button'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 300); }, 600)", "=!!document.querySelector('.tr-screen .tr-langs') && !document.querySelector('.tr-pane')"),
+        s("TranslateSettings", "__w.menu('Translate settings')", "=document.querySelector('.aset[data-app=translate] .aset-head h1')?.textContent === 'Translate settings' && document.querySelector('.aset c-row .meta')?.textContent === '3.5 MB'"),
+        s("TranslateDelete", "__w.click('.aset c-row .act', 'Delete'); setTimeout(() => __w.click('.aset c-row .act.danger', 'Delete'), 200)", "=document.querySelector('.aset c-row .meta')?.textContent === 'Not downloaded'"),
+        s("TranslateSettingsBack", "__w.click('.aset-head c-button button')", ".tr-screen .tr-said"),
     ]
 }
 
@@ -4493,6 +4653,13 @@ fn phone() -> Vec<Step> {
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneTranslate", "__w.home('Translate')", "=!!document.querySelector('.tr-screen c-button button')"),
+        s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
+        // a phone's screen may be 392.73 wide, of which innerWidth says 392
+        s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=(window.__note = `text to ${document.querySelector('.tr-pane.yours')?.getBoundingClientRect().right} of ${innerWidth}: ${document.querySelector('.tr-screen')?.textContent}`) && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right < innerWidth + 1 && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
+        s("PhoneTranslateStop", "__w.click('.tr-bar c-button button', 'Stop'); setTimeout(() => __w.click('.tr-bar c-button button', 'Close'), 400)", ".tr-screen .tr-langs"),
+        s("PhoneTranslateType", "__w.click('.tr-type button'); setTimeout(() => __w.type('.tr-screen c-field textarea', '太好了，谢谢你！'), 200)", "=document.querySelector('.tr-means .solid')?.textContent === 'Great, thank you!' && ['.tr-screen c-field textarea', '.tr-means', '.tr-copy'].every((q) => document.querySelector(q).getBoundingClientRect().right < innerWidth + 1)"),
+        s("PhoneTranslateTypeClose", "__w.click('.tr-screen c-button button', 'Close')", ".tr-screen .tr-langs"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
         s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
@@ -4532,8 +4699,16 @@ fn android() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's,
+    // but for the guides': a phone shows the list or the guide, each over the
+    // whole width, its folders are tapped, and a guide opened by the keys takes
+    // the list's place
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail").map(|st| match st.name {
+        "DocsWidth" => s("DocsWidth", "", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); window.__note = `list ${Math.round(side.width)} of ${innerWidth}`; return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })()"),
+        "DocsFolders" => s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); setTimeout(() => { document.querySelector('.leaf[data-path=\"Apps/Files\"] .name').click(); __w.click('.doc-list .leaf .name', 'Start here'); }, 200)", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })() && document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
+        "DocsSearchKeys" => s("DocsSearchKeys", "__w.click('.doc-main .doc-all button'); { const i = document.querySelector('.doc-side input'); i.focus(); const key = (k) => i.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); __w.type('.doc-side input', 'recovery key'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); window.__second = document.querySelectorAll('.doc-found')[1].dataset.page; key('Enter'); }", "=document.querySelector('.doc-found.at')?.dataset.page === window.__second && document.querySelector('.doc-found.on')?.dataset.page === window.__second && !document.querySelector('.doc-side').checkVisibility() && (() => { const text = document.querySelector('.doc-main').getBoundingClientRect(); return text.left === 0 && Math.abs(text.right - innerWidth) < 2; })()"),
+        _ => st,
+    }));
     steps.extend(phone());
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
@@ -4650,7 +4825,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "translate", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -4658,6 +4833,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
+    ("Dictation", "dictation"),
     ("Movies", "movies"),
     ("VideoHevc", "photos"),
     ("Files", "files"),
@@ -4671,6 +4847,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("OfflineLast", "shell"),
+    ("TranslateHome", "translate"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -4684,6 +4861,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
+    ("PhoneTranslate", "translate"),
     ("PhoneLocked", "shell"),
 ];
 
@@ -5650,7 +5828,8 @@ mod sections {
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
-        let listed = commonty_app_core::apps::BUILT.iter().copied().collect();
+        // (the walk's build lists the translator on a computer too)
+        let listed = super::walk_apps().into_iter().collect();
         assert_eq!(walked, listed);
     }
 
