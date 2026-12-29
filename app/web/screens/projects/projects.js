@@ -1118,6 +1118,13 @@ function dropCard(e, col, s, cell) {
     const at = before ? target.indexOf(before.dataset.id) : -1;
     target.splice(at < 0 ? target.length : at, 0, id);
     if (field === "status" && ans.rows[id]) ans.rows[id].status = col.key;
+    // the list of the same groups holds its own answer: gone to before the next
+    // one, it has the card where it was put
+    const list = lists.get(`${placeKey()} list`), to = list?.groups?.find((g) => g.key === col.key);
+    if (to && field !== "label" && ans.board.columns.every((c) => list.groups.some((g) => g.key === c.key))) {
+      moved(list.groups, to, [id], a);
+      if (field === "status" && list.rows[id]) list.rows[id].status = col.key;
+    }
     whole = ++rev;
     draw();
   }
