@@ -7,8 +7,9 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { nearDay } from "./symbols.js";
-import { when } from "../../app.js";
-import { act, addLine, seg } from "./parts.js";
+import { invoke, refresh, settingsWrite, status, when } from "../../app.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
+import { act, addLine, choice, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
 
@@ -35,7 +36,7 @@ export async function load(place) {
 
 const WHAT = {
   assigned: "assigned you", unassigned: "took you off", mentioned: "mentioned you", comment: "commented",
-  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", triage: "filed it for triage",
+  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", answered: "answered an update", triage: "filed it for triage",
 };
 
 function noteLine(n) {
@@ -115,7 +116,7 @@ function noteRow(n) {
     if (!n.read) noteDo([n], "read");
     if (n.project) ctx.moveTo({ kind: "project", team: n.team, project: n.project, from: { kind: "inbox" } });
   };
-  const name = n.title ?? n.projectName ?? "", said = ["comment", "mentioned", "update"].includes(n.what) ? n.detail : "";
+  const name = n.title ?? n.projectName ?? "", said = ["comment", "mentioned", "update", "answered"].includes(n.what) ? n.detail : "";
   return el("div", { className: `pj-note-row${n.read ? "" : " unread"}${n.issue && n.issue === ctx.open() ? " on" : ""}`, role: "row", tabIndex: -1, dataset: { note: n.id },
     title: `${n.byName} ${noteLine(n)}: ${n.key ? `${n.key} ` : ""}${name}${said ? ` · ${said}` : ""}`,
     onclick: (e) => { if (!e.target.closest("button")) open(); } },
@@ -173,7 +174,7 @@ const KIND_WORD = {
   subIssues: "New sub-issues", dates: "Dates moved by scheduling", blocker: "A blocking issue closed", updates: "Project updates",
   triage: "Guests' issues in triage", due: "Due dates",
 };
-const REACH = [["off", "Off"], ["inbox", "Inbox"], ["popup", "Inbox and pop-up"]];
+const REACH = [["off", "Off", "minus"], ["inbox", "Inbox", "inbox"], ["popup", "Inbox and pop-up", "bell"]];
 
 async function settingsDo(a, paint) {
   if (settingsAns && paint) { paint(settingsAns); ctx.draw(); }
@@ -201,10 +202,11 @@ export function settingsBody() {
   const s = settingsAns;
   if (!s) return el("div", { className: "pj-loading", ariaBusy: "true" });
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
+    // the pop-ups on this device alone; each kind's choice is the person's on all
+    noteSwitches({ app: "projects", kinds: [["shared", "Shared with me"]], settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
-      el("select", { ariaLabel: KIND_WORD[k.kind], onchange: (e) => { const reach = e.target.value; settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; }); } },
-        ...REACH.map(([v, t]) => el("option", { value: v, text: t, selected: k.reach === v }))))));
+      choice(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));
   const off = [
     ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
     ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),

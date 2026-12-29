@@ -104,6 +104,24 @@ pub fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A link handed to the running app: kept by the device until the window
+/// takes it, and the window told
+#[cfg(desktop)]
+pub fn opened(app: &AppHandle, link: &str) {
+    let Some(o) = commonty_app_core::commands::opened(link) else { return };
+    // a second start may come before the first has opened its device
+    let mut waits = 20;
+    while app.try_state::<Device>().is_none() && waits > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        waits -= 1;
+    }
+    let Some(device) = app.try_state::<Device>() else { return };
+    *device.opened.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.dispatchEvent(new Event('commonty-link'));");
+    }
+}
+
 /// `show`, for a second start of the app (device's instance.rs): true once the
 /// main thread has done it, so a window thread that hangs does not answer.
 #[cfg(desktop)]

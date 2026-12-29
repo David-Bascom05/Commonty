@@ -22,7 +22,7 @@ export function frameRow(view, host, places, parent) {
     link(list, { ariaLabel: "Repositories", title: "Repositories", className: "place", ariaCurrent: listed ? "page" : null }, icon("repo", 16), el("span", { text: "Repositories" })),
     host.web ? null : link(places.profile(host.me()), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === host.me() ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
     host.web ? null : link(places.notifications(), { ariaLabel: "Notifications", title: "Notifications", className: "place bell", ariaCurrent: at("notifications") }, icon("bell", 16), el("span", { text: "Notifications" }), unread),
-    own ? link(places.keys(), { ariaLabel: "Settings", title: "Settings", className: "place", ariaCurrent: at("keys") }, icon("gear", 16), el("span", { text: "Settings" })) : null,
+    own ? link(places.account("notifications"), { ariaLabel: "Settings", title: "Settings", className: "place", ariaCurrent: at("account") }, icon("gear", 16), el("span", { text: "Settings" })) : null,
     el("span", { className: "grow" }),
     el("button", { type: "button", className: "gbtn quiet jump", ariaLabel: "Jump to", ariaHasPopup: "dialog", onclick: () => jump(view, host, places) }, // the kit has no button that shows its shortcut
       icon("search", 14), el("span", { text: "Jump to" }), el("kbd", { text: "Ctrl K" })));
@@ -41,7 +41,7 @@ function pages(view, host, places) {
   const own = !host.web && !host.readOnly;
   const all = [["Repositories", host.web ? places.search("") : places.home()]];
   if (!host.web) all.push(["Profile", places.profile(host.me())], ["Notifications", places.notifications()]);
-  if (own) all.push(["Keys", places.keys()], ["Git settings: Notifications", places.account("notifications")], ["New repository", places.newRepo()]);
+  if (own) all.push(["API keys", places.keys()], ["Git settings: Notifications", places.account("notifications")], ["New repository", places.newRepo()]);
   const { owner: o, repo: r } = view;
   if (!r) return all;
   const tabs = [["Code", places.repo(o, r)], ["Commits", places.commits(o, r)], ["Branches", places.branches(o, r)], ["Releases", places.releases(o, r)],

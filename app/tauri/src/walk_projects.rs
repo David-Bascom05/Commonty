@@ -6,26 +6,92 @@
 use commonty_projects::links::{Pull, PullState};
 use commonty_projects::local::{LocalAccess, LocalGit, LocalLibrary};
 use commonty_projects::model::{Kind, Rung};
-use commonty_projects::store::{Entity, Key, Person};
+use commonty_projects::store::{Access, Entity, Key, MemoryLog, Person};
 use commonty_projects::Workspace;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 static WORLD: Mutex<Option<Workspace>> = Mutex::new(None);
-// a person who has no team yet, while the walk says so (`projectsEmpty`)
-static FIRST: Mutex<Option<Workspace>> = Mutex::new(None);
+// a person who has no team yet, while the walk says so (`projectsEmpty`), and
+// another on a device of their own (`projectsAs`: whose window it is)
+static FIRST: Mutex<Option<Two>> = Mutex::new(None);
+
+struct Two {
+    people: [(&'static str, Workspace); 2],
+    at: usize,
+}
+
+/// A team's people are those of its space, as its record says now
+struct Family(String);
+
+impl Access for Family {
+    fn rung(&self, account: &str, _: u64) -> Rung {
+        let role = crate::walk_org::people_of(&self.0).into_iter().find(|p| p.0 == account).map(|p| p.2);
+        match role.as_deref() {
+            Some("owner") => Rung::Owner,
+            Some("admin") => Rung::Manage,
+            Some("member") => Rung::Write,
+            Some(_) => Rung::Read,
+            None => Rung::None,
+        }
+    }
+    fn kind(&self, _: &str) -> Kind {
+        Kind::Person
+    }
+    fn people(&self) -> Vec<Person> {
+        crate::walk_org::people_of(&self.0).into_iter().map(|(account, name, _)| Person { account, name, kind: Kind::Person }).collect()
+    }
+    fn position(&self) -> u64 {
+        crate::walk_org::people_of(&self.0).len() as u64
+    }
+    fn holds(&self, account: &str, device: &str) -> bool {
+        crate::walk_org::people_of(&self.0).iter().any(|p| p.0 == account && device == format!("{}-device", p.1))
+    }
+}
+
+// `name`'s key in the space, and its people
+fn seat(space: &str, name: &str) -> Option<(String, Arc<dyn Access>)> {
+    let key = crate::walk_org::people_of(space).into_iter().find(|p| p.1 == name)?.0;
+    Some((key, Arc::new(Family(space.into()))))
+}
+
+fn someone(name: &'static str, tag: u64) -> (&'static str, Workspace) {
+    let device = format!("{name}-device");
+    let access = LocalAccess::with(vec![(Person { account: name.into(), name: name.into(), kind: Kind::Person }, Rung::Owner)]);
+    access.add_device(name, &device);
+    let mut n = tag << 32;
+    let mut w = commonty_projects::in_memory_with(name, &device, access, Box::new(move || {
+        n += 1;
+        format!("{n:032x}")
+    }));
+    w.in_space = Box::new(move |space| seat(space, name));
+    (name, w)
+}
+
+impl Two {
+    // what one wrote in a team of a space is brought to the other, while the
+    // space's record has them in it
+    fn carry(&mut self, t: i64) {
+        for (from, to) in [(0, 1), (1, 0)] {
+            let held: Vec<_> = self.people[from].1.teams.iter().filter(|e| !e.space.is_empty()).map(|e| (e.team.id.clone(), e.space.clone(), e.team.changes().to_vec())).collect();
+            let (name, w) = &mut self.people[to];
+            for (team, space, changes) in held {
+                let Some((me, people)) = seat(&space, name) else { continue };
+                if !w.teams.iter().any(|e| e.team.id == team) {
+                    w.open_team_as(&team, &space, &me, people, Box::new(MemoryLog::default()), t);
+                }
+                w.receive(&team, changes, t).expect("a team just opened");
+            }
+        }
+    }
+}
 
 pub fn set(value: &Value) {
     if let Some(on) = value["projectsEmpty"].as_bool() {
-        *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| {
-            let access = LocalAccess::with(vec![(Person { account: "david".into(), name: "David".into(), kind: Kind::Person }, Rung::Owner)]);
-            access.add_device("david", "walk-device");
-            let mut n = 1u64 << 32;
-            commonty_projects::in_memory_with("david", "walk-device", access, Box::new(move || {
-                n += 1;
-                format!("{n:032x}")
-            }))
-        });
+        *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| Two { people: [someone("david", 1), someone("sam", 2)], at: 0 });
+    }
+    if let (Some(name), Some(two)) = (value["projectsAs"].as_str(), FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut()) {
+        two.at = two.people.iter().position(|p| p.0 == name).expect("one of the two");
     }
 }
 
@@ -212,8 +278,11 @@ pub fn projects(action: &Value) -> Result<Value, String> {
         Some("pictureShow") => return Ok(json!({ "mime": "image/png", "base64": *picture })),
         _ => drop(picture),
     }
-    if let Some(w) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        return w.handle(action, now());
+    if let Some(two) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        two.carry(now());
+        let done = two.people[two.at].1.handle(action, now());
+        two.carry(now());
+        return done;
     }
     let mut g = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
@@ -235,5 +304,39 @@ pub fn projects(action: &Value) -> Result<Value, String> {
         }
         Some("importApi") => Err("reading another service needs the network".into()),
         _ => w.handle(action, now()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_team_shared_with_a_family_is_the_second_persons_too() {
+        let _one = crate::walk_org::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let say = |v: Value| {
+            set(&v);
+            crate::walk_org::set(&v);
+        };
+        let ask = |a: Value| projects(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
+        let org = |a: Value| crate::walk_org::org(a.clone(), false).unwrap_or_else(|e| panic!("{a}: {e}"));
+        say(json!({ "projectsEmpty": true, "orgNone": true }));
+        assert_eq!(org(json!({ "do": "list" })), json!([]));
+        let own = ask(json!({ "do": "newTeam", "name": "House", "prefix": "HOU" }))["id"].clone();
+        ask(json!({ "do": "create", "team": own, "title": "Bleed the radiators" }));
+        let family = org(json!({ "do": "found", "name": "lakehouse", "kind": "family" }))["id"].clone();
+        org(json!({ "do": "add", "id": family, "username": "sam", "role": "member" }));
+        let team = ask(json!({ "do": "moveTeam", "team": own, "space": family }))["id"].clone();
+        let people = ask(json!({ "do": "team", "team": team }))["people"].clone();
+        assert_eq!(people.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "sam"]);
+        say(json!({ "projectsAs": "sam" }));
+        let rows = ask(json!({ "do": "list", "team": team }))["rows"].clone();
+        let (id, issue) = rows.as_object().unwrap().iter().next().unwrap();
+        assert_eq!(issue["title"], "Bleed the radiators");
+        ask(json!({ "do": "comment", "id": id, "text": "I have the key." }));
+        say(json!({ "projectsAs": "david" }));
+        assert!(ask(json!({ "do": "issue", "id": id })).to_string().contains("I have the key."));
+        assert!(ask(json!({ "do": "inbox" })).to_string().contains("I have the key."));
+        say(json!({ "projectsEmpty": false, "orgNone": false }));
     }
 }

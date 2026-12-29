@@ -129,11 +129,14 @@ crate::layout: pub const FLUSH_IDLE_MS: u64
 crate::layout: pub const FLUSH_MAX_MS: u64
 crate::layout: pub const KEEP_COVERED_MS: u64
 crate::layout: pub const SESSION_IDLE_MS: u64
+crate::layout: pub const SHARED_CROWDED: usize
+crate::layout: pub const SHARED_FEW: usize
 crate::layout: pub fn comment_name(k: &NamingKey, doc: &DocId, device: &DeviceKey, seq: u64) -> String
 crate::layout: pub fn comment_ticket_covers(name: &str) -> bool
 crate::layout: pub fn doc_prefix(k: &NamingKey, doc: &DocId) -> String
 crate::layout: pub fn may_delete_covered(snapshot_stored_ms: u64, now_ms: u64) -> bool
 crate::layout: pub fn should_compact(objects: usize, bytes: u64) -> bool
+crate::layout: pub fn should_compact_shared(own: usize, whole: impl FnOnce() -> usize, all: usize) -> bool
 crate::layout: pub fn snapshot_name(k: &NamingKey, doc: &DocId, version_hash: &[u8; 32]) -> String
 crate::layout: pub fn update_name(k: &NamingKey, doc: &DocId, device: &DeviceKey, seq: u64) -> String
 crate::layout: pub fn version_name(k: &NamingKey, doc: &DocId, at_ms: u64) -> String
@@ -203,6 +206,7 @@ crate::update: impl Ledger :: pub fn took(&mut self, h: &Header)
 crate::update: pub const MAX_LIVE: usize
 crate::update: pub const MAX_UPDATE: usize
 crate::update: pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, rec: &impl Record, ledger: &Ledger) -> Result<(), Refusal>
+crate::update: pub fn is_signed(s: &Signed, doc: &DocId, body: &[u8]) -> bool
 crate::update: pub fn needs(k: DocKind) -> Action
 crate::update: pub fn pack(s: &Signed, body: &[u8]) -> Vec<u8>
 crate::update: pub fn peer_id(device: &DeviceKey, doc: &DocId) -> u64

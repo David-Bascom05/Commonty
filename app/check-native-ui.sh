@@ -181,7 +181,9 @@ run_case() {
       u0=$u n0=$n s0=$s i0=$i w0=$w t0=$t io0=$io iof0=$iof cpu0=$cpu
     done > "$ui_logs/$name-load.log" 2>&1 ) &
   local load=$!
-  "${services[@]}" sh -c 'ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
+  # 1024 open files and no more, as where a system gives an app only that: a
+  # page that takes a thread for each of hundreds of pictures ends there
+  "${services[@]}" sh -c 'ulimit -n 1024; ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$name.log" 2>&1 || status=$?
   kill "$watch" "$webwatch" "$load" 2>/dev/null || true
   # a web process that died: how, in the log (its signal in the core's name)
@@ -233,10 +235,11 @@ run_case() {
   fi
 }
 
-# the tests beside the walk: UI_AGENT=0 where a walk split over machines has
-# another run them
-beside=${UI_AGENT:-1}
-if [[ $beside != 0 ]]; then
+# the tests beside the walk that this machine runs (.github/units.py, BESIDE):
+# all, unless told; "none" where another runs them
+beside=,${UI_BESIDE:-window,agent-test,frame-test},
+[[ $beside =~ ^,(none|window(,agent-test)?(,frame-test)?),$ ]] || { echo "no such tests beside the walk: $beside" >&2; exit 1; }
+if [[ $beside == *,window,* ]]; then
   # the page's process killed once the page has loaded: the window must come
   # back by itself (tauri/src/webprocess.rs), not stay a blank one
   SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
@@ -249,6 +252,9 @@ if [[ $beside != 0 ]]; then
   # what a locked app answers, every call: seconds, so before the walk
   run_case door-test 120 1280x800
   grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
+  # and what a TV answers: its own page alone (tauri/src/tvtest.rs)
+  run_case tv-test 120 1280x800
+  grep -qF 'calls refused, a TV answers its own page alone' "$ui_logs/tv-test.log"
 fi
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
@@ -256,6 +262,9 @@ bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
 ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
 ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
 export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
+# a sound for Files, as long as a song
+ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=220:duration=240 -c:a aac -b:a 96k -movflags +faststart "$samples/walk-sound.m4a"
+export WALK_SOUND=$samples/walk-sound.m4a
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
@@ -277,9 +286,11 @@ if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
   grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk-player.log"
 fi
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
-if [[ $beside != 0 ]]; then
+if [[ $beside == *,agent-test,* ]]; then
   run_case agent-test 950 1280x800
   grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+fi
+if [[ $beside == *,frame-test,* ]]; then
   # hostile mail in the real window, clicked by xdotool; GTK reads its clicks
   # as core X events (app/package.nix, app-mail-frame)
   GDK_CORE_DEVICE_EVENTS=1 run_case frame-test 300 1280x800

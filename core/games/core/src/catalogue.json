@@ -2366,6 +2366,15 @@
    "egg": "games-steamcmd/counter_strike/counter_strike_2/egg-pterodactyl-counter--strike2.json",
    "id": "counter-strike-2",
    "memory_mib": 4096,
+   "mods": {
+    "ext": [
+     "vpk"
+    ],
+    "folder": "game/csgo/maps",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Counter-Strike 2",
    "ports": {
     "SERVER_PORT": 27015,
@@ -2930,7 +2939,7 @@
     "files": {},
     "install": "#!/bin/bash\r\n# SRCDS Base Installation Script\r\n#\r\n# Server Files: /mnt/server\r\n\r\n# just in case someone removed the defaults.\r\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\r\n    echo -e \"steam user is not set.\\n\"\r\n    echo -e \"Using anonymous user.\\n\"\r\n    STEAM_USER=anonymous\r\n    STEAM_PASS=\"\"\r\n    STEAM_AUTH=\"\"\r\nelse\r\n    echo -e \"user set to ${STEAM_USER}\"\r\nfi\r\n\r\n## download and install steamcmd\r\ncd /tmp\r\nmkdir -p /mnt/server/steamcmd\r\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\r\ntar -xzvf steamcmd.tar.gz -C /mnt/server/steamcmd\r\nmkdir -p /mnt/server/steamapps # Fix steamcmd disk write error when this folder is missing\r\ncd /mnt/server/steamcmd\r\n\r\n# SteamCMD fails otherwise for some reason, even running as root.\r\n# This is changed at the end of the install process anyways.\r\nchown -R root:root /mnt\r\nexport HOME=/mnt/server\r\n\r\n\r\n## install game using steamcmd\r\n./steamcmd.sh +force_install_dir /mnt/server +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH}  +app_set_config 90 mod ${HLDS_GAME} $( [[ \"${WINDOWS_INSTALL}\" == \"1\" ]] && printf %s '+@sSteamCmdForcePlatformType windows' ) +app_update ${SRCDS_APPID} $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) ${INSTALL_FLAGS} validate +quit\r\n\r\n\r\n## set up 32 bit libraries\r\nmkdir -p /mnt/server/.steam/sdk32\r\ncp -v linux32/steamclient.so ../.steam/sdk32/steamclient.so\r\n\r\n## set up 64 bit libraries\r\nmkdir -p /mnt/server/.steam/sdk64\r\ncp -v linux64/steamclient.so ../.steam/sdk64/steamclient.so\r\n\r\n## install end\r\necho \"-----------------------------------------\"\r\necho \"Installation completed...\"\r\necho \"-----------------------------------------\"",
     "ready": "Connection to Steam servers successful",
-    "startup": "./hlds_run -console -game {{HLDS_GAME}} -port {{SERVER_PORT}} -sport {{VAC_PORT}} +map {{SRCDS_MAP}} +ip 0.0.0.0 -strictportbind -norestart",
+    "startup": "./hlds_run -console -game {{HLDS_GAME}} -port {{SERVER_PORT}} -sport {{VAC_PORT}} +map {{SRCDS_MAP}} +ip 0.0.0.0 -strictportbind -norestart +rcon_password {{RCON_PASSWORD}}",
     "stop": "quit"
    },
    "settings": [
@@ -3016,6 +3025,16 @@
      "label": "Update on start",
      "required": false,
      "var": "AUTO_UPDATE"
+    },
+    {
+     "default": "",
+     "editable": true,
+     "help": "The game takes its admin's commands where its players join, so guests can join only while this is strong: at least 12 letters and digits. One is made for a new server. Set it here and not in server.cfg, whose own would count instead.",
+     "kind": "password",
+     "label": "Admin password",
+     "max_len": 64,
+     "required": false,
+     "var": "RCON_PASSWORD"
     }
    ],
    "source": "games-steamcmd",
@@ -3047,7 +3066,7 @@
     "files": {},
     "install": "#!/bin/bash\r\n# SRCDS Base Installation Script\r\n#\r\n# Server Files: /mnt/server\r\n\r\n# just in case someone removed the defaults.\r\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\r\n    echo -e \"steam user is not set.\\n\"\r\n    echo -e \"Using anonymous user.\\n\"\r\n    STEAM_USER=anonymous\r\n    STEAM_PASS=\"\"\r\n    STEAM_AUTH=\"\"\r\nelse\r\n    echo -e \"user set to ${STEAM_USER}\"\r\nfi\r\n\r\n## download and install steamcmd\r\ncd /tmp\r\nmkdir -p /mnt/server/steamcmd\r\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\r\ntar -xzvf steamcmd.tar.gz -C /mnt/server/steamcmd\r\nmkdir -p /mnt/server/steamapps # Fix steamcmd disk write error when this folder is missing\r\ncd /mnt/server/steamcmd\r\n\r\n# SteamCMD fails otherwise for some reason, even running as root.\r\n# This is changed at the end of the install process anyways.\r\nchown -R root:root /mnt\r\nexport HOME=/mnt/server\r\n\r\n\r\n## install game using steamcmd\r\n./steamcmd.sh +force_install_dir /mnt/server +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH}  +app_set_config 90 mod ${HLDS_GAME} $( [[ \"${WINDOWS_INSTALL}\" == \"1\" ]] && printf %s '+@sSteamCmdForcePlatformType windows' ) +app_update ${SRCDS_APPID} $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) ${INSTALL_FLAGS} validate +quit\r\n\r\n\r\n## set up 32 bit libraries\r\nmkdir -p /mnt/server/.steam/sdk32\r\ncp -v linux32/steamclient.so ../.steam/sdk32/steamclient.so\r\n\r\n## set up 64 bit libraries\r\nmkdir -p /mnt/server/.steam/sdk64\r\ncp -v linux64/steamclient.so ../.steam/sdk64/steamclient.so\r\n\r\n\r\n# Github Release Grabber script\r\n## get release info and download links\r\nLATEST_JSON=$(curl -sSL \"https://api.github.com/repos/rehlds/ReHLDS/releases/latest\")\r\nRELEASES=$(curl -sSL \"https://api.github.com/repos/rehlds/ReHLDS/releases\")\r\nMATCH=\"rehlds-bin\"\r\n\r\nif [ -z \"${VERSION}\" ] || [ \"${VERSION}\" == \"latest\" ]; then\r\n    DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq .assets | jq -r .[].browser_download_url | grep -i ${MATCH})\r\nelse\r\n    VERSION_CHECK=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .tag_name')\r\n    if [ \"${VERSION}\" == \"${VERSION_CHECK}\" ]; then\r\n        DOWNLOAD_URL=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .assets[].browser_download_url' | grep -Ei ${MATCH})\r\n    else\r\n        echo -e \"defaulting to latest release\"\r\n        DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq .assets | jq -r .[].browser_download_url)\r\n    fi\r\nfi\r\n\r\ncd /tmp\r\ncurl -sSL -o rehlds-bin.zip ${DOWNLOAD_URL}\r\nunzip -q -o rehlds-bin.zip\r\n\r\ncp -r /tmp/bin/linux32/* /mnt/server\r\n\r\n## install end\r\necho \"-----------------------------------------\"\r\necho \"Installation completed...\"\r\necho \"-----------------------------------------\"",
     "ready": "Connection to Steam servers successful",
-    "startup": "./hlds_run -console -game {{HLDS_GAME}} -port {{SERVER_PORT}} -sport {{VAC_PORT}} +map {{SRCDS_MAP}} +ip 0.0.0.0 -strictportbind -norestart",
+    "startup": "./hlds_run -console -game {{HLDS_GAME}} -port {{SERVER_PORT}} -sport {{VAC_PORT}} +map {{SRCDS_MAP}} +ip 0.0.0.0 -strictportbind -norestart +rcon_password {{RCON_PASSWORD}}",
     "stop": "quit"
    },
    "settings": [
@@ -3148,6 +3167,16 @@
      "label": "ReHLDS Version",
      "required": true,
      "var": "VERSION"
+    },
+    {
+     "default": "",
+     "editable": true,
+     "help": "The game takes its admin's commands where its players join, so guests can join only while this is strong: at least 12 letters and digits. One is made for a new server. Set it here and not in server.cfg, whose own would count instead.",
+     "kind": "password",
+     "label": "Admin password",
+     "max_len": 64,
+     "required": false,
+     "var": "RCON_PASSWORD"
     }
    ],
    "source": "games-steamcmd",
@@ -7253,9 +7282,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7283,6 +7317,78 @@
      "label": "Server Version",
      "required": true,
      "var": "VANILLA_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7321,6 +7427,17 @@
    "id": "minecraft-bedrock",
    "join": "In Minecraft, choose Play, then Servers, then Add Server: the address, then the port.",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "mcaddon",
+     "mcpack",
+     "zip"
+    ],
+    "folder": "behavior_packs",
+    "kind": "packs",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Minecraft Bedrock",
    "ports": {
     "SERVER_PORT": 19132
@@ -7330,11 +7447,14 @@
      "server.properties": {
       "find": {
        "allow-cheats": "{{server.environment.CHEATS}}",
+       "allow-list": "{{server.build.env.WHITELIST}}",
        "difficulty": "{{server.environment.DIFFICULTY}}",
        "gamemode": "{{server.environment.GAMEMODE}}",
        "level-name": "{{server.environment.WORLDNAME}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "server-name": "{{server.environment.SERVERNAME}}",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}"
       },
       "parser": "properties"
      }
@@ -7427,6 +7547,49 @@
      "max_len": 100,
      "required": true,
      "var": "WORLDNAME"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: allowlist add and their name. This is what holds after each start, not allowlist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7496,9 +7659,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.allocations.default.port}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7528,6 +7696,78 @@
      "max_len": 8,
      "required": false,
      "var": "VERSION_ID"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7600,9 +7840,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
        "enable-query": "true",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7648,6 +7893,78 @@
      "label": "Fabric Loader Version",
      "required": true,
      "var": "LOADER_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7720,9 +8037,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7773,6 +8095,78 @@
      "label": "Server Jar File",
      "required": true,
      "var": "SERVER_JARFILE"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7845,9 +8239,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.allocations.default.port}}",
        "server-ip": "0.0.0.0",
-       "server-port": "{{server.allocations.default.port}}"
+       "server-port": "{{server.allocations.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7876,6 +8275,78 @@
      "label": "NeoForge Version",
      "required": false,
      "var": "NEOFORGE_VERSION"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -7949,9 +8420,14 @@
     "files": {
      "server.properties": {
       "find": {
+       "difficulty": "{{server.build.env.DIFFICULTY}}",
+       "gamemode": "{{server.build.env.GAMEMODE}}",
+       "max-players": "{{server.build.env.MAX_PLAYERS}}",
        "query.port": "{{server.build.default.port}}",
        "server-ip": "",
-       "server-port": "{{server.build.default.port}}"
+       "server-port": "{{server.build.default.port}}",
+       "view-distance": "{{server.build.env.VIEW_DISTANCE}}",
+       "white-list": "{{server.build.env.WHITELIST}}"
       },
       "parser": "properties"
      }
@@ -7999,6 +8475,78 @@
      "label": "Server Jar File",
      "required": true,
      "var": "SERVER_JARFILE"
+    },
+    {
+     "choices": [
+      "peaceful",
+      "easy",
+      "normal",
+      "hard"
+     ],
+     "default": "easy",
+     "editable": true,
+     "help": "For the whole world.",
+     "kind": "text",
+     "label": "Difficulty",
+     "required": true,
+     "var": "DIFFICULTY"
+    },
+    {
+     "choices": [
+      "survival",
+      "creative",
+      "adventure"
+     ],
+     "default": "survival",
+     "editable": true,
+     "help": "For players who are new to the world. Whoever has played on it keeps the mode they have.",
+     "kind": "text",
+     "label": "Game mode",
+     "required": true,
+     "var": "GAMEMODE"
+    },
+    {
+     "default": "20",
+     "editable": true,
+     "help": "The most who can play at once.",
+     "kind": "number",
+     "label": "Players",
+     "ours": "players",
+     "required": true,
+     "var": "MAX_PLAYERS"
+    },
+    {
+     "choices": [
+      "5",
+      "6",
+      "8",
+      "10",
+      "12",
+      "16",
+      "20",
+      "24",
+      "32"
+     ],
+     "default": "10",
+     "editable": true,
+     "help": "How many chunks players see around them. Fewer makes the server lighter.",
+     "kind": "text",
+     "label": "View distance",
+     "required": true,
+     "var": "VIEW_DISTANCE"
+    },
+    {
+     "choices": [
+      "false",
+      "true"
+     ],
+     "default": "false",
+     "editable": true,
+     "help": "Only players on the server's own list can play. Add each on the Console tab: whitelist add and their name. This is what holds after each start, not whitelist on or off.",
+     "kind": "text",
+     "label": "Whitelist",
+     "required": true,
+     "var": "WHITELIST"
     }
    ],
    "source": "minecraft",
@@ -10062,6 +10610,17 @@
    "id": "palworld",
    "join": "In Palworld, choose Join Multiplayer Game, and paste the address in the box at the bottom.",
    "memory_mib": 16384,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "Pal/Content/Paks/~mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Palworld",
    "ports": {
     "RCON_PORT": 25575,
@@ -16202,6 +16761,17 @@
    "egg": "games-steamcmd/svencoop/egg-sven-co-op.json",
    "id": "sven-co-op",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "bsp",
+     "cfg",
+     "res"
+    ],
+    "folder": "svencoop_addon/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Sven Co-op",
    "ports": {
     "SERVER_PORT": 27015
@@ -16212,6 +16782,7 @@
       "find": {
        "//sv_password": "sv_password \"{{env.SC_PASSWORD}}\"",
        "hostname": "hostname \"{{env.SC_NAME}}\"",
+       "rcon_password": "rcon_password \"{{env.RCON_PASSWORD}}\"",
        "sv_password": "sv_password \"{{env.SC_PASSWORD}}\"",
        "sv_region": "sv_region {{env.SC_REGION}}"
       },
@@ -16220,7 +16791,7 @@
     },
     "install": "#!/bin/bash\r\n# steamcmd Base Installation Script\r\n#\r\n# Server Files: /mnt/server\r\n# Image to install with is 'ghcr.io/parkervcp/installers:debian'\r\n\r\n##\r\n#\r\n# Variables\r\n# STEAM_USER, STEAM_PASS, STEAM_AUTH - Steam user setup. If a user has 2fa enabled it will most likely fail due to timeout. Leave blank for anon install.\r\n# WINDOWS_INSTALL - if it's a windows server you want to install set to 1\r\n# SRCDS_APPID - steam app id found here - https://developer.valvesoftware.com/wiki/Dedicated_Servers_List\r\n# SRCDS_BETAID - beta branch of a steam app. Leave blank to install normal branch\r\n# SRCDS_BETAPASS - password for a beta branch should one be required during private or closed testing phases.. Leave blank for no password.\r\n# INSTALL_FLAGS - Any additional SteamCMD  flags to pass during install.. Keep in mind that steamcmd auto update process in the docker image might overwrite or ignore these when it performs update on server boot.\r\n# AUTO_UPDATE - Adding this variable to the egg allows disabling or enabling automated updates on boot. Boolean value. 0 to disable and 1 to enable.\r\n#\r\n ##\r\n\r\n# Install packages. Default packages below are not required if using our existing install image thus speeding up the install process.\r\n#apt -y update\r\n#apt -y --no-install-recommends install curl lib32gcc-s1 ca-certificates\r\n\r\n## just in case someone removed the defaults.\r\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\r\n    echo -e \"steam user is not set.\\n\"\r\n    echo -e \"Using anonymous user.\\n\"\r\n    STEAM_USER=anonymous\r\n    STEAM_PASS=\"\"\r\n    STEAM_AUTH=\"\"\r\nelse\r\n    echo -e \"user set to ${STEAM_USER}\"\r\nfi\r\n\r\n## download and install steamcmd\r\ncd /tmp\r\nmkdir -p /mnt/server/steamcmd\r\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\r\ntar -xzvf steamcmd.tar.gz -C /mnt/server/steamcmd\r\nmkdir -p /mnt/server/steamapps # Fix steamcmd disk write error when this folder is missing\r\ncd /mnt/server/steamcmd\r\n\r\n# SteamCMD fails otherwise for some reason, even running as root.\r\n# This is changed at the end of the install process anyways.\r\nchown -R root:root /mnt\r\nexport HOME=/mnt/server\r\n\r\n## install game using steamcmd\r\n./steamcmd.sh +force_install_dir /mnt/server +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH} $( [[ \"${WINDOWS_INSTALL}\" == \"1\" ]] && printf %s '+@sSteamCmdForcePlatformType windows' ) +app_update ${SRCDS_APPID} $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) ${INSTALL_FLAGS} validate +quit ## other flags may be needed depending on install. looking at you cs 1.6\r\n\r\n## set up 32 bit libraries\r\n#mkdir -p /mnt/server/.steam/sdk32\r\n#cp -v linux32/steamclient.so ../.steam/sdk32/steamclient.so\r\n\r\n## set up 64 bit libraries\r\nmkdir -p /mnt/server/.steam/sdk64\r\ncp -v linux64/steamclient.so ../.steam/sdk64/steamclient.so\r\n\r\n## add below your custom commands if needed\r\n\r\n## install end\r\necho \"-----------------------------------------\"\r\necho \"Installation completed...\"\r\necho \"-----------------------------------------\"",
     "ready": "Connection to Steam servers successful.",
-    "startup": "./svends_run -console -port {{SERVER_PORT}} +maxplayers {{SC_PLAYERS}} +map {{SC_MAP}} +ip 0.0.0.0 -strictportbind -norestart",
+    "startup": "./svends_run -console -port {{SERVER_PORT}} +maxplayers {{SC_PLAYERS}} +map {{SC_MAP}} +ip 0.0.0.0 -strictportbind -norestart +rcon_password {{RCON_PASSWORD}}",
     "stop": "quit"
    },
    "settings": [
@@ -16280,6 +16851,16 @@
      "max_len": 20,
      "required": true,
      "var": "SRCDS_APPID"
+    },
+    {
+     "default": "",
+     "editable": true,
+     "help": "The game takes its admin's commands where its players join, so guests can join only while this is strong: at least 12 letters and digits. One is made for a new server. Set it here and not in server.cfg, whose own would count instead.",
+     "kind": "password",
+     "label": "Admin password",
+     "max_len": 64,
+     "required": false,
+     "var": "RCON_PASSWORD"
     }
    ],
    "source": "games-steamcmd",
