@@ -334,7 +334,7 @@ impl<'a> Rewrite<'a> {
         }
         if let Some(mut names) = self.part("Names") {
             if names.contains_key(&key("Dests")) {
-                let live: BTreeMap<Vec<u8>, Object> = self.name_tree(&names).into_iter().filter(|(_, o)| !self.leads_nowhere(o, 0)).collect();
+                let live: BTreeMap<Vec<u8>, Object> = self.name_tree(&names, "Dests").into_iter().filter(|(_, o)| !self.leads_nowhere(o, 0)).collect();
                 let list = live.into_iter().flat_map(|(bytes, o)| [Object::String(PdfString { bytes, hex: false }), o]).collect();
                 names.insert(key("Dests"), Object::Dict(Dict::from([(key("Names"), Object::Array(list))])));
                 self.put_part("Names", names);
@@ -347,9 +347,9 @@ impl<'a> Rewrite<'a> {
         }
     }
 
-    pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)> {
+    pub fn name_tree(&self, names: &Dict, which: &str) -> Vec<(Vec<u8>, Object)> {
         let (mut out, mut seen) = (vec![], HashSet::new());
-        let mut todo: Vec<Object> = names.get(&key("Dests")).cloned().into_iter().collect();
+        let mut todo: Vec<Object> = names.get(&key(which)).cloned().into_iter().collect();
         while let Some(o) = todo.pop() {
             let (num, node) = self.follow(&o);
             let Some(d) = node.as_dict().filter(|_| num.is_none_or(|n| seen.insert(n))) else { continue };
@@ -369,7 +369,7 @@ impl<'a> Rewrite<'a> {
 
     /// Bookmarks to the pages taken out: a title is often a page's heading
     fn bookmarks(&mut self) -> Result<(), Refused> {
-        let mut names: HashMap<Vec<u8>, Object> = self.part("Names").map(|n| self.name_tree(&n)).unwrap_or_default().into_iter().collect();
+        let mut names: HashMap<Vec<u8>, Object> = self.part("Names").map(|n| self.name_tree(&n, "Dests")).unwrap_or_default().into_iter().collect();
         names.extend(self.part("Dests").into_iter().flatten().map(|(k, v)| (k.0, v)));
         self.names = names;
         let Some(mut top) = self.part("Outlines") else { return Ok(()) };
