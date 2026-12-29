@@ -4808,7 +4808,7 @@ fn desktop() -> Vec<Step> {
         s("PagesEmbedGone", "document.querySelectorAll('.pages-screen .pwhead c-iconbutton button')[1].click()", "=!document.querySelector('.pages-screen .pweb') && __frames() === 2"),
         s("PagesSearch", "import('./app.js').then((m) => m.go('pages', { query: 'Welcome' }))", "=[...document.querySelectorAll('.psearch .phit b')].some((b) => b.textContent === 'Welcome')"),
         // the newest first, then only titles: the pages with the words in their text go
-        s("PagesSearchSort", "(() => { __w.click('.phow c-button button', 'Sort by'); setTimeout(() => __w.click('.c-menu button', 'Last edited'), 300); })()", "=document.querySelector('.phow c-button').label === 'Last edited' && document.querySelector('.phit .when')?.textContent === 'Today'"),
+        s("PagesSearchSort", "(() => { __w.click('.phow c-button button', 'Best match'); setTimeout(() => __w.click('.c-menu button', 'Last edited'), 300); })()", "=document.querySelector('.phow c-button').label === 'Last edited' && document.querySelector('.phit .when')?.textContent === 'Today'"),
         s("PagesSearchWords", "import('./app.js').then((m) => m.go('pages', { query: '\\\"First line\\\"' }))", "=document.querySelector('.psearch h1')?.textContent.includes('First line') && document.querySelectorAll('.psearch .phit').length > 0"),
         s("PagesSearchTitles", "document.querySelector('.phow c-toggle input, .phow c-toggle button').click()", "=!document.querySelector('.phit') && document.querySelector('.phits .empty')?.textContent === 'No page matches'"),
         // a file of the account's, embedded from the slash menu
