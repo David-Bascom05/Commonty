@@ -85,6 +85,8 @@ opened on any router.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).
+- Stop and Restart on a server's page name who is still playing and wait for
+  an answer; with nobody on they go at once.
 - A new server starts with its owner alone: its name is the one its owner
   types when making it, else the game's, with a random ending
   (`friday-night-3fa9c1`), so no invite list or guest's grant made

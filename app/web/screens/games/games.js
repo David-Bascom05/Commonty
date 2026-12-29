@@ -566,9 +566,31 @@ async function end(s, what, again, anyway = false, more = {}) {
   if (!ending.has(s.id)) again();
 }
 
+// pressed on the server's panel: whoever is still playing is named first
+function leave(s, what, again) {
+  const now = pages.get(s.id) ?? s;
+  if (!(now.on ?? now.online?.length)) return end(s, what, again);
+  ending.set(s.id, { what, playing: true });
+  redrawHead(s.id, again);
+}
+
+function playing(s) {
+  const names = (s.online ?? []).slice(0, 3);
+  const more = (s.on ?? names.length) - names.length;
+  if (more > 0) names.push(names.length ? `${more} more` : more === 1 ? "1 player" : `${more} players`);
+  const all = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return names.length ? `${all} ${names.length > 1 || more > 1 ? "are" : "is"} playing now.` : "Nobody is playing any more.";
+}
+
 // in place of the buttons: what is waited for, or the question
 function endingRow(s, again) {
   const e = ending.get(s.id);
+  if (e.playing) {
+    return el("div", { className: "ending on", role: "alert" }, el("p", {}, el("b", { text: playing(s) })),
+      el("p", { className: "spec", text: e.what === "stop" ? "The world is saved, and the game ends for everybody on it." : "The world is saved, and everybody on it has to join again." }),
+      el("div", { className: "row" }, btn(`${HOW[e.what][0]} it`, () => end(s, e.what, again), { variant: "danger" }),
+        main("Keep it running", () => { ending.delete(s.id); redrawHead(s.id, again); })));
+  }
   if (e.waits) {
     return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Saving the world…" }),
       el("div", { className: "row" }, btn(HOW[e.what][0], undefined, { disabled: true }),
@@ -1070,10 +1092,10 @@ function head(s, again, net) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
+      s.can.startStop ? (up ? btn("Stop", () => leave(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
       st === "silent" && owner ? main("Try again", () => end(s, "restart", again)) : null,
       st === "silent" && s.can.console ? btn("Show its console", () => showConsole()) : null,
-      s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
+      s.can.startStop && st === "running" ? btn("Restart", () => leave(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
