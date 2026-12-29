@@ -369,6 +369,8 @@ crate::walk_pdf: pub fn scheme(path: String, responder: tauri::UriSchemeResponde
 crate::walk_people: pub fn blocked(name: &str) -> bool
 crate::walk_people: pub fn people(action: &Value) -> Result<Value, String>
 crate::walk_people: pub fn set(value: &Value)
+crate::walk_projects: impl Access for Family
+crate::walk_projects: impl Two
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>
