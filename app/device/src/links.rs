@@ -295,6 +295,8 @@ impl std::convert::From<String> for Stop {
 /// One thing that could not be read for a link, and when it is tried again.
 struct Unread {
     name: String,
+    /// The link shows it as it was before.
+    earlier: bool,
     why: String,
     next: Instant,
     wait: Duration,
@@ -343,10 +345,17 @@ impl OfSitting for Looking {
 impl Looking {
     /// What of a link could not be read, in words.
     fn unread_of(&self, id: &str) -> Option<String> {
-        let mut all = self.unread.iter().filter(|((link, _), _)| link == id).map(|(_, u)| u);
-        let first = all.next()?;
-        let more = match all.count() { 0 => String::new(), n => format!(" and {n} more") };
-        Some(format!("“{}”{more} could not be read: {}", first.name, first.why))
+        let mut all: Vec<&Unread> = self.unread.iter().filter(|((link, _), _)| link == id).map(|(_, u)| u).collect();
+        // first those of which others still see what may have been changed for a reason
+        all.sort_by_key(|u| !u.earlier);
+        let first = all.first()?;
+        let more = |n: usize| match n { 1 => String::new(), n => format!(" and {} more", n - 1) };
+        let shows = match all.iter().filter(|u| u.earlier).count() {
+            0 => String::new(),
+            1 if all.len() == 1 => ". The link still shows its earlier version".into(),
+            n => format!(". The link still shows the earlier version of “{}”{}", first.name, more(n)),
+        };
+        Some(format!("“{}”{} could not be read: {}{shows}", first.name, more(all.len()), first.why.trim_end_matches('.')))
     }
 }
 
@@ -1011,7 +1020,8 @@ impl Device {
                     s.memory(|l: &mut Looking| {
                         for (of, why) in &bad {
                             let w = group[*of];
-                            let u = l.unread.entry((id.to_string(), w.version.clone())).or_insert_with(|| Unread { name: w.name.clone(), why: String::new(), next: Instant::now(), wait: Duration::ZERO });
+                            let u = l.unread.entry((id.to_string(), w.version.clone())).or_insert_with(|| Unread { name: w.name.clone(), earlier: false, why: String::new(), next: Instant::now(), wait: Duration::ZERO });
+                            u.earlier = old.iter().any(|o| w.was(o));
                             u.wait = (u.wait * 2).clamp(SOON, LONGEST);
                             (u.why, u.next) = (why.clone(), Instant::now() + u.wait);
                         }

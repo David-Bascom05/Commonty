@@ -100,7 +100,8 @@ behind the window:
   file that cannot be read is passed over: the rest goes on, the list of links
   names it, and it is tried again after 15 seconds, then ever later, at most
   every half hour. A link that would show nothing yet is not made.
-- Until a changed file's new version is there, the one before is shown. For
+- Until a changed file's new version is there, the one before is shown; if the
+  new one cannot be read, the list of links says that it still is. For
   photos that is only ever the same photo, not another that had its name.
 - The device that made the link, or last changed its options, sends it. Another
   takes over when it finds the work undone for ten minutes, and writes that
