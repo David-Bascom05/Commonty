@@ -338,7 +338,7 @@ export async function refresh() {
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
-  if (link) setTimeout(followLink); // after the page this unlock or sign-in goes to
+  if (link) setTimeout(openedByLink); // after the page this unlock or sign-in goes to
   return status;
 }
 
@@ -708,15 +708,22 @@ setInterval(async () => {
 // joining is dropped: the join goes on
 const joinSteps = ["pickName", "guestName", "recoveryShow", "recoveryCheck"];
 let link = null;
+let linkAgain;
 async function openedByLink() {
-  try { link = (await invoke("opened_link")) ?? link; } catch { return; }
-  await followLink();
+  clearTimeout(linkAgain);
+  try {
+    link = (await invoke("opened_link")) ?? link;
+    if (link && !status) await refresh();
+    await followLink();
+  } catch { linkAgain = setTimeout(openedByLink, 2000); } // the link is kept until what it needs can be read
 }
 async function followLink() {
   if (!link || !status || status.needsLock || (status.setUp && !status.unlocked)) return;
+  const joining = !status.setUp && ((await readStatus()).joining || joinSteps.includes(current?.name));
+  if (!link) return; // followed meanwhile
   const { kind, text } = link;
   link = null;
-  if (!status.setUp && ((await readStatus()).joining || joinSteps.includes(current?.name))) {
+  if (joining) {
     toast("This device is already joining. Finish or cancel that, then open the link again.", "signin");
     return;
   }
@@ -734,4 +741,4 @@ async function followLink() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByLink(); });
 window.addEventListener("commonty-link", openedByLink);
 
-refresh().then(agentChanged).then(openedByLink).catch(fail);
+refresh().then(agentChanged).catch(fail).then(openedByLink);
