@@ -75,6 +75,7 @@ export function talkButton(field, { size } = {}) {
   const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
     b.disabled = true;
+    const tell = going ? fail : refuse;
     try {
       // from here on the microphone is closed: what was said is still put there if the panel goes meanwhile
       if (going) { watch.disconnect(); await going.stop(); } else {
@@ -84,7 +85,7 @@ export function talkButton(field, { size } = {}) {
         watch.observe(field);
         paint();
       }
-    } catch (e) { over(); refuse(e); }
+    } catch (e) { over(); tell(e); }
     b.disabled = false;
     if (here()) field.focus();
   };

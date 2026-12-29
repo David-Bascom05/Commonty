@@ -3,7 +3,7 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::objects::{JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use commonty_shared_take::picked::Picked;
@@ -164,9 +164,6 @@ fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
     }).collect())
 }
 
-/// Whether the phone counts what goes over its network now
-pub fn metered() -> bool { call("metered", "").is_ok_and(|v| v["metered"] == true) }
-
 /// What the phone's media controls ask of the player (Media.kt), on a thread
 /// of the media service's own
 pub trait MediaKeys {
@@ -268,12 +265,27 @@ pub fn unlocked(now: bool) {
     }
 }
 
+/// What a mail's notice was pressed for (Notify.kt): the message, and to open
+/// it, archive it or answer it. Once
+pub fn opened_note() -> Option<commonty_app_core::commands::Noted> {
+    commonty_app_core::commands::noted(&call("openedNote", "").ok()?)
+}
+
+/// The message whose notice said Archive while the app was unlocked, once
+pub fn archive_noted() -> Option<String> {
+    commonty_app_core::commands::noted(&call("archiveNoted", "").ok()?).map(|n| n.id)
+}
+
 /// Mail taken in after a sync (`take_in`, how many), said in a notification
-/// when the app is not in front
-pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>) {
+/// when the app is not in front: one alone by who wrote and its subject,
+/// where `one` gives it, so that it can be archived or answered from there
+pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>, one: impl FnOnce() -> Option<Value>) {
     match take_in() {
         Ok(0) => {}
-        Ok(n) if !in_front() => notify_mail(n),
+        Ok(n) if !in_front() => {
+            let one = if n == 1 { one() } else { None };
+            notify_mail(one.unwrap_or_else(|| serde_json::json!({ "count": n })));
+        }
         Ok(_) => {}
         Err(e) => eprintln!("mail, not taken in: {e}"),
     }
@@ -335,9 +347,11 @@ pub fn note_pressed() -> Option<String> {
     call("notePressed", "").ok()?["key"].as_str().map(str::to_string)
 }
 
-/// "N new messages", nothing more: the lock screen may show it
-pub fn notify_mail(count: usize) {
-    if let Err(e) = call("notifyMail", &count.to_string()) {
+/// `count`: "N new messages", nothing more, which the lock screen may show;
+/// or one message, {id, who, subject}, whose words it shows as the person
+/// asked the phone to
+pub fn notify_mail(said: Value) {
+    if let Err(e) = call("notifyMail", &said.to_string()) {
         eprintln!("new mail: not shown: {e}");
     }
 }
@@ -645,7 +659,7 @@ pub fn background_test() {
             unlocked(lock.is_unlocked());
             let front = in_front();
             if !said && !front {
-                new_mail(|| Ok(2));
+                new_mail(|| Ok(2), || None);
                 said = true;
                 eprintln!("background test: away, mail said");
             }

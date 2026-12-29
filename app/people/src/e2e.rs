@@ -1046,6 +1046,66 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     assert!(!on_list(ann, cat));
 }
 
+// Another device of ann's signs lists of its own, without having heard of this
+// one's: the later list wins at the box, and this device makes it whole again
+#[test]
+fn two_devices_of_the_owner_that_change_the_list_at_once_both_count() {
+    use commonty_app_device::invites::{Change, Changes, Stand, FOLDER};
+    use commonty_network::kept;
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    placed(&w, ann, ann, "midgard");
+    befriend(&w, ben, ann, &all);
+    show(ann, true);
+    w.until(&all, "ben sees it", || seen(ben).len() == 1);
+    join(ben);
+    w.until(&all, "ben is let in", || on_list(ann, ben));
+    let laptop = SigningKey::from_bytes(&[64; 32]);
+    let by = laptop.verifying_key().to_bytes();
+    let me = ann.account_key().unwrap();
+    // a list of the laptop's: who is on it, what it changed, what it knew of
+    let signs = |on: &[&Device], who: &Device, stand: Stand, knew: BTreeMap<String, u64>| {
+        let version = ann.privnet.newest_list(&me, "midgard").unwrap().version + 1;
+        let invited = on.iter().map(|d| hex::encode(d.account_key().unwrap())).collect();
+        let list = kept::Invites { thing: commonty_accounts_guests::game_thing(&me, "midgard"), version, managers: vec![], invited };
+        let rec = kept::sign_invites_with(by, |m| laptop.sign(m), &list);
+        ann.privnet.set_invites(rec.encode());
+        let id = ann.privnet.newest_list(&me, "midgard").unwrap().id;
+        let change = Change { version, knew, set: [(hex::encode(who.account_key().unwrap()), stand)].into(), over: Default::default(), fresh: false };
+        (id, change)
+    };
+    let file = format!("{FOLDER}{}", hex::encode(by));
+    let mut notes = Changes::new();
+    let mut note = |(id, change): (String, Change)| {
+        notes.insert(id, change);
+        ann.save_file(&file, &serde_json::to_vec(&BTreeMap::from([("midgard", &notes)])).unwrap()).unwrap();
+    };
+    // cat let in there: until the laptop's note is here, nobody it left out is let in again
+    let cat_in = signs(&[cat], cat, Stand::Invited, BTreeMap::new());
+    rounds(ann);
+    assert!(!on_list(ann, ben) && on_list(ann, cat));
+    note(cat_in);
+    rounds(ann);
+    assert!(on_list(ann, ben) && on_list(ann, cat), "both are on it");
+    assert_eq!(lets_in(&ann.feed.offered()).len(), 2, "and the box is told");
+    let whole = ann.privnet.newest_list(&me, "midgard").unwrap();
+    rounds(ann);
+    assert_eq!(ann.privnet.newest_list(&me, "midgard").unwrap(), whole, "once");
+    // ben taken off there, and this device lets somebody in without knowing of it
+    let off = signs(&[cat], ben, Stand::Off, BTreeMap::from([(whole.id.clone(), whole.version)]));
+    note(off);
+    rounds(ann);
+    assert!(!on_list(ann, ben) && on_list(ann, cat), "a removal stands");
+    // let in there offline, and the server is deleted here meanwhile: on no new one
+    ann.server_deleted("midgard").unwrap();
+    let old = signs(&[cat, ben], ben, Stand::Invited, BTreeMap::from([(whole.id.clone(), whole.version)]));
+    signs(&[cat], cat, Stand::Invited, BTreeMap::new());
+    note(old);
+    rounds(ann);
+    assert!(!on_list(ann, ben) && on_list(ann, cat), "an old invitation opens no new server");
+}
+
 #[test]
 fn turned_off_or_deleted_or_ended_from_the_other_side_everyone_let_in_is_off() {
     let (w, p) = World::new(&["ann", "ben", "cat"]);
