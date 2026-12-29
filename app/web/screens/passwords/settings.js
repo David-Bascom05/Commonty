@@ -353,7 +353,7 @@ export const passwordsSettings = {
           if (!r.saved) return;
           exportPass.value = "";
           const away = notHere((await ask({ do: "items" }).catch(() => null /* it is saved: only this word about it is missing */))?.away, (at) => new Date(at).toLocaleDateString());
-          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? { ms: 30000 } : {});
+          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? "long" : "");
         } catch (e) { fail(e); }
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });
