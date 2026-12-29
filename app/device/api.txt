@@ -144,10 +144,11 @@ crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn opened_note() -> Option<commonty_app_core::commands::Noted>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn save_place(name: &str, mime: &str) -> Result<Option<crate::downloads::Given>, String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
 crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn test_run() -> bool
@@ -443,14 +444,19 @@ crate::devkey: pub fn sealed_with_passwords_keys(dir: &Path) -> bool
 crate::devkey: pub struct HeldKey(FileDeviceKey)
 crate::downloads: impl Device
 crate::downloads: impl Device :: pub fn download_as(&self, name: &str, to: PathBuf) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn download_given(&self, name: &str, to: Given) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn download_into(&self, names: &[String], into: &Path) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads(&self) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads_retry(&self) -> Result<Value, String>
 crate::downloads: impl Device :: pub fn downloads_stop(&self) -> Result<Value, String>
+crate::downloads: impl Drop for Given
 crate::downloads: impl Drop for Part
+crate::downloads: impl Given
+crate::downloads: impl Given :: pub fn new(open: impl Fn() -> std::io::Result<std::fs::File> + Send + Sync + 'static, remove: impl Fn() + Send + Sync + 'static) -> Given
 crate::downloads: impl OfSitting for Out
 crate::downloads: impl Part
 crate::downloads: pub fn file_name(name: &str) -> String
+crate::downloads: pub struct Given
 crate::emoji: impl Device
 crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
 crate::emoji: impl Device :: pub fn emoji_picture(&self, id: &str) -> Result<(String, Vec<u8>), String>
@@ -1212,6 +1218,7 @@ crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: 
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
+crate::testing: pub fn gave(name: &str, bytes: &[u8]) -> commonty_shared_take::picked::Picked
 crate::testing: pub fn in_memory() -> tempfile::TempDir
 crate::testing: pub fn let_go(at: &Path) -> usize
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
@@ -1307,25 +1314,24 @@ crate::tvs: impl Listed :: pub fn decode(bytes: &[u8]) -> Result<Listed, String>
 crate::tvs: impl Listed :: pub fn encode(&self) -> Result<Vec<u8>, String>
 crate::tvs: impl OfSitting for Mem
 crate::uploads: #[derive(Clone)] pub enum Source
-crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
 crate::uploads: #[derive(Clone)] pub enum Source :: Kept(String)
 crate::uploads: #[derive(Clone)] pub enum Source :: Lost
 crate::uploads: #[derive(Clone)] pub enum Source :: Own(String)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)
+crate::uploads: #[derive(Clone)] pub enum Source :: Picked(std::sync::Arc<Picked>)
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Both
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Skip
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Version
-crate::uploads: impl AsRef<[u8]> for ArcBytes
 crate::uploads: impl Device
 crate::uploads: impl Device :: pub fn share(&self, names: &[String], space: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn share_readers(&self, names: &[String], space: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn taking_in(&self) -> bool
 crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_answer(&self, id: Option<u64>, how: How) -> Result<Value, String>
-crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_dropped(&self, paths: Vec<PathBuf>)
 crate::uploads: impl Device :: pub fn upload_pause(&self, on: bool) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn upload_picked(&self, files: Vec<Picked>, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_retry(&self, id: u64) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_seen(&self) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String>
@@ -1335,6 +1341,7 @@ crate::uploads: impl From<String> for Not
 crate::uploads: impl Item
 crate::uploads: impl OfSitting for Queue
 crate::uploads: impl Queue
+crate::uploads: impl Read for Stream
 crate::uploads: impl Root
 crate::uploads: impl Taken
 crate::uploads: impl<R: Read> Read for Counted<'_, R>

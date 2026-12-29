@@ -116,7 +116,7 @@ KEEPS = {
     "app/dictation/src/lib.rs": (["DECODER", "LAYOUT"], "no: the app's own functions that decode a recording's sound and read the keyboard's layout, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
-    "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),

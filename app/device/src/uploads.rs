@@ -4,6 +4,7 @@
 //! window, each step by step (`take_file`), so nothing else waits for it. A
 //! name already there is asked about in its row and holds up nothing else.
 //! The paths come from the system's own dialog or a drop, never from the page.
+use commonty_shared_take::picked::Picked;
 use crate::device::Device;
 use crate::files::{free, make, names_taken};
 use crate::sitting::{OfSitting, Sitting};
@@ -38,9 +39,9 @@ pub enum Source {
     Own(String),
     /// kept here for a shared space that refused it (shared.rs)
     Kept(String),
-    /// a phone's picker gives the bytes
-    Bytes(std::sync::Arc<Vec<u8>>),
-    /// a phone's picker gave them before the app ended: they are gone
+    /// what a phone's picker gave: opened when its turn comes
+    Picked(std::sync::Arc<Picked>),
+    /// a phone's picker gave it before the app ended: it opens no more
     Lost,
 }
 
@@ -75,6 +76,7 @@ struct Item {
 /// Said of one that is no longer where it was picked
 const GONE: &str = "It is no longer on this computer";
 const PICK_AGAIN: &str = "Not saved before Commonty closed: pick it again";
+const BROKE_OFF: &str = "Only a part of it came";
 
 fn said(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound { GONE.into() } else { e.to_string() }
@@ -166,7 +168,7 @@ impl Item {
         let (at, own) = match &self.source {
             Source::Path(p) => (Some(p.clone().into_os_string()), None),
             Source::Own(n) => (None, Some(n.clone())),
-            Source::Bytes(_) | Source::Lost => (None, None),
+            Source::Picked(_) | Source::Lost => (None, None),
             Source::Kept(_) => return None,
         };
         Some(Note::File { id: self.id, root: self.root, at, own, name: self.name.clone(), space: self.space.clone(), size: self.size })
@@ -508,7 +510,17 @@ fn open(source: &Source) -> Result<Opened, String> {
             let file = (f.try_clone().map_err(said)?, stamp(&f).map_err(said)?);
             (Box::new(f), Some(file))
         }
-        Source::Bytes(b) => (Box::new(std::io::Cursor::new(ArcBytes(b.clone()))), None),
+        Source::Picked(p) => {
+            let f = p.open().map_err(said)?;
+            // a cloud app on the phone may give it as a stream, without a
+            // size or a time of its own to compare
+            if f.metadata().is_ok_and(|m| m.is_file()) {
+                let file = (f.try_clone().map_err(said)?, stamp(&f).map_err(said)?);
+                (Box::new(f), Some(file))
+            } else {
+                (Box::new(Stream { f, left: p.size }), None)
+            }
+        }
         Source::Lost => return Err(PICK_AGAIN.into()),
         Source::Own(_) | Source::Kept(_) => return Err("not for here".into()),
     })
@@ -562,7 +574,7 @@ fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str
         _ => name.to_string(),
     };
     let (from, file) = open(source)?;
-    if let Some(size) = file.as_ref().map(|f| f.1 .0).filter(|size| *size >= LARGE) {
+    if let Some(size) = file.as_ref().map(|f| f.1 .0).or(match source { Source::Picked(p) => p.size, _ => None }).filter(|size| *size >= LARGE) {
         let told = s.memory(|q: &mut Queue| q.items.iter_mut().find(|i| i.id == id).is_none_or(|i| std::mem::replace(&mut i.told, true)));
         if told == Some(false) {
             if let Some(full) = too_large(d, name, size)? {
@@ -627,10 +639,21 @@ fn is_in(d: &Device, name: &str, p: &Path) -> bool {
     same() == Some(true)
 }
 
-struct ArcBytes(std::sync::Arc<Vec<u8>>);
-impl AsRef<[u8]> for ArcBytes {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
+// `left`: what is still to come, where its size was said. One that ends
+// before that broke off, and is no file
+struct Stream {
+    f: File,
+    left: Option<u64>,
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.f.read(buf)?;
+        if n == 0 && !buf.is_empty() && self.left.is_some_and(|l| l > 0) {
+            return Err(std::io::Error::other(BROKE_OFF));
+        }
+        self.left = self.left.map(|l| l.saturating_sub(n as u64));
+        Ok(n)
     }
 }
 
@@ -1016,13 +1039,13 @@ impl Device {
     }
 
     /// The same for files a phone's picker gave
-    pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str, space: Option<&str>) -> Result<Value, String> {
+    pub fn upload_picked(&self, files: Vec<Picked>, to: &str, space: Option<&str>) -> Result<Value, String> {
         let space = place(self, space)?;
         self.uploads_change(|q| {
             q.fresh();
-            for (name, bytes) in files {
-                let size = bytes.len() as u64;
-                q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name.replace('/', "-")), space.clone(), size, None);
+            for f in files {
+                let (name, size) = (join(to, &f.name.replace('/', "-")), f.size.unwrap_or(0));
+                q.put(Source::Picked(std::sync::Arc::new(f)), name, space.clone(), size, None);
             }
         })?;
         if space.is_none() && !to.is_empty() { self.uploads_into(to)?; }
@@ -1197,6 +1220,7 @@ mod tests {
     use crate::uploads_list::LIST;
     use crate::device::tests::{device, old_device};
     use commonty_app_core::lock::Why;
+    use crate::testing::gave;
     use std::sync::Arc;
 
     const PIN: Option<&str> = Some("654321");
@@ -1455,12 +1479,12 @@ mod tests {
         let file = tmp.path().join("a.txt");
         std::fs::write(&file, "a").unwrap();
         let (one, two) = ("11".repeat(32), "22".repeat(32));
-        d.upload_bytes(vec![("p1.txt".into(), b"p".to_vec())], "", None).unwrap();
+        d.upload_picked(vec![gave("p1.txt", b"p")], "", None).unwrap();
         for (open, said) in [(Some(&one), None), (Some(&one), Some(&two)), (None, Some(&one))] {
             d.set_setting("space", &json!(open)).unwrap();
             let said = said.map(String::as_str);
             assert!(d.upload(vec![file.clone()], "", said).is_err());
-            assert!(d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", said).is_err());
+            assert!(d.upload_picked(vec![gave("b.txt", b"b")], "", said).is_err());
             d.upload_dropped(vec![file.clone()]);
             assert!(d.upload_take_dropped("", said).is_err());
             assert!(d.upload_take_dropped("", open.map(|s| s.as_str())).is_ok(), "what was dropped is not kept for later");
@@ -1486,7 +1510,7 @@ mod tests {
         let names = ["a.txt".to_string()];
         let ways = [
             d.upload(vec![file.clone()], "", Some(&one)).map(drop),
-            d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", Some(&one)).map(drop),
+            d.upload_picked(vec![gave("b.txt", b"b")], "", Some(&one)).map(drop),
             d.upload_take_dropped("", Some(&one)).map(drop),
             d.share_readers(&names, &one).map(drop),
             d.share(&names, &one).map(drop),
@@ -1943,8 +1967,8 @@ mod tests {
         assert_eq!((b.uploads().unwrap()["count"].as_u64(), all_of(&b, "a").len()), (Some(0), 1));
     }
 
-    // What a phone's picker gave is in memory alone: it is named, to be
-    // picked again. And no name of any is to be read in the list
+    // What a phone's picker gave opens for this run of the app alone: it is
+    // named, to be picked again. And no name of any is to be read in the list
     #[test]
     fn what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1952,7 +1976,7 @@ mod tests {
         let d = opened(&at);
         d.upload_pause(true).unwrap();
         queue(&d, |q| q.stay = true).unwrap();
-        d.upload_bytes(vec![("holiday.jpg".into(), b"p".to_vec())], "", None).unwrap();
+        d.upload_picked(vec![gave("holiday.jpg", b"p")], "", None).unwrap();
         let list = std::fs::read(at.join(LIST)).unwrap();
         assert!(!list.windows(7).any(|w| w == b"holiday"));
         let b = after_a_crash(&at, &mut 0);
@@ -1960,6 +1984,35 @@ mod tests {
         until("it is named", || b.uploads().unwrap()["items"][0]["state"] == "failed");
         let u = b.uploads().unwrap();
         assert_eq!((&u["items"][0]["name"], &u["items"][0]["why"]), (&json!("holiday.jpg"), &json!(PICK_AGAIN)));
+    }
+
+    // Picked on a phone: opened when its turn comes and read part by part,
+    // from a file or a stream; one that ends early is no file
+    #[test]
+    fn what_a_picker_gave_is_opened_in_its_turn_and_a_stream_cut_short_does_not_go_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let open = Arc::new(AtomicUsize::new(0));
+        let large = tmp.path().join("large");
+        std::fs::write(&large, vec![7; 9 << 20]).unwrap();
+        let (n, at) = (open.clone(), large.clone());
+        let file = Picked::new("film.mkv".into(), Some(9 << 20), 0, move || { n.fetch_add(1, Ordering::Relaxed); File::open(&at) });
+        let stream = |name: &str, size: Option<u64>| Picked::new(name.into(), size, 0, || {
+            let (from, mut to) = std::io::pipe()?;
+            std::thread::spawn(move || std::io::Write::write_all(&mut to, b"from the cloud"));
+            Ok(File::from(std::os::fd::OwnedFd::from(from)))
+        });
+        d.upload_pause(true).unwrap();
+        d.upload_picked(vec![file, stream("a.txt", Some(14)), stream("b.txt", None), stream("c.txt", Some(1000))], "", None).unwrap();
+        assert_eq!(open.load(Ordering::Relaxed), 0, "opened before its turn");
+        d.upload_pause(false).unwrap();
+        let u = quiet(&d);
+        assert_eq!(open.load(Ordering::Relaxed), 1);
+        assert_eq!(d.read_copy().unwrap().get("film.mkv").unwrap(), std::fs::read(&large).unwrap());
+        assert_eq!(["a.txt", "b.txt"].map(|n| text(&d, n)), [Some("from the cloud".to_string()), Some("from the cloud".to_string())]);
+        assert_eq!((u["items"].as_array().unwrap().len(), &u["items"][0]["name"], text(&d, "c.txt")), (1, &json!("c.txt"), None), "{u}");
+        assert!(u["items"][0]["why"].as_str().unwrap().contains(BROKE_OFF), "{u}");
     }
 
     // Links are never followed, and are named at the end; an empty folder

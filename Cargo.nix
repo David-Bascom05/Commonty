@@ -1233,6 +1233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-take" = rec {
+      packageId = "commonty-shared-take";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-take";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-sheets" = rec {
       packageId = "commonty-sheets";
       build = internal.buildRustCrateWithFeatures {
@@ -6577,6 +6587,10 @@ rec {
             packageId = "commonty-shared-pdf";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-sheets";
             packageId = "commonty-sheets";
           }
@@ -7311,6 +7325,10 @@ rec {
             packageId = "commonty-shared-notify";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7976,6 +7994,10 @@ rec {
           {
             name = "commonty-mail-box";
             packageId = "commonty-mail-box";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -8797,6 +8819,10 @@ rec {
           {
             name = "commonty-photos-store";
             packageId = "commonty-photos-store";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -12751,6 +12777,39 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-shared-take" = rec {
+        crateName = "commonty-shared-take";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/take; };
+        libName = "commonty_shared_take";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

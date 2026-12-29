@@ -387,7 +387,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     let several = vec![("notes.txt", b"ann's notes".to_vec()), ("films/one/film.mkv", noise(9 << 20)), ("empty", vec![]), ("old letter.txt", b"in Trash".to_vec())];
     for (name, bytes) in several {
         let (to, name) = name.rsplit_once('/').map_or(("".into(), name), |(f, n)| (format!("{f}/"), n));
-        d.upload_bytes(vec![(name.into(), bytes)], &to, None).unwrap();
+        d.upload_picked(vec![commonty_app_device::testing::gave(name, &bytes)], &to, None).unwrap();
     }
     until("not every file is in", || d.things().unwrap().len() == 4);
     files(d, json!({ "do": "delete", "names": ["old letter.txt"] }));
