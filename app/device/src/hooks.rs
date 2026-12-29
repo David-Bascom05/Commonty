@@ -51,6 +51,14 @@ pub trait Service: Sync + Send {
     fn held(&self, _device: &Device) -> u64 {
         0
     }
+    /// The texts of this app's things, for a question the person asks of their
+    /// own things (docs/design/ai.md, Your data in chat): the person's own
+    /// alone, never a group's, and only what is on this device: no box is
+    /// asked. Of `wanted` those, else every one, given to `take` until it says
+    /// no. None by default: an app says itself what may be asked of it
+    fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+        Ok(())
+    }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
     fn client_synced(&self, _device: &Device, _client: &Client) {}
@@ -93,6 +101,15 @@ pub trait Service: Sync + Send {
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// A thing of an app's and its text, as `Service::texts` gives it: `id` is
+/// what the app's page opens it by
+#[derive(Clone, Copy, Debug)]
+pub struct Said<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub text: &'a str,
 }
 
 /// One of the account's boxes, as `Service::boxes_known` hears of it
@@ -408,6 +425,13 @@ pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
 
 pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
+}
+
+/// The texts of `service`'s things, on the thread that asks, which is behind
+/// the window: they go by as they are read, and `take` ends it
+pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
+    let Some((name, s)) = services().into_iter().find(|(n, _)| *n == service) else { return Ok(()) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.texts(device, wanted, take))).unwrap_or_else(|_| Err(format!("{name}: failed at texts, left out")))
 }
 
 /// What the recently viewed copies of every service but those named hold; a

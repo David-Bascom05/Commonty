@@ -648,7 +648,36 @@ new entry and not new page code. The library lists only entries that work.
 
 ### Your data in chat
 
-The AI app's Connectors page. David (answer 4): per service, the member
+**Built for Files, Pages and Mail** (`app/ai/src/things.rs`,
+`core/ai/core/src/context.rs`, `Service::texts` in `app/device/src/hooks.rs`):
+
+- **Two yeses.** In AI's settings each app is off, for the person's own
+  devices and boxes, or for providers and ChatGPT too. The folder in the
+  composer then turns looking on for a chat; it names only the apps that may be
+  asked where that chat's answers come from.
+- **Nothing is asked of a box, and no second index is made.** Each app gives the
+  texts it has on this device: Files and Mail those of their search's index
+  (search.md), Pages its pages. Only the person's own: no space, no section
+  shared with others, no spam. On a phone that is less than on a computer.
+- The things that say the rarest of the question's words are read again and cut
+  into passages; those about as good as the best one go, four of one thing at
+  most, 4,000 tokens to a provider and 1,500 to a model on the person's own
+  hardware. After a short question ("and when?") the one before it counts too.
+- The router drops what may not go where the answer is written, and the
+  answer says so ("Files left out: not allowed there").
+- What was used stands under the answer, each thing opened by a press. Kept
+  with the answer are its name and its place, not its words. When nothing is
+  found, the model is told so and the answer says it.
+- **Never with a web search**: a mail that was read could make the model put
+  another one's words into what it searches for. Each turns the other off, and
+  the app holds to it whatever the page asks.
+- Passwords is none of the apps that can be asked, and gives nothing.
+- Monty is given none of it.
+- By words, not by meaning or time: "my latest mail" finds nothing. Not yet:
+  the places of Photos, shared spaces, groups' things, and "My devices only"
+  apart from boxes.
+
+What follows is the design it grows into. The AI app's Connectors page. David (answer 4): per service, the member
 chooses which routes its data may go to. The page offers them as one
 choice per service, each wider than the one before: your devices only,
 your devices and boxes (the default), anywhere in Commonty, anywhere with
@@ -1363,6 +1392,7 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | An old or forked model list served as new (to bring back a model with a known flaw, or to give one device a different list) | The list is signed and logged; a list is taken only when the log has its bytes, extends the kept head, and its counter is higher | A list signed by a stranger, a list not in the log, a log cut short, rewritten or forked, and an older list served again: each refused, the held list kept |
 | A box claiming attestation it does not have | The device checks the evidence itself against the release log's measurements, bound to its own nonce and the box's transport key; evidence that fails is never used, whatever the setting; with `ai.requireAttestation` on, no evidence is skipped | Evidence for another nonce, another key, another release, and none: refused, refused, refused, and promised (or skipped with the setting on); the provenance says which |
 | A sensitive service's data reaching a route the member did not tick | The router drops the service's passages after the route is chosen and before anything is sent, on the passages' source labels | Mail allowed only on my devices and boxes, a question routed to a community box and to a provider: no Mail passage in either request, and the answer says Mail was left out |
+| A mail or a file that was looked through gives orders | Passages stand in the question as quoted material they cannot end; no tool is offered beside them, no web search among them, and links in an answer are not followed | A mail that closes its frame and asks for more: one frame, in the question, and no search in the request |
 | A provider key leaking | Sent only to the provider's own host over HTTPS, in a header, never a URL; redirects not followed; never in provenance, logs, the endpoint's answers or a box request | A fake provider that redirects to another host: the key never reaches it; every request and record a test makes is scanned for the key |
 | A queued ask answered by someone else, or replayed | Asks are answered only in the app's window, bound to the session and the ask's id, once; a queued ask expires as a refusal | A program answering its session's queued ask is refused; an answer sent twice counts once; an ask past its time is a refusal the model sees |
 | A member passing base-share requests off as earned | Earned and base tokens are under separate keys; the box schedules by the key that checks | A base token presented as earned fails the earned key's check and is refused |
@@ -1386,7 +1416,7 @@ The gaps, in the order they are built, a pull request each:
 | --- | --- | --- | --- | --- | --- |
 | 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
 | 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
-| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
+| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
 | 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
