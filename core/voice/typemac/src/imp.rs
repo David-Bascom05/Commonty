@@ -183,6 +183,12 @@ pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> R
     Ok(())
 }
 
+/// Whether a password field has the keyboard, in whatever app: macOS lets nothing be typed there.
+pub fn secure_input() -> bool {
+    // SAFETY: a plain system call.
+    unsafe { IsSecureEventInputEnabled() }
+}
+
 /// Whether Control, Option, Shift or Command is held down now.
 pub fn keys_held() -> bool {
     // SAFETY: takes which state is asked for (1: the keyboard's own) and has no other effect.

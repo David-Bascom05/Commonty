@@ -5,8 +5,8 @@
 import { el, icon } from "../kit/dom.js";
 import { watchSizes } from "../kit/sizes.js";
 import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
-import { inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
-import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
+import { currentSpace, inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, inSpace, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
 import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
@@ -70,7 +70,8 @@ export const home = {
     // app is the person's own and has nothing in an organisation's space
     const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (SPACE_APPS.includes(a.key) ? hasService(a.key) && (org || status.account || !own.includes(a.key)) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
+      && (org ? inSpace(a.key, currentSpace().sections)
+        : (a.key === "pages" || !SPACE_APPS.includes(a.key) || hasService(a.key)) && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     const asking = el("span", { className: "count", hidden: true });
