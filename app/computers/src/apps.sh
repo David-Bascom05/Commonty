@@ -133,6 +133,10 @@ if ! command -v podman >/dev/null || ! command -v newuidmap >/dev/null || ! { co
 fi
 try as_root install -d -m 711 /var/lib/commonty-apps
 try as_root install -d -m 700 -o "$(id -un)" "$store"
+# came with the packages, after the login that began this: without it Podman
+# counts its containers in groups of its own, that a later login may not enter
+user daemon-reload
+user start dbus.socket 2>/dev/null || true
 # they run while nobody is logged in
 loginctl enable-linger 2>/dev/null || try as_root loginctl enable-linger "$(id -un)"
 # older Podmans without root take only the last line, newer ones only the
