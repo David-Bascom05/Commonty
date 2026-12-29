@@ -27,13 +27,13 @@ let share = null; // moves a team into a space
 export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; ask1Day = null; form = null; share = null; }
 
 function section(title, ...body) {
-  return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
+  return el("section", { className: "sect pj-set" }, el("h2", { text: title }), el("div", { className: "card rows" }, ...body.filter(Boolean)));
 }
 
 // every team, with the pictures in its texts; a box beside those of `mine`
 function onDevice() {
-  return el("section", { className: "pj-box pj-here" }, el("h3", { text: "On this device" }),
-    el("div", { className: "pj-notify-row" }, el("span", { className: "name", text: "All of Projects" }), device.button([{ app: "projects", id: "all", title: "Projects" }])));
+  return el("section", { className: "sect pj-here" }, el("h2", { text: "On this device" }), el("div", { className: "card rows" },
+    el("div", { className: "pj-notify-row" }, el("span", { className: "name", text: "All of Projects" }), device.button([{ app: "projects", id: "all", title: "Projects" }]))));
 }
 
 // `mark`: what stands before its name, as wherever else it is shown
