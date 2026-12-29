@@ -105,7 +105,9 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - Pictures from other servers are fetched only when the person presses Show
   pictures, for that one message, and never in Spam. Beside the button stands
   "The sender can see that you opened it." Nothing is remembered: the message
-  opened again shows none, and neither do others from that sender.
+  opened again shows none, and neither do others from that sender. Those that
+  stand in a message are printed with it, from the app's memory: nothing is
+  fetched for a print, and a lock empties it.
   - The app fetches them, not the frame, whose policy stays as it is: it gets
     them as data. No cookies, no referrer, no name of the person or the device.
   - Only https, on its own port and without a login in the address; an http

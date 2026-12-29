@@ -312,6 +312,21 @@ fn pictures_from_other_servers_are_never_fetched_in_spam() {
     assert_eq!((&open()["pictures"], &open()["blocked"]), (&json!(2), &json!(2)));
     let got = ask().unwrap();
     assert_eq!((&got["came"], &got["blocked"]), (&json!(0), &json!(2)));
+    // printed: those the person has shown in this message, and only then
+    let dot = commonty_app_core::message::picture(b"GIF89a\x01\x00\x01\x00rest").unwrap();
+    let came = std::sync::Arc::new(std::collections::HashMap::from([("https://nobody.invalid/b.png".to_string(), dot.clone())]));
+    let keep = |of: &str| crate::pictures::keep(&ann.this_sitting().unwrap(), of, came.clone());
+    let printed = |shown| ann.mail_page(&id, "9 March 2026", shown).unwrap().matches(&dot).count();
+    assert_eq!(printed(true), 0);
+    keep(&id);
+    assert_eq!((printed(true), printed(false)), (1, 0));
+    keep("another");
+    assert_eq!(printed(true), 0);
+    keep(&id);
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    assert!(crate::pictures::shown(&ann, &id).is_empty() && ann.mail_page(&id, "x", true).is_err());
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(printed(true), 0, "a lock empties it");
     ann.mail(&Mail::MarkAll { ids: vec![id.clone()], read: None, spam: Some(true), archived: None, trashed: None }).unwrap();
     assert_eq!(open()["pictures"], 0);
     assert_eq!(ask(), Err("Pictures are not loaded in Spam".into()));

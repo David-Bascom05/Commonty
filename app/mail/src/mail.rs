@@ -429,7 +429,7 @@ pub trait MailExt {
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
-    fn mail_page(&self, id: &str, when: &str) -> Result<String, String>;
+    fn mail_page(&self, id: &str, when: &str, pictures: bool) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
 }
@@ -1176,12 +1176,14 @@ impl MailExt for Device {
     }
 
     /// A message as a page for paper, under who it is from and to and `when`
-    /// it came
-    fn mail_page(&self, id: &str, when: &str) -> Result<String, String> {
+    /// it came. `pictures`: with those on other servers that the person has
+    /// shown in it now
+    fn mail_page(&self, id: &str, when: &str, pictures: bool) -> Result<String, String> {
         let account = self.account_key()?;
         let e = entry_in(self, &lists::here(self, &last_list(self, &account))?.0.all(), id)?;
         let (raw, v) = (raw_of(self, &e)?, seen(self, &e));
-        let (shown, people) = (message::show(&raw), message::people(&raw));
+        let came = if pictures { crate::pictures::shown(self, id) } else { Default::default() };
+        let (shown, people) = (message::show_with(&raw, &came), message::people(&raw));
         // as over an open message: an address that dresses up as another is said alone
         let mut from = if v.from_address.is_empty() || v.from == v.from_address { v.from.clone() } else if v.spoofed { v.from_address.clone() } else { format!("{} <{}>", v.from, v.from_address) };
         if v.label == "unverified" || v.label == "unchecked" {

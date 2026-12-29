@@ -758,7 +758,9 @@ pub enum Mail {
     Look { id: String, index: usize },
     /// a message on paper, through the system's print dialog. `when`: the time
     /// it came, as the page says it
-    Print { id: String, when: String },
+    /// `pictures`: those from other servers stand in it now (`Pictures`), and are
+    /// printed as they are there; none is fetched for it
+    Print { id: String, when: String, pictures: bool },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },

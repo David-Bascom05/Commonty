@@ -917,11 +917,19 @@ await look({
         await load(2);
         await p.run(showThem);
         await see(`document.getElementById("mail-html").srcdoc.includes("Drawn") && !document.querySelector(".mail-pictures") && document.querySelector(".pictures-left")?.textContent === "1 remote image not loaded"`, "Show pictures does not draw them");
+        // on paper as it stands: with them now, without them once it is opened again
+        const paper = async (shown) => {
+          const n = await p.run(`window.__mail.filter((a) => a.do === "print").length`);
+          await p.run(`document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }))`);
+          await see(`((all) => all.length === ${n + 1} && all.at(-1).id === "30" && all.at(-1).pictures === ${shown})(window.__mail.filter((a) => a.do === "print"))`, `printed ${shown ? "without the pictures shown" : "with pictures that are not shown"}`);
+        };
+        await paper(true);
         await p.run("window.__pictures = 0");
         await mail();
         await row("30");
         await see(`document.getElementById("mail-html")?.checkVisibility()`, "no HTML message");
         if (await p.run(`Boolean(document.querySelector(".mail-pictures"))`)) found.push("Show pictures stands where there are none");
+        await paper(false);
         await mail();
         await see(there("1"), "the first message is not listed");
         await p.run("document.activeElement?.blur()");

@@ -238,7 +238,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Outside
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: People
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Pictures { id: String }
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Print { id: String, when: String }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Print { id: String, when: String, pictures: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleLook { rule: MailRule }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleRemove { id: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: RuleRun { rule: MailRule }

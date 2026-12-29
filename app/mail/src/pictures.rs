@@ -2,16 +2,19 @@
 //! Pictures from other servers). Asked for only by the person's press, for
 //! one message, and never in Spam: who has them there sees that it was opened,
 //! when and from which address. The app fetches them, public https addresses
-//! only (`commonty_web`); the frame gets them as data and loads nothing itself. Nothing is kept: the message opened again has none.
+//! only (`commonty_web`); the frame gets them as data and loads nothing itself.
+//! The last message's stay in memory until the lock, for its print alone: the
+//! sender hears of no second look. The message opened again has none.
 use crate::lists;
 use crate::mail::{entry_in, last_list, raw_of};
 use commonty_app_core::message;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_web::{Fetch, Web};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// one picture, and all of a message's
@@ -22,7 +25,27 @@ const WAIT: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 6;
 const ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif";
 
+pub(crate) type Came = Arc<HashMap<String, String>>;
+
+/// What was fetched last, and of which message
+#[derive(Default)]
+struct Shown(Option<(String, Came)>);
+impl OfSitting for Shown {
+    const APP: &'static str = "mail";
+}
+
+pub(crate) fn keep(s: &Sitting, id: &str, came: Came) {
+    s.memory(|had: &mut Shown| had.0 = Some((id.into(), came)));
+}
+
+/// The pictures the person had shown in message `id`; none are fetched here
+pub(crate) fn shown(d: &Device, id: &str) -> Came {
+    let had = d.this_sitting().and_then(|s| s.memory(|had: &mut Shown| had.0.clone())).flatten();
+    had.filter(|(of, _)| of == id).map(|(_, came)| came).unwrap_or_default()
+}
+
 pub(crate) fn of(d: &Device, id: &str) -> Result<Value, String> {
+    let sitting = d.this_sitting();
     let account = d.account_key()?;
     let index = lists::here(d, &last_list(d, &account))?.0;
     let e = entry_in(d, &index.all(), id)?;
@@ -30,7 +53,10 @@ pub(crate) fn of(d: &Device, id: &str) -> Result<Value, String> {
         return Err("Pictures are not loaded in Spam".into());
     }
     let raw = raw_of(d, &e)?;
-    let came = fetch(&Web::within(WAIT).saying("Accept", ACCEPT), &message::show(&raw).remote);
+    let came = Arc::new(fetch(&Web::within(WAIT).saying("Accept", ACCEPT), &message::show(&raw).remote));
+    if let Some(s) = sitting {
+        keep(&s, id, came.clone());
+    }
     let shown = message::show_with(&raw, &came);
     Ok(json!({ "html": shown.html, "blocked": shown.blocked, "came": came.len() }))
 }

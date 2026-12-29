@@ -1152,7 +1152,7 @@ function picturesOf(m) {
       if (!got.came) { toast("The pictures did not load"); return; }
       // the message as it is by then: it may have been drawn again meanwhile
       if (!still(mine, m.entry)) return;
-      Object.assign(mine.message, { html: got.html, blocked: got.blocked, pictures: 0 });
+      Object.assign(mine.message, { html: got.html, blocked: got.blocked, pictures: 0, picturesShown: true });
       $("mail-html").srcdoc = got.html;
       const on = mine.reader.querySelector(".mail-pictures"), left = mine.reader.querySelector(".pictures-left");
       on?.remove();
@@ -1167,7 +1167,7 @@ const notLoaded = (m) => (m.blocked ? [el("span", { className: "quiet pictures-l
 // which printer. A phone's window has no printing
 const PRINTS = !/Android/.test(navigator.userAgent);
 const paper = (e) => (PRINTS ? [{ label: "Print", icon: "print", onpick: () => print(e) }] : []);
-const print = (e) => mailDo({ do: "print", id: e.id, when: new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) }).catch(fail);
+const print = (e) => mailDo({ do: "print", id: e.id, pictures: Boolean(screen.message?.picturesShown && screen.message.entry.id === e.id), when: new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) }).catch(fail);
 
 // print it, and what is done about who sent it. On a phone it stands in the one menu there
 function about(e) {
