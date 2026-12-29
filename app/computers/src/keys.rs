@@ -262,11 +262,16 @@ impl Login<'_> {
 
     /// What `script` run there says, its first 4 KB
     pub fn said(self, script: &str) -> Result<String, No> {
+        self.said_up_to(4096, script)
+    }
+
+    /// The same, its first `most` bytes
+    pub fn said_up_to(self, most: u64, script: &str) -> Result<String, No> {
         use std::io::Read;
         let (from, into) = std::os::unix::net::UnixStream::pair().map_err(failed)?;
         let mut child = self.start(&[], Some(script), std::process::Stdio::from(std::os::fd::OwnedFd::from(into)), &mut || false)?;
         let mut said = Vec::new();
-        from.take(4096).read_to_end(&mut said).map_err(failed)?;
+        from.take(most).read_to_end(&mut said).map_err(failed)?;
         match child.wait() {
             Ok(s) if s.success() => Ok(String::from_utf8_lossy(&said).into_owned()),
             _ => Err(why(&mut child)),

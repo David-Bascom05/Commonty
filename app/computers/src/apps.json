@@ -1,0 +1,27 @@
+[
+  { "id": "postgres", "name": "PostgreSQL", "for": "Database", "licence": "PostgreSQL", "source": "https://www.postgresql.org/about/licence/",
+    "rev": 1, "series": "18", "memory": 256, "disk": 700, "port": 5432, "opens": 5432, "web": false, "user": "postgres",
+    "containers": [
+      { "name": "main", "image": "sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc", "from": ["docker.io/library/postgres"],
+        "keeps": { "data": "/var/lib/postgresql" }, "env": { "POSTGRES_PASSWORD": "@password" },
+        "up": ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"] }
+    ] },
+  { "id": "uptime-kuma", "name": "Uptime Kuma", "for": "Tells you when a site is down", "licence": "MIT", "source": "https://github.com/louislam/uptime-kuma/blob/master/LICENSE",
+    "rev": 1, "series": "2", "memory": 256, "disk": 2400, "port": 3001, "opens": 3001, "web": true,
+    "containers": [
+      { "name": "main", "image": "sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e", "from": ["ghcr.io/louislam/uptime-kuma", "docker.io/louislam/uptime-kuma"],
+        "keeps": { "data": "/app/data" }, "env": {},
+        "up": ["extra/healthcheck"] }
+    ] },
+  { "id": "paperless-ngx", "name": "Paperless-ngx", "for": "Scanned papers, searchable", "licence": "GPL-3.0", "source": "https://github.com/paperless-ngx/paperless-ngx/blob/main/LICENSE",
+    "rev": 1, "series": "3", "memory": 1024, "disk": 3600, "port": 8000, "opens": 8010, "web": true,
+    "containers": [
+      { "name": "valkey", "image": "sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d", "from": ["ghcr.io/valkey-io/valkey", "docker.io/valkey/valkey"],
+        "keeps": { "queue": "/data" }, "env": {},
+        "up": ["valkey-cli", "ping"] },
+      { "name": "main", "image": "sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517", "from": ["ghcr.io/paperless-ngx/paperless-ngx", "docker.io/paperlessngx/paperless-ngx"],
+        "keeps": { "data": "/usr/src/paperless/data", "media": "/usr/src/paperless/media", "consume": "/usr/src/paperless/consume", "export": "/usr/src/paperless/export" },
+        "env": { "PAPERLESS_REDIS": "redis://127.0.0.1:6379", "PAPERLESS_SECRET_KEY": "@key", "PAPERLESS_BIND_ADDR": "0.0.0.0" },
+        "up": ["curl", "-fsS", "-o", "/dev/null", "-L", "http://127.0.0.1:8000/"] }
+    ] }
+]

@@ -748,6 +748,18 @@ impl ComputersExt for Device {
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 Err(format!("{id}: {what} is not on this system yet"))
             }
+            // one-click apps (apps.rs)
+            what @ ("apps" | "appInstall" | "appRemove" | "appStop" | "appStart" | "appPassword") => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    let _ = what;
+                    let c = self.computer_by_id(sitting, &username, id)?;
+                    crate::apps::told(self.computer_door(id, c["name"].as_str().unwrap_or_default())?.login(), action)
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(format!("{id}: {what} is not on this system yet"))
+            }
             "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 return terminal_told(action, |f| { sitting.memory(|t: &mut crate::terminal::Terminals| f(t)); });
