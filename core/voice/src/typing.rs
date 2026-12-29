@@ -82,6 +82,18 @@ pub fn plan(text: &str, mode: Mode) -> Vec<Action> {
     out
 }
 
+/// Presses the keys one after the other. `still` is asked before each (a long text takes a while): the first no ends it there, with
+/// `stopped`.
+pub fn while_still<K, E>(keys: impl IntoIterator<Item = K>, still: &dyn Fn() -> bool, stopped: E, mut press: impl FnMut(K) -> Result<(), E>) -> Result<(), E> {
+    for k in keys {
+        if !still() {
+            return Err(stopped);
+        }
+        press(k)?;
+    }
+    Ok(())
+}
+
 /// How a layer gets the text in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strategy {
@@ -134,6 +146,21 @@ pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_in_the_middle_ends_the_typing_at_that_key() {
+        let typed = std::cell::Cell::new(0);
+        let press = |_| {
+            typed.set(typed.get() + 1);
+            Ok(())
+        };
+        assert_eq!(while_still(0..MOST, &|| typed.get() < 7, "locked", press), Err("locked"));
+        assert_eq!(typed.get(), 7, "not one key more");
+        assert_eq!(while_still(0..3, &|| false, "locked", |_| Ok(())), Err("locked"));
+        // a key the system refuses ends it with its own reason
+        assert_eq!(while_still(0..9, &|| true, "locked", |k| if k == 2 { Err("refused") } else { Ok(()) }), Err("refused"));
+        assert_eq!(while_still(0..9, &|| true, "locked", |_| Ok(())), Ok(()));
+    }
 
     fn texts(a: &[Action]) -> String {
         a.iter().map(|x| match x { Action::Text(t) => t.clone(), Action::Return => "<RET>".into() }).collect()

@@ -16,9 +16,10 @@ const KINDS = [
 // "folder:<id>"), Weak or reused and Trash only when something is in it, and Shared links only where the link page exists
 // (they come from the link service; until then no such name is on the screen). Emergency access is not a
 // view: it is reached from Passwords' settings
-export function sections({ counts = {}, folders = [], weak = 0, leaks = false, trash = 0, links = null }) {
+export function sections({ counts = {}, folders = [], shared = [], weak = 0, leaks = false, trash = 0, links = null }) {
   const out = KINDS.map((k) => ({ ...k, count: counts[k.key] ?? 0 }));
   for (const f of folders) out.push({ key: `folder:${f.id}`, label: f.name, icon: "folder", count: f.count ?? 0, group: "Folders" });
+  for (const f of shared) out.push({ key: `shared:${f.id}`, label: f.name, icon: "person", count: f.count ?? 0, group: "Shared folders" });
   if (weak > 0) out.push({ key: "weak", label: leaks ? "Need changing" : "Weak or reused", icon: "warn", count: weak });
   if (trash > 0) out.push({ key: "trash", label: "Trash", icon: "trash", count: trash });
   if (links !== null) out.push({ key: "links", label: "Shared links", icon: "upload", count: links, group: "Share" });
@@ -54,6 +55,16 @@ export function passwordCheck(checks, id, names) {
     text: [leaked ? "This password is in a known leak: choose another one." : null, weak ? "This password is easy to guess." : null, same.length ? `The same password is on ${list}.` : null].filter(Boolean).join(" ") };
 }
 
+// entries of a shared folder that are not in the list, and why
+export const unreadLine = (n) => `${n === 1 ? "1 entry in this folder is" : `${n} entries in this folder are`} left out: ${n === 1 ? "it" : "they"} could not be read just now, or not by this version of the app.`;
+
+// what goes with an entry into a shared folder, by name: whoever is in it can use each of them
+export function movesAlong(r) {
+  const l = r.login ?? {};
+  const has = [l.password ? "password" : null, l.totp ? "one-time code" : null, l.fido2Credentials?.length ? "passkey" : null, (l.passwordHistory ?? r.passwordHistory)?.length ? "older passwords" : null].filter(Boolean);
+  return has.length ? `with its ${has.join(", ").replace(/, (?=[^,]*$)/, " and ")}` : "with everything in it";
+}
+
 const WORD = { login: "login", passkey: "passkey", card: "card", note: "note", identity: "identity" };
 const ADD = { login: "Add a login", passkey: "Add a login", card: "Add a card", note: "Add a note", identity: "Add an identity" };
 
@@ -74,7 +85,7 @@ export function emptyList({ category, query = "", rows }) {
   if (category === "weak") return { line: "No passwords to change", action: null, does: null };
   if (category === "links") return { line: "No shared links yet", action: "Share a secret", does: "share" };
   if (category === "all") return { line: "Nothing here yet", action: "Add a login", does: "add" };
-  if (category?.startsWith("folder:")) return { line: "Nothing in this folder yet", action: "Add a login", does: "add" };
+  if (/^(folder|shared):/.test(category ?? "")) return { line: "Nothing in this folder yet", action: "Add a login", does: "add" };
   const noun = WORD[category] ?? "item";
   return { line: `No ${noun}s yet`.replace("identitys", "identities"), action: ADD[category] ?? "Add a login", does: "add" };
 }

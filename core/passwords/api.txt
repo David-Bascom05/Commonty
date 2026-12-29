@@ -78,6 +78,7 @@ crate::api: impl Api :: pub fn refuse(&self, id: &str)
 crate::api: impl Api :: pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String>
 crate::api: impl Api :: pub fn screen(&self, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn set_minutes(&self, m: u32)
+crate::api: impl Api :: pub fn shared_changed(&self)
 crate::api: impl Api :: pub fn sign_out(&self, id: &str)
 crate::api: impl Api :: pub fn signed_in(&self) -> Vec<(String, &'static str, String)>
 crate::api: impl Api :: pub fn synced(&self)
@@ -103,6 +104,7 @@ crate::api: pub trait Host: Send + Sync :: fn icons_on(&self) -> bool
 crate::api: pub trait Host: Send + Sync :: fn links(&self) -> Option<Arc<dyn crate::sends::Links>>
 crate::api: pub trait Host: Send + Sync :: fn member(&self) -> Option<(String, String)>
 crate::api: pub trait Host: Send + Sync :: fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>>
+crate::api: pub trait Host: Send + Sync :: fn shared_changed(&self)
 crate::api: pub trait Host: Send + Sync :: fn store(&self) -> Option<Arc<dyn Store>>
 crate::cipher: pub const ATTACHMENTS: &str
 crate::cipher: pub fn attachment_key(user: &SymKey, item: &str, attachment: &str) -> SymKey
@@ -468,13 +470,15 @@ crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub id: String
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub items: Vec<Value>
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub name: String
 crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub rung: Rung
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub unread: usize
 crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung
 crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung :: Read
 crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung :: Write
+crate::sharing: pub fn check(r: &Value) -> Result<(), String>
 crate::sharing: pub trait Shared: Send + Sync
-crate::sharing: pub trait Shared: Send + Sync :: fn delete(&self, folder: &str, item: &str) -> Result<(), String>
+crate::sharing: pub trait Shared: Send + Sync :: fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String>
 crate::sharing: pub trait Shared: Send + Sync :: fn folders(&self) -> Vec<Folder>
-crate::sharing: pub trait Shared: Send + Sync :: fn put(&self, folder: &str, record: &Value) -> Result<(), String>
+crate::sharing: pub trait Shared: Send + Sync :: fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String>
 crate::sso: #[derive(Debug, Clone)] pub struct Ask
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub app: App
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub challenge: String
@@ -600,6 +604,7 @@ crate::vault: impl Vault :: pub fn save_beside(&mut self, store: &dyn Store, id:
 crate::vault: impl Vault :: pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn save_grant(&mut self, store: &dyn Store, record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn save_send(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn seen_newest(there: &Value, last_known: Option<&str>) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn told_away(&self) -> Vec<Value>
 crate::vault: impl Vault :: pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError>
