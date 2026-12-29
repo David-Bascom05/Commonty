@@ -8,7 +8,7 @@
 use commonty_app_core::commands::{Begun, DraftFile, DraftRef, DraftText};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_device::device::Device;
-use commonty_app_device::saves::{NotSaved, Saves, Stamp};
+use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_WAITING_BYTES};
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::kept;
 use serde::de::DeserializeOwned;
@@ -281,12 +281,35 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     Ok(())
 }
 
+// of what core lets an app have waiting for the boxes, as much as only texts
+// and records may take
+const ROOM: u64 = 64 << 20;
+
+/// A message or an attached file, new under its name, kept by core's saves;
+/// with much waiting for the boxes already it goes into storage itself, as
+/// soon as that is free: it is kept however long the boxes are away, and
+/// takes no draft's or list's room
+pub(crate) fn keep_whole(d: &Device, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let s = saves(d);
+    let waits: u64 = s.waiting().iter().map(|w| w.bytes).sum();
+    if waits + bytes.len() as u64 + ROOM <= MOST_WAITING_BYTES {
+        match s.save(name, bytes, None) {
+            Err(NotSaved::TooMuchWaiting) => {}
+            done => return done.map(drop).map_err(|e| e.to_string()),
+        }
+    }
+    d.by("mail").with_client_mut(|c| {
+        c.put(name, bytes).map_err(|e| e.to_string())?;
+        c.save().map_err(|e| e.to_string())
+    })
+}
+
 /// A picked file kept, for a draft to name
 pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFile, String> {
     let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let name = message::safe_file_name(name);
     let file = DraftFile { id, mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash: blake3::hash(bytes).to_hex().to_string() };
-    saves(d).save(&stored(&file)?, bytes, None).map_err(|e| e.to_string())?;
+    keep_whole(d, &stored(&file)?, bytes)?;
     Ok(file)
 }
 
@@ -308,7 +331,7 @@ fn bring_back(d: &Device, stored: &str) -> Result<Vec<u8>, String> {
     let c = d.read_copy()?;
     let version = c.versions_of(stored).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| v.time).ok_or("it was never here")?;
     let bytes = c.read_version(&version).map_err(|e| e.to_string())?;
-    saves(d).save(stored, &bytes, None).map_err(|e| e.to_string())?;
+    keep_whole(d, stored, &bytes)?;
     Ok(bytes)
 }
 

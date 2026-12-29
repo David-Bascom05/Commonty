@@ -228,13 +228,18 @@ pub(crate) fn save(d: &Device, id: Option<&str>, rule: MailRule) -> Result<Strin
     if !does(&rule) {
         return Err("What is done with it?".into());
     }
+    let new = id.is_none();
     let id = match id {
         Some(id) => id.to_string(),
         None => hex::encode(commonty_mail::sealed::random_id().map_err(|e| format!("{e:?}"))?),
     };
     let mut full = false;
-    records::update(d, RULES, |now: Option<&Rules>| {
+    records::update_seen(d, RULES, |now: Option<&Rules>, read| {
         let mut all = now.cloned().unwrap_or_default();
+        // a rule has no time: of two texts of one, neither is known as the newer
+        if !read && !new && !all.rules.contains_key(&id) {
+            return Err(records::UNREAD.into());
+        }
         all.rules.insert(id.clone(), rule);
         full = all.rules.len() > MOST;
         Ok((!full && Some(&all) != now).then_some(all))
@@ -243,9 +248,12 @@ pub(crate) fn save(d: &Device, id: Option<&str>, rule: MailRule) -> Result<Strin
 }
 
 pub(crate) fn remove(d: &Device, id: &str) -> Result<(), String> {
-    records::update(d, RULES, |now: Option<&Rules>| {
+    records::update_seen(d, RULES, |now: Option<&Rules>, read| {
         let mut all = now.cloned().unwrap_or_default();
-        Ok(all.rules.remove(id).is_some().then_some(all))
+        match all.rules.remove(id) {
+            None if !read => Err(records::UNREAD.into()),
+            had => Ok(had.map(|_| all)),
+        }
     })
 }
 

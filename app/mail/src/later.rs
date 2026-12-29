@@ -119,9 +119,10 @@ pub(crate) fn send_at(d: &Device, id: &str, of: &str, when: Option<u64>, confirm
         return Err("no such time".into());
     }
     let now = records::now();
-    records::update(d, LATER, |old: Option<&Later>| {
+    records::update_seen(d, LATER, |old: Option<&Later>, read| {
         let mut new = old.cloned().unwrap_or_default();
-        if when.is_none() && new.sends.get(id).is_none_or(|t| t.when.is_none()) {
+        // (not read, it may go by itself for all this device knows)
+        if read && when.is_none() && new.sends.get(id).is_none_or(|t| t.when.is_none()) {
             return Ok(None);
         }
         new.sends.insert(id.into(), Timed { at: now, when, of: of.into(), confirm: confirm.clone() });
