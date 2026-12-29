@@ -944,7 +944,7 @@ impl MailExt for Device {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::Aliases(whose) => json!({ "ok": false, "aliases": whose }),
-                    Sent::Later => json!({ "ok": true, "waits": true }),
+                    Sent::Later | Sent::Full => json!({ "ok": true, "waits": true }),
                     Sent::Stopped => return Err("This was changed meanwhile: not sent".into()),
                 }
             }
@@ -1023,7 +1023,7 @@ impl MailExt for Device {
         Ok(match send::send(self, &letter, None, false)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
-            Sent::Later | Sent::Stopped => return Err("The mail service did not answer: not sent".into()),
+            Sent::Later | Sent::Full | Sent::Stopped => return Err("The mail service did not answer: not sent".into()),
             Sent::Aliases(whose) => json!({ "ok": false, "aliasOf": whose.into_values().next() }),
         })
     }
