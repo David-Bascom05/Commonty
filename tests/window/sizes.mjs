@@ -17,7 +17,7 @@ const APP = `(() => {
   const now = Math.floor(Date.now() / 1000), box = (k, more) => ({ key: k.repeat(16), lifecycle: "active", owner: "ann", seen: now - 60, ...more });
   const tours = [{ id: "files.tour", title: "Tour of Files", app: "files", steps: [{ text: "These are your files", place: "files.home" }, { text: "Search", control: "files.search" }, { text: "That is all" }] }];
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", version: "1.0", organisations: true, signIn: ["recovery"], settings: { background: true, cacheMb: 200 }, homesShort: 0, notOnBoxes: [],
+    status: () => ({ setUp: true, unlocked: true, username: "ann", version: "1.0", organisations: true, signIn: ["recovery"], developer: true, settings: { background: true, cacheMb: 200 }, homesShort: 0, notOnBoxes: [],
       apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords"], uploads: { waiting: 0, error: null },
       account: { username: "ann", admin: true, vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }] } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [], my_boxes: () => [{ id: "1", name: "Living room", up: true }], storage_usage: () => ({ used: 4e9, limit: 189e9 }),
@@ -58,7 +58,7 @@ const APP = `(() => {
 })();`;
 
 const STOPS = [["files", { folder: "" }], ["photos", {}], ["photoImport", {}], ["photoSettings", {}], ["movies", { tab: "all" }],
-  ["settings", { tab: "hardware" }], ["settings", { tab: "account" }], ["settings", { tab: "apps" }], ["home", {}]];
+  ...["hardware", "account", "apps", "admin", "storage", "monty", "device", "network", "keys", "orgs", "developer"].map((tab) => ["settings", { tab }]), ["home", {}]];
 
 const [web, chromium, only] = process.argv.slice(2);
 const site = await serve(web), b = await browser(chromium);

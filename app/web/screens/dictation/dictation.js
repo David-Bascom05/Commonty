@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status } from "../../app.js";
 import { mineOn } from "../../apps.js";
+import { learning } from "./learn.js";
 import { rewritePage } from "./rewrite.js";
 
 const ask = (action) => invoke("dictation", { action });
@@ -261,26 +262,6 @@ function modelsCard() {
 
 // the dictations being put right, each by its id: a list loaded again keeps their rows, with what is typed there
 const righting = new Map();
-
-// Always write this for that? Asked once a dictation was put right (core/voice/src/learn.rs says what is worth it); only a yes teaches
-function learning(id, p, gone) {
-  const line = el("div", { className: "dic-tools dic-learn" });
-  const said = (text, ...buttons) => line.replaceChildren(el("span", { className: "dic-meta", role: "status", text }), ...buttons);
-  const button = (label, variant, action, then) => {
-    const b = el("c-button", { label, size: "small", variant, onclick: async () => {
-      b.disabled = true;
-      try { await ask(action); then(); } catch (e) { fail(e); b.disabled = false; }
-    } });
-    return b;
-  };
-  const done = () => { line.remove(); gone(); };
-  const pair = { heard: p.heard, written: p.written };
-  said(`Always write “${p.written}” for “${p.heard}”?${p.everyday ? " It will change every time you say it" : ""}`,
-    button("Always", "secondary", { do: "learn", id, ...pair }, () => said(`“${p.written}” is learnt`,
-      button("Undo", "quiet", { do: "unlearn", heard: p.heard }, done), el("c-button", { label: "Done", size: "small", variant: "quiet", onclick: done }))),
-    button("No", "quiet", { do: "dontLearn", ...pair }, done));
-  return line;
-}
 
 function historyRow(r) {
   const say = el("span", { className: "dic-say", text: r.text });

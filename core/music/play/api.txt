@@ -144,12 +144,13 @@ crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: 
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub jump: bool
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub ms: u64
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub at_ms: u64
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub length_ms: Option<u64>
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub secs: u32
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub to_ms: u64
-crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listened :: pub track: TrackRef
+crate::player: #[derive(Clone, Debug)] pub struct Listened
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub at_ms: u64
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub length_ms: Option<u64>
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub of: Of
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub secs: u32
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub to_ms: u64
+crate::player: #[derive(Clone, Debug)] pub struct Listened :: pub track: TrackRef
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
@@ -181,6 +182,7 @@ crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
 crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
 crate::player: impl Player :: pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn known(&self) -> Vec<(TrackRef, Of)>
 crate::player: impl Player :: pub fn listened(&self) -> Vec<Listened>
 crate::player: impl Player :: pub fn lock(&self)
 crate::player: impl Player :: pub fn lock_on(&self, library: &dyn Library) -> Result<(), Refused>
@@ -247,6 +249,7 @@ crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub queue: Vec<TrackRef>
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub repeat: Repeat
 crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub shuffle: bool
+crate::queue: #[derive(Clone, Default)] pub struct Of(pub Option<Arc<dyn std::any::Any + Send + Sync>>)
 crate::queue: impl Item
 crate::queue: impl LockedQueue
 crate::queue: impl LockedQueue :: pub fn build(library: &dyn Library, refs: &[TrackRef]) -> Result<LockedQueue, Error>
@@ -254,6 +257,9 @@ crate::queue: impl LockedQueue :: pub fn index_of(&self, r: &TrackRef) -> Option
 crate::queue: impl LockedQueue :: pub fn is_empty(&self) -> bool
 crate::queue: impl LockedQueue :: pub fn len(&self) -> usize
 crate::queue: impl LockedQueue :: pub fn refs(&self) -> Vec<TrackRef>
+crate::queue: impl Of
+crate::queue: impl Of :: pub fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>>
+crate::queue: impl std::fmt::Debug for Of
 crate::queue: pub struct Item
 crate::queue: pub struct Item :: pub original: Arc<dyn FileHandle>
 crate::queue: pub struct Item :: pub small: Option<Arc<dyn FileHandle>>
@@ -261,6 +267,7 @@ crate::queue: pub struct Item :: pub track: Track
 crate::queue: pub struct Item :: pub track_ref: TrackRef
 crate::queue: pub struct LockedQueue
 crate::queue: pub trait FileHandle: Send + Sync
+crate::queue: pub trait FileHandle: Send + Sync :: fn of(&self) -> Of
 crate::queue: pub trait FileHandle: Send + Sync :: fn open(&self) -> io::Result<Arc<dyn RangeSource>>
 crate::queue: pub trait FileHandle: Send + Sync :: fn plays_on(&self) -> bool
 crate::queue: pub trait Library

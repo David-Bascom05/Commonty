@@ -1173,7 +1173,7 @@ fn code(message: &str) -> &'static str {
     let has = |all: &[&str]| all.iter().any(|w| message.contains(w));
     if has(&["is locked", "stayed locked", "Unlock Commonty"]) {
         "locked"
-    } else if has(&["you said no", "may not use", "may only read", "authorization ended", "off for programs", "off in the Commonty app"]) {
+    } else if has(&["you said no", "nobody answered", "may not use", "may only read", "authorization ended", "off for programs", "off in the Commonty app"]) {
         "denied"
     } else if has(&["no such", "is gone"]) {
         "not_found"
@@ -1344,6 +1344,7 @@ mod tests {
         for (words, want) in [
             (commonty_agent::server::LOCKED, "locked"),
             ("not done: you said no in the Commonty app", "denied"),
+            (commonty_agent::server::UNANSWERED, "denied"),
             ("no such pull request", "not_found"),
             ("protected branch hook declined", "refused"),
             ("anything else", "failed"),

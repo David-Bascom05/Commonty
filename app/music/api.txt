@@ -151,7 +151,6 @@ crate::music_podcast: impl<T> Default for Lately<T>
 crate::music_remote: impl Drop for Feeding
 crate::music_remote: impl Drop for OnItsWay
 crate::music_remote: impl Feeding
-crate::music_remote: impl Net
 crate::music_remote: impl RangeSource for Reading
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Reading
