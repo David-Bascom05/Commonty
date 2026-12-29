@@ -259,7 +259,9 @@ crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
 crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
 crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
 crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
+crate::fit: pub fn more(r: &Value, page: &Site) -> Result<Value, String>
 crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
+crate::fit: pub fn own_field(r: &Value, page: &Site, at: usize) -> Result<Value, String>
 crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)

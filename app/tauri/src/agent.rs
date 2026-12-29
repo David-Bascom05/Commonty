@@ -531,6 +531,11 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
             // the site the app itself named for it, and nothing is put on a page
             json!({ "do": what.0, "origin": origin, "id": id, "near": true })
         }
+        Request::PasswordsMore { origin, id } => json!({ "do": "more", "origin": origin, "id": id }),
+        Request::PasswordsCopyField { origin, id, at } => {
+            copied = Some(("", "value"));
+            json!({ "do": "field", "origin": origin, "id": id, "at": at })
+        }
         Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
         Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
         Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),

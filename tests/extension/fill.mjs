@@ -766,6 +766,20 @@ test("copied from the popup", async () => {
   if (shots) await pop.screenshot({ path: join(shots, "copy.png") });
   assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
   assert.equal(await pop.locator(".login", { hasText: "family" }).locator(".parts button").count(), 2, "no code where there is none");
+  // its note and own fields after a press, as text; a hidden one by its name alone, copied by the app
+  assert.ok(!(await pop.content()).includes("L-2041"), "nothing of them before the press");
+  await pop.locator(".login", { hasText: "Library, Ana" }).locator(".parts button", { hasText: "Notes and fields" }).click();
+  const own = pop.locator(".own");
+  await own.waitFor();
+  assert.deepEqual(await own.locator(".said").allTextContents(), ["L-2041", "Hidden", "Card at the desk\n<b>second floor</b>"]);
+  assert.deepEqual(await own.locator(".sub").allTextContents(), ["Member", "Desk PIN"], "no empty field");
+  if (shots) await pop.screenshot({ path: join(shots, "more.png") });
+  seen = [];
+  await own.locator("button", { hasText: "Copy" }).nth(1).click();
+  await until(async () => (await pop.locator("#told").textContent()) === "Field copied", "the field copied");
+  assert.deepEqual(seen.filter((l) => l.startsWith("copied ")), ["copied made-up-desk"]);
+  assert.ok(!(await pop.content()).includes("made-up"), "no hidden field in the popup's page");
+  assert.equal(await pop.locator(".login", { hasText: "family" }).locator("button", { hasText: "Notes" }).count(), 0, "not offered where there are none");
   // one of another site, by its own; nothing is filled or opened
   await pop.fill("#find", "bank"); await pop.locator(".row", { hasText: "Bank" }).waitFor();
   const tabs = ctx.pages().length;
