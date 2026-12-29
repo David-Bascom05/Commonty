@@ -1140,7 +1140,8 @@ fn pick_picture(_: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
     // the first of them: a page takes one picture at a time
     let picked = commonty_app_device::android::pick_files()?;
     let one = &picked[..picked.len().min(1)];
-    let read = commonty_shared_take::picked::read_whole(one, commonty_shared_pdf::MOST_PICTURE as u64, "This picture is larger than 50 MB.")?;
+    const MOST: u64 = commonty_shared_pdf::MOST_PICTURE as u64;
+    let read = commonty_shared_take::picked::read_whole(one, MOST, "This picture is larger than 50 MB.")?;
     Ok(read.into_iter().next().map(|(_, bytes)| bytes))
 }
 
