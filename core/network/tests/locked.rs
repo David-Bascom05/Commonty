@@ -148,6 +148,11 @@ async fn a_locked_device_is_on_its_networks_until_it_is_removed() {
     assert!(arrives(&t.router, &p, &mut db, 10).await);
     assert!(t.shown.lock().unwrap().first().is_some_and(|s| commonty_network::netkey::is_token(s)));
 
+    // the box tells it what is new: before that, one removed is only refused
+    // (`one_removed_before_it_could_be_told_reaches_nothing`)
+    one.keeper.take(&[w.placement(&w.alice.id(), "web", BOX1, now() + 3600)], now());
+    until("told of what is new", || t.router.networks().iter().any(|n| n.nodes.iter().any(|x| x.name == "web"))).await;
+
     // removed on another device: the box hears, the service hears from it
     w.alice.keep_only(&["laptop"]);
     let chain = kept::chain_record(&w.alice.chain);
@@ -160,6 +165,28 @@ async fn a_locked_device_is_on_its_networks_until_it_is_removed() {
     // and it is not back after a restart: that was on the disk before
     let again = Keeper::open_whole(w.signers.clone(), file, now()).unwrap();
     assert_eq!(stands(&again, &mine(), &nk(&key(NET)), now()), Err(Ended::Removed));
+}
+
+// Removed while it was off or away: no box takes its key any more, so none
+// can tell it, and it goes on for nothing until its key runs out
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_removed_before_it_could_be_told_reaches_nothing() {
+    let mut w = tokio::task::spawn_blocking(World::new).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("records.json");
+    let switch = Switch::new();
+    given(&w, &file);
+    let one = a_box(&switch, &w, BOX1, &with_key(&w));
+    w.alice.keep_only(&["laptop"]);
+    assert!(one.keeper.take(&[kept::chain_record(&w.alice.chain)], now()).1.is_empty());
+    until("the box refuses it", || one.router.knows(&nk(&key(NET))).is_none()).await;
+    let member = one.router.networks().into_iter().find(|n| n.kind == Kind::Member && n.label == "alice").unwrap();
+    let mut db = one.router.attach(&member.id, "db.alice").unwrap();
+    let t = start(&switch, &w, &file, &[BOX1]).unwrap();
+    until("on her network, as it thinks", || !t.router.networks().is_empty()).await;
+    let p = make_udp(addr(&t.router, "tablet"), 4000, addr(&t.router, "db"), 5432, b"hi").unwrap();
+    assert!(!arrives(&t.router, &p, &mut db, 4).await);
+    assert!(!one.router.connected(&nk(&key(NET))));
 }
 
 // Another device of hers is removed while this one is locked. One box says
