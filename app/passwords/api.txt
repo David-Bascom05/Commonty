@@ -1,33 +1,68 @@
 # commonty-app-passwords: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Service for Passwords
 crate: pub fn register()
+crate: pub mod checks
+crate: pub mod folders
 crate: pub mod icons
 crate: pub mod passwords
 crate: pub mod prelude
+crate: pub use commonty_passwords::import
+crate::checks: pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String>
+crate::checks: pub fn of(items: &Value) -> Value
+crate::folders: impl Folders
+crate::folders: impl OfSitting for Mem
+crate::folders: impl Shared for Folders
+crate::folders: pub fn ask(d: &Device, action: &Value) -> Option<Result<Value, String>>
+crate::folders: pub fn drop_all(dir: &Path)
+crate::folders: pub fn forget(d: &Device)
+crate::folders: pub fn is_one(ns: &Namespace) -> bool
+crate::folders: pub fn kept(d: &Device) -> Vec<Kept>
+crate::folders: pub fn places(d: &Device) -> Result<Value, String>
+crate::folders: pub fn refresh(d: &Device) -> Result<bool, String>
+crate::folders: pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String>
+crate::folders: pub struct Folders(pub Arc<dyn Shell>)
 crate::icons: impl Fetch for Web
 crate::icons: impl Resolver for PublicOnly
+crate::icons: pub fn leaks_with(prefix: &str) -> Result<String, String>
 crate::icons: pub struct Web
+crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened
+crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: AsItWas
+crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: Asks { sealed: Sealed, earlier: bool }
+crate::passwords: #[derive(Debug, Clone, Copy)] pub enum Opened :: Renewed(Sealed)
+crate::passwords: #[derive(Debug, Clone, Copy)] pub struct Sealed
+crate::passwords: #[derive(Debug, Clone, Copy)] pub struct Sealed :: pub made: bool
+crate::passwords: #[derive(Debug, Clone, Copy)] pub struct Sealed :: pub unfinished: Option<usize>
+crate::passwords: #[derive(Debug, Clone, Copy, Default)] pub struct Said<'a>
+crate::passwords: #[derive(Debug, Clone, Copy, Default)] pub struct Said<'a> :: pub earlier: Option<&'a str>
+crate::passwords: #[derive(Debug, Clone, Copy, Default)] pub struct Said<'a> :: pub pin: Option<&'a str>
+crate::passwords: #[derive(Debug, Clone, Copy, Default)] pub struct Said<'a> :: pub without: bool
+crate::passwords: #[derive(PartialEq)] pub enum Own
+crate::passwords: #[derive(PartialEq)] pub enum Own :: Gone
+crate::passwords: #[derive(PartialEq)] pub enum Own :: Keys(Vec<u8>)
+crate::passwords: #[derive(PartialEq)] pub enum Own :: None
+crate::passwords: #[derive(PartialEq)] pub enum Own :: Shut
 crate::passwords: impl DeviceStore
 crate::passwords: impl Host for PwHost
 crate::passwords: impl OfSitting for Unnamed
 crate::passwords: impl PasswordsExt for Device
 crate::passwords: impl PwHost
+crate::passwords: impl Sealed
 crate::passwords: impl Store for DeviceStore
 crate::passwords: pub const FOLDER: &str
-crate::passwords: pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>
+crate::passwords: pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, dir: &Path, device_key: &str, pin: Option<&str>) -> Result<Own, String>
 crate::passwords: pub fn fingerprint_first(on: bool, reader: Option<&dyn Biometric>, reason: &str) -> Result<(), String>
 crate::passwords: pub fn set_biometric(b: Arc<dyn Biometric>)
 crate::passwords: pub fn start(device: &Device, shell: Arc<dyn Shell>)
-crate::passwords: pub struct DeviceStore(Arc<dyn Shell>)
+crate::passwords: pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>)
 crate::passwords: pub struct PwHost(pub Arc<dyn Shell>)
 crate::passwords: pub trait Biometric: Send + Sync
 crate::passwords: pub trait Biometric: Send + Sync :: fn available(&self) -> bool
 crate::passwords: pub trait Biometric: Send + Sync :: fn verify(&self, reason: &str) -> Result<(), String>
 crate::passwords: pub trait PasswordsExt
 crate::passwords: pub trait PasswordsExt :: fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String>
-crate::passwords: pub trait PasswordsExt :: fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String>
+crate::passwords: pub trait PasswordsExt :: fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String>
 crate::passwords: pub trait PasswordsExt :: fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>
-crate::passwords: pub trait PasswordsExt :: fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String>
+crate::passwords: pub trait PasswordsExt :: fn passwords_unlock(&self, said: &Said) -> Result<Opened, String>
 crate::passwords: pub trait Shell: Send + Sync
 crate::passwords: pub trait Shell: Send + Sync :: fn device(&self, f: &mut dyn FnMut(&Device))
 crate::passwords: pub trait Shell: Send + Sync :: fn show(&self)

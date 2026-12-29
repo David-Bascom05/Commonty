@@ -1073,7 +1073,10 @@ Threats, and the test for each:
 
 - `uses: owner/repo@ref` looks for a Commonty repository first. Anyone
   publishes an action as a repository; a private one is used only by those
-  who can read it, and runs only where its repository's jobs may.
+  who can read it, and runs only where its repository's jobs may. Not built
+  yet: a job's machine cannot fetch another private repository, so a job that
+  uses one's action, itself or through an action of its own repository, is
+  not sent and fails saying so (`out_of_reach` in `app/git/src/ci.rs`).
 - Our own core actions (`commonty/checkout` and the rest) are on Commonty.
 - GitHub's actions are the fallback: on first use one is copied into
   Commonty and pinned to the exact commit, and later updates are shown,
@@ -1268,7 +1271,8 @@ proof for nobody: not the queue, the release gate, or a later run. What lands
 needs a green run titled `app queue/base <main>`.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>`. It is no complete run, so the release gate does not take it for one;
+<name>`. The Android emulators' checks (`android-vm`, `android-tv-vm`) run only
+this way, until they have passed on a hosted runner. It is no complete run, so the release gate does not take it for one;
 its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box

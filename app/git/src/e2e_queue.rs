@@ -578,3 +578,42 @@ fn issues_and_pull_requests_stay_with_their_repository() {
     ask(&w, json!({ "do": "visibility", "repo": "meadow", "public": false }));
     assert_eq!(titles("meadow"), ["Which apples", "Which beans", "beans"]);
 }
+
+// a box cannot fetch another private repository of the account, so a job that
+// uses its action is told so at once
+#[test]
+fn a_job_with_another_private_repositorys_action_is_told_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    ask(&w, json!({ "do": "create", "repo": "kit", "public": false }));
+    w.push_file("garden", "main", "tools/setup/action.yml", "runs: {using: composite, steps: [{uses: ./tools/deep}]}\n").unwrap();
+    w.push_file("garden", "main", "tools/deep/action.yaml", "runs: {using: composite, steps: [{uses: David/Kit/sub@v1}]}\n").unwrap();
+    let text = "on: push\njobs:\n  plain:\n    runs-on: nixos\n    steps: [{run: make}]\n  through:\n    runs-on: nixos\n    steps: [{uses: ./tools/setup}]\n";
+    w.push_file("garden", "main", WORKFLOW, text).unwrap();
+    let tip = main_tip(&w);
+    let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    local.names_key = Some(w.names_key());
+    commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", &tip, true).unwrap();
+    let why = |job: &str, change: &dyn Fn(&mut commonty_git::dispatch::JobSpec)| {
+        let mut c = Client::open(&w.storage()).unwrap();
+        local.mirror(&mut c, "garden").unwrap();
+        let queue = commonty_git::dispatch::Queue::at(&tmp.path().join("git"));
+        let mut spec = queue.list().into_iter().find(|s| s.commit == tip && s.job_name == job).unwrap();
+        change(&mut spec);
+        crate::ci::out_of_reach(&mut c, &local, &local.bare("garden"), &spec).unwrap()
+    };
+    assert_eq!(why("plain", &|_| {}), None);
+    let told = why("through", &|_| {}).unwrap();
+    assert!(told.contains("David/Kit is private"), "{told}");
+    // the same name copied from GitHub is public there already
+    let copied = why("through", &|spec| {
+        use commonty_ci_workflow::actions::{Lock, Pin, Source};
+        let pin = Pin { owner: "David".into(), repo: "Kit".into(), reference: "v1".into(), source: Source::GitHub { copy: "david/github--david--kit".into() }, commit: "a".repeat(40), replaces: None };
+        spec.actions = Some(Lock::empty([1; 32], "garden").with(false, pin).unwrap());
+    });
+    assert_eq!(copied, None);
+    // one that is public is fetched as anybody's
+    ask(&w, json!({ "do": "visibility", "repo": "kit", "public": true }));
+    assert_eq!(why("through", &|_| {}), None);
+}

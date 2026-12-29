@@ -279,7 +279,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 #[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
-    "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
+    // from Settings' list, whichever app the steps before left open
+    "__w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400); }, 400)",
     "=document.querySelectorAll('.org-tab c-row').length >= 4 && [...document.querySelectorAll('.org-tab > section')].every((x) => x.getBoundingClientRect().width <= 390)",
 )];
 

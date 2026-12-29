@@ -367,7 +367,8 @@ impl Ci<'_> {
                 Some((image, a, offer))
             }) else { continue };
             let spec = commonty_git::dispatch::JobSpec { image: Some(image.name.clone()), ..spec };
-            let sent = (|| -> Result<(), String> {
+            // why it cannot go at all, if it cannot
+            let sent = (|| -> Result<Option<String>, String> {
                 let _use = commonty_git::mirrors::using();
                 let fork = spec.pull.filter(|_| spec.fork);
                 let bare = match fork {
@@ -382,6 +383,9 @@ impl Ci<'_> {
                         local.bare(&spec.repo)
                     }
                 };
+                if let Some(why) = self.git_beside(|c| out_of_reach(c, local, &bare, &spec))? {
+                    return Ok(Some(why));
+                }
                 let mut input = public_input(&spec).ok_or("no runner image")?;
                 if spec.once.is_some() {
                     input.job = spec.job.clone();
@@ -406,10 +410,16 @@ impl Ci<'_> {
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
                     takes: Some((size_on(image, &spec.runs_on, offer), image.box_licence)),
                     sealed,
-                })
+                })?;
+                Ok(None)
             })();
             match sent {
-                Ok(()) => {
+                Ok(Some(why)) => {
+                    self.unrun_run(&spec, "failure", &why)?;
+                    queue.take(&spec.job)?;
+                    self.report_run(&spec, false, BTreeMap::new())?;
+                }
+                Ok(None) => {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
                 }
@@ -903,6 +913,52 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
         return Err(String::from_utf8_lossy(&o.stderr).into_owned());
     }
     Ok(o.stdout)
+}
+
+/// Why the job cannot run, when it uses an action from a private repository of
+/// this account, which its box cannot fetch. `bare` holds the job's commit
+pub(crate) fn out_of_reach(c: &mut dyn commonty_git::storage::Storage, local: &commonty_git::app::Local, bare: &std::path::Path, spec: &commonty_git::dispatch::JobSpec) -> Result<Option<String>, String> {
+    use commonty_ci_workflow::actions::{key, parse, used, Source, Uses};
+    let workflow = git_in(bare, &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
+    // links followed, as the engine follows them
+    let mut read = |path: &str| file_at(bare, &spec.commit, path);
+    let mine: Vec<_> = used(&workflow, &spec.job_name, &mut read)?.into_iter().filter(|(owner, ..)| owner.eq_ignore_ascii_case(&local.username)).collect();
+    if mine.is_empty() {
+        return Ok(None);
+    }
+    let held = commonty_git::repo::list(c);
+    let pins = spec.actions.as_ref().map(|l| &l.pins);
+    Ok(mine.into_iter().find_map(|(owner, repo, uses)| {
+        let pinned = match parse(&uses) {
+            Ok(Uses::Remote { reference, .. }) => pins.and_then(|p| p.get(&key(false, &owner, &repo, &reference))),
+            _ => None,
+        };
+        // copied from GitHub: its public name there, whatever has it here
+        if pinned.is_some_and(|p| matches!(p.source, Source::GitHub { .. })) {
+            return None;
+        }
+        match held.iter().find(|m| m.repo.eq_ignore_ascii_case(&repo)) {
+            Some(m) if m.public => None,
+            Some(_) => Some(format!("{owner}/{repo} is private, and a job cannot use an action from another private repository yet. Put the action's files in this repository and write `uses: ./` and their folder.")),
+            None => pinned.map(|_| format!("{owner}/{repo}, whose action this job uses, is not there any more.")),
+        }
+    }))
+}
+
+/// A file of a commit, a link in the way followed inside the repository
+fn file_at(bare: &std::path::Path, commit: &str, path: &str) -> Option<Vec<u8>> {
+    use std::io::Write;
+    if path.contains('\n') {
+        return None;
+    }
+    let mut child = commonty_git::gitcli::Git::at(bare).cmd().args(["cat-file", "--batch", "--follow-symlinks"])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    child.stdin.take()?.write_all(format!("{commit}:{path}\n").as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?.stdout;
+    let end = out.iter().position(|b| *b == b'\n')?;
+    let mut head = std::str::from_utf8(&out[..end]).ok()?.split(' ');
+    let (Some(_), Some("blob"), Some(size)) = (head.next(), head.next(), head.next()) else { return None };
+    out.get(end + 1..end + 1 + size.parse::<usize>().ok()?).map(<[u8]>::to_vec)
 }
 
 fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Input> {

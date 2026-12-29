@@ -50,8 +50,6 @@ pub enum Action {
     Readers { names: Vec<String>, space: String },
     /// who has what stands in a shared space, and what they may do
     Who { items: Vec<crate::given::Item>, space: String },
-    /// what one gave to it, gone from there
-    TakeBack { files: Vec<crate::given::Given>, space: String },
     /// a copy given to a shared space
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
@@ -78,6 +76,31 @@ pub enum Action {
     /// the files that say every word of `query`, each with the line found
     /// (commonty-app-files, search.rs)
     Search { query: String },
+    /// an Excel file of the person's own, changed (commonty-app-files, sheets.rs)
+    Sheet { ask: Sheet },
+}
+
+/// What a spreadsheet open is asked. Only `Open` names a file: a save goes to
+/// the one that was opened. `sheet` is a name of the file's; `order` how the
+/// region writes a day ("mdy", "dmy", "ymd"), `now` this moment here, in days
+/// from 1900 as Excel counts them; `area` is top, left, bottom and right
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Sheet {
+    /// `sum`: of the bytes the page shows, which must be the ones changed
+    Open { name: String, sum: u32 },
+    /// what stands in a cell as it is typed
+    Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 },
+    Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 },
+    /// cells held, to be put elsewhere in the same file with their formulas
+    Copy { session: u64, sheet: String, area: [u32; 4], cut: bool },
+    Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
+    /// the first row of an area into its others, or its first column
+    Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    Undo { session: u64 },
+    Redo { session: u64 },
+    Save { session: u64 },
+    Close { session: u64 },
 }
 
 impl Action {
@@ -106,9 +129,8 @@ fn version_of(s: &str) -> Option<VersionId> {
 
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
-/// file under the very name it is shown by, and a deletion. Off until a file
-/// changed and moved is still there while its new contents are on their way
-pub(crate) const ARRANGES: bool = false;
+/// file under the very name it is shown by, and a deletion.
+pub(crate) const ARRANGES: bool = true;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -509,7 +531,6 @@ impl Device {
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),
             Action::Who { items, space } => return self.space_who(items, space),
-            Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Name { space, names } => return self.space_rename(space, names),
             Action::Bin { space, items } => return self.space_bin(space, items),
@@ -530,7 +551,7 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [], "renames": self.space_writes(), "bins": self.space_writes() })),
                 Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
@@ -824,8 +845,8 @@ mod tests {
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // as the app starts, for now
-        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
+        // the app starts with it on
+        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);

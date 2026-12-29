@@ -71,11 +71,14 @@ MAY = {
     },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "own_files"},
-    "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
     "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/on_tv.rs": {
+        "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
+        "a copy of a picture the TV's list no longer names": "keep_only",
+    },
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
@@ -90,6 +93,7 @@ MAY = {
         "the account removed this device: made again from the boxes": "space_lists_forget",
     },
     "app/device/src/signin.rs": {CARRIES: "delete"},
+    "app/device/src/tvs.rs": {"the record of a TV that the users service has as removed, which it said just now": "forget_tv"},
     "app/device/src/uploads_list.rs": {"nothing is left to upload in it; one that did not open was set aside": "write"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
@@ -116,6 +120,8 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    # Passwords turned off, or this device removed: its copy of the shared folders
+    "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {
         CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
@@ -126,6 +132,9 @@ MAY = {
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
     "app/tauri/src/monty.rs": {ASKED: "memory"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
+    "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
+    "app/translate/src/models.rs": {OWN: "one take"},
+    "app/translate/src/selftest.rs": {OWN: "run"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
     "core/accounts/keys/src/content_recovery.rs": {
@@ -255,7 +264,7 @@ MAY = {
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
     "core/passwords/src/api.rs": {
-        ASKED: "api screen",
+        ASKED: "api screen shared_screen",
         OWN: "upload",
         "thirty days in Trash by a time another computer confirmed": "empty_trash",
     },
@@ -264,10 +273,11 @@ MAY = {
         "a draft thirty days old, or cut short; one that cannot be read stays": "read_all",
     },
     "core/passwords/src/icons.rs": {OWN: "clear"},
-    "core/passwords/src/recent.rs": {ASKED: "drop_all"},
+    "core/passwords/src/recent.rs": {ASKED: "drop_all remove"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send",
+        # a person made one entry of the two versions; what it was made from stays in storage's history
+        ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
@@ -318,7 +328,13 @@ MAY = {
     },
     "core/storage/net/src/service.rs": {SPENT: "search"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
+    "core/storage/net/src/tv_give.rs": {
+        "a TV's pass from before the one the users Worker has ordered, which this box holds": "older_passes_go",
+        "a copy sealed for one TV: the list before named it and the new one, on this box, does not": "tidy",
+        "a copy sealed for one TV, which the Worker has as removed": "clear_shelf",
+    },
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
+    "core/storage/store/src/adding/tv.rs": {SPENT: "withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},
     "core/storage/store/src/backup.rs": {
@@ -391,6 +407,7 @@ MAY = {
     "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
+    "core/voice/src/models.rs": {ASKED: "choose"},
 }
 
 # On its way in open pull requests, which so need not touch this file: a line

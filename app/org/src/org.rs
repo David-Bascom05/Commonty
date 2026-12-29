@@ -17,7 +17,8 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
@@ -133,6 +134,7 @@ fn service_label(s: Service) -> &'static str {
         Service::Git => "Git",
         Service::Photos => "Photos",
         Service::Movies => "Movies",
+        PASSWORDS => "Passwords",
         Service::Later(_) => "An app this version does not know",
     }
 }
@@ -144,6 +146,7 @@ fn thing_word(s: Service) -> &'static str {
         Service::Git => "Repository",
         Service::Photos => "Album",
         Service::Movies => "Library",
+        PASSWORDS => "Folder",
         Service::Later(_) => "Item",
     }
 }
@@ -162,7 +165,7 @@ fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
 fn shown(at: &Where) -> bool {
     match at {
         Where::Everything => true,
-        Where::Service(s) | Where::Thing(s, _) => !matches!(s, Service::Later(_)),
+        Where::Service(s) | Where::Thing(s, _) => *s == PASSWORDS || !matches!(s, Service::Later(_)),
     }
 }
 
@@ -588,12 +591,12 @@ pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String> {
     }
 }
 
-// an organisation the Worker now lists only under another record
-fn other_record(pinned: &Key, name: &str) -> Value {
+// an organisation listed for this account whose record is not shown, and why
+fn not_shown(record: &Key, name: &str, why: &str) -> Value {
     json!({
-        "id": hex::encode(pinned), "name": name, "kind": "work", "title": name, "role": null,
+        "id": hex::encode(record), "name": name, "kind": "work", "title": name, "role": null,
         "grantsOnly": true, "sections": [], "manage": false,
-        "error": "The users service shows another record than before",
+        "error": why,
     })
 }
 
@@ -622,9 +625,68 @@ pub trait OrgExt {
     fn save_org_pins(&self, pins: &Pins) -> Result<(), String>;
     fn load_access_seen(&self, users: &Users) -> Result<(), String>;
     fn save_access_seen(&self, users: &Users) -> Result<(), String>;
+    /// The checked record a shared space is of, this account, and whose it is
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
+    /// Who sees one shared thing, with what they may do, and who may be added:
+    /// an album's people, a password folder's
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String>;
+    /// Somebody given one shared thing, to read it or to write in it, or
+    /// (None) taken off it again: asks for the PIN. The people as they are then
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String>;
 }
 
 impl OrgExt for Device {
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let record = ns.parsed().map_err(|e| e.message())?.0;
+        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
+        Ok((chain.access, account, chain.create.whose))
+    }
+
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String> {
+        let (a, me, _) = self.thing_access(ns)?;
+        let (_, service, thing) = ns.parsed().map_err(|e| e.message())?;
+        let at = Where::Thing(service, thing);
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]));
+        let mut people: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
+        for g in &a.grants {
+            if let AWho::Person(p) = g.who { if !people.contains(&p) { people.push(p); } }
+        }
+        let manage = allows(&a, &me, &at, Rung::Manage);
+        let mut members = Vec::new();
+        let mut others = Vec::new();
+        for k in people {
+            let l = rung_level(&a, &k, &at);
+            let invited = a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == k) && g.at == at);
+            if l >= level(Rung::Read) {
+                members.push(json!({ "key": hex::encode(k), "username": name_of(&k), "me": k == me,
+                    "rung": if l >= level(Rung::Write) { "write" } else { "read" },
+                    "invited": invited, "canRemove": manage && invited && k != me }));
+            } else if manage {
+                others.push(json!({ "key": hex::encode(k), "username": name_of(&k) }));
+            }
+        }
+        Ok(json!({ "members": members, "others": others, "canManage": manage }))
+    }
+
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String> {
+        hex_key(person)?;
+        let (id, at, who) = (ns.record.clone(), commonty_app_core::org::At::Thing(ns.service.clone(), ns.thing.clone()), commonty_app_core::org::Who::Person(person.into()));
+        let made = self.org(&match rung {
+            Some(r) => Org::Grant { id, who, rung: if r == "write" { "write" } else { "read" }.into(), at, pin },
+            None => Org::Ungrant { id, who, at, pin },
+        })?;
+        // the grant is made: what cannot be read back is not its failure
+        let mut v = self.thing_people(ns).unwrap_or_else(|e| json!({ "unkept": e }));
+        if let Some(e) = made["syncError"].as_str() {
+            v["unkept"] = json!(e);
+        }
+        Ok(v)
+    }
+
     /// Settings, an organisation: listing, reading, founding and every
     /// change. The action was checked at the window's edge (core's org.rs)
     fn org(&self, action: &Org) -> Result<Value, String> {
@@ -699,7 +761,7 @@ impl OrgExt for Device {
                 for l in &listed {
                     if let Some(r) = pins.get(&l.whose) {
                         if *r != l.record && !wanted.iter().any(|(_, w)| *w == l.whose) && !refused.iter().any(|x| x["id"] == hex::encode(r)) {
-                            refused.push(other_record(r, &named(&l.whose)));
+                            refused.push(not_shown(r, &named(&l.whose), "The users service shows another record than before"));
                         }
                     }
                 }
@@ -723,7 +785,8 @@ impl OrgExt for Device {
                     .iter()
                     .zip(read)
                     .filter_map(|((id, whose), r)| {
-                        let r = r?;
+                        // said, not passed over: what is kept of it here stays
+                        let Some(r) = r else { return Some(not_shown(id, &named(whose), "Its record could not be read just now")) };
                         let shown = r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed;
                         if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
                             return None;
