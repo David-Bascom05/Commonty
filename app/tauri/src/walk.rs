@@ -5652,13 +5652,14 @@ pub fn run(app: tauri::AppHandle) {
             eprintln!("walk: no main window");
             crate::testexit::end(1);
         };
-        // what goes wrong in the page is kept for the report
+        // what goes wrong in the page is kept for the report (not the browser's own
+        // word that sizes settle in the next frame)
         // WALK_RTT_MS: the link to wherever the film is converted takes this long to answer
         // (a home network about 5 ms, a relay about 120): PlayerJumpTimes says what jumps cost then
         let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
             "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
-             window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
+             window.addEventListener('error', (e) => e.message !== 'ResizeObserver loop completed with undelivered notifications.' && window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
