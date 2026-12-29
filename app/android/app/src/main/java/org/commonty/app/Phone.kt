@@ -4,6 +4,7 @@
 // The window never reaches these: Rust calls them for its own commands.
 package org.commonty.app
 
+import android.provider.DocumentsContract
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +16,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,8 +35,11 @@ import java.util.concurrent.atomic.AtomicInteger
 object Phone {
     private const val TAG = "Commonty"
     private const val WAIT_SECONDS = 300L
+    private const val MOST_FILES = 20_000 // of a folder picked, as Import takes
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
+    private const val APP_NOTE = 40
+    private const val NOTE_KEY = "org.commonty.note"
     private val keys = AtomicInteger()
 
     private fun failure(why: String?): String = JSONObject().put("error", why ?: "it did not happen").toString()
@@ -124,7 +130,64 @@ object Phone {
     @Volatile
     private var link: String? = null
 
+    // What mails' notices were pressed for: {id, act}. Each waits here until
+    // the app asks, which keeps it until it is done (presses.rs)
+    private class Note(val id: String, val act: String, val at: Long)
+
+    private val notes = ArrayList<Note>()
+    private val archives = ArrayList<Note>()
+
+    private fun press(list: ArrayList<Note>, n: Note) {
+        synchronized(list) { list.add(n) }
+    }
+
+    // all of them, each once, with how long ago it was pressed
+    private fun pressed(list: ArrayList<Note>): String {
+        val all = org.json.JSONArray()
+        synchronized(list) {
+            list.forEach { all.put(JSONObject().put("id", it.id).put("act", it.act).put("ago", SystemClock.elapsedRealtime() - it.at)) }
+            list.clear()
+        }
+        return JSONObject().put("notes", all).toString()
+    }
+
+    // what an intent of the notice's says; another app can send one too, but
+    // knows no message's id, and Rust checks the shape of it again
+    private fun noted(intent: Intent?): Note? {
+        val id = intent?.getStringExtra(Notify.ID) ?: return null
+        return Note(id, intent.getStringExtra(Notify.ACT) ?: "open", SystemClock.elapsedRealtime())
+    }
+
+    @JvmStatic
+    fun openedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(notes)
+
+    // Archive pressed in the notice of an app unlocked off the screen: Rust
+    // asks each second, as for a push
+    @JvmStatic
+    fun archivedNotes(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = pressed(archives)
+
+    // locked meanwhile, or ended: only the app itself can ask who it is, and
+    // a notice's button may not open it. The notice stays and says so
+    class NoteArchive : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val n = noted(intent) ?: return
+            if (unlocked) {
+                press(archives, n)
+                Notify.done(context, n.id)
+            } else {
+                Notify.unlockFirst(context, n.id)
+            }
+        }
+    }
+
     fun opened(intent: Intent?) {
+        noted(intent)?.let {
+            press(notes, it)
+            // taken once: the activity made anew comes with the same intent
+            intent?.removeExtra(Notify.ID)
+            return
+        }
+        intent?.getStringExtra(NOTE_KEY)?.let { note = it }
         val data = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
         val add = (data.scheme == "https" && data.host == "commonty.org" && data.path == "/add") ||
             (data.scheme == "commonty" && data.host == "add")
@@ -170,65 +233,89 @@ object Phone {
         }
     }
 
-    // Files to attach, picked in the system's dialog; read one by one by
-    // their place in the last pick
-    @Volatile
-    private var picked: List<Uri> = emptyList()
-
+    // Files the person picks in the system's dialog: where each is, and what
+    // its provider says of it. Only Rust sees the places, not the window
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
-        picked = uris
         val files = org.json.JSONArray()
-        uris.forEachIndexed { i, uri ->
-            var name = "file"
-            var size = -1L
-            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
-            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
+        for (uri in uris) {
+            val file = JSONObject().put("uri", uri.toString()).put("name", "file")
+            // one its provider says nothing of is still opened by its place
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    fun at(column: String) = c.getColumnIndex(column).takeIf { it >= 0 && !c.isNull(it) }
+                    at(android.provider.OpenableColumns.DISPLAY_NAME)?.let { file.put("name", c.getString(it)) }
+                    at(android.provider.OpenableColumns.SIZE)?.let { file.put("size", c.getLong(it)) }
+                    // milliseconds
+                    at(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let { file.put("modified", c.getLong(it)) }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "a picked file's name was not read: ${e.message}")
             }
-            // the size the provider says, or -1: read files are held to it too
-            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
+            files.put(file)
         }
         return JSONObject().put("files", files).toString()
     }
 
-    // The file's bytes, or null past `most`
+    // A folder the person picks: every file in it and in the folders in it, as pickFiles gives them
     @JvmStatic
-    fun read(context: Context, index: Int, most: Long): ByteArray? {
-        val uri = picked.getOrNull(index) ?: return null
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > most) return null
-                    out.write(buf, 0, n)
+    fun pickFolder(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val files = org.json.JSONArray()
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("files", files).toString()
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+        val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
+        val seen = folders.toHashSet()
+        while (folders.isNotEmpty() && files.length() < MOST_FILES) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folders.removeFirst())
+            try {
+                context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                    while (c.moveToNext() && files.length() < MOST_FILES) {
+                        val id = c.getString(0) ?: continue
+                        if (c.getString(2) == Document.MIME_TYPE_DIR) {
+                            if (seen.add(id)) folders.add(id)
+                        } else {
+                            val file = JSONObject().put("name", c.getString(1) ?: "file").put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString())
+                            if (!c.isNull(3)) file.put("size", c.getLong(3))
+                            if (!c.isNull(4)) file.put("modified", c.getLong(4))
+                            files.put(file)
+                        }
+                    }
                 }
-                out.toByteArray()
+            } catch (e: Exception) {
+                Log.w(TAG, "a folder picked: one in it could not be read: ${e.message}")
             }
-        } catch (e: Exception) {
-            null
         }
+        return JSONObject().put("files", files).toString()
     }
+
+    // A picked file, opened to be read: {"fd": n}, Rust's from here on
+    @JvmStatic
+    fun openFile(context: Context, uri: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic
-    fun notifyMail(context: Context, howMany: String): String {
-        val count = howMany.toIntOrNull() ?: return failure("not a number")
+    fun notifyMail(context: Context, said: String): String {
+        val mail = try { JSONObject(said) } catch (e: Exception) { return failure(e.message) }
+        val count = mail.optInt("count")
         val manager = NotificationManagerCompat.from(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.POST_NOTIFICATIONS).getOrDefault(false)
             if (!granted) return failure("notifications are off")
+        }
+        if (mail.has("id")) {
+            Notify.unlocked(context, mail.getString("id"), mail.optString("who").take(64), mail.optString("subject").take(120), mail.optBoolean("reply"))
+            return ok()
         }
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(MAIL_CHANNEL, "New mail", NotificationManager.IMPORTANCE_DEFAULT)
@@ -255,6 +342,74 @@ object Phone {
         } catch (e: SecurityException) {
             failure(e.message)
         }
+    }
+
+    // The key of the notification last pressed, until the window takes it.
+    // It names what to open to this run of the app only
+    @Volatile
+    private var note: String? = null
+
+    @JvmStatic
+    fun notePressed(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val key = note
+        note = null
+        return if (key == null) ok() else JSONObject().put("key", key).toString()
+    }
+
+    // What an app says (app/shared/notify): each app a channel of its own, so
+    // the phone's settings turn it off too. A locked phone shows which app, no more
+    @JvmStatic
+    fun note(context: Context, json: String): String {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return failure("notifications are off")
+        }
+        val n = JSONObject(json)
+        val key = n.getString("key")
+        val name = n.getString("name")
+        val channel = "app-" + n.getString("app")
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel(channel, name, NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        // two intents that differ only in what they carry are one to Android: the key tells them apart
+        val open = PendingIntent.getActivity(
+            context,
+            key.hashCode(),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(NOTE_KEY, key),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val plain = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_logo)
+            .setContentTitle(name)
+            .setContentText("Something new")
+            .build()
+        val shown = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_logo)
+            .setSubText(name)
+            .setContentTitle(n.getString("title"))
+            .setContentText(n.getString("text"))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(n.getString("text")))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(plain)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(key, APP_NOTE, shown)
+            ok()
+        } catch (e: SecurityException) {
+            failure(e.message)
+        }
+    }
+
+    @JvmStatic
+    fun notesTaken(context: Context, json: String): String {
+        val keys = org.json.JSONArray(json)
+        val manager = NotificationManagerCompat.from(context)
+        for (i in 0 until keys.length()) manager.cancel(keys.getString(i), APP_NOTE)
+        return ok()
     }
 
     // Asked once a run, at an unlock (the app is in front then): "new mail"
@@ -349,11 +504,42 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // Music's controls (Media.kt): the queue's songs, a cover of theirs, and
+    // a look at the player when something of it changed
+    @JvmStatic
+    fun mediaQueue(context: Context, songs: String): String =
+        try {
+            JSONObject().put("have", Media.queue(context, songs)).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    @JvmStatic
+    fun mediaCover(context: Context, art: String, @Suppress("UNUSED_PARAMETER") mime: String, bytes: ByteArray): String {
+        Media.cover(context, art, bytes)
+        return ok()
+    }
+
+    @JvmStatic
+    fun mediaLook(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        Media.look(context)
+        return JSONObject().put("told", Media.songs.isNotEmpty()).toString()
+    }
+
+    // Whether the network now counts what is used: what is kept on the phone
+    // waits for another, unless the person allows it (here.rs)
+    @JvmStatic
+    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        return JSONObject().put("metered", network.isActiveNetworkMetered).toString()
+    }
+
     // The app closes itself (hooks.rs, end_app). The window goes first: a
     // process that ends with one in front is started again by the system
     @JvmStatic
     fun leave(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         context.stopService(Intent(context, UnlockedService::class.java))
+        context.stopService(Intent(context, MediaService::class.java))
         MainActivity.activity()?.let { a ->
             val gone = java.util.concurrent.CountDownLatch(1)
             a.runOnUiThread {
@@ -388,6 +574,134 @@ object Phone {
         } catch (e: Exception) {
             failure(e.message)
         }
+    }
+
+    // Whether the microphone may be used; the person is asked, until Android
+    // no longer does after refusals
+    @JvmStatic
+    fun translateAsk(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (!front) return failure("Open Commonty to start translating.")
+        val may = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+        return if (may) ok() else failure("Allow the microphone to translate.")
+    }
+
+    // This app's page in the phone's settings, where a refused permission is allowed
+    @JvmStatic
+    fun appSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
+    // The translator's microphone (TranslateService.kt): opened only with the
+    // app in front, once allowed (translateAsk); the screen kept on while it runs
+    @JvmStatic
+    fun translateMic(context: Context, mode: String): String {
+        val service = Intent(context, TranslateService::class.java)
+        if (mode == "off") {
+            context.stopService(service)
+            return ok()
+        }
+        val open = JSONObject(mode)
+        service.putExtra(TranslateService.ECHO, open.getBoolean("echo")).putExtra(TranslateService.TALK, open.getLong("talk"))
+        if (!front) return failure("Open Commonty to start translating.")
+        askNotifications(context)
+        return try {
+            ContextCompat.startForegroundService(context, service)
+            MainActivity.activity()?.let { a -> a.runOnUiThread { awake(a, true) } }
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // The translator's files picked by hand: of the folder the person picks,
+    // each listed name is copied into the app's folder as `<name>.picked`, no
+    // further than its listed size (and one byte, so a longer one is seen).
+    // Rust checks each hash before it counts
+    @JvmStatic
+    fun translateFolder(context: Context, wanted: String): String {
+        val ask = JSONObject(wanted)
+        val into = java.io.File(ask.getString("into"))
+        val files = ask.getJSONArray("files")
+        val sizes = (0 until files.length()).associate { i -> files.getJSONObject(i).let { it.getString("name") to it.getLong("size") } }
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null as android.net.Uri?).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("picked", false).toString()
+        return try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            context.contentResolver.query(children, columns, null, null, null)?.use { found ->
+                while (found.moveToNext()) {
+                    val name = found.getString(1)
+                    val size = sizes[name] ?: continue
+                    val from = DocumentsContract.buildDocumentUriUsingTree(tree, found.getString(0))
+                    context.contentResolver.openInputStream(from)?.use { input ->
+                        java.io.File(into, "$name.picked").outputStream().use { out ->
+                            val part = ByteArray(1 shl 20)
+                            var left = size + 1
+                            while (left > 0) {
+                                val n = input.read(part, 0, minOf(left, part.size.toLong()).toInt())
+                                if (n < 0) break
+                                out.write(part, 0, n)
+                                left -= n
+                            }
+                        }
+                    }
+                }
+            }
+            JSONObject().put("picked", true).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // the translator's voice (TranslateVoice.kt)
+    @JvmStatic
+    fun voiceState(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = TranslateVoice.state(context).toString()
+
+    @JvmStatic
+    fun voiceSay(context: Context, utterance: String): String {
+        val u = JSONObject(utterance)
+        TranslateVoice.say(context, u.getLong("id"), u.getString("text"), u.getString("lang"), u.getString("out"), u.getInt("speed"))
+        return ok()
+    }
+
+    @JvmStatic
+    fun voicePace(@Suppress("UNUSED_PARAMETER") context: Context, pace: String): String {
+        val p = JSONObject(pace)
+        TranslateVoice.pace(p.getLong("id"), p.getInt("speed"))
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceHush(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        TranslateVoice.hush()
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        try {
+            TranslateVoice.settings(context)
+            ok()
+        } catch (e: Exception) {
+            failure("This phone has no voice settings to open.")
+        }
+
+    fun awake(activity: android.app.Activity, on: Boolean) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+    }
+
+    @JvmStatic
+    fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val info = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
+        return JSONObject().put("total", info.totalMem).toString()
     }
 
     // The update Rust checked against the release key, waiting to be put in

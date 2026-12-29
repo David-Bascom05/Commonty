@@ -2,10 +2,10 @@
 //! document's information dictionary. Nothing in a file is trusted to be a
 //! tree: a node is visited once, the depth and the page count are bounded.
 use crate::cancel::Cancel;
-use crate::document::Document;
+use crate::document::{Document, Location};
 use crate::error::{Error, Result};
 use crate::object::{Dict, Name, ObjId, Object};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A page as drawing needs it: its dictionary with what the tree above it gives
@@ -20,6 +20,26 @@ pub struct Page {
     pub crop_box: [f64; 4],
     /// 0, 90, 180 or 270
     pub rotate: i32,
+}
+
+/// The pages, and what was wrong with the tree they hang in
+#[derive(Clone, Debug)]
+pub struct PageTree {
+    pub pages: Vec<Page>,
+    /// the node all hang in, if it could be read
+    pub root: Option<ObjId>,
+    /// how many pages that node says there are
+    pub said: Option<usize>,
+    /// parts that could not be read, and for which no pages were found
+    pub holes: usize,
+    /// pages whose node could not be read, put where that stood
+    pub placed: usize,
+}
+
+// what the tree has at a place: a page, or a part (by its number, 0: none) that cannot be read
+enum Hung {
+    Page(Box<Page>),
+    Hole(u32),
 }
 
 impl Page {
@@ -65,50 +85,166 @@ impl Document {
     }
 
     /// Every page, in order: the page tree walked once, each node once. Pages
-    /// of a tree that is cut short, or loops, are those that could be reached
+    /// of a tree that is cut short, or loops, are those that could be found
     pub fn pages(&self, cancel: &Cancel) -> Result<Vec<Page>> {
-        let cat = self.catalog()?;
-        let root = cat.as_dict().and_then(|d| d.get(&Name::new("Pages"))).and_then(Object::as_ref);
-        let Some(root) = root else { return Ok(vec![]) };
-        let mut out = vec![];
+        Ok(self.page_tree(cancel)?.pages)
+    }
+
+    /// The same, with what was wrong with the tree. Where a part of it cannot be read, the pages that hung in
+    /// that part are looked for among all objects, and stand where it stood, in the order of the file
+    pub fn page_tree(&self, cancel: &Cancel) -> Result<PageTree> {
+        let root = self.catalog().ok().and_then(|c| c.as_dict().and_then(|d| d.get(&Name::new("Pages"))).and_then(Object::as_ref));
+        let mut tree = PageTree { pages: vec![], root: None, said: None, holes: 0, placed: 0 };
+        if let Some((d, true)) = root.and_then(|r| self.node(r.num)) {
+            tree.root = root;
+            tree.said = self.dict_get(&d, "Count").and_then(|c| c.as_i64()).and_then(|n| usize::try_from(n).ok());
+        }
         let mut seen = HashSet::new();
-        // (node, depth, what it inherited)
-        let mut stack: Vec<(ObjId, usize, Dict)> = vec![(root, 0, Dict::new())];
-        while let Some((id, depth, inherited)) = stack.pop() {
-            cancel.check()?;
-            if !seen.insert(id.num) {
+        let mut found = vec![];
+        if let Some(r) = root {
+            self.branch(r.num, 0, Dict::new(), &mut seen, &mut found, cancel)?;
+        }
+        if root.is_some() && found.iter().all(|f| matches!(f, Hung::Page(_))) {
+            tree.pages = found.into_iter().filter_map(|f| if let Hung::Page(p) = f { Some(*p) } else { None }).collect();
+            return Ok(tree);
+        }
+        // each hole with the branches that hung there: a page or a node put in is one of the file's, once
+        let mut loose = self.loose(&seen, tree.root.is_some(), cancel)?;
+        let mut todo: Vec<(Hung, bool)> = found.into_iter().rev().map(|f| (f, false)).collect();
+        loop {
+            let Some((next, guessed)) = todo.pop() else {
+                // what hung in none of them
+                let Some(num) = loose.iter().min_by_key(|(_, tops)| tops.first().map(|n| self.stands(*n))).map(|(n, _)| *n) else { break };
+                todo.push((Hung::Hole(num), true));
                 continue;
+            };
+            match next {
+                Hung::Page(p) => {
+                    tree.placed += usize::from(guessed);
+                    tree.pages.push(*p);
+                }
+                Hung::Hole(num) => {
+                    let Some(tops) = loose.remove(&num) else {
+                        tree.holes += 1;
+                        continue;
+                    };
+                    let mut all = vec![];
+                    for top in tops {
+                        self.branch(top, 0, Dict::new(), &mut seen, &mut all, cancel)?;
+                    }
+                    todo.extend(all.into_iter().rev().map(|f| (f, true)));
+                }
             }
+            if tree.pages.len() > self.limits().objects {
+                return Err(Error::Limit("pages"));
+            }
+        }
+        Ok(tree)
+    }
+
+    // an object as one of the tree: its dictionary, and whether it is a node and no page. None: neither
+    fn node(&self, num: u32) -> Option<(Dict, bool)> {
+        let o = self.get(ObjId::new(num, 0)).ok()?;
+        let Object::Dict(d) = &*o else { return None };
+        let node = self.dict_get(d, "Kids").is_some_and(|k| k.as_array().is_some());
+        (node || !self.is(d, "Pages")).then(|| (d.clone(), node))
+    }
+
+    fn is(&self, d: &Dict, kind: &str) -> bool {
+        self.dict_get(d, "Type").is_some_and(|t| t.as_name().is_some_and(|n| n == kind))
+    }
+
+    // the pages under a node, in order, and where one is missing
+    fn branch(&self, from: u32, depth: usize, given: Dict, seen: &mut HashSet<u32>, out: &mut Vec<Hung>, cancel: &Cancel) -> Result<()> {
+        // (node, depth, what it inherited)
+        let mut stack: Vec<(Option<u32>, usize, Dict)> = vec![(Some(from), depth, given)];
+        while let Some((num, depth, inherited)) = stack.pop() {
+            cancel.check()?;
+            let Some(num) = num else {
+                out.push(Hung::Hole(0));
+                continue;
+            };
             if depth > self.limits().page_tree_depth {
                 return Err(Error::Limit("page tree depth"));
             }
-            let Ok(node) = self.get(id) else { continue };
-            let Some(d) = node.as_dict() else { continue };
-            let kids = self.dict_get(d, "Kids");
-            let is_node = kids.as_ref().is_some_and(|k| k.as_array().is_some());
+            let Some((d, node)) = self.node(num) else {
+                out.push(Hung::Hole(num));
+                continue;
+            };
+            if !seen.insert(num) {
+                continue;
+            }
+            if !node {
+                if out.len() >= self.limits().objects {
+                    return Err(Error::Limit("pages"));
+                }
+                let id = self.locate(num).map_or(ObjId::new(num, 0), |l| l.id);
+                out.push(Hung::Page(Box::new(self.make_page(id, &d, &inherited))));
+                continue;
+            }
             let mut inh = inherited;
             for k in INHERITED {
                 if let Some(v) = d.get(&Name::new(k)) {
                     inh.insert(Name::new(k), v.clone());
                 }
             }
-            if is_node {
-                if let Some(kids) = kids.as_deref().and_then(Object::as_array) {
-                    // pushed in reverse: the first kid is read first
-                    for kid in kids.iter().rev() {
-                        if let Object::Ref(r) = kid {
-                            stack.push((*r, depth + 1, inh.clone()));
-                        }
-                    }
+            if let Some(kids) = self.dict_get(&d, "Kids") {
+                // pushed in reverse: the first kid is read first
+                for kid in kids.as_array().unwrap_or_default().iter().rev() {
+                    stack.push((kid.as_ref().map(|r| r.num), depth + 1, inh.clone()));
                 }
-            } else {
-                if out.len() >= self.limits().objects {
-                    return Err(Error::Limit("pages"));
-                }
-                out.push(self.make_page(id, d, &inh));
             }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    // where in the file an object is
+    fn stands(&self, num: u32) -> (usize, u32) {
+        let at = |num: u32| match self.locate(num).map(|l| &l.location) { Some(Location::File { span }) => span.start, _ => usize::MAX };
+        match self.locate(num).map(|l| &l.location) {
+            Some(Location::InStream { stream, index }) => (at(*stream), *index),
+            _ => (at(num), 0),
+        }
+    }
+
+    // the branches of the tree that nothing read so far leads to, by the node they hung in, each list in the
+    // order of the file. Not one that its node, or the tree, no longer has: that was taken out
+    fn loose(&self, seen: &HashSet<u32>, rooted: bool, cancel: &Cancel) -> Result<BTreeMap<u32, Vec<u32>>> {
+        let mut tops: HashMap<u32, HashSet<u32>> = HashMap::new();
+        for l in self.located() {
+            cancel.check()?;
+            let Ok(o) = self.get(l.id) else { continue };
+            let Object::Dict(d) = &*o else { continue };
+            if seen.contains(&l.id.num) || !(self.is(d, "Page") || self.is(d, "Pages") && self.node(l.id.num).is_some()) {
+                continue;
+            }
+            let (mut top, mut d) = (l.id.num, d.clone());
+            for _ in 0..=self.limits().page_tree_depth {
+                let parent = d.get(&Name::new("Parent")).and_then(Object::as_ref).map(|r| r.num);
+                match parent.map(|p| (p, self.node(p))) {
+                    None if self.is(&d, "Page") || !rooted => {
+                        tops.entry(0).or_default().insert(top);
+                    }
+                    None => {}
+                    Some((p, Some((up, true)))) => {
+                        let has = self.dict_get(&up, "Kids").is_some_and(|k| k.as_array().is_some_and(|k| k.iter().any(|k| k.as_ref().is_some_and(|r| r.num == top))));
+                        if has && !seen.contains(&p) {
+                            (top, d) = (p, up);
+                            continue;
+                        }
+                    }
+                    Some((p, _)) => {
+                        tops.entry(p).or_default().insert(top);
+                    }
+                }
+                break;
+            }
+        }
+        Ok(tops.into_iter().map(|(p, all)| {
+            let mut all: Vec<u32> = all.into_iter().collect();
+            all.sort_by_key(|n| (self.stands(*n), *n));
+            (p, all)
+        }).collect())
     }
 
     fn make_page(&self, id: ObjId, d: &Dict, inherited: &Dict) -> Page {
