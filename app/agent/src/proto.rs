@@ -568,6 +568,10 @@ pub enum Request {
     /// whether a login just sent on that site is new, changed or kept already
     #[serde(rename = "passwords.known")]
     PasswordsKnown { origin: String, user: String, password: String },
+    /// a password pasted on a site: the name and the site of the login it is
+    /// kept for, where that is another
+    #[serde(rename = "passwords.elsewhere")]
+    PasswordsElsewhere { origin: String, password: String },
     /// that login kept, after a press: a new one, or the new password of
     /// `id`, whose old one stays in its history
     #[serde(rename = "passwords.keep")]
@@ -582,6 +586,20 @@ pub enum Request {
         /// a new one's folder, of those the app named
         #[serde(default)]
         folder: Option<String>,
+    },
+    /// a square picture on that site, a bit for each dot and each row from a
+    /// new byte, in base64: whose one-time codes its QR code sets up. With
+    /// `keep`, after the person has seen that, they are the login's. The key
+    /// itself is never answered
+    #[serde(rename = "passwords.picture")]
+    PasswordsPicture {
+        origin: String,
+        id: String,
+        wide: u32,
+        high: u32,
+        dots: String,
+        #[serde(default)]
+        keep: bool,
     },
     /// the app's window brought up at Passwords
     #[serde(rename = "passwords.open")]
@@ -971,7 +989,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -982,12 +1000,13 @@ impl Request {
         use Request::*;
         match self {
             GitAt { request, .. } => request.writes(),
+            PasswordsPicture { keep, .. } => *keep,
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitWorkflows { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -1065,6 +1084,7 @@ impl Request {
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
             PasswordsMore { .. } => "passwords.more",
+            PasswordsPicture { .. } => "passwords.picture",
             PasswordsCopyField { .. } => "passwords.copyField",
             PasswordsDetails { .. } => "passwords.details",
             PasswordsDetail { .. } => "passwords.detail",
@@ -1076,6 +1096,7 @@ impl Request {
             PasswordsMake { .. } => "passwords.make",
             PasswordsUsed { .. } => "passwords.used",
             PasswordsKnown { .. } => "passwords.known",
+            PasswordsElsewhere { .. } => "passwords.elsewhere",
             PasswordsKeep { .. } => "passwords.keep",
             PasswordsOpen => "passwords.open",
         }
@@ -1454,6 +1475,17 @@ impl Request {
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } | PasswordsMore { origin, id } | PasswordsCopyField { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
+            }
+            PasswordsPicture { origin, id, wide, high, dots, .. } => {
+                site(origin)?;
+                login_id(id)?;
+                let size = 21..=1024;
+                let ok = size.contains(wide) && size.contains(high) && dots.len() as u32 == (wide.div_ceil(8) * high).div_ceil(3) * 4 && dots.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+                ok.then_some(()).ok_or_else(|| "not a picture of 21 to 1024 dots".into())
+            }
+            PasswordsElsewhere { origin, password } => {
+                site(origin)?;
+                typed("", password)
             }
             PasswordsKnown { origin, user, password } => {
                 site(origin)?;

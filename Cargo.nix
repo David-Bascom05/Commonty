@@ -1233,6 +1233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-take" = rec {
+      packageId = "commonty-shared-take";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-take";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-sheets" = rec {
       packageId = "commonty-sheets";
       build = internal.buildRustCrateWithFeatures {
@@ -6577,6 +6587,10 @@ rec {
             packageId = "commonty-shared-pdf";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-sheets";
             packageId = "commonty-sheets";
           }
@@ -7329,6 +7343,10 @@ rec {
             packageId = "commonty-shared-notify";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7996,6 +8014,10 @@ rec {
             packageId = "commonty-mail-box";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -8247,12 +8269,32 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-loopback";
@@ -8277,6 +8319,10 @@ rec {
           {
             name = "commonty-music-subsonic";
             packageId = "commonty-music-subsonic";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -8307,20 +8353,25 @@ rec {
             features = [ "rustls" ];
           }
           {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Foundation" "Media" "Media_Playback" "Networking_Connectivity" "Storage_Streams" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" "async-io" ];
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts-core";
-            packageId = "commonty-accounts-core";
-          }
-          {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
           {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
@@ -8331,8 +8382,28 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "p2p" ];
           }
         ];
 
@@ -8815,6 +8886,10 @@ rec {
           {
             name = "commonty-photos-store";
             packageId = "commonty-photos-store";
+          }
+          {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
           }
           {
             name = "commonty-storage";
@@ -12029,6 +12104,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "qrcode";
+            packageId = "qrcode";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "rustls";
             packageId = "rustls";
             usesDefaultFeatures = false;
@@ -12793,6 +12873,39 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-shared-take" = rec {
+        crateName = "commonty-shared-take";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/take; };
+        libName = "commonty_shared_take";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -50276,7 +50389,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Networking" "Networking_Connectivity" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Media" "Media_Playback" "Networking" "Networking_Connectivity" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "UI" "UI_Notifications" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Media" "Win32_Media_Audio" "Win32_Media_KernelStreaming" "Win32_Media_Multimedia" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";

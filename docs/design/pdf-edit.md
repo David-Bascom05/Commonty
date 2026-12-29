@@ -69,6 +69,8 @@ also after the page's text was changed. Taken off, the file is written anew with
 - Numbers over several PDFs (Bates): PDFs picked in Files, in the order of the list, each a copy beside its original ("lease (numbered).pdf").
   The shell opens one at a time, by a name it looks up among the person's own files, and says which number the next begins with. All are
   looked at before the first is written; one that is signed, damaged or wants a password is named, and none is numbered.
+- The same to several (`several.js`): a smaller copy, one with a password or one with a watermark of each PDF picked in Files. One at a time and
+  each for itself, so one that is refused is named and holds up none of the others. Each lock starts from random numbers of its own.
 - A signed PDF is refused.
 
 ## Split by size (`parted.rs`)
@@ -422,6 +424,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Attachments seen, put in, taken out | yes | yes | same, up to 50 MB each (`attached.rs`) |
 | Links put on, changed, taken off | ? | ? | to a page or an address (`linked.rs`) |
 | Pages as pictures, pictures as a PDF | yes | yes | same, PNG and JPEG (`album.rs`) |
+| Distances and areas measured | yes | ? | same, at the plan's scale; not kept in the PDF (`measure.js`) |
 | Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
 | A page put in twice, a blank page put in | yes | yes | same |
 | Words of a scan recognised | yes | yes | waits for the owner |
@@ -443,8 +446,8 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| Distances and areas measured | Acrobat | not built | middle |
+| The same done to many files at once | both | partly built: numbers, a smaller copy, a password, a watermark | middle with the other tools, large with steps put together by the person |
+| Measurements kept in the PDF as marks | Acrobat | not built: they are shown and not kept | middle |
 | A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
 | Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
 | Tags for screen readers made and checked | Acrobat | not built | large |

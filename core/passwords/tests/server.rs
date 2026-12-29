@@ -658,6 +658,41 @@ fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     assert!(fits("https://more.example").unwrap()["logins"].is_array());
 }
 
+// a site's QR picture (extension.md): whose codes it sets up is told, the key
+// never, and a login keeps them after the second press alone, once
+#[test]
+fn a_picture_adds_codes_to_a_login_without() {
+    use base64::Engine;
+    let picture = |words: &str| {
+        let q = qrcode::QrCode::new(words).unwrap();
+        let (n, c) = (q.width(), q.to_colors());
+        let bits: Vec<u8> = c.chunks(n).flat_map(|row| row.chunks(8).map(|b| b.iter().enumerate().fold(0, |v, (i, m)| v | if *m == qrcode::Color::Dark { 128 >> i } else { 0 })).collect::<Vec<u8>>()).collect();
+        (n, base64::engine::general_purpose::STANDARD.encode(bits))
+    };
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let key = "otpauth://totp/Shop:ana?secret=GEZDGNBVGY3TQOJQ&issuer=Shop";
+    let ask = |id: &str, words: &str, keep: bool| {
+        let (n, dots) = picture(words);
+        api.screen(&json!({ "do": "picture", "origin": "https://shop.example", "id": id, "wide": n, "high": n, "dots": dots, "keep": keep }))
+    };
+    assert!(ask("a", key, true).is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Shop", "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://shop.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let kept = || api.screen(&json!({ "do": "items" })).unwrap()["items"][0]["login"].clone();
+    for keep in [false, true] {
+        assert_eq!(ask(&id, "https://shop.example/a?secret=GEZDGNBV", keep).unwrap(), json!({ "read": false }), "no other words are told");
+    }
+    assert_eq!(ask(&id, key, false).unwrap(), json!({ "read": true, "site": "Shop", "account": "ana" }));
+    assert!(kept()["totp"].as_str().unwrap_or_default().is_empty(), "looked at, not kept");
+    assert_eq!(ask(&id, key, true).unwrap(), json!({ "id": id }));
+    assert_eq!((kept()["totp"].as_str(), kept()["password"].as_str()), (Some(key), Some("p")));
+    // another picture never takes the place of what is there
+    assert!(ask(&id, "otpauth://totp/x?secret=MFRGGZDF", true).unwrap_err().contains("already"));
+    assert_eq!(kept()["totp"], key);
+}
+
 // a login that asks for the PIN each time (extension.md): listed and marked,
 // given once after the PIN, to the site it was given for
 #[test]
@@ -865,10 +900,18 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert_eq!(r["folderId"], home.as_str());
     // one deleted since it was named: the login is saved all the same
     api.screen(&json!({ "do": "deleteFolder", "id": work })).unwrap();
+    // pasted on a site: whose password it is, where that is another's, and a few times a minute
+    let pasted = |origin: &str, password: &str| api.screen(&json!({ "do": "elsewhere", "origin": origin, "password": password }));
+    ask("keep", json!({ "user": "long", "password": "made-up-shop", "name": "Shop" })).unwrap();
+    assert_eq!(pasted("https://evil.example", "made-up-shop").unwrap(), json!({ "of": { "name": "Shop", "site": "shop.example" } }));
+    assert_eq!(pasted("https://shop.example", "made-up-shop").unwrap(), json!({ "of": null }));
+    assert!(pasted("not a site", "made-up-shop").is_err());
+    let held = (0..12).map(|i| pasted("https://evil.example", &format!("made-up-{i}"))).filter(|r| r.is_err()).count();
+    assert_eq!(held, 4, "ten in all, whatever the site");
     let late = ask("keep", json!({ "user": "late", "folder": work })).unwrap();
     let items = api.screen(&json!({ "do": "items" })).unwrap();
     assert_eq!(items["items"].as_array().unwrap().iter().find(|r| r["id"] == late["id"]).unwrap()["folderId"], Value::Null);
-    for i in 0..7 {
+    for i in 0..6 {
         ask("keep", json!({ "user": format!("u{i}") })).unwrap();
     }
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));

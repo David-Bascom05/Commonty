@@ -1417,6 +1417,16 @@ index's.
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- **A page is never tested in a window of other Rust than its head's.** No
+  finished window is handed from one run to another, so none can be of another
+  commit. Each run links its own, from its checkout: cargo takes a crate from
+  main's build only if every file it was made of has the content the head has,
+  and builds it otherwise. A change to pages alone, on main's newest Rust,
+  compiles the window's crate and nothing else: 18 s, where a finished window
+  would save no more than that. On a base main has moved on from, the crates
+  that differ are built too. `test_cache.py` (`Window`) holds it with cargo itself:
+  other pages, other Rust and older Rust on main's build. The pages are no part
+  of the key, so a merge of pages alone makes main build nothing.
 - The program that draws a STEP file is no crate of the workspace, so what
   it is built on has a cache of its own (139 MB). The program itself is
   compiled and tried in every run that tests it: 7 s, 449 s without the cache.

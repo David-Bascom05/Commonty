@@ -51,6 +51,7 @@ crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub na
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub year: Option<u32>
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub album: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub album_id: Option<String>
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub artist: String
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub bytes: Option<u64>
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub cover: Option<String>

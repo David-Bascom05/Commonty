@@ -42,6 +42,7 @@ import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
 import { pdfLayers } from "./layers.js";
 import { pdfLinks } from "./linked.js";
+import { pdfMeasure } from "./measure.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
@@ -156,6 +157,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ...(sizes.length > 1 && two ? [{ label: "First page by itself", icon: "file", checked: two === "cover", many: true, onpick: () => beside(two === "cover" ? "pair" : "cover") }] : []),
     ...(sizes.length > 1 ? [{ label: "Small pages at the side", icon: "all", checked: listed === "small", many: true, disabled: Boolean(mode), onpick: () => listTo(listed === "small" ? null : "small") }] : []),
     ...(layered ? [{ label: "Layers", icon: "copy", disabled: Boolean(mode), onpick: () => openLayers() }] : []),
+    { label: "Measure", icon: "line", checked: mode?.key === "measure", many: true, disabled: !sizes.length, onpick: () => choose({ key: "measure", open: openMeasure }) },
     ...(document.fullscreenEnabled ? [{ label: "Full screen", icon: "full", hint: "Ctrl+L", disabled: !sizes.length || Boolean(mode), onpick: fullOn }] : [])];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
@@ -580,6 +582,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.load(box, i, sizes[i]);
     make.load(box, i, sizes[i]);
     linked.load(box, i, sizes[i]);
+    measure.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     shift.load(box, i, sizes[i]);
     if (!tileUrl) return;
@@ -665,6 +668,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.unload(i);
     make.unload(i);
     linked.unload(i);
+    measure.unload(i);
     retype.unload(i);
     shift.unload(i);
     waits.delete(i);
@@ -868,6 +872,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     onSaved: (id, form) => { session = id; fills.none = !form; fit(); again(); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
+  const measure = pdfMeasure(root, pages, { onDone: () => reading() });
   const linked = pdfLinks(root, pages, {
     ask, sizes: () => sizes,
     onSaved: (id) => {
@@ -1015,6 +1020,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       linked.open();
       state.forEach((_, i) => linked.load(pages.children[i], i, sizes[i]));
     });
+  }
+  // it changes nothing, so it needs no leave to change the PDF
+  function openMeasure() {
+    why.replaceChildren();
+    whole();
+    reading("measure", measure);
+    measure.open();
+    state.forEach((_, i) => measure.load(pages.children[i], i, sizes[i]));
   }
   function openForm() {
     begin(async () => {
@@ -1173,6 +1186,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.close();
     make.close();
     linked.close();
+    measure.close();
     retype.close();
     shift.close();
     outline.close();
