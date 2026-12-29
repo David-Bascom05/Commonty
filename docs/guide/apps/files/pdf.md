@@ -103,10 +103,11 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 3. To move a line, put it under another or remove it, choose the three dots beside it. The lines under it go with it.
 4. Choose **Save**.
 
-## Number the pages, or put a watermark on them
+## Put page numbers, words or a watermark on the pages
 
-1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
+1. Open the PDF in Files, then choose **More** and **Page numbers**, **Words on every page** or **Watermark**.
 2. For numbers, choose what they say and where they stand. They can begin on a later page, and with another number than 1.
+   Words stand at the top or the bottom of each page, such as the name of a contract.
    A watermark is words or a picture, such as a logo: large and pale, so that the page can still be read.
 3. Choose **Save**.
 

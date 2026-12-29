@@ -590,7 +590,7 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
-    /// This PDF with numbers or a watermark over its pages, or without: `{ "kind", "text", .. }`, no `"text"` takes them off.
+    /// This PDF with numbers, words or a watermark over its pages, or without: `{ "kind", "text", .. }`, no `"text"` takes them off.
     /// A watermark may be a `"picture"`, one held (`hold`), in the place of words
     fn run(&self, which: Runs, to: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
         let whole = |k: &str| to[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(Refused::TooMuch);
@@ -599,6 +599,13 @@ impl Viewer {
             (None, Runs::Watermark) if photo.is_some() => photo.map(|photo| Running::Picture { photo }),
             (None, _) => None,
             (Some(text), Runs::Watermark) => Some(Running::Watermark { text: text.into() }),
+            (Some(text), Runs::Words) => Some(Running::Words {
+                text: text.into(),
+                top: to["top"] == true,
+                side: whole("side")?.min(9) as u8,
+                size: to["size"].as_f64().ok_or(Refused::TooMuch)?,
+                from: whole("from")? as usize,
+            }),
             (Some(text), Runs::Numbers) => Some(Running::Numbers {
                 text: text.into(),
                 top: to["top"] == true,
@@ -1190,7 +1197,7 @@ impl Sessions {
             Some("runs") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let has = |which| running(&v.doc, &v.pages, which);
-                Ok(json!({ "numbers": has(Runs::Numbers), "watermark": has(Runs::Watermark) }))
+                Ok(json!({ "numbers": has(Runs::Numbers), "words": has(Runs::Words), "watermark": has(Runs::Watermark) }))
             }
             Some("typed") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -1246,6 +1253,7 @@ fn entry(l: &Value) -> Option<Entry> {
 fn runs(to: &Value) -> Option<Runs> {
     match to["kind"].as_str()? {
         "numbers" => Some(Runs::Numbers),
+        "words" => Some(Runs::Words),
         "watermark" => Some(Runs::Watermark),
         _ => None,
     }

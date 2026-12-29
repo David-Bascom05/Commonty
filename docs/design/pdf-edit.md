@@ -51,7 +51,7 @@ its size), and a page seen whole again is seen so only after the save.
 ## Numbers and a watermark (`running.rs`)
 
 `app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
-digits, or after words of the person's), or large pale words across every page. They are drawn after the page's own content, as artifacts,
+digits, or after words of the person's), the same words at the top or the bottom of each page, or large pale words across every page. They are drawn after the page's own content, as artifacts,
 which no reader reads aloud. The mark in the artifact and a font by our name say they are ours, so they are changed and taken off again,
 also after the page's text was changed. Taken off, the file is written anew without them.
 
@@ -391,7 +391,6 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Small pages at the side while reading | ? | partly built: they are in the Pages view, which takes the place of the page | small |
 | Fonts and colours of a form field | ? | not built: one font, one look | small |
 | Links put on a page, changed or taken off | ? | not built: links are followed | middle |
-| Any words at the top or bottom of each page | Acrobat | partly built: words before a page number | small |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
 | White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
