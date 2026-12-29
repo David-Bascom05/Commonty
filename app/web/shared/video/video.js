@@ -206,6 +206,8 @@ function player(video, source, url, sound = 0) {
       // the opening range is let go once the index is read and the reading is past it
       if (ready && kept[0]?.at === 0 && at >= kept[0].ab.byteLength) kept.shift();
       first = null;
+      // no box answered: what is here plays on, and the part is asked for again
+      if (r.status === 503) { fetching = false; setTimeout(pump, 1000); return; }
       if (r.status !== 206) throw new Error(`the video's bytes did not come (${r.status})`);
       const whole = /\/(\d+)$/.exec(r.range ?? "");
       if (whole) total = Number(whole[1]);

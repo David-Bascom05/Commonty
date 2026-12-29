@@ -482,9 +482,28 @@ fn race_within<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, St
 
 pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String> {
     let pid = Arc::new(OnceLock::new());
+    let pieces: Shared = Arc::default();
+    let read = patient(read, pieces.clone(), Duration::from_secs(1));
     let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
     let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, Some(of.sound), of.burn, copy)?;
-    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session, plan::retimes(from, of.burn, copy))
+    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session, plan::retimes(from, of.burn, copy), pieces)
+}
+
+/// `read`, where a part that did not come because nothing answered is asked for
+/// again each `pause` until the conversion is stopped: ffmpeg waits for it, and
+/// the film goes on when the line is back. Told of the failure, ffmpeg took what
+/// it had for the whole film. Any other failure is said at once
+fn patient(read: serve::Ranges, of: Shared, pause: Duration) -> serve::Ranges {
+    Arc::new(move |at, len| loop {
+        match read(at, len) {
+            Err(e) if commonty_app_device::away::is(&e) => {
+                let (lock, cv) = &*of;
+                let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if cv.wait_timeout_while(g, pause, |g| !g.stopped).unwrap_or_else(|e| e.into_inner()).0.stopped { return Err(e); }
+            }
+            got => return got,
+        }
+    })
 }
 
 /// Lines of ffmpeg's errors kept, the last ones, for when it stops early.
@@ -494,7 +513,7 @@ const SAID: usize = 8;
 // stops before its first picture is said: its exit status (the reason the
 // window shows) and its last error lines (the app's log), never a player
 // left waiting on nothing
-fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: serve::Session, retimed: bool) -> Result<(Shared, Stop), String> {
+fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: serve::Session, retimed: bool, pieces: Shared) -> Result<(Shared, Stop), String> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = sandbox::spawn(cmd).map_err(|e| e.to_string())?;
     let _ = pid.set(child.id());
@@ -511,7 +530,6 @@ fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: 
         }
     });
     let child = Arc::new(Mutex::new(Some(child)));
-    let pieces: Shared = Arc::default();
     let (p2, c2) = (pieces.clone(), child.clone());
     std::thread::spawn(move || {
         let mut s = if retimed { Segments::retimed(out) } else { Segments::new(out) };
@@ -698,7 +716,7 @@ pub mod tests {
             let session = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 16, "application/octet-stream", read, commonty_movies_convert::serve::Peer::Process(pid.clone())).unwrap();
             let mut cmd = std::process::Command::new("/bin/sh");
             cmd.args(["-c", "exec sleep 1000"]);
-            let (pieces, stop) = super::run_ffmpeg(cmd, pid.clone(), session, false).unwrap();
+            let (pieces, stop) = super::run_ffmpeg(cmd, pid.clone(), session, false, Arc::default()).unwrap();
             let pid = pid.get().unwrap().to_string();
             let runs = || std::process::Command::new("/bin/sh").args(["-c", &format!("kill -0 {pid} 2>/dev/null")]).status().unwrap().success();
             assert!(runs(), "it never ran: nothing tested");
@@ -729,9 +747,37 @@ pub mod tests {
         // read from its pieces, not the app's table of sessions: a test
         // locking a device meanwhile empties that table, which ended this
         // conversion and read as "the end" (macOS CI, #332)
-        let (pieces, _stop) = super::run_ffmpeg(cmd, pid, session, false).unwrap();
+        let (pieces, _stop) = super::run_ffmpeg(cmd, pid, session, false, Default::default()).unwrap();
         let e = super::piece_of(&pieces, 0).unwrap_err();
         assert!(e.starts_with("ffmpeg stopped before its first picture") && e.contains('3'), "{e}");
+    }
+
+    // the line lost while a film converts: its reader waits and goes on with the
+    // same part, and a film stopped meanwhile lets go of it
+    #[test]
+    fn a_part_that_nothing_answered_for_is_waited_for() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = Arc::new(AtomicUsize::new(0));
+        let a2 = asked.clone();
+        let line = move |back_after: usize, says: String| -> commonty_movies_convert::serve::Ranges {
+            let asked = a2.clone();
+            asked.store(0, Ordering::SeqCst);
+            Arc::new(move |at, len| if asked.fetch_add(1, Ordering::SeqCst) < back_after { Err(says.clone()) } else { Ok(vec![at as u8; len as usize]) })
+        };
+        let away = commonty_app_device::away::no_answer("no box");
+        let ms = Duration::from_millis(1);
+        assert_eq!(super::patient(line(5, away.clone()), Arc::default(), ms)(7, 3), Ok(vec![7; 3]));
+        assert_eq!(asked.load(Ordering::SeqCst), 6);
+        // another fault is said, not waited out
+        assert_eq!(super::patient(line(5, "damaged".into()), Arc::default(), ms)(7, 3), Err("damaged".into()));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // stopped: at once, however long the pause
+        let of: super::Shared = Arc::default();
+        let waits = { let read = super::patient(line(usize::MAX, away.clone()), of.clone(), LONG); std::thread::spawn(move || read(7, 3)) };
+        while asked.load(Ordering::SeqCst) == 0 { std::thread::yield_now(); }
+        of.0.lock().unwrap().stopped = true;
+        of.1.notify_all();
+        assert_eq!(waits.join().unwrap(), Err(away));
     }
 
     #[test]

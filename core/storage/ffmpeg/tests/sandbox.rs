@@ -1,4 +1,4 @@
-use commonty_storage_ffmpeg::serve::{start, Peer};
+use commonty_storage_ffmpeg::serve::{start, start_within, Peer};
 use std::io::{Read, Write};
 use std::sync::{Arc, OnceLock};
 
@@ -136,6 +136,32 @@ fn a_process_session_refuses_other_processes() {
     let mut out = Vec::new();
     c.read_to_end(&mut out).unwrap();
     assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 206"));
+}
+
+// A film paused: the app's own ffmpeg takes nothing for longer than any other
+// reader may, and then gets all the rest. (Hung up on, it went on past what it
+// had not read, and the film lacked those pictures)
+#[cfg(target_os = "linux")]
+#[test]
+fn the_apps_own_reader_may_stop_for_long() {
+    use std::time::Duration;
+    let stands = Duration::from_millis(300);
+    let total = 32 << 20;
+    let taken = |peer: Peer| {
+        let s = start_within("127.0.0.1".parse().unwrap(), total, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), peer, stands).unwrap();
+        let (host, path) = s.url.trim_start_matches("http://").split_once('/').unwrap();
+        let mut c = std::net::TcpStream::connect(host).unwrap();
+        write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+        c.read_exact(&mut [0; 1000]).unwrap();
+        std::thread::sleep(stands * 5);
+        let mut rest = Vec::new();
+        let _ = c.read_to_end(&mut rest); // cut off, for the one that is hung up on
+        rest.len() as u64 + 1000
+    };
+    let mine = Arc::new(OnceLock::new());
+    mine.set(std::process::id()).unwrap();
+    assert!(taken(Peer::Process(mine)) > total, "its head and all of the film");
+    assert!(taken(Peer::FirstAddress) < total, "any other is hung up on: nothing tested");
 }
 
 // each box conversion has a user id no other running one has, given back

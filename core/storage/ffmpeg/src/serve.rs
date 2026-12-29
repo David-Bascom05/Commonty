@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const IDLE: Duration = Duration::from_secs(600);
+/// A reader that takes nothing this long is hung up on (but the app's own ffmpeg).
+pub const STANDS: Duration = Duration::from_secs(30);
 /// The most read from storage at once; a long answer is sent in such parts.
 pub const PART: u64 = 4 << 20;
 /// The first part of each answer; each after it twice the one before, up to PART.
@@ -85,24 +87,32 @@ struct Shared {
     // asks leave of the server (CORS); ffmpeg does not
     pages: bool,
     peer: Peer,
+    // how long a reader may take nothing; None: as long as it likes
+    stands: Option<Duration>,
     stop: Arc<AtomicBool>,
     first: Mutex<Option<IpAddr>>,
     last: Mutex<Instant>,
     open: AtomicUsize,
 }
 
+// whether its reader may stop for as long as it likes
+fn waits(peer: &Peer) -> bool { matches!(peer, Peer::Process(_)) }
+
 /// Serve `total` bytes of `kind` ("video/mp4") on `bind` (127.0.0.1 for
 /// ffmpeg, the LAN address for a TV), port chosen by the system.
-pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session> {
+pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session> { start_within(bind, total, kind, read, peer, STANDS) }
+
+/// The same, a reader that takes nothing hung up on after `stands`.
+pub fn start_within(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer, stands: Duration) -> std::io::Result<Session> {
     let names: Names = Arc::new(move |name| (name == "v").then(|| Body::File { kind, total, read: read.clone() }));
-    begin(bind, "v", names, false, peer)
+    begin(bind, "v", names, false, peer, stands)
 }
 
 /// Serve what `names` knows to a TV on `bind`, the LAN address; the
 /// session's url is that of `first`.
-pub fn start_names(bind: IpAddr, first: &str, names: Names) -> std::io::Result<Session> { begin(bind, first, names, true, Peer::FirstAddress) }
+pub fn start_names(bind: IpAddr, first: &str, names: Names) -> std::io::Result<Session> { begin(bind, first, names, true, Peer::FirstAddress, STANDS) }
 
-fn begin(bind: IpAddr, first: &str, names: Names, pages: bool, peer: Peer) -> std::io::Result<Session> {
+fn begin(bind: IpAddr, first: &str, names: Names, pages: bool, peer: Peer, stands: Duration) -> std::io::Result<Session> {
     let listener = TcpListener::bind(SocketAddr::new(bind, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -111,10 +121,12 @@ fn begin(bind: IpAddr, first: &str, names: Names, pages: bool, peer: Peer) -> st
     let url = format!("http://{host}:{port}/{tok}/{first}");
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
-    let shared = Arc::new(Shared { under: format!("/{tok}/"), names, pages, peer, stop: stop.clone(), first: Mutex::new(None), last: Mutex::new(Instant::now()), open: AtomicUsize::new(0) });
+    let shared = Arc::new(Shared { under: format!("/{tok}/"), names, pages, stands: (!waits(&peer)).then_some(stands), peer, stop: stop.clone(), first: Mutex::new(None), last: Mutex::new(Instant::now()), open: AtomicUsize::new(0) });
     std::thread::spawn(move || {
         while !s2.load(Ordering::SeqCst) {
-            if shared.last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
+            // (not while the app's own ffmpeg is in the middle of an answer: paused)
+            let reading = shared.stands.is_none() && shared.open.load(Ordering::SeqCst) > 0;
+            if !reading && shared.last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
             match listener.accept() {
                 Ok((conn, from)) => {
                     // a connection the app handed to its contained ffmpeg
@@ -242,7 +254,10 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shar
     conn.set_nonblocking(false)?;
     little_ahead(&conn);
     conn.set_read_timeout(Some(DEADLINE))?;
-    conn.set_write_timeout(Some(Duration::from_secs(30)))?;
+    // a film paused is read no further, for as long as the pause lasts, by the
+    // app's own ffmpeg, which goes with its session. (Hung up on after 30 s, it
+    // went on past what it had not read, and the film lacked those pictures)
+    conn.set_write_timeout(sh.stands)?;
     // the peer first, before a byte of the request is read
     if !allowed(sh, from, port, granted) { return Ok(()); }
     let mut r = BufReader::new(conn.try_clone()?);
