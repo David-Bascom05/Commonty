@@ -320,6 +320,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "mark", "id": id, "read": true, "spam": null }),
         json!({ "do": "markAll", "ids": [id], "archived": true }),
         json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
+        json!({ "do": "star", "ids": [id], "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "people" }),
         json!({ "do": "attach" }),

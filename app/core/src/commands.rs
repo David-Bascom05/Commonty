@@ -650,6 +650,8 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a star on each of these messages, or off them
+    Star { ids: Vec<String>, on: bool },
     /// a label's colour, one of the window's names for them; none: grey
     LabelColour { label: String, colour: Option<String> },
     /// a label put before another in the column, or last
@@ -909,6 +911,8 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+    /// it, or another of its conversation, has a star
+    pub starred: bool,
     /// put off until then
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed: Option<u64>,

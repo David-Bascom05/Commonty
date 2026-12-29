@@ -82,6 +82,9 @@
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .msg .below .subj { flex: 1; min-width: 0; }
 /* a row's box: under the mouse, and on every row while some are picked */
+.msg .star { display: flex; flex: none; position: relative; color: var(--ink-3); }
+.msg .star::after { content: ""; position: absolute; inset: -8px -6px; }
+.mail .star.lit, .mail .star.lit button { color: var(--amber); }
 .msg .pick { display: none; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px 0; border: 1.5px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; position: relative; }
 .msg .pick::after { content: ""; position: absolute; inset: -8px; }
 .msg:hover .pick, .msg:focus-visible .pick, .mail.picking .msg .pick { display: flex; }
