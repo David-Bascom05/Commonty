@@ -386,15 +386,24 @@ impl Device {
     /// (`Listed::accepted`)
     pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker) {
         use commonty_accounts_core::access::{allows, Kind, Rung, Where};
+        let mut came = 0;
         for r in records.iter().filter(|r| r.accepted) {
-            let one = || -> Result<(), String> {
+            let one = || -> Result<usize, String> {
                 let a = users.access_read(&r.record, account, way)?.access;
-                if a.kind != Kind::Personal && allows(&a, account, &Where::Everything, Rung::Manage) { users.access_take_in(&r.record, account, way)?; }
-                Ok(())
+                if a.kind == Kind::Personal || !allows(&a, account, &Where::Everything, Rung::Manage) { return Ok(0); }
+                let n = users.access_take_in(&r.record, account, way)?;
+                // the record as it is with them in it, for the box
+                if n > 0 { users.access_read(&r.record, account, way)?; }
+                Ok(n)
             };
             // one that cannot be read never stops the others, nor the upkeep
-            if let Err(e) = one() { eprintln!("organisations: who said yes is not in yet: {e}"); }
+            match one() {
+                Ok(n) => came += n,
+                Err(e) => eprintln!("organisations: who said yes is not in yet: {e}"),
+            }
         }
+        // the network goes by what the box has
+        if came > 0 { self.hand_over(); }
     }
     fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};

@@ -124,8 +124,13 @@ fn a_change_is_handed_to_the_box_as_it_is_made() {
     };
     let id = org(&ann, json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap()["id"].as_str().unwrap().to_string();
     assert!(!on(&ann));
-    let v = org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
+    org(&ann, json!({ "do": "add", "id": id, "username": "ravi", "role": "member", "pin": PIN })).unwrap();
+    assert!(!on(&ann), "invited is not in");
+    org(&ravi, json!({ "do": "answer", "id": id, "yes": true })).unwrap();
+    // taken in by the upkeep, with nobody looking
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
     assert!(on(&ann));
+    let v = org(&ann, json!({ "do": "read", "id": id })).unwrap();
     let key = v["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].clone();
     org(&ann, json!({ "do": "remove", "id": id, "person": key, "pin": PIN })).unwrap();
     assert!(!on(&ann));
