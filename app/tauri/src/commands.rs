@@ -1018,8 +1018,9 @@ fn pick_picture(app: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
 
 #[cfg(target_os = "android")]
 fn pick_picture(_: &tauri::AppHandle) -> Result<Option<Vec<u8>>, String> {
+    const MOST: u64 = commonty_shared_pdf::MOST_PICTURE as u64;
     let picked = commonty_app_device::android::pick_files()?;
-    let read = commonty_shared_take::picked::read_whole(&picked, commonty_shared_pdf::MOST_PICTURE as u64, "This picture is larger than 50 MB.")?;
+    let read = commonty_shared_take::picked::read_whole(&picked, MOST, "This picture is larger than 50 MB.")?;
     Ok(read.into_iter().next().map(|(_, bytes)| bytes))
 }
 
@@ -1501,7 +1502,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
-            let bytes = device.file_whole(n, PHONE_MOST as u64)?;
+            let bytes = device.file_whole(n, PHONE_MOST)?;
             return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
                 Err(e) if e != "not saved" => Err(e),
                 _ => device.uploads(),

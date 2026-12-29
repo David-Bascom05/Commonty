@@ -1764,7 +1764,9 @@ impl MusicExt for Device {
             Some("playlistSave") => {
                 let store = Store(self);
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
-                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, &shared_of(self, &o.lib, &named(action)), now() as i64)
+                // before the library is held for the change: it is read here
+                let shared = shared_of(self, &o.lib, &named(action));
+                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, &shared, now() as i64)
             }
             _ => Err("not a request of the library's".into()),
         }
