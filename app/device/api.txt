@@ -569,9 +569,12 @@ crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Valu
 crate::links: impl Device :: pub fn links_look(&self)
 crate::links: impl Device :: pub fn links_now(&self)
 crate::links: impl Device :: pub fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String>
+crate::links: impl Looking
 crate::links: impl OfSitting for Looking
 crate::links: impl One
 crate::links: impl Seen
+crate::links: impl Want
+crate::links: impl std::convert::From<String> for Stop
 crate::links: pub enum From
 crate::links: pub enum From :: Made(Makes)
 crate::links: pub enum From :: Read(Reads, Makes)
@@ -582,6 +585,7 @@ crate::links: pub struct Want :: pub about: Value
 crate::links: pub struct Want :: pub from: From
 crate::links: pub struct Want :: pub name: String
 crate::links: pub struct Want :: pub size: u64
+crate::links: pub struct Want :: pub thing: Option<String>
 crate::links: pub struct Want :: pub version: String
 crate::links: pub type Made = Vec<(String, Vec<u8>)>
 crate::links: pub use commonty_links::seal::WHOLE
