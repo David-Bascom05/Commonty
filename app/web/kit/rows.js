@@ -23,6 +23,28 @@ function scrollerOf(e) {
   return e ?? document.documentElement;
 }
 
+// The browser lays out a part that was left out only the frame after it came
+// into view: dragging the scroll bar, each frame is elsewhere, and the list
+// stayed empty until the hand held still. The parts in view are shown by the
+// scroll itself, before its frame is painted
+function showInView(host, scroller) {
+  let on = [];
+  return () => {
+    const view = scroller.getBoundingClientRect(), parts = host.children;
+    let from = 0, to = parts.length - 1;
+    while (from < to) {
+      const half = (from + to) >> 1;
+      if (parts[half].getBoundingClientRect().bottom <= view.top) from = half + 1; else to = half;
+    }
+    const now = [];
+    for (let i = from; i < parts.length && (i === from || parts[i].getBoundingClientRect().top < view.bottom); i++) now.push(parts[i]);
+    for (const b of on) if (!now.includes(b)) b.style.contentVisibility = "";
+    // (the first part is always visible, and stays so)
+    on = now.filter((b) => b.matches(".rows-block") && (on.includes(b) || !b.style.contentVisibility));
+    for (const b of on) b.style.contentVisibility = "visible";
+  };
+}
+
 /** `items` as rows of `host`, each made by `make(item)`. Drawn over an earlier
  *  list, the rows in view stay where they are and the one with the focus keeps
  *  it, known by their data-id. */
@@ -112,7 +134,7 @@ export function rows(host, items, make) {
     if (!sample.isConnected) {
       restyled.unobserve(sample);
       sample = sampleIn(host) ?? sample;
-      restyled.observe(sample);
+      watched();
     }
     const now = sample.getBoundingClientRect().height;
     if (!(now > 0 && Math.abs(now - high) >= 1)) return false;
@@ -121,9 +143,19 @@ export function rows(host, items, make) {
     hold();
     return true;
   };
-  const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
+  const show = showInView(host, scroller);
+  const stop = () => { left = []; cancelAnimationFrame(soon); scroller.removeEventListener("scroll", near); scroller.removeEventListener("scroll", show); restyled.disconnect(); if (drawn.get(host) === stop) drawn.delete(host); };
   // only parts' room changes here, never the sample: it cannot call itself again
   const restyled = new ResizeObserver(() => { if (host.isConnected) settled(); else stop(); });
+  // Begun in the next frame, before sizes are told in it: a list may be drawn
+  // while they are (an answer is taken up between two watchers' calls), and a
+  // row watched from then on could not be told any more in that frame, which the
+  // browser reports as an error of the page
+  let soon = 0;
+  const watched = () => {
+    cancelAnimationFrame(soon);
+    soon = requestAnimationFrame(() => { if (drawn.get(host) === stop) restyled.observe(sample); });
+  };
   const near = () => {
     if (!settled()) pinned();
     const view = scroller.getBoundingClientRect();
@@ -150,7 +182,7 @@ export function rows(host, items, make) {
   const watch = () => {
     pinned();
     drawn.set(host, stop);
-    restyled.observe(sample);
+    watched();
     scroller.addEventListener("scroll", near, { passive: true });
   };
 
@@ -191,6 +223,7 @@ export function rows(host, items, make) {
   near();
   back();
   watch();
+  scroller.addEventListener("scroll", show, { passive: true }); // after `near`: a part is filled, then shown
   afterFrame(turn);
 }
 

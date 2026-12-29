@@ -409,6 +409,8 @@ pub struct Crypt {
     pub encrypt_metadata: bool,
     /// the encryption dictionary's own object, which is not encrypted
     pub dict: Option<ObjId>,
+    // whether something is locked in a way of its own, which is read but could not be written so
+    apart: bool,
 }
 
 // the key is said nowhere
@@ -515,6 +517,7 @@ impl Crypt {
         let u = string_of(enc, "U").ok_or(Locked::Unknown)?;
         let encrypt_metadata = !matches!(enc.get(&Name::new("EncryptMetadata")), Some(Object::Bool(false)));
         let (mut streams, mut strings) = (Method::Rc4, Method::Rc4);
+        let mut apart = false;
         let mut bits = if v == 1 { 40 } else { int("Length").unwrap_or(40) as usize };
         if v >= 4 {
             bits = 128;
@@ -534,17 +537,21 @@ impl Crypt {
             };
             streams = method("StmF");
             strings = method("StrF");
+            // attached files under another filter, or a filter not known here
+            let named = |key: &str| enc.get(&Name::new(key)).and_then(Object::as_name).and_then(Name::as_str).unwrap_or("Identity");
+            apart = (enc.contains_key(&Name::new("EFF")) && named("EFF") != named("StmF"))
+                || [("StmF", &streams), ("StrF", &strings)].iter().any(|(k, m)| matches!(m, Method::None) && named(k) != "Identity");
         }
         if v == 5 {
             let key = key_256(enc, r, &o, &u, password)?;
-            return Ok(Crypt { key, streams, strings, encrypt_metadata, dict });
+            return Ok(Crypt { key, streams, strings, encrypt_metadata, dict, apart });
         }
         if !(40..=128).contains(&bits) || bits % 8 != 0 {
             return Err(Locked::Unknown);
         }
         let old = Old { r, n: if r == 2 { 5 } else { bits / 8 }, o: &o, u: &u, p: int("P").ok_or(Locked::Unknown)? as u32, id0, encrypt_metadata };
         let key = spellings(password).iter().find_map(|p| old.key(p).or_else(|| old.key(&old.user_from_owner(p))));
-        Ok(Crypt { key: key.ok_or(Locked::Password)?, streams, strings, encrypt_metadata, dict })
+        Ok(Crypt { key: key.ok_or(Locked::Password)?, streams, strings, encrypt_metadata, dict, apart })
     }
 
     fn object_key(&self, id: ObjId, aes: bool) -> Vec<u8> {
@@ -578,7 +585,7 @@ impl Crypt {
         match o {
             Object::String(s) => Object::String(PdfString { bytes: self.run(self.strings, id, &s.bytes), hex: s.hex }),
             Object::Array(a) => Object::Array(a.iter().map(|x| self.strings(id, x)).collect()),
-            Object::Dict(d) => Object::Dict(d.iter().map(|(k, v)| (k.clone(), self.strings(id, v))).collect()),
+            Object::Dict(d) => Object::Dict(d.iter().map(|(k, v)| (k.clone(), if signature(d, k) { v.clone() } else { self.strings(id, v) })).collect()),
             Object::Stream(s) => {
                 let mut s = s.clone();
                 s.dict = s.dict.iter().map(|(k, v)| (k.clone(), self.strings(id, v))).collect();
@@ -587,4 +594,57 @@ impl Crypt {
             other => other.clone(),
         }
     }
+
+    /// The same key, for a file that says how it is locked in object `dict`
+    pub fn of(self, dict: Option<ObjId>) -> Crypt {
+        Crypt { dict, ..self }
+    }
+
+    /// Whether what is written can be locked as the rest of the file is
+    pub fn may_seal(&self) -> bool {
+        !self.apart
+    }
+
+    // CBC tells whether two texts begin alike where they start from the same bytes, so these come of the key, the
+    // place and all of the text: no one else can tell them, and only the same text in the same place has the same
+    fn lock(&self, m: Method, id: ObjId, data: &[u8]) -> Option<Vec<u8>> {
+        let start = || -> Option<[u8; 16]> {
+            let mut h = Sha256::new();
+            h.update(b"commonty pdf iv");
+            h.update((self.key.len() as u64).to_be_bytes());
+            h.update(&self.key);
+            h.update(id.num.to_be_bytes());
+            h.update(id.gen.to_be_bytes());
+            h.update(data);
+            h.finalize()[..16].try_into().ok()
+        };
+        match m {
+            Method::None => Some(data.to_vec()),
+            Method::Rc4 => Some(rc4(&self.object_key(id, false), data)),
+            Method::Aes => aes_cbc_encrypt(&self.object_key(id, true), start()?, data),
+            Method::Aes256 => aes_cbc_encrypt(&self.key, start()?, data),
+        }
+    }
+
+    /// `stream` the other way
+    pub fn seal_stream(&self, id: ObjId, data: &[u8]) -> Option<Vec<u8>> {
+        self.lock(self.streams, id, data)
+    }
+
+    /// `strings` the other way
+    pub fn seal_strings(&self, id: ObjId, o: &Object) -> Option<Object> {
+        let dict = |d: &Dict| d.iter().map(|(k, v)| Some((k.clone(), if signature(d, k) { v.clone() } else { self.seal_strings(id, v)? }))).collect::<Option<Dict>>();
+        Some(match o {
+            Object::String(s) => Object::String(PdfString { bytes: self.lock(self.strings, id, &s.bytes)?, hex: s.hex }),
+            Object::Array(a) => Object::Array(a.iter().map(|x| self.seal_strings(id, x)).collect::<Option<_>>()?),
+            Object::Dict(d) => Object::Dict(dict(d)?),
+            Object::Stream(s) => Object::Stream(crate::object::Stream { dict: dict(&s.dict)?, data: s.data.clone() }),
+            other => other.clone(),
+        })
+    }
+}
+
+// a signature's own bytes are never locked (7.6.2)
+fn signature(d: &Dict, k: &Name) -> bool {
+    *k == *"Contents" && d.contains_key(&Name::new("ByteRange"))
 }

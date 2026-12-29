@@ -53,8 +53,9 @@ dependency, (t) target-specific.
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
+| jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
 | png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
-| flate2 | git, photos-store, pdf, words | zlib/deflate | **Keep**: compression |
+| flate2 | git, photos-store, pdf, sheets, words | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
@@ -82,7 +83,7 @@ dependency, (t) target-specific.
 | p256 | feed, storage-net, ai-runtime | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
-| qrcode | app | the sign-in QR code | **Keep** |
+| qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
@@ -213,17 +214,29 @@ hardware audit tool (serde, serde_json, hex, zeroize, tempfile, tokio
 `test-util`), and a vendored iroh under `vendor/iroh`. To be audited against
 this table when it lands.
 
-## The ggml engine (AI and Dictation)
+## The ggml engine (AI, Dictation and Monty; PR #366)
 
 - whisper.cpp v1.9.6 and llama.cpp b9999 (MIT), vendored in
-  `core/ai/engine/vendor/` with one ggml (llama.cpp's, the newer): the
-  libraries, the processor and Vulkan backends, the headers and the licences.
-  Built from source by `core/ai/engine/build.rs` (CMake) and linked statically
-  behind our own C layer, as approved by David on 2026-12-20. Dictation's
-  branch carries the same files. Our changes to them are listed in
-  `core/ai/engine/vendor/VENDOR`.
+  `core/ai/engine/vendor/` with one ggml (llama.cpp's, the newer; whisper.cpp
+  builds against it): only what Linux, Windows and both Macs compile (x86 and
+  ARM processors), with the headers and the licences, and the Vulkan backend; no other
+  processor, no other graphics backend, no example, test, tool or server, no miniaudio, no stb.
+  `vendor/FILES` names the exact commits and every file with its hash.
+  `core/ai/engine/vendor.py` writes the folder: an update is a new commit in
+  it and one run. A file is changed only by a patch in `patches/`: threads
+  that wait for long sleep, no backend is ever loaded from a folder, whisper looks
+  for the language in the window it is given, and a shader's bytes are written as
+  text (the compiler needed 4 GB for them as numbers). The
+  rule tests check the hashes; the Nix check `ai` makes the folder again from
+  upstream and compares. Built from source by `core/ai/engine/build.rs`
+  (CMake) and linked statically behind our own C layers (`native/shim.cpp`,
+  `native/shim_llama.cpp`), as approved by David on 2026-12-20.
 - To build with the graphics card (`--features vulkan`): `glslc`, the Vulkan
   headers and the SPIR-V headers, at build time only. The system's Vulkan
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
+  `core/voice/mic`, opened only while a dictation runs. On Linux it needs
+  ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's
+  override).

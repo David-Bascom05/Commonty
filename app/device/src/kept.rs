@@ -6,10 +6,11 @@ use crate::device::Device;
 use commonty_storage::boxes::sync_dir;
 use commonty_storage::keys::{seal_to, DeviceKey, Key};
 use commonty_storage::Client;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, Error, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const FOLDER: &str = "files";
 const PART: &str = ".part";
@@ -18,6 +19,10 @@ const PIECE: usize = 1 << 20;
 const SEALED_MOST: usize = PIECE + 1024;
 
 fn say(e: impl std::fmt::Display) -> String { e.to_string() }
+
+// why the last try to store one did not do it, until it is stored
+static REFUSED: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+fn refused() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, String>> { REFUSED.lock().unwrap_or_else(|p| p.into_inner()) }
 
 /// The random part of a name in storage, which is what its file is called here;
 /// None for a name that is not one of the app's
@@ -114,6 +119,7 @@ impl Read for Kept {
 
 // two passes can both have stored one: the second finds it gone already
 fn gone(file: PathBuf) -> Result<(), String> {
+    refused().remove(&file);
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(say(e)),
         _ => Ok(()),
@@ -148,6 +154,29 @@ impl KeptFiles {
         #[cfg(any(test, feature = "testing"))]
         meanwhile::now("after");
         at
+    }
+
+    /// Why `path`, kept here, could not go to storage when that was tried last
+    pub fn why(&self, path: &str) -> Option<String> { refused().get(&self.at(path)?).cloned() }
+
+    /// What came of sending `path` where `store` does not (a shared page's files)
+    pub fn sent(&self, path: &str, done: &Result<(), String>) {
+        let Some(f) = self.at(path) else { return };
+        match done { Ok(()) => { refused().remove(&f); } Err(e) => { refused().insert(f, e.clone()); } }
+    }
+
+    /// A file kept here, to be read piece by piece; None: it is not here
+    pub fn open(&self, path: &str, key: Arc<dyn DeviceKey>) -> Result<Option<impl Read>, String> {
+        let Some(f) = self.at(path) else { return Ok(None) };
+        match Kept::open(&f, self.id, key) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            kept => kept.map(Some).map_err(say),
+        }
+    }
+
+    /// The name of the one whose random part this is
+    pub fn name_of(&self, id: &str, key: Arc<dyn DeviceKey>) -> Result<String, String> {
+        Ok(Kept::open(&self.dir.join(FOLDER).join(id), self.id, key).map_err(say)?.path)
     }
 
     /// What the folder holds: nothing only where there is none, an unreadable one is an error
@@ -198,7 +227,10 @@ impl KeptFiles {
                 if !there { client.put_reader(&path, k).map_err(say)?; }
                 Ok(path)
             });
-            match one { Ok(path) => given.push((file, path)), Err(e) => failed = Err(e) }
+            match one {
+                Ok(path) => { refused().remove(&file); given.push((file, path)); }
+                Err(e) => { refused().insert(file, e.clone()); failed = Err(e); }
+            }
         }
         if !given.is_empty() { client.save().map_err(say)?; }
         Ok((given, failed))

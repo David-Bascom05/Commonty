@@ -14,10 +14,12 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { watched } from "../../shared/take/watched.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -1185,18 +1187,30 @@ export const photoShared = {
       const there = new Set((v?.entries ?? []).map((e) => e.id));
       const o = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } });
       if (!base) await ready();
-      const months = [o.first?.entries ?? []];
-      for (const s of o.summary.slice(1, 6)) months.push(await month("timeline", s.month));
-      for (const e of months.flat()) {
-        if (there.has(e.id)) continue;
+      const show = (entries) => pickGrid.append(...entries.filter((e) => !there.has(e.id)).map((e) => {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
-        pickGrid.append(b);
-      }
+        return b;
+      }));
+      // the newest at once; a month before them as the last of these comes near
+      // (thousands made together held the page for a second)
+      const before = o.summary.slice(1, 6);
+      const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); older(); } }, { rootMargin: "1200px 0px" });
+      const older = async () => {
+        const next = before.shift();
+        if (!next) return;
+        const entries = await month("timeline", next.month);
+        if (pickGrid.isConnected) more(entries);
+      };
+      const more = (entries) => {
+        show(entries);
+        if (pickGrid.lastChild) near.observe(pickGrid.lastChild); else older();
+      };
+      more(o.first?.entries ?? []);
     }
 
     function draw() {
@@ -1245,30 +1259,23 @@ export const photoSettings = {
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
-    const folders = el("div", { className: "ph-folders" });
-    const state = el("p", { className: "ph-status" });
-    let polling = 0;
-    const show = (b) => {
-      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
-        : [el("p", { className: "ph-status", text: "No folders yet" })]));
-      state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
-        : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
-      clearTimeout(polling);
-      if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
-    };
-    const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
-    ready().then(() => ask("backupView"));
-    photoSettings.leave = () => clearTimeout(polling);
-    const backup = card("Backup from this computer", folders, state,
-      el("div", { className: "ph-tools" },
-        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
-    backup.classList.add("wide", "fill");
+    const ask = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
+    const folders = watched({ look: "ph", when, fail,
+      button: (text, onclick, { primary, ariaLabel }) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text, onclick, ariaLabel }),
+      stopping: (name) => `Stop backing up ${name}`,
+      ask: (what, more) => invoke("photos", { action: { do: ask[what], ...more } }) });
+    ready().then(folders.start);
+    photoSettings.leave = folders.leave;
+    const backup = card("Backup from this computer", ...folders.parts);
+    backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
-    return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
+    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
+      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
+    onDevice.classList.add("wide");
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
+        onDevice,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));

@@ -3,10 +3,11 @@
 //! message's own file leaves the device once the boxes have it, and a search
 //! would fetch every one again. No message is fetched for them; what is lost
 //! or damaged is read from the messages again.
+use crate::asked::Asked;
 use commonty_app_device::device::Device;
 use commonty_app_device::shelf::{self, Kept, Shelf, Shelved};
 use commonty_app_device::sitting::OfSitting;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// kept of one message: what a longer one says after that is looked for in
@@ -43,13 +44,34 @@ pub(crate) fn tidy(d: &Device, deleted: &BTreeSet<String>) {
     shelf::tidy::<Mail>(d, &|id| deleted.contains(id));
 }
 
-/// A search for one text, from the newest message on: a part is read when a
+/// Each text of those `wanted`, the last read first, until `take` says no
+pub(crate) fn each(d: &Device, wanted: &dyn Fn(&str) -> bool, take: &mut dyn FnMut(&str, &str) -> bool) {
+    let Some(shelf) = shelf::of::<Mail>(d) else { return };
+    let mut on = true;
+    for part in (0..shelf.parts()).rev() {
+        if on && shelf.ids_in(part).any(|id| wanted(id)) {
+            shelf.each(part, &mut |id, text| {
+                if on && wanted(id) {
+                    on = take(id, text);
+                }
+            });
+        }
+    }
+}
+
+/// This device is no longer the account's: the texts go, and their key
+pub(crate) fn remove(d: &Device) {
+    shelf::remove::<Mail>(d);
+}
+
+/// A search for some words, from the newest message on: a part is read when a
 /// message in it is asked for, and what was found is kept for the next page
 #[derive(Clone, Default)]
 pub(crate) struct Search {
-    text: String,
+    asked: Asked,
     shelf: Option<Shelf>,
-    hits: HashSet<Arc<str>>,
+    // the words each message says, a bit each
+    hits: HashMap<Arc<str>, u32>,
     // by part: looked through, and whether it could be read
     done: Vec<Option<bool>>,
 }
@@ -62,31 +84,32 @@ impl OfSitting for Last {
 }
 
 impl Search {
-    /// `text` in small letters
-    pub(crate) fn of(d: &Device, text: &str) -> Search {
+    pub(crate) fn of(d: &Device, asked: &Asked) -> Search {
         let shelf = shelf::of::<Mail>(d);
         let last = d.this_sitting().and_then(|s| s.memory(|l: &mut Last| std::mem::take(&mut l.0))).unwrap_or_default();
         let turn = |s: &Option<Shelf>| s.as_ref().map(Shelf::turn);
-        let mut now = if last.text == text && turn(&last.shelf) == turn(&shelf) { last } else { Search { text: text.into(), ..Default::default() } };
+        let mut now = if last.asked == *asked && turn(&last.shelf) == turn(&shelf) { last } else { Search { asked: asked.clone(), ..Default::default() } };
         now.done.resize(shelf.as_ref().map_or(0, Shelf::parts), None);
         now.shelf = shelf;
         now
     }
 
-    /// Whether the message says it; None when only the message can tell
-    pub(crate) fn says(&mut self, id: &str) -> Option<bool> {
+    /// Whether the message says these words, a bit each; None when only the
+    /// message can tell
+    pub(crate) fn says(&mut self, id: &str, words: u32) -> Option<bool> {
         let shelf = self.shelf.as_ref()?;
         let (n, whole) = shelf.place(id)?;
         let done = self.done.get_mut(n)?;
         if done.is_none() {
-            let (hits, text) = (&mut self.hits, &self.text);
+            let (hits, asked) = (&mut self.hits, &self.asked);
             *done = Some(shelf.each(n, &mut |id, t| {
-                if t.contains(text) {
-                    hits.insert(id.clone());
+                let said = asked.bits(|w| t.contains(w));
+                if said != 0 {
+                    hits.insert(id.clone(), said);
                 }
             }).is_some());
         }
-        if self.hits.contains(id) { Some(true) } else { (*done == Some(true) && whole).then_some(false) }
+        if self.hits.get(id).is_some_and(|said| said & words == words) { Some(true) } else { (*done == Some(true) && whole).then_some(false) }
     }
 
     pub(crate) fn keep(self, d: &Device) {

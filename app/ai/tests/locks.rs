@@ -18,6 +18,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 const COUNT: &str = "Count from one to one hundred in words.";
@@ -275,20 +276,39 @@ fn a_deleted_chat_is_gone_from_storage() {
     with_model(dir);
     let sent = ok(&d, json!({ "do": "send", "text": COUNT }));
     let folder = format!("ai/chats/{}/", sent["chat"].as_str().unwrap());
-    some(&d, &sent, 10);
     // part of it in storage already
-    let folder_of = commonty_app_device::saves::folder(&d.storage_dir());
-    d.with_client_mut(|c| Ok(folder_of.give(c, true))).unwrap();
-    // deleted while it is being written
-    ok(&d, json!({ "do": "delete", "chat": sent["chat"] }));
-    assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
-    assert!(handle(&d, &json!({ "do": "open", "chat": sent["chat"] })).is_err());
+    to_storage(&d);
     // not even as a version before: the boxes keep none
     let record = format!("{folder}{}", sent["question"].as_str().unwrap());
     let left = |d: &Device| d.with_client(|c| Ok(c.list().iter().any(|l| l.path.starts_with(&folder)) || c.history(&record).is_ok_and(|h| !h.is_empty()))).unwrap()
         || d.saves("ai").waiting().iter().any(|w| w.name.as_deref().is_some_and(|n| n.starts_with(&folder)));
-    assert!(left(&d));
+    // storage is another's from before the deletion until it was looked at: nothing can be taken out of it meanwhile
+    let (has, had) = channel();
+    let (done, over) = channel::<()>();
+    std::thread::scope(|s| {
+        let device: &Device = &d;
+        let held = s.spawn(move || device.with_client_mut(|_| {
+            has.send(()).unwrap();
+            // (let go as well where an assertion below fails)
+            let _ = over.recv();
+            Ok(())
+        }));
+        let done = done;
+        had.recv().unwrap();
+        // deleted while it is being written, and at once: nothing of it waits for storage
+        some(&d, &sent, 10);
+        assert_eq!(answer(&d, &sent).unwrap()["unfinished"], true);
+        ok(&d, json!({ "do": "delete", "chat": sent["chat"] }));
+        assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
+        assert!(handle(&d, &json!({ "do": "open", "chat": sent["chat"] })).is_err());
+        assert!(left(&d), "it was never in storage: this shows nothing");
+        drop(done);
+        held.join().unwrap().unwrap();
+    });
     until("its files gone", || (!left(&d)).then_some(()));
+    // its answer has ended by then, and wrote nothing after it
+    to_storage(&d);
+    assert!(!left(&d), "it is back");
     relock(&d);
     assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
     d.lock(Why::Asked);
@@ -412,7 +432,7 @@ fn a_provider_key_is_sealed_where_it_is_kept_and_once_removed_no_older_file_open
     let (id, other) = (add(secret), add("sk-another-0000"));
     let salt = format!("ai/salts/{id}");
     let raw = |n: &str| d.saves("ai").read(n).unwrap().unwrap();
-    let put = |bytes: &[u8]| d.saves("ai").save_now("ai/keys", bytes, Some(raw("ai/keys").stamp)).map(drop).unwrap();
+    let put = |bytes: &[u8]| d.saves("ai").save("ai/keys", bytes, Some(raw("ai/keys").stamp)).map(drop).unwrap();
     let shown = || ok(&d, json!({ "do": "state" }))["keys"].as_array().unwrap().iter().map(|k| k["last4"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     // Files, a program and an older app read these bytes
     let old = raw("ai/keys").bytes;
@@ -500,7 +520,7 @@ fn an_upload_as_a_chat_is_cleared_brings_none_of_it_back() {
     let d = unlocked(tmp.path());
     let id = ok(&d, json!({ "do": "drafted" }))["chat"].as_str().unwrap().to_string();
     let name = |i: usize| format!("ai/chats/{id}/{i:026}");
-    let put = |i: usize| d.saves("ai").save_now(&name(i), b"{}", None).map(drop).unwrap();
+    let put = |i: usize| d.saves("ai").save(&name(i), b"{}", None).map(drop).unwrap();
     put(0);
     to_storage(&d);
     (1..240).for_each(put);
@@ -597,10 +617,17 @@ fn a_providers_answer_to_a_program_ends_with_the_lock() {
         said += &String::from_utf8_lossy(&some[..n]);
     }
     d.lock(Why::Asked);
-    // what was on its way, and then the end
-    let locked = Instant::now();
-    while s.read(&mut some).unwrap_or(0) > 0 {
-        assert!(locked.elapsed() < Duration::from_secs(10), "it goes on behind the lock");
+    // what was on its way, and then the end: the provider never ends by
+    // itself, and is counted by what it says, not by how long that takes
+    let mut behind = String::new();
+    loop {
+        match s.read(&mut some) {
+            Ok(0) => break,
+            Ok(n) => behind += &String::from_utf8_lossy(&some[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => panic!("silent, but not ended: {e}"),
+            Err(_) => break,
+        }
+        assert!(behind.matches("word").count() < 200, "it goes on behind the lock");
     }
     ok_off(&d);
 }
@@ -809,7 +836,7 @@ fn the_model_here_answers_another_part_of_the_app_only_where_ai_is_on() {
     let model = on_this_device(&d).unwrap();
     let job = Job::Generate {
         messages: vec![Message::text(Role::System, "Answer with a page."), Message::text(Role::User, "my files")],
-        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None }, slot: None, start: true,
+        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None, search: false }, slot: None, start: true,
         shape: Some(Shape { grammar: "root ::= \"[\" ( \"files.home\" | \"files.trash\" ) \"]\"".into(), choice: "[".into() }),
     };
     let (mut text, mut chose) = (String::new(), vec![]);

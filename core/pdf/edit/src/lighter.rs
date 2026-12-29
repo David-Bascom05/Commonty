@@ -4,7 +4,7 @@
 use crate::append::may_append;
 use crate::lock::{same, whole};
 use crate::marks::{key, name};
-use crate::rewrite::{deflated, file};
+use crate::rewrite::{deflated, file, Lock};
 use crate::Refused;
 use commonty_pdf::image::{jpeg_of, load, Picture};
 use commonty_pdf::photo::packed;
@@ -67,12 +67,12 @@ pub fn lighter(doc: &Document, to: Detail, cancel: &Cancel) -> Result<Document, 
         plan.objects[at].1 = Object::Stream(s);
     }
     plan.tight = true;
-    let bytes = file(doc, &plan, None, cancel)?;
+    let bytes = file(doc, &plan, Lock::Same, cancel)?;
     let was = doc.data().len();
     if bytes.len() + LEAST.max(was / 20) > was {
         return Err(Refused::Unchanged);
     }
-    same(&plan, doc, Document::open(bytes, doc.limits().clone(), cancel)?, cancel)
+    same(&plan, doc, doc.changed(bytes, cancel)?, cancel)
 }
 
 // how large each picture is drawn at most, in points, by where its bytes are in the file. A picture no page is

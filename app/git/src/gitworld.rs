@@ -21,7 +21,7 @@ pub struct World {
 /// The users service's order of repositories' records, here in memory, for
 /// a test's own devices: the app writes nothing in the clear without one
 /// (commonty_git::order), and none of these accounts has a way to the
-/// service. Set again after every lock, which takes it away
+/// service
 #[derive(Default)]
 pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool);
 
@@ -41,12 +41,17 @@ impl commonty_git::order::Order for MemoryOrder {
     }
 }
 
-// the worlds' order, one for the process: every world's owner has it, put
-// back before each action, as a lock or a restart takes it away
+/// `order` for a made-up account, for as long as the process runs: the lock
+/// of another device in it (order::forget) takes away its own way alone
+pub(crate) fn keep_order(owner: &[u8; 32], order: std::sync::Arc<MemoryOrder>) {
+    commonty_git::order::set_for(owner, order, || Some(u64::MAX));
+}
+
+// the worlds' order, one for the process: every world's owner has it
 pub(crate) fn ordered(owner: &[u8; 32]) {
     static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
     if !commonty_git::order::is_set(owner) {
-        commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));
+        keep_order(owner, ORDER.get_or_init(Default::default).clone());
     }
 }
 
@@ -231,6 +236,33 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", &remote, "main"])
     }
 
+    /// An earlier repository of the name `repo` has now, made by a second
+    /// device that has left since: its settings, where the present one's are
+    pub fn earlier(&self, repo: &str) -> Result<(), String> {
+        use commonty_storage::client::{finish_join, request_join};
+        let e = |e: commonty_storage::Error| e.to_string();
+        let mut c = Client::open(&self.storage()).map_err(e)?;
+        ordered(&c.owner());
+        c.sync().map_err(e)?;
+        let (_, now) = commonty_git::repo::locate(&mut c, repo).0.ok_or("no such repository")?;
+        let rec = c.cat.boxes[0].clone();
+        let store = c.store(rec.place).cloned().ok_or("no box")?;
+        let dir = self.root.join("second");
+        let code = request_join(&dir, "second", store.clone(), &rec).map_err(e)?;
+        c.approve(&code).map_err(e)?;
+        let (second, _) = finish_join(&dir, store).map_err(e)?;
+        let mut m = commonty_git::record::Meta::new(c.owner(), repo, &self.username);
+        (m.public, m.seq, m.time, m.rid) = (now.public, 1, 1, Some([7; 16]));
+        let bytes = m.sign(second.device_key().as_ref()).encode();
+        let name = format!("meta/{}", commonty_git::record::hex(&commonty_git::record::id_of(&bytes)));
+        let mut a = commonty_git::repo::area(&mut c, repo, now.public);
+        a.put_all(None, &[(name, bytes)])?;
+        a.done()?;
+        drop(a);
+        c.revoke("second").map_err(e)?;
+        c.sync().map(|_| ()).map_err(e)
+    }
+
     /// A branch off what `push_example` pushed, one commit ahead, for a pull
     /// request
     pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String> {
@@ -241,6 +273,13 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-m", "Where the beans go"])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+
+    /// What `push_example` pushed, tagged
+    pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["tag", tag, "main"])?;
+        self.stock_git(&work, &["push", "--quiet", &format!("commonty://{}/{repo}", self.username), tag])
     }
 
     /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
@@ -651,5 +690,16 @@ impl commonty_git::talk::Counter for Counter {
         *n += 1;
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn a_worlds_order_stays_when_another_device_locks() {
+        let owner = [0xA7; 32];
+        super::ordered(&owner);
+        commonty_git::order::forget(0);
+        assert!(commonty_git::order::is_set(&owner));
     }
 }

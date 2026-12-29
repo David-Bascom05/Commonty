@@ -18,6 +18,21 @@ Unicode's emoji list and the English search words for it from its CLDR
   page can have. Sources: https://www.unicode.org/Public/emoji and
   https://github.com/unicode-org/cldr
 
+The live translator on Android: ONNX Runtime, llama.cpp and what they are
+  built from, under MIT, BSD, Apache 2.0, Boost and Mozilla licences
+  (translator.txt).
+
+The public suffix list (Mozilla Foundation and its contributors), under the
+  Mozilla Public License 2.0 (MPL-2.0.txt): in the app and its browser
+  extension, the names under which others get names of their own. Source:
+  https://publicsuffix.org/list
+
+EFF's Long Wordlist (Electronic Frontier Foundation), under Creative Commons
+  Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/):
+  the words of passwords that are easy to say. Only the words are kept, not
+  the dice numbers beside them. Source:
+  https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+
 Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
   License 1.1 (OFL-1.1.txt): the stand-in for Times when a PDF names it and
   does not carry it, cut to the letters the standard encodings need. Version

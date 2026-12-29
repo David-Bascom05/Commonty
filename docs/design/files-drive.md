@@ -287,7 +287,8 @@ platform:
   open handles). The lock is not the budget: on Windows and macOS it
   dehydrates pinned files too, which come back from their sealed copy at
   the unlock (Locked).
-- Pinning, "Keep on this device":
+- Pinning, "Keep on this device" (storage.md, Kept on this device: the drive
+  sets and reads the same list, and has none of its own):
   - Windows: Explorer's own "Always keep on this device" (the pinned
     attribute) is the pin; "Free up space" is the unpin. The app reads and
     sets the same attribute.

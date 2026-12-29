@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, ids, players, shipped};
+use crate::{files, ids, players, shipped, world};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -80,6 +80,12 @@ impl Server {
     pub fn environment(&self) -> Env {
         let mut env = self.spec.env.clone();
         let home = self.layout.server.to_string_lossy().into_owned();
+        // the world this server has, whatever name its settings give a new one
+        match world::played(&self.spec.game, &self.spec.env, &self.folder) {
+            Ok(Some((var, name))) => _ = env.insert(var.into(), name),
+            Ok(None) => {}
+            Err(e) => self.console.push(&format!("== which world is played was not read: {e}")),
+        }
         env.insert("SERVER_IP".into(), "0.0.0.0".into());
         env.insert("SERVER_MEMORY".into(), self.spec.memory_mib.to_string());
         env.insert("HOME".into(), home.clone());
@@ -215,6 +221,7 @@ impl Server {
         }
         *self.stopping.lock().unwrap() = false;
         self.say(Status::Starting);
+        world::mark_played(&self.spec.game, &self.spec.env, &self.folder).map_err(|e| format!("which world is played: {e}"))?;
         let env = self.environment();
         let (line, missing) = render::startup(&self.spec.game.recipe.startup, &env);
         for m in missing {
@@ -447,6 +454,35 @@ mod tests {
         assert!(!dir.path().join("server/.commonty-installed").exists());
     }
 
+    // from one server's backup to what another starts
+    #[test]
+    fn a_server_starts_the_world_put_back_on_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let server = |dir: &str, given: &str| {
+            let mut game = commonty_games_core::catalogue::bundled().game("project-zomboid").unwrap().clone();
+            // the game itself: says its name, and makes that world if it is not there
+            game.recipe.startup = "echo \"plays {{SERVER_NAME}}\"; mkdir -p \".cache/Saves/Multiplayer/{{SERVER_NAME}}\"; echo m >> \".cache/Saves/Multiplayer/{{SERVER_NAME}}/map.bin\"; echo SERVER STARTED; read quit".into();
+            let spec = Spec { game, env: [("SERVER_NAME".to_string(), given.to_string())].into(), update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
+            Server::new(spec, Layout { state: tmp.path().join(format!("{dir}-state")), server: tmp.path().join(dir), wrap: vec![], xvfb: None }).unwrap()
+        };
+        let said = |s: &Server, line: &str| s.console.since(0).0.iter().any(|(_, l)| l == line);
+        let old = server("old", "Knox County's");
+        old.start(Duration::from_secs(30)).unwrap();
+        old.stop();
+        assert!(said(&old, "plays Knox County's"));
+        // written down at the start, so every backup says it
+        assert_eq!(old.folder.read(".cache/Server/.commonty-world").unwrap(), b"Knox County's");
+        world::save(&old.spec.game, &old.folder, &saves, 1).unwrap();
+        let new = server("new", "Pelican");
+        world::restore(&new.spec.game, &new.spec.env, &new.folder, &saves, 1).unwrap();
+        new.start(Duration::from_secs(30)).unwrap();
+        new.stop();
+        assert!(said(&new, "plays Knox County's"));
+        assert_eq!(new.folder.read(".cache/Saves/Multiplayer/Knox County's/map.bin").unwrap(), b"m\nm\n");
+        assert!(!new.folder.exists(".cache/Saves/Multiplayer/Pelican"));
+    }
+
     // an install that failed, one with nothing left to do, play, then a good
     // one: what was made while playing is the world's
     #[test]
@@ -475,7 +511,7 @@ mod tests {
         let saves = Folder::open(&dir.path().join("saves")).unwrap();
         world::save(&s.spec.game, &s.folder, &saves, 1).unwrap();
         let other = Folder::open(&dir.path().join("other")).unwrap();
-        world::restore(&s.spec.game, &other, &saves, 1).unwrap();
+        world::restore(&s.spec.game, &s.spec.env, &other, &saves, 1).unwrap();
         for (path, bytes) in [("Saved/day.sav", "played"), ("Saved/base/walls.sav", "built")] {
             assert!(other.exists(path), "{path} is in no backup");
             assert_eq!(other.read(path).unwrap(), bytes.as_bytes());

@@ -62,7 +62,7 @@ fn world() -> (World, String, Answers, tokio::runtime::Runtime, String) {
         let rt = runtime();
         let listener = rt.block_on(tokio::net::TcpListener::bind(at)).unwrap();
         let at = listener.local_addr().unwrap().to_string();
-        rt.spawn(commonty_storage_net::service::direct(listener, server.clone(), served.clone()));
+        rt.spawn(commonty_storage_net::service::direct_with(listener, server.clone(), served.clone(), commonty_storage_net::resource::per_server()));
         (rt, at)
     };
     let (rt, at) = answer("127.0.0.1:0");

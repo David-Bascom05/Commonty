@@ -5,7 +5,7 @@
   let seen;
   // the element really meant, in shadow roots too, closed ones included: from
   // outside only its host is told of, and the focus is on it by then
-  const rootIn = (e) => e.shadowRoot ?? (e instanceof HTMLElement ? chrome.dom?.openOrClosedShadowRoot(e) : null) ?? null;
+  const rootIn = (e) => e.shadowRoot ?? (e instanceof HTMLElement ? e.openOrClosedShadowRoot ?? chrome.dom?.openOrClosedShadowRoot?.(e) : null) ?? null;
   const within = (t) => { for (let r; t instanceof Element && (r = rootIn(t))?.activeElement;) t = r.activeElement; return t; };
   let hand = -Infinity;
   globalThis.commonty = { ...globalThis.commonty, rootIn, within, pressed: null };

@@ -152,13 +152,20 @@ mod unix {
         }
     }
 
+    // both ways, each by itself: asked for both at once, a Mac shuts neither
+    // when the other end has shut its own side already
+    fn end(s: &UnixStream) {
+        let _ = s.shutdown(std::net::Shutdown::Read);
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    }
+
     /// Ends a connection from another thread
     pub struct Closer(Option<UnixStream>);
 
     impl Closer {
         pub fn close(&self) {
             if let Some(s) = &self.0 {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                end(s);
             }
         }
     }
@@ -258,9 +265,9 @@ mod unix {
         /// closed before anything is read from it, and is an error here
         pub fn accept(&self) -> io::Result<(Stream, Peer)> {
             let (s, _) = self.l.accept()?;
-            let (uid, pid) = peer_of(&s)?;
+            let (uid, pid) = peer_of(&s).inspect_err(|_| end(&s))?;
             if uid != me() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                end(&s);
                 return Err(refused(&format!("refused a connection from another user (uid {uid})")));
             }
             Ok((Stream(s), Peer { pid }))
@@ -410,13 +417,27 @@ mod win {
 
     impl Closer {
         pub fn close(&self) {
-            if self.1 {
-                unsafe {
-                    let h = HANDLE(self.0 as *mut _);
-                    let _ = DisconnectNamedPipe(h);
-                    let _ = windows::Win32::System::IO::CancelIoEx(h, None);
-                }
+            if !self.1 {
+                return;
             }
+            // Windows does one thing at a time on such a pipe: to disconnect it
+            // waits for a read under way, which ends when the program says
+            // something. So reads are cancelled for as long as that takes
+            let (h, done) = (self.0, std::sync::atomic::AtomicBool::new(false));
+            let cancel = || unsafe {
+                let _ = windows::Win32::System::IO::CancelIoEx(HANDLE(h as *mut _), None);
+            };
+            std::thread::scope(|s| {
+                let _ = std::thread::Builder::new().spawn_scoped(s, || {
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        cancel();
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+                cancel();
+                let _ = unsafe { DisconnectNamedPipe(HANDLE(h as *mut _)) };
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
         }
     }
 
@@ -596,6 +617,43 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The app locks while a program is connected and silent, as a browser is
+    // between two questions: its connection ends at once, and nobody waits for
+    // the program to say something first
+    #[test]
+    fn a_silent_connection_is_cut_at_once() {
+        let _tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let path = _tmp.path().join("agent").join("agent.sock");
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\commonty-agent-cut-{}", std::process::id()));
+        let l = Listener::bind(&path).unwrap();
+        let p2 = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        // gone by itself after a while, so that a cut that waits for it ends too
+        let program = std::thread::spawn(move || {
+            let s = connect(&p2).unwrap();
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            drop(s);
+        });
+        let (mut s, _) = l.accept().unwrap();
+        let closer = s.closer();
+        let reader = std::thread::spawn(move || {
+            let read = s.read(&mut [0u8; 8]);
+            (matches!(read, Ok(0) | Err(_)), s)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let t0 = std::time::Instant::now();
+        closer.close();
+        let (ended, s) = reader.join().unwrap();
+        let took = t0.elapsed();
+        drop(s);
+        let _ = tx.send(());
+        program.join().unwrap();
+        assert!(ended);
+        assert!(took < std::time::Duration::from_secs(2), "cut only after {took:?}");
+    }
 
     // A program killed while its request is served: the app sees it gone
     // (its work is stopped, server.rs), and not before

@@ -134,6 +134,29 @@ pub(crate) static ACCEPTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(value: &Value) {
     if let Some(on) = value["orgAdded"].as_bool() { ADDED.store(on, SeqCst); }
+    // a person in no family and no organisation yet, and back again
+    if let Some(on) = value["orgNone"].as_bool() {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if on && kept.is_none() {
+            let none = World { records: vec![], ..made() };
+            *kept = Some(with(|w| std::mem::replace(w, none)));
+        } else if !on {
+            if let Some(was) = kept.take() { with(|w| *w = was); }
+        }
+    }
+}
+static KEPT: Mutex<Option<World>> = Mutex::new(None);
+
+// its tests take turns: there is one of it
+#[cfg(test)]
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
+
+/// Who is in a space, by their account's key, with their name and role: what
+/// the walk's Projects shares a team by
+pub(crate) fn people_of(space: &str) -> Vec<(String, String, String)> {
+    let Some(v) = commonty_accounts::users::hex32(space).ok().and_then(|id| shown(&id).ok()) else { return vec![] };
+    let s = |p: &Value, k: &str| p[k].as_str().unwrap_or_default().to_string();
+    v["people"].as_array().into_iter().flatten().filter(|p| p["role"].is_string()).map(|p| (s(p, "key"), s(p, "username"), s(p, "role"))).collect()
 }
 
 /// The `org` command, answered from the walk's organisations; `needs_pin`:
@@ -206,7 +229,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'ourfamily,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
-     "=document.querySelectorAll('.org-tab .sect')[0]?.querySelectorAll('c-row').length === 4 && document.querySelectorAll('.org-tab c-choice').length === 2"),
+     "=document.querySelectorAll('.org-tab .sect')[0]?.querySelectorAll('c-row').length === 4 && document.querySelectorAll('.org-tab c-choice').length === 1 && !/Go with them|things/.test(document.querySelector('.org-tab').textContent)"),
     ("OrgPerson", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ravi').querySelector('.act').click()",
      "=document.querySelectorAll('.org-tab c-choice .opt').length === 5 && document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
     ("OrgTakeBack", "[...document.querySelectorAll('.org-tab .sect')[1].querySelectorAll('c-row .act')].find((b) => b.textContent === 'Remove').click()", ".org-tab c-row .ask"),
@@ -218,7 +241,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgAddGrant", "__w.click('c-button button', 'Add a grant')", "=document.querySelector('.org-flow h1')?.textContent === 'Add a grant for ravi'"),
     ("OrgGrantAdded", "__w.click('.org-flow c-choice .opt', 'Files'); __w.click('.org-flow c-choice .opt', 'Read'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Save')",
      "=document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
-    ("OrgAddPerson", "__w.click('.org-who .back-link'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
+    ("OrgAddPerson", "__w.click('c-settings .to button'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
     // friends are offered before anything is typed; sam, a friend too, is in it already
     ("OrgOffers", "", "=[...document.querySelectorAll('.org-flow .people-offers .pname')].map((n) => n.textContent).join() === 'cleo'"),
     ("OrgPersonAdded", "__w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300)",
@@ -230,26 +253,37 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgTeamDropped", "__w.type('.org-tab c-row #again input', '123456'); document.querySelector('.org-tab c-row .act.danger').click()",
      "=document.querySelector('.org-tab') && ![...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Web')"),
     ("OrgShared", "__w.click('.org-tab c-choice .opt', 'Shared')", "=document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Shared')"),
-    ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ourfamily').querySelector('.act').click(), 400)",
+    ("OrgFamily", "__w.click('c-settings .to button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ourfamily').querySelector('.act').click(), 400)",
      "=document.querySelector('.org-mark.family') && [...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Shared')"),
-    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-pair c-choice"),
+    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", "=document.querySelectorAll('.org-tab c-choice').length === 1 && !/Go with them|things/.test(document.querySelector('.org-tab').textContent)"),
     // a person new to the family starts as a member of everything
     ("OrgFamilyAdd", "__w.click('c-button button', 'Add a person')",
      "=[...document.querySelectorAll('.org-flow .org-set .opt.on')].filter((o) => !o.closest('c-choice').hidden).map((o) => o.querySelector('input').value).join() === 'everything,member'"),
-    ("OrgGrantsOnly", "__w.click('.org-flow .back-link'); setTimeout(() => __w.click('.org-tab .back-link', 'Organisations'), 300); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'studio').querySelector('.act').click(), 700)",
+    ("OrgGrantsOnly", "__w.click('.org-flow .back-link'); setTimeout(() => __w.click('c-settings .to button', 'Organisations'), 300); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'studio').querySelector('.act').click(), 700)",
      "=document.querySelector('.org-tab h2')?.textContent === 'Your access' && !document.querySelector('.org-tab c-choice') && document.querySelectorAll('.org-tab c-row').length === 2"),
-    ("OrgFound", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list .sect')].find((x) => x.querySelector('h2').textContent === 'Organisations').querySelector('c-button button').click(), 400)", "=document.querySelector('.org-flow h1')?.textContent === 'New organisation' && document.querySelector('c-field#org-name')"),
+    ("OrgFound", "__w.click('c-settings .to button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list .sect')].find((x) => x.querySelector('h2').textContent === 'Organisations').querySelector('c-button button').click(), 400)", "=document.querySelector('.org-flow h1')?.textContent === 'New organisation' && document.querySelector('c-field#org-name')"),
     ("OrgFounded", "__w.type('#org-name input', 'garden-club'); __w.click('.org-flow c-button button', 'Create')",
-     "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Organisations' && document.querySelector('.org-head .org-name')?.textContent === 'garden-club'"),
+     "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Organisations' && [...document.querySelector('.org-head')?.childNodes ?? []].some((n) => n.data === 'garden-club')"),
     // spaces (docs/design/app.md, Spaces), picked through space.js while the
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
-    ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && ![...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === 'New')"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies,Music,Pages' && document.querySelector('.big-search input').placeholder === 'Search'"),
+    ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && !document.querySelector('.fs c-sidebar c-button button').disabled"),
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
+    ("SpaceWho", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Who has it'), 300)", "=[...document.querySelectorAll('.fs-pane .fs-past .fact')].map((f) => f.textContent).join() === 'davidCan open and change,samCan only open'"),
+    ("SpaceMenu", "document.querySelector('.fs-pane header button').click(); document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 }))",
+     "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Keep on this device,Rename,Move,Move to ourfamily,Move to garden-club,Who has it,Delete' && !document.querySelector('.c-menu button:disabled')"),
+    // out of it: asked first, with who reads it there
+    ("SpaceAcross", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Move to ourfamily'), 300)",
+     "=document.querySelector('.c-popup')?.textContent.includes('Move overview.txt to ourfamily?') && document.querySelector('.c-popup').textContent.includes('Can open and change: david, ann') && !document.querySelector('.c-popup .c-btn.primary').disabled"),
+    ("SpaceAcrossNot", "document.querySelector('.c-popup .c-btn.quiet').click()", "=!document.querySelector('.c-popup')"),
+    ("SpaceRename", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Rename'), 300)", "=document.querySelector('.fs-row .fs-name')?.value === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),
     ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
+    // what was deleted there, for whoever may write there
+    ("SpaceTrash", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Trash'), 300)",
+     "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'old plan.txt' && [...document.querySelectorAll('.fs-row button')].some((b) => b.textContent === 'Put back')"),
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
      "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && Boolean(document.querySelector('.git-home .head a.gbtn'))"),
     ("SpaceSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)",
@@ -257,6 +291,11 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
+    // a family's music: started once, then its songs; back in the person's own space, their own
+    ("SpaceMusicStart", "import('./space.js').then((m) => m.pickSpace('b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2')).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))",
+     "=document.querySelector('.mu-start h2')?.textContent === 'A library for everyone here' && Boolean(document.querySelector('.mu-start c-button'))"),
+    ("SpaceMusicStarted", "__w.click('.mu-start c-button button')", "=!document.querySelector('.mu-start') && [...document.querySelectorAll('.mu-home .mu-card b')].some((b) => b.textContent === 'Kitchen Waltz')"),
+    ("SpaceMusicOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-home') && ![...document.querySelectorAll('.mu-home b')].some((b) => b.textContent === 'Kitchen Waltz') && document.querySelector('.mu-start h2')?.textContent !== 'A library for everyone here'"),
     // Home keeps the order HomeKeys left it in: Git moved to after Photos
     ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeGitAt(3)"),
     // the header's switcher (header A): a pill beside the initial, its menu
@@ -272,8 +311,9 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 #[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
-    "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
-    "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
+    // from Settings' list, whichever app the steps before left open
+    "__w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400); }, 400)",
+    "=document.querySelectorAll('.org-tab c-row').length >= 4 && [...document.querySelectorAll('.org-tab > section')].every((x) => x.getBoundingClientRect().width <= 390)",
 )];
 
 #[cfg(test)]
@@ -282,6 +322,7 @@ mod tests {
 
     #[test]
     fn the_walks_organisations() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let l = org(json!({ "do": "list" }), false).unwrap();
         let titles: Vec<_> = l.as_array().unwrap().iter().map(|o| o["title"].as_str().unwrap().to_string()).collect();
         assert_eq!(titles, ["acme", "ourfamily", "studio"]);

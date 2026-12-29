@@ -105,6 +105,11 @@ pub struct ServerList {
     pub managers: Vec<[u8; 32]>,
 }
 
+// what one signed list is called where another names it
+fn list_id(by: &str, body: &str) -> String {
+    blake3::hash(format!("{by}{body}").as_bytes()).to_hex()[..32].to_string()
+}
+
 /// Whose game servers this device joins the networks of, beside this person's
 /// own and those of the organisations they are a member of. An invitation from
 /// anybody else is asked about first (docs/design/games.md)
@@ -295,25 +300,28 @@ impl Privnet {
     /// server `name`: the members it invites and those who manage it, a
     /// version past any held, kept and offered to the box
     pub fn sign_invites(&self, account: &[u8; 32], name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]], device: &dyn commonty_storage::keys::KeySigner) -> Result<(), String> {
+        // never below the clock, so a list made on another device is passed
+        let version = self.newest_list(account, name).map_or(0, |h| h.version.saturating_add(1)).max(now());
+        let list = ServerList { invited: invited.to_vec(), managers: managers.to_vec() };
+        self.set_invites(self.signed_list(account, name, &list, version, device)?.1);
+        Ok(())
+    }
+
+    /// A list signed and not kept yet, and its id
+    pub(crate) fn signed_list(&self, account: &[u8; 32], name: &str, list: &ServerList, version: u64, device: &dyn commonty_storage::keys::KeySigner) -> Result<(String, Vec<u8>), String> {
         let thing = commonty_accounts_guests::game_thing(account, name);
-        if !commonty_accounts_guests::valid_thing(&thing) || invited.len() + managers.len() > kept::MOST_INVITED {
+        if !commonty_accounts_guests::valid_thing(&thing) || list.invited.len() + list.managers.len() > kept::MOST_INVITED {
             return Err("a server's name, and at most 1000 people".into());
         }
-        let held = self.invites.lock().unwrap_or_else(|e| e.into_inner()).get(&thing).and_then(|r| match kept::Rec::decode(r) {
-            Some(kept::Rec::Invites { body, .. }) => serde_json::from_str::<kept::Invites>(&body).ok().map(|l| l.version),
-            _ => None,
-        });
-        // never below the clock, so a list made on another device is passed
-        let version = held.unwrap_or(0).saturating_add(1).max(now());
         let list = kept::Invites {
             thing,
             version,
-            managers: managers.iter().map(hex::encode).collect(),
-            invited: invited.iter().map(hex::encode).collect(),
+            managers: list.managers.iter().map(hex::encode).collect(),
+            invited: list.invited.iter().map(hex::encode).collect(),
         };
-        let rec = kept::sign_invites_with(device.public(), |m| device.sign(m), &list).encode();
-        self.set_invites(rec);
-        Ok(())
+        let rec = kept::sign_invites_with(device.public(), |m| device.sign(m), &list);
+        let kept::Rec::Invites { body, by, .. } = &rec else { return Err("no invite list".into()) };
+        Ok((list_id(by, body), rec.encode()))
     }
 
     /// Held from reading an invite list to signing the next one: two changes at
@@ -325,16 +333,24 @@ impl Privnet {
     /// The newest invite list held for `owner`'s server `name`: whom it
     /// invites, and who manages it. None: none has reached this device
     pub fn server_list(&self, owner: &[u8; 32], name: &str) -> Option<ServerList> {
+        self.newest_list(owner, name).map(|h| h.list)
+    }
+
+    /// The same, with its id and version
+    pub fn newest_list(&self, owner: &[u8; 32], name: &str) -> Option<crate::invites::Held> {
         let thing = commonty_accounts_guests::game_thing(owner, name);
         let mut all = self.held().map(|k| k.all()).unwrap_or_default();
         all.extend(self.invites.lock().unwrap_or_else(|e| e.into_inner()).get(&thing).cloned());
-        let list = all.iter().filter_map(|r| match kept::Rec::decode(r) {
-            Some(kept::Rec::Invites { body, .. }) => serde_json::from_str::<kept::Invites>(&body).ok().filter(|l| l.thing == thing),
+        let lists = all.iter().filter_map(|r| match kept::Rec::decode(r) {
+            Some(kept::Rec::Invites { body, by, .. }) => {
+                let l = serde_json::from_str::<kept::Invites>(&body).ok().filter(|l| l.thing == thing)?;
+                Some((l, list_id(&by, &body)))
+            }
             _ => None,
         });
-        let list = list.max_by_key(|l| l.version)?;
+        let (list, id) = lists.max_by_key(|(l, id)| (l.version, id.clone()))?;
         let keys = |v: &[String]| v.iter().filter_map(|h| commonty_accounts::users::hex32(h).ok()).collect();
-        Some(ServerList { invited: keys(&list.invited), managers: keys(&list.managers) })
+        Some(crate::invites::Held { id, version: list.version, list: ServerList { invited: keys(&list.invited), managers: keys(&list.managers) } })
     }
 
     /// Whether the controller has `owner`'s server `name` on a box now, as far
@@ -510,6 +526,7 @@ impl Privnet {
                             "joined": how,
                             "nodes": n.nodes.iter().filter(|x| x.key() != node).map(|x| json!({
                                 "name": format!("{}.internal", x.key()), "hosted": x.hosted,
+                                "v6": x.v6.to_string(), "v4": x.v4.map(|a| a.to_string()), "connected": r.connected(&x.carrier),
                             })).collect::<Vec<_>>(),
                         }))
                     })

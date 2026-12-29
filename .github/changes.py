@@ -41,7 +41,7 @@ STEP = re.compile(r"([a-z0-9-]+(?: \([\w-]+\))?) ([a-z0-9]{32})")
 # but a VM test's, which its machines' hash decides
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
-         ".github/actions/cargo-unify"]
+         ".github/actions/cargo-unify", ".github/actions/rust"]
 # what the app's jobs are, beside the units they test
 APP = SETUP + [".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"]
 NOTES = ["*.md", "docs", "proofs"]
@@ -54,7 +54,7 @@ def closure(names):
     return sorted({p for n in names for p in units.reads(DIRS[n], DEPS)} - set(units.EVERYTHING))
 
 
-RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/actions/rust"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
            "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim",
@@ -71,6 +71,8 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
+        # the translator's native libraries take long to build: only for its own files
+        "translate": ["core/translate", "app/android.nix", "flake.lock", ".github/workflows/os.yml"],
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
@@ -100,7 +102,7 @@ VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
-    "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
+    "core/backup": ["backup"], "core/transport": ["transport"], "core/network": ["network"], "core/feed": ["network"],
     "core/git": ["git"], "os/services/git": ["git"], "core/mail": ["mail"], "os/services/mail": ["mail"], "workers/mail": ["mail"],
     "core/movies": ["movies"], "os/services/movies": ["movies"], "core/games": ["games"],
     # every service's sign-in; what it changes for one shows in that one's promises
@@ -109,7 +111,7 @@ AREAS = {
     # no VM test has a machine with it (test_changes.py)
     "core/buckets": [],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
-    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/updates": ["updates"],
+    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/translate": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
@@ -439,7 +441,8 @@ def app(base, head, mode, event, only=""):
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: vouches(run, "sections", s))]
-    out["walk"] = json.dumps(units.shards(sections))
+    beside = [t for t in plan["beside"] if not past.passed("walk", window, lambda run: vouches(run, "beside", t))]
+    out["walk"] = json.dumps(units.shards(sections, beside))
     some = plan["desktop"]
     if files is not None:
         # a Mac only for a Mac's code: main's own run tests the rest. The two

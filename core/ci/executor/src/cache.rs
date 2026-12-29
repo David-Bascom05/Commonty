@@ -38,13 +38,23 @@ pub struct Store<'a> {
 }
 
 impl Store<'_> {
+    /// The name of the disk a job reads and keeps: its owner's, repository's,
+    /// image's, workflow's and own (a matrix's legs share their job's, and jobs
+    /// side by side do not replace each other's). None without an owner: only
+    /// the box owner's private jobs have a cache, and a box that changed hands
+    /// gives the new owner nothing of the last one's
+    pub fn name(owner: Option<&str>, repo: &str, image: &str, workflow: &str, job: &str) -> Option<String> {
+        let owner = owner.filter(|o| !o.is_empty())?;
+        Some(Self::job_key(&Self::key(owner, repo, image), workflow, job))
+    }
+
     /// The name of one repository's disk for one image
-    pub fn key(owner: &str, repo: &str, image: &str) -> String {
+    fn key(owner: &str, repo: &str, image: &str) -> String {
         commonty_ci_client::digest(format!("commonty-ci/cache/v1\0{owner}\0{repo}\0{image}").as_bytes())
     }
 
     /// One job's disk among `family`'s (a repository's for one image)
-    pub fn job_key(family: &str, workflow: &str, job: &str) -> String {
+    fn job_key(family: &str, workflow: &str, job: &str) -> String {
         format!("{family}-{}", commonty_ci_client::digest(format!("commonty-ci/cache-job/v1\0{workflow}\0{job}").as_bytes()))
     }
 
@@ -194,9 +204,12 @@ mod tests {
         let cat = std::env::var_os("PATH")
             .and_then(|p| std::env::split_paths(&p).map(|d| d.join("cat")).find(|c| c.is_file()))
             .expect("cat on the test's PATH");
-        let path = dir.join("qemu-img");
-        fs::write(&path, format!("#!/bin/sh\ncase $1 in\ncreate) if [ \"$5\" = -F ]; then echo \"over $8\" > \"$9\"; else echo empty > \"$5\"; fi ;;\nconvert) {} \"$5\" > \"$6\" ;;\nesac\n", cat.display())).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // written by `cp`: a program this process still had open for writing
+        // while another test's thread forked cannot be run ("Text file busy")
+        let (text, path) = (dir.join("qemu-img.sh"), dir.join("qemu-img"));
+        fs::write(&text, format!("#!/bin/sh\ncase $1 in\ncreate) if [ \"$5\" = -F ]; then echo \"over $8\" > \"$9\"; else echo empty > \"$5\"; fi ;;\nconvert) {} \"$5\" > \"$6\" ;;\nesac\n", cat.display())).unwrap();
+        fs::set_permissions(&text, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Command::new("cp").arg(&text).arg(&path).status().unwrap().success());
         path
     }
 
@@ -268,5 +281,31 @@ mod tests {
         let other = Store::job_key(&Store::key("o", "b", "i"), "ci.yml", "third");
         let held = store.overlay(&other, &overlay, 1 << 30).unwrap();
         assert_eq!(fs::read_to_string(held.path()).unwrap(), "empty\n");
+    }
+
+    // the same repository, workflow and job under a new owner, and after a
+    // release that named no owner: both start from an empty disk
+    #[test]
+    fn a_new_owner_gets_nothing_of_the_last_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caches = tmp.path().join("caches");
+        fs::create_dir(&caches).unwrap();
+        let qemu_img = fake(tmp.path());
+        let store = Store { dir: &caches, qemu_img: &qemu_img, most: 1 << 20 };
+        let name = |owner| Store::name(Some(owner), "a", "i", "ci.yml", "test").unwrap();
+        let (first, second) = ("11".repeat(32), "22".repeat(32));
+        assert_eq!(Store::name(None, "a", "i", "ci.yml", "test"), None);
+        assert_eq!(Store::name(Some(""), "a", "i", "ci.yml", "test"), None);
+        let overlay = tmp.path().join("job.qcow2");
+        for (key, wrote) in [(Store::job_key(&Store::key("", "a", "i"), "ci.yml", "test"), "an old release's"), (name(&first), "the first owner's")] {
+            fs::write(&overlay, wrote).unwrap();
+            store.keep(&key, &overlay).unwrap();
+        }
+        let starts_from = |owner| {
+            let held = store.overlay(&name(owner), &overlay, 1 << 30).unwrap();
+            fs::read_to_string(held.path()).unwrap()
+        };
+        assert_eq!(starts_from(&second), "empty\n");
+        assert_eq!(starts_from(&first), "the first owner's");
     }
 }
