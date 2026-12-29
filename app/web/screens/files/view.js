@@ -13,8 +13,9 @@ import { copyDetails, failure, keep } from "../../kit/failure.js";
 const pdfBase = () => { try { return window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { return "pdf://localhost/"; } };
 
 // what can be had of the file `t` (shared/file/file.js)
-function had(t) {
-  const { name, namespace } = t, other = (path) => list()?.things.find((x) => x.name === path);
+function had(t, renamed) {
+  // the name it was opened by: where a save says another, it was renamed meanwhile
+  const { name, namespace } = t, heard = (out) => { if (out?.named) renamed(out.named); return out; }, other = (path) => list()?.things.find((x) => x.name === path);
   return {
     name, title: base(name), id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
     text: async () => {
@@ -31,14 +32,15 @@ function had(t) {
     // the person's own Excel files are changed and saved here
     sheet: namespace || t.page || t.app || !/\.xls[xm]$/i.test(name) ? undefined : async (ask) => {
       const out = await invoke("files", { action: { do: "sheet", ask: ask.do === "open" ? { ...ask, name } : ask } });
+      heard(out);
       // opened again, it is the new one that is shown
-      if (ask.do === "save") { await read(); const now = list()?.things.find((x) => x.name === name); Object.assign(t.of ?? t, { time: now?.time, size: now?.size }); }
+      if (ask.do === "save") { await read(); const now = list()?.things.find((x) => x.name === (t.of ?? t).name); Object.assign(t.of ?? t, { time: now?.time, size: now?.size }); }
       return out;
     },
     // a shared space's PDF has no viewer yet
     pdf: namespace ? undefined : async (room) => {
       const session = await invoke("open_pdf", { name, room });
-      return { arrange: !t.page, session, call: (action) => invoke("pdf", { action }),
+      return { arrange: !t.page, session, call: async (action) => heard(await invoke("pdf", { action })),
         begunUrl: `${pdfBase()}${session}/begun`, tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}` };
     },
   };
@@ -99,7 +101,7 @@ export const file = {
     const show = () => {
       const t = { ...among[at], page: p.page, of: among[at] };
       prev.disabled = at <= 0; next.disabled = at >= among.length - 1;
-      v.show({ ...had(t), size: t.size ?? list()?.things.find((x) => x.name === t.name)?.size, note: among.length > 1 ? `${at + 1} of ${among.length}` : "", save: saveOf(t), saving: saving(t) });
+      v.show({ ...had(t, (now) => { Object.assign(t.of, { name: now }); t.name = now; if (among[at] === t.of) v.named(base(now)); }), size: t.size ?? list()?.things.find((x) => x.name === t.name)?.size, note: among.length > 1 ? `${at + 1} of ${among.length}` : "", save: saveOf(t), saving: saving(t) });
     };
     this.up = up;
     // a letter in the search: the list of what is found, and the field, made

@@ -13,6 +13,8 @@ import { adopt } from "./style.js";
 
 adopt("toast", `
 .c-toasts { position: fixed; left: 50%; bottom: 32px; z-index: 80; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: var(--s2); width: max-content; max-width: min(640px, calc(100vw - 32px)); }
+/* under a menu that is open, in a popup too: what is picked there is never covered */
+:root:has(.c-layer) .c-toasts { z-index: 59; } :root:has(.c-veil .c-layer) .c-toasts { z-index: 49; }
 .c-toast { display: flex; align-items: center; gap: var(--s3); max-width: 100%; min-height: 46px; padding: 6px 8px 6px 18px; border-radius: var(--r-md); background: var(--navy); color: #fff; font: 500 var(--t) var(--sans); box-shadow: var(--shadow-pop); animation: c-toast .15s ease-out; }
 @keyframes c-toast { from { opacity: 0; transform: translateY(8px); } }
 .c-toast .words { flex: 1; padding: 6px 0; overflow-wrap: anywhere; }

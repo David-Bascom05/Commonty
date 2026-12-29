@@ -177,42 +177,8 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     })
 }
 
-/// What an AppImage's own launcher sets for the app's libraries, Python,
-/// Perl, GTK and GStreamer, and which would break any program started from
-/// it: Ubuntu's gnome-terminal is a Python script, and with the AppImage's
-/// PYTHONHOME it dies before it draws (2026-12-19, Open terminal did
-/// nothing). Path lists keep their entries outside the AppImage
 #[cfg(target_os = "linux")]
-const APPIMAGE_ONLY: &[&str] = &[
-    "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "GTK_MODULES", "GDK_BACKEND", "GST_REGISTRY_REUSE_PLUGIN_SCANNER", "PYTHONDONTWRITEBYTECODE",
-];
-
-/// The environment for a program the app starts for the person, as the
-/// desktop would give it: without what an AppImage set for the app alone
-#[cfg(target_os = "linux")]
-pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>) {
-    let vars: Vec<(String, String)> = vars.into_iter().collect();
-    let Some(dir) = vars.iter().find(|(k, _)| k == "APPDIR").map(|(_, v)| v.trim_end_matches('/').to_string()).filter(|d| d.len() > 1) else {
-        return (vars, vec![]);
-    };
-    let (mut keep, mut drop) = (vec![], vec![]);
-    for (k, v) in vars {
-        if APPIMAGE_ONLY.contains(&k.as_str()) {
-            drop.push(k);
-        } else if v.contains(&dir) {
-            let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(&dir)).collect();
-            // a list, of which some was the system's
-            if v.contains(':') && !rest.is_empty() {
-                keep.push((k, rest.join(":")));
-            } else {
-                drop.push(k);
-            }
-        } else {
-            keep.push((k, v));
-        }
-    }
-    (keep, drop)
-}
+pub use commonty_app_device::desktop_env::desktop_env;
 
 /// how long a terminal has to fail before it counts as opened: a terminal
 /// that hands the window to its server (gnome-terminal) has left by then,
@@ -1250,10 +1216,10 @@ mod tests {
             assert!(t.elapsed() < std::time::Duration::from_secs(5));
             std::thread::yield_now();
         }
-        let t = std::time::Instant::now();
         let (v, _) = paced_list(&list, || Some(0), "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
         assert_eq!(v, one);
-        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
+        // the slow ask ends only now: the look answered while it was out
+        assert!(!slow.is_finished() && list.with(|| Some(0), |p| p.asking).unwrap());
         tx.send(()).unwrap();
         slow.join().unwrap();
         assert!(!list.with(|| Some(0), |p| p.asking).unwrap());

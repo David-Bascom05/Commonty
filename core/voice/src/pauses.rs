@@ -39,6 +39,8 @@ pub struct Pauses {
     /// where the piece that is spoken now begins, and where its last loud moment ended (none yet: only quiet since the last piece)
     start: usize,
     loud: Option<usize>,
+    /// where the last loud moment of all ended
+    last: Option<usize>,
     /// the last place where the person stopped for a moment, since the last piece
     rest: Option<usize>,
     /// how loud each frame of this piece was
@@ -48,7 +50,7 @@ pub struct Pauses {
 
 impl Default for Pauses {
     fn default() -> Self {
-        Pauses { soon: SOON, pause: PAUSE, longest: LONGEST, heard: [0; 128], frames: 0, at: 0, start: 0, loud: None, rest: None, piece: Vec::new(), ended: Vec::new() }
+        Pauses { soon: SOON, pause: PAUSE, longest: LONGEST, heard: [0; 128], frames: 0, at: 0, start: 0, loud: None, last: None, rest: None, piece: Vec::new(), ended: Vec::new() }
     }
 }
 
@@ -87,6 +89,7 @@ impl Pauses {
                     self.piece = vec![level as u8; (begin - self.start) / FRAME];
                 }
                 self.loud = Some(self.at);
+                self.last = self.loud;
             }
             if self.loud.is_some() {
                 self.piece.push(level as u8);
@@ -132,6 +135,11 @@ impl Pauses {
             self.piece = levels;
         }
         true
+    }
+
+    /// How much of what was looked at is quiet since the last loud moment; none before the first.
+    pub fn quiet(&self) -> Option<usize> {
+        self.last.map(|l| self.at - l)
     }
 
     /// The pieces that nothing more is added to.
@@ -183,6 +191,19 @@ mod tests {
     }
     fn near(a: usize, seconds: f32) -> bool {
         (a as f32 / S as f32 - seconds).abs() < 0.25
+    }
+
+    #[test]
+    fn how_long_it_is_quiet_counts_from_the_last_word_also_after_a_piece_has_ended() {
+        let mut p = Pauses::default();
+        assert_eq!(p.quiet(), None);
+        let pcm = [quiet(1.0), speech(14.0), quiet(4.0), speech(1.0)].concat();
+        p.hear(&pcm[..15 * S]);
+        assert!(p.quiet().unwrap() < S / 5);
+        p.hear(&pcm[..19 * S]);
+        assert!(!p.ended().is_empty() && near(p.quiet().unwrap(), 4.0), "{:?}", p.quiet());
+        p.hear(&pcm);
+        assert!(p.quiet().unwrap() < S / 5);
     }
 
     #[test]

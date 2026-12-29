@@ -14,8 +14,7 @@ type Related = (BTreeMap<String, BTreeMap<String, Cell>>, Vec<String>);
 pub const MAX_ROWS: usize = 50_000;
 pub const MAX_COLUMNS: usize = 100;
 pub const MAX_CELL: usize = 10_000;
-const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
-const ROLLUPS: &[&str] = &["count", "sum", "min", "max", "list"];
+pub(super) const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
 
 pub fn to_cell(v: &Value) -> Result<Cell, String> {
     Ok(match v {
@@ -67,7 +66,7 @@ pub fn said(v: &Value, options: &Value) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn column_ok(def: &Value) -> Result<(), String> {
+pub(super) fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
     if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
     if !TYPES.contains(&kind) { return Err("not a column type".into()); }
@@ -80,14 +79,15 @@ fn column_ok(def: &Value) -> Result<(), String> {
     if kind == "relation" && def["target"].as_str().is_none_or(|t| unhex(t).is_none()) {
         return Err("a relation points at a database".into());
     }
+    if kind == "relation" && !def[both::BACK].is_null() { id_ok(def[both::BACK].as_str().ok_or("not a column")?)?; }
     if kind == "rollup" {
         if def["relation"].as_str().is_none() || def["prop"].as_str().is_none() { return Err("a rollup names a relation and a column".into()); }
-        if !def["fn"].as_str().is_some_and(|f| ROLLUPS.contains(&f)) { return Err("a rollup counts, sums, finds the least or most, or lists".into()); }
+        if !def["fn"].as_str().is_some_and(|f| both::WAYS.contains(&f)) { return Err("not a way to sum linked rows".into()); }
     }
-    if kind == "select" && def["options"].as_array().is_some_and(|o| o.len() > 100 || o.iter().any(|x| x.as_str().is_none_or(|s| s.len() > 80))) {
-        return Err("a select has up to 100 short options".into());
-    }
-    Ok(())
+    if !kinds::known(def) { return Err("not a column type".into()); }
+    kinds::shown_ok(def)?;
+    kinds::own_ok(def)?;
+    kinds::options_ok(def)
 }
 
 // a rollup reads a relation of this database
@@ -99,7 +99,7 @@ fn check_links(def: &Value, schema: &BTreeMap<String, Value>) -> Result<(), Stri
 }
 
 // ids the window makes (rows) and columns: short, plain
-fn id_ok(id: &str) -> Result<(), String> {
+pub(super) fn id_ok(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("not an id".into());
     }
@@ -108,18 +108,30 @@ fn id_ok(id: &str) -> Result<(), String> {
 
 // no column's id (`id_ok`): marks a row that is shown whatever the filter
 const ALSO: &str = "*also";
+const LATER: &str = "a newer version of the app made that column: update to change it";
 const MAX_FILTERS: usize = 50;
+// groups of conditions in groups
+const MAX_DEEP: usize = 5;
 
 // The window's conditions (filter.js), all of which hold. One on a column that is
 // not there, as another device just deleted it, holds nothing back
 // `stored`: they stand in the document, where another version may have put one that
 // is not known here: that one is left out
-fn filters(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool) -> Result<Vec<Filter>, String> {
+fn filters(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool) -> Result<Vec<Filter>, String> { filters_in(asked, schema, stored, MAX_DEEP) }
+fn filters_in(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool, deep: usize) -> Result<Vec<Filter>, String> {
     let asked = asked.as_array().map_or(&[][..], |l| l);
     if asked.len() > MAX_FILTERS { return Err("too many filters".into()); }
     let mut out = vec![];
     for f in asked {
         let prop = f["prop"].as_str().ok_or("a filter names a column")?.to_string();
+        // a group of them: one of those in it is enough, or all hold
+        if f["of"].is_array() {
+            if deep == 0 { if stored { continue; } return Err("too many groups in groups".into()); }
+            let of = filters_in(&f["of"], schema, stored, deep - 1)?;
+            if of.is_empty() { continue; }
+            match f["how"].as_str() { Some("any") => out.push(Filter::Any { of }), Some("all") => out.push(Filter::All { of }), _ if stored => {} _ => return Err("not a filter".into()) }
+            continue;
+        }
         if !schema.contains_key(&prop) { continue; }
         let one = || -> Result<Filter, String> { let value = to_cell(&f["value"])?; Ok(match f["how"].as_str() {
             Some("has") => Filter::Contains { prop, text: f["value"].as_str().ok_or("a filter's words")?.to_string() },
@@ -150,21 +162,26 @@ impl Pages {
 
     // what was deleted in a table: rows by their name, columns
     pub(super) fn db_deleted(&mut self, a: &Value) -> Result<Value, String> {
-        let d = self.database(a["page"].as_str().ok_or("no page")?)?;
-        let rows: Vec<Value> = d.gone_rows().iter().map(|(id, r)| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() })).collect();
+        let page = a["page"].as_str().ok_or("no page")?;
+        let gone = self.database(page)?.gone_rows();
+        let rows: Vec<Value> = gone.iter().map(|(id, r)| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_else(|| self.title_of_row(page, id)) })).collect();
+        let d = self.database(page)?;
         let columns: Vec<Value> = d.gone_schema().iter().map(|(id, c)| json!({ "id": id, "name": c["name"], "type": c["type"] })).collect();
         Ok(json!({ "rows": rows, "columns": columns }))
     }
 
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
+        let PageNode { title, icon, own, look, .. } = self.find(&page).ok_or("no such page")?.1;
         // (one that stands in a page is not the page looked at)
         if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted, views) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len(), views::list(d)) };
         // one of its views asked for (null: the first): its sort and the rest are the document's
         let on = a.get("view").map(|id| views.iter().find(|v| v["id"] == *id).unwrap_or(&views[0]).clone());
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
+        // a template is read as if it were a row
+        let mut order = order;
+        if let Some(f) = a["form"].as_str() { order = vec![form::ROW.into()]; values = BTreeMap::from([(form::ROW.to_string(), self.form_cells(&page, f)?)]); }
         // relations: what each points at, for the cells' choices and the rollups
         let mut targets: BTreeMap<String, Related> = BTreeMap::new();
         let mut options = serde_json::Map::new();
@@ -172,9 +189,11 @@ impl Pages {
             let t = def["target"].as_str().unwrap_or_default().to_string();
             let Ok(d) = self.database(&t) else { options.insert(k.clone(), json!([])); continue };
             let (rows, order) = (d.rows(), d.order());
+            if let Some(p) = self.pair(&page, k, def) { both::joined(&mut values, k, &rows, &order, &p.col); }
             options.insert(k.clone(), json!(order.iter().filter_map(|id| rows.get(id).map(|r| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() }))).collect::<Vec<_>>()));
             targets.insert(k.clone(), (rows, order));
         }
+        let mut with: BTreeMap<String, serde_json::Map<String, Value>> = values.iter_mut().map(|(id, cells)| (id.clone(), kinds::read(cells, &schema))).collect();
         // rollups, from each row's related rows; then formulas, which may read them
         for cells in values.values_mut() {
             for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "rollup") {
@@ -183,16 +202,7 @@ impl Pages {
                 let there = targets.get(rel).map(|(r, _)| r);
                 let found: Vec<&BTreeMap<String, Cell>> = ids.iter().filter_map(|id| there?.get(id)).collect();
                 let prop = def["prop"].as_str().unwrap_or("name");
-                let vals: Vec<&Cell> = found.iter().filter_map(|r| r.get(prop)).collect();
-                let nums: Vec<f64> = vals.iter().filter_map(|v| if let Cell::Num(n) = v { Some(*n) } else { None }).collect();
-                let out = match def["fn"].as_str() {
-                    Some("count") => Cell::Num(found.len() as f64),
-                    Some("sum") => Cell::Num(nums.iter().sum()),
-                    Some("min") => nums.iter().copied().reduce(f64::min).map_or(Cell::Empty, Cell::Num),
-                    Some("max") => nums.iter().copied().reduce(f64::max).map_or(Cell::Empty, Cell::Num),
-                    _ => Cell::List(vals.iter().map(|v| Cell::Text(formula::text_of(v))).collect()),
-                };
-                cells.insert(k.clone(), out);
+                cells.insert(k.clone(), both::rolled(def["fn"].as_str().unwrap_or_default(), &found, prop));
             }
         }
         // formula columns, computed here from each row's other cells
@@ -245,25 +255,35 @@ impl Pages {
         let grouped: Vec<Value> = if v.group_by.is_some() {
             groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
         } else { vec![] };
-        let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
+        // the rows in their own order, whatever they are grouped by
+        let of: Vec<_> = if v.group_by.is_some() { view::compute(&values, &order, &View { group_by: None, ..v.clone() }) } else { groups.clone() };
+        let ids: Vec<&String> = of.iter().flat_map(|g| g.rows.iter()).collect();
         let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
+            "with": with.remove(id.as_str()).unwrap_or_default(),
             "cells": values[*id].iter().filter(|(k, _)| *k != ALSO).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
+        // the pictures over the rows' own pages, for their cards
+        let covers: serde_json::Map<String, Value> = self.all_nodes().iter().filter_map(|(_, n, _)| Some((n.page.clone(), look::shown(&n.look).get("cover")?.clone()))).collect();
+        let covers: serde_json::Map<String, Value> = if covers.is_empty() { covers } else { order.iter().filter_map(|r| Some((r.clone(), covers.get(&rows::page_of(&page, r))?.clone()))).collect() };
         let mut columns: Vec<Value> = schema.iter().map(|(k, def)| {
             let mut c = def.clone();
             c["id"] = json!(k);
+            // (made by a later version: it is read here and never written)
+            if !kinds::known(def) { c["unknown"] = json!(true); }
             c
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
-            "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
+        Ok(json!({ "title": title, "icon": icon, "own": own_icon(&own), "look": look::shown(&look), "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
+            "covers": covers, "forms": self.forms(&page), "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let edits = a["edits"].as_array().ok_or("no edits")?;
+        let (made, with) = self.form_edits(&page, edits)?;
+        let edits = with.as_ref().unwrap_or(edits);
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
         // a relation points at a database that is there
@@ -275,8 +295,13 @@ impl Pages {
         }
         // the rows there are, read once: a cell of a deleted one is not written unseen
         let mut on: Option<std::collections::HashSet<String>> = None;
+        // rows that came back without what was in them
+        let mut lost: Vec<String> = vec![];
+        // what the other tables have of the links of a column, read once
+        let mut there: BTreeMap<String, Option<both::There>> = BTreeMap::new();
         for e in edits {
             let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
+            if e["do"] != "set_cell" { there.clear(); }
             let d = self.database(&page)?;
             match e["do"].as_str() {
                 Some("add_row") => {
@@ -287,6 +312,7 @@ impl Pages {
                     d.add_row(row, usize::MAX).map_err(err)?;
                     on.insert(row.to_string());
                 }
+                Some("move_row") => d.place_row(s("row")?, e["after"].as_str()).map_err(err)?,
                 Some("delete_row") => {
                     d.delete_row(s("row")?).map_err(err)?;
                     if let Some(on) = &mut on { on.remove(s("row")?); }
@@ -296,24 +322,43 @@ impl Pages {
                     // back already, and pressed again as the disk had refused it: kept now
                     if on.contains(s("row")?) { continue; }
                     if on.len() >= MAX_ROWS { return Err("that database is full".into()); }
-                    d.put_back_row(s("row")?).map_err(err)?;
+                    // (one an older app deleted may be known by its page alone)
+                    let row = s("row")?;
+                    let title = self.title_of_row(&page, row);
+                    let has_page = self.every_page().iter().any(|(p, _)| *p == rows::page_of(&page, row));
+                    let d = self.database(&page)?;
+                    let known = match d.put_back_row(row) {
+                        Err(_) if has_page => { d.add_row(row, usize::MAX).map_err(err)?; false }
+                        r => r.map_err(err)?,
+                    };
+                    if !known {
+                        if !title.is_empty() { d.set_cell(row, "name", &Cell::Text(title)).map_err(err)?; }
+                        lost.push(row.to_string());
+                    }
                     on.insert(s("row")?.to_string());
                 }
                 Some("put_back_column") => {
                     if d.schema().contains_key(s("column")?) { continue; }
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     d.put_back_schema(s("column")?).map_err(err)?;
+                    if let Some(def) = d.schema().remove(s("column")?) { self.relist(&page, s("column")?, &def)?; }
                 }
                 Some("set_cell") => {
                     let prop = s("prop")?;
                     let def = d.schema().get(prop).cloned().ok_or("no such column")?;
-                    if def["type"] == "formula" || def["type"] == "rollup" { return Err("that column is worked out, not typed".into()); }
-                    if def["type"] == "relation" && !matches!(&e["value"], Value::Array(l) if l.iter().all(|x| x.as_str().is_some_and(|t| t.len() <= 64))) {
-                        return Err("a relation holds row ids".into());
+                    if !kinds::typed(&def) { return Err("that column is worked out, not typed".into()); }
+                    if !kinds::known(&def) { return Err(LATER.into()); }
+                    if def["type"] == "relation" {
+                        let (row, l) = (s("row")?, both::asked(&e["value"])?);
+                        if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(row) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
+                        d.set_cell(row, prop, &Cell::List(l.iter().cloned().map(Cell::Text).collect())).map_err(err)?;
+                        if !there.contains_key(prop) { let t = self.there(&page, prop, &def)?; there.insert(prop.into(), t); }
+                        if let Some(Some(t)) = there.get_mut(prop) { self.link_rows(t, row, &l)?; }
+                        continue;
                     }
-                    let cell = to_cell(&e["value"])?;
+                    let new = match kinds::cells(prop, &def, &e["value"])? { Some(l) => l, None => vec![(prop.to_string(), to_cell(&e["value"])?)] };
                     if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(s("row")?) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
-                    d.set_cell(s("row")?, prop, &cell).map_err(err)?;
+                    for (prop, cell) in &new { d.set_cell(s("row")?, prop, cell).map_err(err)?; }
                 }
                 Some("set_view") => { id_ok(s("view")?)?; views::set(d, s("view")?, &e["set"])?; }
                 Some("add_column") => {
@@ -323,27 +368,34 @@ impl Pages {
                     check_links(&e["def"], &d.schema())?;
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     if d.schema().contains_key(col) { return Err("that column exists".into()); }
-                    d.set_schema(col, &e["def"]).map_err(err)?;
+                    let def = self.both_ways(&page, col, e, None)?;
+                    self.database(&page)?.set_schema(col, &def).map_err(err)?;
                 }
                 Some("set_column") => {
                     let col = s("column")?;
-                    if !d.schema().contains_key(col) { return Err("no such column".into()); }
+                    if !kinds::known(d.schema().get(col).ok_or("no such column")?) { return Err(LATER.into()); }
                     column_ok(&e["def"])?;
-                    check_links(&e["def"], &d.schema())?;
-                    d.set_schema(col, &e["def"]).map_err(err)?;
+                    let was = d.schema();
+                    check_links(&e["def"], &was)?;
+                    let def = self.both_ways(&page, col, e, was.get(col))?;
+                    self.database(&page)?.set_schema(col, &def).map_err(err)?;
                 }
                 Some("remove_column") => {
                     let col = s("column")?;
                     // the first column stays: a row is known by its name
                     if col == "name" { return Err("the Name column stays".into()); }
+                    let was = d.schema().remove(col);
                     d.remove_schema(col).map_err(err)?;
+                    if let Some(p) = was.and_then(|w| self.pair(&page, col, &w)) { self.unlist(&p)?; }
                 }
                 _ => return Err("unknown edit".into()),
             }
         }
         self.touched.push(id);
+        if edits.iter().any(|e| e["do"] != "set_cell") { kinds::number(self.database(&page)?)?; }
+        for (row, form) in made { self.form_page(&page, &row, &form)?; }
         self.rows_changed(&page, edits)?;
-        Ok(json!({ "ok": true }))
+        Ok(json!({ "ok": true, "lost": lost }))
     }
 }
 
@@ -363,6 +415,16 @@ mod tests {
         let mut a = json!({ "do": "db_read", "page": page });
         for (k, v) in extra.as_object().unwrap() { a[k] = v.clone(); }
         p.handle(&a).unwrap()["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    #[test]
+    fn a_row_goes_where_it_is_put() {
+        let (mut p, page) = db();
+        let mut db = |e: Value| { p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).unwrap(); let r = p.handle(&json!({ "do": "db_read", "page": page })).unwrap(); r["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect::<String>() };
+        assert_eq!(db(Value::from(["a", "b", "c", "d"].map(|r| json!({ "do": "add_row", "row": r })).to_vec())), "abcd");
+        for (row, after, is) in [("a", json!("c"), "bcad"), ("d", Value::Null, "dbca"), ("a", json!("d"), "dabc"), ("b", json!("a"), "dabc"), ("b", json!("gone"), "dabc"), ("gone", json!("a"), "dabc")] {
+            assert_eq!(db(json!([{ "do": "move_row", "row": row, "after": after }])), is, "{row} behind {after}");
+        }
     }
 
     #[test]

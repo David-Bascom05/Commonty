@@ -1,4 +1,4 @@
-//! The person's hand in the system's own "where to save" dialog, for the walk:
+//! The person's hand in the system's own dialogs that ask where to save, or for a file, for the walk:
 //! it is a window of GTK's beside the app's, which the page's steps cannot reach
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// The dialog about to be on the screen is answered as a person would, until
 /// it is gone: a press, and another a while later (it takes no Save while it
 /// reads a folder), and yes where it asks whether to replace a file.
-/// `Some(folder)`: that folder and Save; `None`: Cancel. Its picture is `name`'s
+/// `Some(folder)`: that folder and Save; `Some(file)`: that file and Open; `None`: Cancel. Its picture is `name`'s
 pub fn answer(folder: Option<PathBuf>, name: &'static str) {
     std::thread::spawn(move || {
         let mut seen = false;
@@ -55,6 +55,8 @@ unsafe extern "C" {
     fn gtk_widget_get_mapped(w: *mut c_void) -> c_int;
     fn gtk_file_chooser_set_current_folder(c: *mut c_void, f: *const c_char) -> c_int;
     fn gtk_file_chooser_get_current_folder(c: *mut c_void) -> *mut c_char;
+    fn gtk_file_chooser_set_filename(c: *mut c_void, f: *const c_char) -> c_int;
+    fn gtk_file_chooser_get_filename(c: *mut c_void) -> *mut c_char;
     fn gtk_dialog_response(d: *mut c_void, response: c_int);
 }
 const ACCEPT: c_int = -3;
@@ -81,11 +83,14 @@ fn hand(folder: Option<&Path>, press: bool) -> bool {
             if press { gtk_dialog_response(dialog, CANCEL); }
             return true;
         };
-        let now = gtk_file_chooser_get_current_folder(dialog);
+        let file = folder.is_file();
+        let now = if file { gtk_file_chooser_get_filename(dialog) } else { gtk_file_chooser_get_current_folder(dialog) };
         let there = !now.is_null() && CStr::from_ptr(now).to_bytes() == folder.as_os_str().as_bytes();
         g_free(now.cast());
         if !there {
-            if let Ok(f) = CString::new(folder.as_os_str().as_bytes()) { gtk_file_chooser_set_current_folder(dialog, f.as_ptr()); }
+            if let Ok(f) = CString::new(folder.as_os_str().as_bytes()) {
+                if file { gtk_file_chooser_set_filename(dialog, f.as_ptr()); } else { gtk_file_chooser_set_current_folder(dialog, f.as_ptr()); }
+            }
         } else if press { gtk_dialog_response(dialog, ACCEPT); }
         true
     }

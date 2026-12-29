@@ -1,4 +1,4 @@
-use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
+use crate::wire::{hex, names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
@@ -135,18 +135,22 @@ type Arriving = (Key, Key, Hash, u32, u32);
 // how long a rebuilt piece may be unknown to the other boxes: a round of
 // theirs, and the time the one that sent it takes to finish its own
 const UNHEARD_FOR: u64 = 20 * 60;
-// the piece last taken of a stripe: which, from which box, when; how many
-// were let in and how many of those are written or failed, and onto which disks
+// the piece last taken of a stripe: which, from which box, until when it keeps
+// another out; how many were let in and how many of those are written or
+// failed, and onto which disks
 #[derive(Clone)]
 struct Taken {
     index: u32,
     from: Key,
-    at: u64,
+    until: u64,
     let_in: u64,
     ended: u64,
+    // a piece refused for it was said in the box's log
+    said: bool,
     disks: Vec<Arc<DirStore>>,
 }
-static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, Taken>> = Mutex::new(std::collections::BTreeMap::new());
+type Arrived = std::collections::BTreeMap<Arriving, Taken>;
+static ARRIVED: Mutex<Arrived> = Mutex::new(Arrived::new());
 
 // Whether piece `index` from box `from` may come to `disk`: not beside another
 // piece of its stripe that another box sent just now. Noted before the piece
@@ -155,29 +159,31 @@ static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, Taken>> = Mutex::new(
 // may have picked this one before it heard. So a copy that stays until one of
 // the owner's devices syncs can hold up a second loss for 20 minutes: accepted,
 // nothing is deleted by it
-fn arrives(set: Arriving, index: u32, from: Key, disk: &Arc<DirStore>, t: u64) -> bool {
+fn arrives(arrived: &Mutex<Arrived>, set: Arriving, index: u32, from: Key, disk: &Arc<DirStore>, t: u64, unheard_for: u64) -> bool {
     let theirs = |n: &Taken| n.index != index && n.from != from;
-    let note = |all: &mut std::collections::BTreeMap<Arriving, Taken>| {
-        let n = all.entry(set).or_insert_with(|| Taken { index, from, at: t, let_in: 0, ended: 0, disks: vec![] });
-        (n.index, n.from, n.at, n.let_in) = (index, from, t, n.let_in + 1);
+    let note = |all: &mut Arrived| {
+        let n = all.entry(set).or_insert_with(|| Taken { index, from, until: 0, let_in: 0, ended: 0, said: false, disks: vec![] });
+        (n.index, n.from, n.until, n.let_in, n.said) = (index, from, t.saturating_add(unheard_for), n.let_in + 1, false);
         if !n.disks.iter().any(|d| Arc::ptr_eq(d, disk)) {
             n.disks.push(disk.clone());
         }
         true
     };
-    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|_, n| t.saturating_sub(n.at) < UNHEARD_FOR);
+    let mut all = arrived.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, n| t < n.until);
     let Some(was) = all.get(&set).filter(|n| theirs(n)).cloned() else { return note(&mut all) };
     // the disks are asked with nothing held
     drop(all);
-    if was.let_in != was.ended || was.disks.iter().any(|d| holds_another(d, &set, index)) {
+    let kept = was.let_in != was.ended || was.disks.iter().any(|d| holds_another(d, &set, index));
+    let mut all = arrived.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = all.get_mut(&set).filter(|n| theirs(n) && (kept || (n.until, n.let_in) != (was.until, was.let_in))) {
+        // once, not each round: the box that sends it may not say it was refused
+        if !std::mem::replace(&mut n.said, true) {
+            eprintln!("piece {index} of stripe {} from box {} not taken: piece {} of it came from box {}, for {} s more", hex(&set.2), hex(&from), n.index, hex(&n.from), n.until.saturating_sub(t));
+        }
         return false;
     }
-    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
-    if all.get(&set).is_some_and(|n| theirs(n) && (n.at, n.let_in) != (was.at, was.let_in)) {
-        return false;
-    }
-    note(&mut all)
+    !kept && note(&mut all)
 }
 
 // Whether the disk has a piece of the stripe other than `index`, waiting for
@@ -238,6 +244,8 @@ pub struct PieceServer {
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
     staged_limit: u64,
+    // UNHEARD_FOR, as fast as silence counts (BoxConfig::time_scale)
+    unheard_for: u64,
     // since when each piece in `incoming/` has waited: when it was seen
     // first, and how old it was then
     staged: Mutex<HashMap<String, (Instant, Duration)>>,
@@ -308,7 +316,7 @@ fn read_or_none(read: io::Result<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
 fn other_record(held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> Option<(Stripe, Stripe)> {
     let (named, held) = (parse_stripe_name(inner)?, held.as_ref().ok()?);
     let (held, new) = (Stripe::decode(held).ok()?, Stripe::decode(body).ok()?);
-    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer] };
+    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer], left: Default::default() };
     let other = (held.bundle, held.k, held.m) == named && held.valid(&itself) && held.content_commitment() != new.content_commitment();
     other.then_some((held, new))
 }
@@ -419,6 +427,7 @@ impl PieceServer {
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
+            unheard_for: UNHEARD_FOR,
             staged: Mutex::new(HashMap::new()),
             arbiter: None,
             binding: None,
@@ -512,6 +521,11 @@ impl PieceServer {
 
     pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer {
         self.binding = Some((name.to_string(), at, tpm_sig.to_string()));
+        self
+    }
+
+    pub fn with_time_scale(mut self, scale: u64) -> PieceServer {
+        self.unheard_for = UNHEARD_FOR / scale.max(1);
         self
     }
 
@@ -751,7 +765,7 @@ impl PieceServer {
         // a disk that did not answer says nothing of the account: nobody
         // signs this time, and it is read again the next
         let Ok(found) = crate::service::signers_read(&space, owner) else {
-            return Signers { owner: *owner, root: None, devices: vec![] };
+            return Signers { owner: *owner, root: None, devices: vec![], left: Default::default() };
         };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
@@ -1499,7 +1513,7 @@ impl PieceServer {
             let set = (self.me, owner, bundle, k, m);
             let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
             let held = self.record(&owner, &bundle, k, m);
-            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, &self.store, now()) {
+            if held.as_ref().is_none_or(fits) && !arrives(&ARRIVED, set, index, from, &self.store, now(), self.unheard_for) {
                 return Answer::status(Status::Refused, "this box takes another piece of that stripe");
             }
             let r = match held {
@@ -1906,6 +1920,28 @@ mod staged_tests {
     fn written_days_ago(dir: &std::path::Path, name: &str, days: u64) {
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    }
+
+    // Another piece of the stripe from another box: refused to the last of the
+    // 20 minutes, or of the sixtieth of them where silence counts 60 times as
+    // fast; said once until the box takes a piece of it again
+    #[test]
+    fn another_piece_waits_as_long_as_silence_is_counted() {
+        for (n, scale, wait) in [(101u8, 1, 1200), (102, 60, 20)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = Arc::new(DirStore::create_local(tmp.path()).unwrap());
+            let s = PieceServer::new(store, SigningKey::from_bytes(&[n; 32]), &[], &[], &[], 6000).with_time_scale(scale);
+            let set: Arriving = (s.me, [n; 32], [7; 32], 2, 1);
+            let all = Mutex::new(Arrived::new());
+            let sends = |index: u32, from: u8, t: u64| arrives(&all, set, index, [from; 32], &s.store, t, s.unheard_for);
+            let said = || all.lock().unwrap().get(&set).map(|n| n.said);
+            assert!(sends(0, 10, 0));
+            s.store.put(&format!("{}{}", owner_prefix(&set.1), piece_name(&set.2, 2, 1, 0)), b"x").unwrap();
+            all.lock().unwrap().get_mut(&set).unwrap().ended = 1;
+            assert_eq!(said(), Some(false));
+            assert!(!sends(1, 11, wait - 1) && said() == Some(true), "scale {scale}");
+            assert!(sends(1, 11, wait) && said() == Some(false), "scale {scale}");
+        }
     }
 
     // Stale pieces stayed for good (the clean-up did nothing), and once they

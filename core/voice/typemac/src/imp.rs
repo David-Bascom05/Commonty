@@ -1,5 +1,5 @@
 use commonty_voice::keys::{self, mac, Chord, Key};
-use commonty_voice::typing::{Action, Clipboard, paste_through};
+use commonty_voice::typing::{while_still, Action, Clipboard, paste_through};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSWorkspace};
 use objc2_foundation::NSString;
 use std::ffi::c_void;
@@ -63,6 +63,8 @@ pub enum Error {
     /// a password field has the keyboard: the system refuses synthetic keys there
     SecureInput,
     Tap,
+    /// locked, or Dictation turned off, while it was typed: the rest is not
+    Stopped,
 }
 
 impl std::fmt::Display for Error {
@@ -73,6 +75,7 @@ impl std::fmt::Display for Error {
             Error::NeedsAccessibility => "allow Commonty in System Settings, Privacy, Accessibility",
             Error::SecureInput => "a password field has the keyboard, and macOS does not allow typing there",
             Error::Tap => "the keyboard could not be listened to",
+            Error::Stopped => "Commonty was locked, or Dictation turned off, so not all of it was typed",
         })
     }
 }
@@ -204,7 +207,8 @@ fn post(code: u16, down: bool, flags: u64, text: Option<&[u16]>) {
 
 /// What `commonty_voice::typing::plan` says, typed: text in runs of 20 UTF-16 units as the text of
 /// posted key events, a line break as the Return key. Refused in a password field (secure input).
-pub fn type_plan(plan: &[Action]) -> Result<(), Error> {
+/// `still` is asked before each event, and its no ends it there.
+pub fn type_plan(plan: &[Action], still: &dyn Fn() -> bool) -> Result<(), Error> {
     // SAFETY: plain system calls.
     unsafe {
         if !AXIsProcessTrusted() {
@@ -214,21 +218,15 @@ pub fn type_plan(plan: &[Action]) -> Result<(), Error> {
             return Err(Error::SecureInput);
         }
     }
-    for a in plan {
-        match a {
-            Action::Return => {
-                post(mac::KEY_RETURN, true, 0, None);
-                post(mac::KEY_RETURN, false, 0, None);
-            }
-            Action::Text(t) => {
-                for run in mac::runs(t) {
-                    post(0, true, 0, Some(&run));
-                    post(0, false, 0, Some(&run));
-                }
-            }
-        }
-    }
-    Ok(())
+    let keys = plan.iter().flat_map(|a| match a {
+        Action::Return => vec![(mac::KEY_RETURN, None)],
+        Action::Text(t) => mac::runs(t).into_iter().map(|run| (0, Some(run))).collect(),
+    });
+    while_still(keys, still, Error::Stopped, |(code, text)| {
+        post(code, true, 0, text.as_deref());
+        post(code, false, 0, text.as_deref());
+        Ok(())
+    })
 }
 
 /// The name of the app in front, as the person knows it ("KeePassXC"); never a window's title.

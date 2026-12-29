@@ -81,7 +81,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
     let mut t = Typer::open(Some(&name)).expect("the display opens");
     pointer_in(&mut t, &rx);
     let p = plan("Hello, World 42!\nok", Mode::Clean);
-    t.type_plan(&p).unwrap();
+    t.type_plan(&p, &|| true).unwrap();
     // KeyPress lines carry the keysym; releases are separate lines and are not counted
     let seen: String = {
         let mut s = String::new();
@@ -141,7 +141,7 @@ fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).unwrap();
     pointer_in(&mut t, &rx);
-    t.type_plan(&plan("é你😀a", Mode::Clean)).unwrap();
+    t.type_plan(&plan("é你😀a", Mode::Clean), &|| true).unwrap();
     // one press for each character, on a key of its own for each that the layout lacks.
     // (What xev says of a lent key's symbol is not asked: it reads the symbol when it gets round to the
     // press, and tells "no symbol" for every other lent key whatever was lent. Real programs follow the
@@ -169,7 +169,7 @@ fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
         assert_eq!(t.symbol_of(*k), 0, "key {k} was not given back");
     }
     // a control character is never a key
-    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())]), Err(Error::NoKey('\u{7}')));
+    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())], &|| true), Err(Error::NoKey('\u{7}')));
 }
 
 #[test]
@@ -185,11 +185,11 @@ fn nothing_is_typed_while_ctrl_is_held() {
     for key in [0xffe3, 0xffe9, 0xffe1, 0xffeb] {
         hand.hold(key, true).unwrap();
         assert!(t.keys_held(), "{key:#x}");
-        assert_eq!(t.type_plan(&plan), Err(Error::KeysHeld));
+        assert_eq!(t.type_plan(&plan, &|| true), Err(Error::KeysHeld));
         hand.hold(key, false).unwrap();
         assert!(!t.keys_held(), "{key:#x}");
     }
-    t.type_plan(&plan).unwrap();
+    t.type_plan(&plan, &|| true).unwrap();
     // the state xev saw with each press of a letter: never one with a modifier
     let (mut state, mut typed) = (String::new(), Vec::new());
     while typed.len() < 2 {
@@ -205,6 +205,26 @@ fn nothing_is_typed_while_ctrl_is_held() {
         }
     }
     assert_eq!(typed, ["0x0", "0x0"]);
+}
+
+#[test]
+fn a_lock_in_the_middle_ends_the_typing_at_that_key() {
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    // 你 is on a key lent for the moment; locked before the fourth key
+    let asked = std::cell::Cell::new(0);
+    let still = || asked.replace(asked.get() + 1) < 3;
+    assert_eq!(t.type_plan(&plan(&"a你bcd".repeat(100), Mode::Clean), &still), Err(Error::Stopped));
+    let (mut codes, mut press) = (vec![], false);
+    while let Ok(line) = rx.recv_timeout(Duration::from_secs(1)) {
+        press = line.starts_with("KeyPress") || press && !line.starts_with("KeyRelease");
+        if let (true, Some(rest)) = (press, line.split("keycode ").nth(1)) {
+            codes.push(rest.split_whitespace().next().unwrap().parse::<u32>().unwrap());
+        }
+    }
+    assert_eq!(codes.len(), 3, "not one key more: {codes:?}");
+    assert_eq!((codes[0], codes[2], t.symbol_of(codes[1])), (38, 56, 0), "a, the lent key given back, b");
 }
 
 #[test]

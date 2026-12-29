@@ -1250,10 +1250,12 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         let (go, wait) = mpsc::channel::<()>();
+        let (asked, is_asked) = mpsc::channel::<()>();
         let tv = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
             let mut b = [0u8; 4096];
             let _ = s.read(&mut b);
+            asked.send(()).unwrap();
             let _ = wait.recv();
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
         });
@@ -1261,13 +1263,12 @@ mod tests {
         let r = airplay_tv(addr);
         let (p2, r2) = (p.clone(), r.clone());
         let asking = std::thread::spawn(move || Pairings::start(&p2, &r2));
-        std::thread::sleep(Duration::from_millis(200));
+        is_asked.recv_timeout(Duration::from_secs(60)).unwrap();
         // the lock is free while the TV stalls: another TV's step and the app locking go through
-        let t0 = Instant::now();
         let other = Receiver { tv: "other".into(), ..airplay_tv("127.0.0.1:9".parse().unwrap()) };
         assert!(Pairings::approve(&p, &other).is_err());
         held(&p).clear();
-        assert!(t0.elapsed() < Duration::from_millis(100), "{:?}", t0.elapsed());
+        assert!(!asking.is_finished(), "they went through only once the TV was given up");
         go.send(()).unwrap();
         assert_eq!(asking.join().unwrap().unwrap_err(), "the app locked while the TV was asked");
         assert!(held(&p).pin.is_none());

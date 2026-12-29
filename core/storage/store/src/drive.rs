@@ -358,6 +358,36 @@ impl Client {
         Since::Gone
     }
 
+    /// Where the file is now that was opened as version `id` at `path`, and
+    /// the version a save of it is based on there (`put_on`): the one that was
+    /// opened, as it came along through every rename. None where the file was
+    /// changed and then renamed: the save goes beside that
+    pub fn followed(&self, path: &str, id: VersionId) -> (String, Option<VersionId>) {
+        let (mut at, mut now, mut base) = (path.to_string(), id, Some(id));
+        let mut seen = BTreeSet::new();
+        while seen.insert(now) {
+            // its rename first: `since` takes another file saved under the old
+            // name since for this one
+            if let Some((path, id)) = self.renamed_to(&at, now) {
+                base = (base == Some(now)).then_some(id);
+                (at, now) = (path, id);
+            } else if let Since::Changed(id) = self.since(&at, now) {
+                now = id;
+            }
+        }
+        (at, base)
+    }
+
+    // where the version `id` at `path` was renamed to, unless it was changed there
+    fn renamed_to(&self, path: &str, id: VersionId) -> Option<(String, VersionId)> {
+        let next: Vec<&Version> = self.cat.index.versions.of_path(path.as_bytes()).into_iter().filter(|n| n.parent == Some(id)).collect();
+        if next.iter().any(|n| !n.deleted) {
+            return None;
+        }
+        let by_id = |id: VersionId| self.cat.index.versions.iter().find(|v| v.id == id);
+        next.iter().find_map(|gone| arrival::moved_to(gone, &by_id)).map(|to| (String::from_utf8_lossy(&to.path).into_owned(), to.id))
+    }
+
     /// The versions the device `by` moved from under `from` to under `to`,
     /// both with a slash after them
     pub fn moved_by(&self, by: u64, from: &str, to: &str) -> Vec<VersionId> {

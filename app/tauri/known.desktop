@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Commonty
+Exec=commonty-app
+Icon=org.commonty.app
+Terminal=false
+NoDisplay=true
