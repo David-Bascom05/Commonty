@@ -208,9 +208,9 @@ fn an_mbox_that_goes_on_in_the_next_zip_is_one() {
     let at = |n: u32| tmp.path().join(format!("takeout-{n:03}.zip"));
     // within a message, and within the line that begins one
     let (a, b) = (one * 2 + 200, one * 5 + 3);
-    zipped(&at(1), &[("Takeout/Mail/Sent.mbox", plain(20).as_bytes()), ("Takeout/Mail/Trips.mbox", all[..a].as_bytes())]);
-    zipped(&at(2), &[("Takeout/Mail/Trips.mbox", all[a..b].as_bytes())]);
-    zipped(&at(3), &[("Takeout/Mail/Trips.mbox", all[b..].as_bytes()), ("Takeout/Mail/Work.mbox", plain(30).as_bytes())]);
+    zipped(&at(1), &[("Takeout/Mail/Sent.mbox", plain(20).as_bytes()), ("Takeout/Mail/Trips.mbox", &all.as_bytes()[..a])]);
+    zipped(&at(2), &[("Takeout/Mail/Trips.mbox", &all.as_bytes()[a..b])]);
+    zipped(&at(3), &[("Takeout/Mail/Trips.mbox", &all.as_bytes()[b..]), ("Takeout/Mail/Work.mbox", plain(30).as_bytes())]);
     let error = |s: Value| s["error"].as_str().unwrap_or_default().to_string();
     assert_eq!(error(bring(d, &[&at(2), &at(3)])), "takeout-002.zip goes on from the part before it: choose all parts together");
     assert_eq!(error(bring(d, &[&at(1), &at(3)])), "takeout-003.zip goes on from the part before it: choose all parts together");
