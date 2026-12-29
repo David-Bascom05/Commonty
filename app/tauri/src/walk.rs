@@ -511,7 +511,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
         "translate" => true,
         "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
-        "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
+        "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting" | "groups" | "holiday"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         "music" => what == "open",
