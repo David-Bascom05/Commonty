@@ -19,7 +19,7 @@ use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA, INVALID_HANDLE_VALUE, RPC_E_CHANGED_MODE};
 use windows_sys::Win32::Storage::FileSystem::{FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, FILE_READ_ATTRIBUTES, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoInitializeSecurity, CoUninitialize, COINIT_MULTITHREADED};
-use windows_sys::Win32::System::Ioctl::{FSCTL_GET_RETRIEVAL_POINTERS, FSCTL_GET_VOLUME_BITMAP, IOCTL_DISK_GET_LENGTH_INFO};
+use windows_sys::Win32::System::Ioctl::{FSCTL_ALLOW_EXTENDED_DASD_IO, FSCTL_GET_RETRIEVAL_POINTERS, FSCTL_GET_VOLUME_BITMAP, IOCTL_DISK_GET_LENGTH_INFO};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 fn refused<T>(why: impl std::fmt::Display) -> Result<T> {
@@ -36,6 +36,7 @@ fn narrow(w: &[u16]) -> String {
 
 // a disk, a volume or a snapshot of one, read in whole blocks as such are
 struct Device {
+    path: String,
     file: std::fs::File,
     size: u64,
 }
@@ -45,7 +46,21 @@ impl Device {
         let file = std::fs::File::open(path).map_err(|e| Error::Refused(format!("{path}: {e}")))?;
         let got = control(&file, IOCTL_DISK_GET_LENGTH_INFO, &[], 8)?.0;
         let size = got.get(..8).map(|b| u64::from_le_bytes(b.try_into().expect("eight"))).ok_or_else(|| Error::Refused(format!("{path}: its size is not known")))?;
-        Ok(Device { file, size })
+        Ok(Device { path: path.into(), file, size })
+    }
+
+    // A volume or its snapshot, to be read to its very end: the filesystem on it
+    // else gives nothing behind what it calls its own, and NTFS has its second
+    // boot sector there, the volume's last
+    fn volume(path: &str) -> Result<Self> {
+        let d = Self::open(path)?;
+        control(&d.file, FSCTL_ALLOW_EXTENDED_DASD_IO, &[], 0).map_err(|e| Error::Refused(format!("{path}: Windows does not let it be read to its end: {e}")))?;
+        Ok(d)
+    }
+
+    // which device, and where
+    fn at(&self, off: u64, e: std::io::Error) -> std::io::Error {
+        std::io::Error::new(e.kind(), format!("{} at {off} of {}: {e}", self.path, self.size))
     }
 }
 
@@ -61,8 +76,9 @@ impl ReadAt for Device {
             memory.resize((to - from) as usize, 0u8);
             let mut got = 0;
             while got < memory.len() {
-                match self.file.seek_read(&mut memory[got..], from + got as u64)? {
-                    0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                let here = from + got as u64;
+                match self.file.seek_read(&mut memory[got..], here).map_err(|e| self.at(here, e))? {
+                    0 => return Err(self.at(here, std::io::ErrorKind::UnexpectedEof.into())),
                     n => got += n,
                 }
             }
@@ -503,7 +519,7 @@ impl Shadow {
         let mut pieces: Vec<Vec<Piece>> = wanted.iter().map(|_| vec![]).collect();
         let mut left_out = Vec::new();
         for ((at, v), device) in on.iter().zip(&devices) {
-            let dev = Device::open(device)?;
+            let dev = Device::volume(device)?;
             let root = format!("{device}\\");
             let cluster = cluster(&root)?;
             // free then, and free now: what was only on its way to being used is
