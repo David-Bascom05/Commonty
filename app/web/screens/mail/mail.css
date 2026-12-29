@@ -274,7 +274,9 @@
   .list-head h1 { white-space: normal; overflow-wrap: anywhere; }
   .list > c-notice, .not-opened, .pick-rest.of-one { order: 2; }
   .items { order: 3; }
-  .items { margin-top: 8px; }
+  .items { margin-top: 8px; overscroll-behavior-y: contain; }
+  .pulled { order: 2; flex: none; display: grid; place-items: center; overflow: hidden; }
+  .pulled[hidden] { display: none; }
   .items .day { display: none; }
   .msg { padding: 14px 16px; gap: 4px; border-bottom-color: var(--line); }
   .msg .who { font-size: 16px; }

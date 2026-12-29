@@ -17,6 +17,7 @@ import { kindOf } from "../../shared/file/kinds.js";
 import { blocking } from "./block.js";
 import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
+import { pulls } from "./pull.js";
 import { swipes } from "./swipe.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
@@ -194,6 +195,7 @@ export const mail = {
       screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
       screen.scoped = el("div", { className: "pick-rest of-one", hidden: true }),
       screen.protection, screen.closed, screen.items);
+    pulls(screen.items, { may: () => phone.matches && view.folder !== "drafts" && !screen.picked.size, look: () => takeIn() });
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
@@ -1434,16 +1436,19 @@ async function labelPicked(label, on) {
   load();
   return true;
 }
-// a finger held on a row picks it; the click that follows is not another
+// a finger held still on a row picks it; the click that follows is not another
 function held(row, id) {
-  let timer = null, took = false;
+  let timer = null, took = false, from = null;
   const stop = () => { clearTimeout(timer); row.classList.remove("held"); };
   row.addEventListener("pointerdown", (ev) => {
     took = false;
     if (ev.pointerType !== "touch") return;
     row.classList.add("held");
     timer = setTimeout(() => { took = true; pickRow(id); }, 450);
+    from = ev;
   });
+  // (one that pulls the list down slowly is not held still)
+  row.addEventListener("pointermove", (ev) => { if (Math.hypot(ev.clientX - from?.clientX, ev.clientY - from?.clientY) > 8) stop(); });
   for (const over of ["pointerup", "pointercancel", "pointerleave"]) row.addEventListener(over, stop);
   row.addEventListener("contextmenu", (ev) => { if (took) ev.preventDefault(); });
   return { took: () => took, stop };

@@ -218,6 +218,49 @@ await look({
         await p.run(`window.__phone = false; import("./app.js").then((m) => m.refresh())`);
         await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
         await p.until(`!document.querySelector(".compose-form")`);
+        // the list pulled down from its top looks for new mail; a little pull,
+        // or one of a list scrolled down, does not
+        await mail();
+        await p.until(`document.querySelector(".items .msg")`);
+        await p.settled();
+        const looks = () => p.run(`window.__mail.filter((a) => a.do === "takeIn").length`), touch = (type, y) => p.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: 180, y }] });
+        const pull = async (far, seenAs) => {
+          await touch("touchStart", 400);
+          for (let i = 1; i <= 8; i++) await touch("touchMove", 400 + (far * i) / 8);
+          if (seenAs) await seen(seenAs);
+          await touch("touchEnd", null);
+        };
+        let was = await looks();
+        await pull(60);
+        await p.settled();
+        if (await looks() !== was) found.push("a small pull looks for new mail");
+        await pull(200, "pulled");
+        await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("the list pulled down does not look for new mail"); });
+        await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
+        // a finger that pulls slowly holds no row: none is picked, held still it is
+        const picked = `document.querySelectorAll(".msg.picked").length`, slow = async (by) => {
+          await touch("touchStart", 400);
+          if (by) await touch("touchMove", 400 + by);
+          await p.run("new Promise((r) => { setTimeout(r, 700); })");
+          await touch("touchEnd", null);
+          await p.settled();
+          return await p.run(picked);
+        };
+        if (await slow(40)) { found.push("a slow pull picks a message"); await p.run(`document.querySelector(".pick-bar c-iconbutton button").click()`); }
+        if (await slow(0) !== 1) found.push("a message held is not picked");
+        await p.run(`document.querySelector(".pick-bar c-iconbutton button").click()`);
+        await p.until(`${picked} === 0`).catch(() => { found.push("a picked message is not let go"); });
+        // so does one the browser does not let the page hold, as after a busy moment
+        was = await looks();
+        await p.run(`(() => { const box = document.querySelector(".items"), send = (type, y) => box.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: false, touches: y === null ? [] : [new Touch({ identifier: 1, target: box, clientX: 180, clientY: y })] })); send("touchstart", 400); for (const y of [425, 500, 600]) send("touchmove", y); send("touchend", null); })()`);
+        await p.until(`window.__mail.filter((a) => a.do === "takeIn").length === ${was + 1}`).catch(() => { found.push("a pull that cannot be held does not look for new mail"); });
+        await p.until(`document.querySelector(".pulled").hidden`).catch(() => { found.push("the ring over the list stays"); });
+        await p.run(`document.querySelector(".items").scrollTop = 200`);
+        was = await looks();
+        await pull(200);
+        await p.settled();
+        if (await looks() !== was) found.push("a list scrolled down is pulled");
+        await p.run(`document.querySelector(".items").scrollTop = 0`);
         await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
         // the same for a reply, which stands low in the message it answers
         await mail();
