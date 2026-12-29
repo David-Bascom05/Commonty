@@ -10,6 +10,7 @@ crate: pub mod dictator
 crate: pub mod field
 crate: pub mod history
 crate: pub mod keys
+crate: pub mod learn
 crate: pub mod library
 crate: pub mod marks
 crate: pub mod meeting
@@ -241,6 +242,13 @@ crate::keys::windows: pub const VK_V: u16
 crate::keys::windows: pub fn mods_match(held: &Mods, want: &Mods) -> bool
 crate::keys::windows: pub fn units(c: char) -> Vec<u16>
 crate::keys::windows: pub fn vk(k: Key) -> Option<u16>
+crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct Pair
+crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct Pair :: pub everyday: bool
+crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct Pair :: pub heard: String
+crate::learn: #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)] pub struct Pair :: pub written: String
+crate::learn: impl Vocabulary
+crate::learn: impl Vocabulary :: pub fn to_ask(&self, before: &str, after: &str) -> Vec<Pair>
+crate::learn: pub const LONGEST: usize
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Edited
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Newest
@@ -524,6 +532,7 @@ crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub deleted: bool
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub edited: u64
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub heard: String
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub learnt: bool
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub written: String
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word
 crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub deleted: bool

@@ -176,6 +176,25 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.history.retain(|r| r["id"] != action["id"]);
             Ok(json!({ "ok": true }))
         }
+        // what a correction may teach is found by the real rules
+        "correct" => {
+            let to = asked("text");
+            let known: commonty_voice::vocab::Vocabulary = serde_json::from_value(s.vocabulary.clone()).map_err(|e| e.to_string())?;
+            let r = s.history.iter_mut().find(|r| r["id"] == action["id"]).ok_or("That dictation is not here any more")?;
+            let ask = known.to_ask(r["text"].as_str().unwrap_or(""), &to);
+            r["text"] = json!(to);
+            Ok(json!({ "record": r, "ask": ask }))
+        }
+        "learn" => {
+            let rule = json!({ "heard": action["heard"], "written": action["written"], "edited": 1_790_001_000u64, "deleted": false, "learnt": true });
+            s.vocabulary["corrections"].as_array_mut().ok_or("no corrections")?.push(rule);
+            Ok(json!({ "ok": true }))
+        }
+        "unlearn" => {
+            s.vocabulary["corrections"].as_array_mut().ok_or("no corrections")?.retain(|c| c["heard"] != action["heard"]);
+            Ok(json!({ "ok": true }))
+        }
+        "dontLearn" => Ok(json!({ "ok": true })),
         "library" => {
             let (q, folder) = (asked("query"), asked("folder"));
             let kinds = action["kinds"].as_array().cloned().unwrap_or_default();

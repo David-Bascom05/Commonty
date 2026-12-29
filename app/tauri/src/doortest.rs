@@ -488,9 +488,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("dictation", &[
             "models", "pause", "download", "start", "stop", "talk", "talked", "transcribe", "cancel", "dropKept", "taken", "leaveTaken", "armTaken", "writeTaken", "writeBack", "note", "retry", "status", "level", "setShortcut", "dropShortcut",
-            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "correct", "learn", "dontLearn", "unlearn", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
-        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("translate", &["state", "set", "warm", "start", "stop", "again", "phrase", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {
