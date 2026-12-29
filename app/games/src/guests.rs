@@ -232,6 +232,7 @@ impl GuestsExt for Device {
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
         let game = status.as_ref().and_then(|v| crate::games::catalogue().game(v["game"].as_str()?));
         s["state"] = crate::games::guests_state(status.as_ref());
+        s["planned"] = status.as_ref().map(|v| v["planned"].clone()).unwrap_or(Value::Null);
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
             let on = self.game_ask(thing, &node, json!({ "do": "players" })).unwrap_or_default();
