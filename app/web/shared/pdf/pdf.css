@@ -25,6 +25,21 @@
 .pdfv .pdfv-locked c-button { align-self: center; }
 .pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
 .pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px); max-width: none; }
+/* two pages side by side; the first by itself stands on the right, as a cover does */
+.pdfv .pdfv-pages:not([data-two=""]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content; align-items: start; column-gap: 4px; }
+.pdfv [data-two="pair"] .pdfv-page:nth-child(odd), .pdfv [data-two="cover"] .pdfv-page:nth-child(even) { margin: 0 0 14px; justify-self: end; }
+.pdfv [data-two="pair"] .pdfv-page:nth-child(even), .pdfv [data-two="cover"] .pdfv-page:nth-child(odd) { margin: 0 0 14px; justify-self: start; }
+.pdfv [data-two="cover"] .pdfv-page:first-child { grid-column: 2; }
+.pdfv .pdfv-pages[data-zoom="set"]:not([data-two=""]) { grid-template-columns: repeat(2, minmax(max-content, 1fr)); } /* larger than the view, both are scrolled to */
+/* the whole screen: each page, or two, has it to itself */
+.pdfv.pdfv-full > :not(.pdfv-desk, .pdfv-over), .pdfv.pdfv-full .pdfv-side { display: none; }
+.pdfv.pdfv-full { position: fixed; inset: 0; z-index: 45; --across: 100vw; background: var(--navy-deep); }
+.pdfv.pdfv-full:has([data-two="pair"], [data-two="cover"]) { --across: 50vw; }
+.pdfv.pdfv-full .pdfv-pages { padding: 0; column-gap: 0; overflow: hidden; outline: none; }
+.pdfv.pdfv-full .pdfv-pages .pdfv-page { --down: min(100vh, var(--across) * var(--h) / var(--w)); width: calc(var(--down) * var(--w) / var(--h)); height: auto; max-width: none; margin-block: calc((100vh - var(--down)) / 2); box-shadow: none; }
+.pdfv .pdfv-over { position: absolute; top: 16px; right: 16px; z-index: 5; transition: opacity 0.2s; }
+.pdfv.pdfv-still .pdfv-over:not(:focus-within) { opacity: 0; }
+.pdfv.pdfv-still .pdfv-pages, .pdfv.pdfv-still .pdfv-pages * { cursor: none; }
 .pdfv .pdfv-search { flex: 0 1 auto; min-width: 110px; display: flex; align-items: center; gap: 4px; }
 .pdfv .pdfv-search c-field { flex: 0 1 170px; min-width: 0; }
 .pdfv[data-row="search"] .pdfv-search { flex: 1; min-width: 0; }
@@ -90,6 +105,8 @@
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
+/* a picture as a watermark will look: pale */
+.pdfv-mild { display: block; max-width: 100%; max-height: 160px; margin: 0 auto; opacity: 0.2; }
 /* what is to be redacted (redact.js): dark, and seen through until it is gone */
 .pdfv .pdfv-crop { position: absolute; inset: 0; z-index: 2; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 /* what will not show is dimmed by the frame's own shadow, cut at the page */
@@ -110,6 +127,10 @@
 .pdfv .pdfv-field[aria-pressed="true"], .pdfv .pdfv-field:focus-visible { outline: 2px solid var(--amber); }
 .pdfv .pdfv-field .pdfv-end { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: var(--navy); cursor: nwse-resize; }
 .pdfv-ask { display: grid; gap: 12px; }
+.pdfv-ask > b { margin-bottom: -4px; font-size: var(--t-sm); }
+.pdfv-lines { display: grid; gap: 6px; }
+.pdfv-heading { display: grid; grid-template-columns: minmax(0, 1fr) 72px auto; gap: 8px; align-items: start; padding-left: calc(var(--deep) * 20px); }
+.pdfv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .pdfv-sums { display: grid; gap: 2px; max-height: 40vh; overflow: auto; }
 .pdfv .pdfv-cover { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-cover:focus-visible { outline: 2px solid var(--navy); }
@@ -123,6 +144,11 @@
 .pdfv .pdfv-lines button:hover { background: color-mix(in srgb, var(--navy) 10%, transparent); }
 .pdfv .pdfv-lines .pdfv-retyped { outline: 1px solid var(--navy); }
 .pdfv .pdfv-lines button:focus-visible { outline: 2px solid var(--navy); }
+.pdfv .pdfv-shift button { cursor: move; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-shift button[hidden] { display: none; }
+.pdfv .pdfv-shift .pdfv-picked { outline: 2px solid var(--navy); touch-action: none; }
+.pdfv .pdfv-shift .pdfv-end { position: absolute; right: -7px; bottom: -7px; display: none; width: 14px; height: 14px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); cursor: nwse-resize; }
+.pdfv .pdfv-shift .pdfv-picked .pdfv-end { display: block; }
 .pdfv-left { max-height: 30vh; overflow: auto; margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 /* where a signature is drawn, in a popup: outside the viewer's own box */
 .pdfv-ready { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
@@ -157,16 +183,37 @@
 .pdfv .pdfv-small.dragging .pdfv-paper img { box-shadow: var(--shadow-pop); }
 .pdfv .pdfv-paper { display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; max-width: 150px; min-height: 0; aspect-ratio: 1; transition: transform .16s ease-out; }
 .pdfv .pdfv-paper img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; background: var(--paper); box-shadow: var(--shadow-card); pointer-events: none; }
+.pdfv .pdfv-blank { background: var(--paper); box-shadow: var(--shadow-card); }
 .pdfv .pdfv-small .pdfv-paper { transform: rotate(var(--deg)); }
+/* two PDFs side by side (compare.js) */
+.pdfv .pdfv-both { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pdfv .pdfv-both .pdfv-said { flex: 1; }
+.pdfv .pdfv-both-desk { display: grid; grid-template: minmax(0, 1fr) / 280px minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
+.pdfv .pdfv-both section { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
+.pdfv .pdfv-both section header { display: flex; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: var(--t-sm); }
+.pdfv .pdfv-both header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdfv .pdfv-both-room { flex: 1; min-height: 0; padding: 12px; overflow: auto; background: var(--ground); }
+.pdfv .pdfv-both-page { position: relative; background: var(--paper); box-shadow: var(--shadow-card); }
+.pdfv .pdfv-both-page img { display: block; width: 100%; height: 100%; }
+.pdfv .pdfv-both-page i { position: absolute; outline: 2px solid var(--green); background: color-mix(in srgb, var(--green) 18%, transparent); mix-blend-mode: multiply; }
+.pdfv .pdfv-both-was .pdfv-both-page i { outline-color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.pdfv .pdfv-found-all { flex: none; border-right: 0; }
+.pdfv .pdfv-found-all del { color: var(--danger-ink); }
+.pdfv .pdfv-found-all ins { color: var(--green-dark); text-decoration: none; font-weight: 600; }
 .pdfv-refused:not(:empty) { margin-top: 12px; }
 .pdfv-pdfs { display: block; max-height: 50vh; margin-top: 12px; overflow: auto; }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
+/* one above the other, and what is different under them */
+.pdfv .pdfv-both-desk { grid-template: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr) / minmax(0, 1fr); }
+.pdfv .pdfv-both .pdfv-side { position: static; order: 1; border-top: 1px solid var(--line); }
 .pdfv .pdfv-side { position: absolute; inset: 0; z-index: 2; border: 0; }
 .pdfv .pdfv-side > * { padding-block: 12px; }
 .pdfv .pdfv-pages { padding: 8px; }
 .pdfv .pdfv-tools { padding: 6px; gap: 2px; }
 .pdfv .pdfv-bar > .pdfv-acts { order: 2; }
+/* a chosen field has five: a second line, never past the edge */
+.pdfv .pdfv-marking .pdfv-acts { flex-wrap: wrap; }
 /* two lines, said or not: the page stays under the finger */
 .pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; min-height: 2lh; }
 }

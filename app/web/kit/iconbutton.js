@@ -4,7 +4,8 @@ import "./tip.js";
 
 // A button that is only an icon: `icon`, `label` (its name, and its tooltip),
 // `size` small (32), usual (40) or large (44); `variant` plain, edge or
-// primary; `pressed` true or false makes it one that stays down; `count` a
+// primary; `keys` that do the same, shown in the tooltip; `pressed` true or
+// false makes it one that stays down; `count` a
 // number on its corner; `disabled`, `busy`
 adopt("iconbutton", `
 c-iconbutton { display: inline-flex; flex: none; }
@@ -31,7 +32,7 @@ class IconButton extends Kit {
   build() {
     for (const c of ["edge", "primary", "small", "large"]) this.classList.toggle(c, c === this.opt("variant") || c === this.opt("size"));
     const label = this.opt("label", "");
-    this.button = el("button", { type: "button", ariaLabel: label, dataset: { tip: label } });
+    this.button = el("button", { type: "button", ariaLabel: label, ariaKeyShortcuts: this.opt("keys") ?? null, dataset: { tip: label, ...(this.opt("keys") ? { keys: this.opt("keys") } : {}) } });
     this.append(this.button);
     this.shows();
   }
@@ -50,7 +51,7 @@ class IconButton extends Kit {
   }
   focus(o) { this.button?.focus(o); }
 }
-prop(IconButton, "icon", "label", "size", "variant");
+prop(IconButton, "icon", "label", "size", "variant", "keys");
 for (const name of ["disabled", "busy", "pressed", "count", "popup", "expanded"]) {
   Object.defineProperty(IconButton.prototype, name, {
     get() { return this[`_${name}`]; },

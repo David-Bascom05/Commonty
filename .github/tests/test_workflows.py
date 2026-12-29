@@ -122,9 +122,10 @@ class Workflows(unittest.TestCase):
                    for name, job in jobs(p.read_text()).items() if re.search(r": write\b", job)}
         # each on main alone, or checking nothing out
         self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("app.yml", "mac"), ("queue-label.yml", "start"), ("queue.yml", "queue"),
-                                   ("restore-test.yml", "alert")})
+                                   ("restore-test.yml", "alert"), ("android-lost.yml", "alert")})
         self.assertNotIn("checkout", (WORKFLOWS / "again.yml").read_text())
-        self.assertNotIn("checkout", jobs((WORKFLOWS / "restore-test.yml").read_text())["alert"])
+        for name in ("restore-test.yml", "android-lost.yml"):
+            self.assertNotIn("checkout", jobs((WORKFLOWS / name).read_text())["alert"])
         self.assertNotIn("checkout", jobs((WORKFLOWS / "app.yml").read_text())["mac"])
         self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
 

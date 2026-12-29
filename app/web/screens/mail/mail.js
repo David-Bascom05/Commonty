@@ -1,5 +1,5 @@
 // Mail: folders, the list and the message, opened and searched in the app;
-// writing, saved by itself as drafts; the member's addresses. HTML mail shows only in the page's one
+// writing, saved by itself as drafts. HTML mail shows only in the page's one
 // frame, as the app cleaned it, and a link leaves for the browser only
 // after the person says yes to its real host
 "use strict";
@@ -12,6 +12,7 @@ import { moreRows, rows } from "../../kit/rows.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
+import * as device from "../../here.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
@@ -87,6 +88,7 @@ function who(e) {
 export const mail = {
   frame: "app",
   service: "Mail",
+  settings: "mailSettings",
   placeholder: "Search mail",
   render(p) {
     // a place can open a folder (`folder`); anything else keeps the person's own
@@ -178,6 +180,9 @@ async function resume(mine) {
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
+// every message but spam, to read with no connection
+const ALL_MAIL = [{ app: "mail", id: "all", title: "All mail" }];
+
 // on a phone there is no folder pane: what else it and the list's head offer
 function picks() {
   const plain = tab() !== null;
@@ -189,7 +194,8 @@ function picks() {
     { heading: "Addresses" },
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
     ...(plain ? [] : [{ label: "Whole inbox", onpick: () => pick({}) }]),
-    "-", { label: "Manage addresses", icon: "at", onpick: () => go("addresses") },
+    "-", { label: "Manage addresses", icon: "at", onpick: () => go("mailSettings") },
+    { heading: "All mail" }, device.item(ALL_MAIL),
   ];
 }
 
@@ -229,7 +235,10 @@ function drawFolders() {
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "Addresses" }),
     ...(screen.addresses ?? []).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
-    item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"));
+    item("Manage addresses", "plus", false, () => go("mailSettings"), 0, "small manage"),
+    el("div", { className: "rule" }),
+    el("span", { className: "head", text: "All mail" }),
+    screen.keepAll ??= device.button(ALL_MAIL));
 }
 
 // the rows asked for at a time: a mailbox of any size draws a page
@@ -1406,52 +1415,4 @@ export const compose = {
     if (services.includes("mail")) writing?.reload();
   },
   back() { writing?.close(); return true; },
-};
-
-// the member's addresses: the username and its aliases, each on or off
-export const addresses = {
-  frame: "app",
-  service: "Mail",
-  sub: true,
-  render() {
-    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => "abcdefghjkmnpqrstvwxyz23456789"[b % 30]).join("");
-    const list = el("div");
-    const problem = el("c-notice", { tone: "warn", hidden: true, className: "problem" });
-    const name = el("c-field", { id: "alias-name", label: "New address", placeholder: "shopping", autofocus: true });
-    const draw = async () => {
-      let aliases;
-      try { aliases = await invoke("mail", { action: { do: "aliases" } }); }
-      catch (e) { problem.failure = e; problem.hidden = false; return; }
-      list.replaceChildren(
-        el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" })),
-        ...aliases.map((a) => {
-          const t = el("c-toggle", { label: `${a.name}@${status.mailDomain}`, checked: a.on });
-          t.addEventListener("change", async (e) => {
-            try { await invoke("mail", { action: { do: "switchAlias", name: a.name, on: e.detail } }); toast(e.detail ? "Address on" : "Address off"); }
-            catch (err) { t.checked = !e.detail; fail(err); }
-          });
-          return el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${a.name}@${status.mailDomain}` }), t);
-        }));
-    };
-    const make = el("form", { className: "addr-form", noValidate: true },
-      name, el("span", { className: "suffix", text: `.${suffix}@${status.mailDomain}` }),
-      el("c-button", { label: "Make address", type: "submit" }));
-    make.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      problem.hidden = true;
-      const prefix = name.value.trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9-]{0,30}$/u.test(prefix)) { problem.text = "Letters, numbers and hyphens."; problem.hidden = false; return; }
-      try {
-        await invoke("mail", { action: { do: "makeAlias", name: `${prefix}.${suffix}` } });
-        toast(`${prefix}.${suffix}@${status.mailDomain} made`);
-        go("addresses");
-      } catch (err) { problem.failure = err; problem.hidden = false; }
-    });
-    draw();
-    return el("div", { className: "addresses" },
-      el("button", { type: "button", className: "back-link", onclick: () => go("mail") }, icon("back"), "Mail"),
-      el("h1", { text: "Mail addresses" }),
-      el("div", { className: "card" }, make, problem, list));
-  },
-  back() { go("mail"); return true; },
 };

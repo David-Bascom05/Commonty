@@ -39,7 +39,7 @@ export function finder({ text = "", groups, issues, first = false }) {
     // what the person went to stays the one picked, wherever it is now
     at = Math.max(0, moved ? shown.indexOf(was) : 0);
     list.replaceChildren(...all.flatMap((g) => [el("div", { className: "pj-find-head", role: "presentation", text: g.name }), ...g.items.map((o) => el("div", { role: "option", className: "pj-opt", onclick: () => run(o) },
-      o.mark?.() ?? null, el("span", { className: "words", text: o.label }), o.sub ? el("span", { className: "sub", text: o.sub }) : null, o.hint ? el("kbd", { text: o.hint }) : null))]),
+      o.mark?.() ?? null, el("span", { className: "words", text: o.label, title: o.label }), o.sub ? el("span", { className: "sub", text: o.sub }) : null, o.hint ? el("kbd", { text: o.hint }) : null))]),
     ...(shown.length ? [] : [el("p", { className: "pj-find-none", role: "status", text: busy ? "" : "Nothing found" })]));
     mark();
   }

@@ -92,10 +92,11 @@ still listed afterwards, under its name or a conflict name.
 - That a change is based on the right version: tested for storage calls
   (`a_save_on_an_old_version_is_a_conflict_never_an_overwrite`,
   `an_edit_made_elsewhere_during_a_rename_is_kept`).
-- **The writable folder does not keep this yet.** About 1 in 10,000 fresh
-  simulated histories fails, probably because the stage takes the newest
-  *listed* version for the one that was *seen*. It does not ship before this
-  is mended.
+- What the folder asks of storage names the version seen: tested
+  (`core/storage/store/tests/seen.rs`).
+- **The writable folder is not in main.** On its branch
+  (`claude/drive-stage-rule`) the simulator finds no history that breaks this,
+  in 640,000. It does not ship before its parts are here and fresh histories pass.
 
 ### c. A rename never loses a file
 
