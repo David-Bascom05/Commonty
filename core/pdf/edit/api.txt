@@ -105,6 +105,7 @@ crate::attached: pub fn detach(doc: &Document, n: usize, cancel: &Cancel) -> Res
 crate::blank: pub const MOST_BLANK: usize
 crate::blank: pub fn blanks(sizes: &[(f64, f64)], cancel: &Cancel) -> Result<Document, Refused>
 crate::blank: pub fn is_blank(doc: &Document, page: &Page, cancel: &Cancel) -> Result<bool, Refused>
+crate::blank: pub fn seen_part(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Option<Bounds>, Refused>
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: Page(usize, f64)
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: There(usize)

@@ -381,6 +381,21 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
 }
 
 #[test]
+fn the_white_edges_are_found_part_by_part_or_on_one_page() {
+    let s = Sessions::new();
+    // the same page with a box on it in place of its word, which lies off the page
+    let (word, drawn) = ("BT /F1 12 Tf 72 700 Td (Hello) Tj ET", format!("{:36}", "0 g 60 260 80 40 re f"));
+    let id = s.open(String::from_utf8(file()).unwrap().replace(word, &drawn).into_bytes(), &Cancel::new()).unwrap();
+    let ask = |id: u64, from: usize, one: bool| s.handle(&json!({ "do": "edges", "session": id, "from": from, "one": one })).unwrap();
+    // turned by a quarter: 10 points are left around it
+    let all = json!({ "pages": [[0, [250.0, 50.0, 310.0, 150.0]]], "next": null });
+    assert_eq!((ask(id, 0, false), ask(id, 0, true)), (all.clone(), all));
+    assert_eq!(ask(id, 99, false), json!({ "pages": [], "next": null }));
+    let bare = s.open(file(), &Cancel::new()).unwrap();
+    assert_eq!(ask(bare, 0, false), json!({ "pages": [[0, null]], "next": null }));
+}
+
+#[test]
 fn a_cropped_page_says_that_there_is_more_of_it() {
     let v = Viewer::open(file(), &Cancel::new()).unwrap();
     let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());

@@ -20,7 +20,7 @@ use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{parted, pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, seen_part, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -702,6 +702,23 @@ impl Viewer {
         Ok((out, None))
     }
 
+    /// What is seen of each page (`seen_part`), from the page `from` on, or of that `one`, and the page to go on at. One
+    /// that cannot be drawn is not among them
+    pub fn seen_parts(&self, from: usize, one: bool, cancel: &Cancel) -> (Vec<(usize, Option<Bounds>)>, Option<usize>) {
+        let begun = std::time::Instant::now();
+        let mut out = vec![];
+        for (n, page) in self.pages.iter().enumerate().skip(from).take(if one { 1 } else { usize::MAX }) {
+            if n > from && begun.elapsed().as_millis() >= SEARCH_MS {
+                return (out, Some(n));
+            }
+            let look = std::panic::AssertUnwindSafe(|| seen_part(&self.doc, page, cancel));
+            if let Ok(Ok(part)) = std::panic::catch_unwind(look) {
+                out.push((n, part));
+            }
+        }
+        (out, None)
+    }
+
     /// Every place `text` stands at from page `from` on, in any case, as boxes of whole words by page, and the page to
     /// go on from as `search` does. How it is spaced makes no difference, nor a line that ends in it. `inside`: in
     /// longer words too
@@ -1095,7 +1112,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "parts" | "runs" | "attached" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "shiftable" | "shift" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "parts" | "runs" | "attached" | "details" | "blanks" | "edges" | "places" | "compare" | "compareLook" | "typed" | "retype" | "shiftable" | "shift" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -1183,6 +1200,13 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let from = action["from"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
                 let (pages, next) = v.blank_pages(from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "pages": pages, "next": next }))
+            }
+            // what is left of its pages without their white edges, part by part
+            Some("edges") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let from = action["from"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+                let (pages, next) = v.seen_parts(from, action["one"] == true, &Cancel::new());
                 Ok(json!({ "pages": pages, "next": next }))
             }
             // every place of a word or a name, to be covered

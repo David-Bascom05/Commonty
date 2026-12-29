@@ -49,7 +49,7 @@ pub use details::{bared, details, tell, Details, MOST_SAID};
 pub use crop::{crop, LEAST_PAGE};
 pub use album::{album, MOST_ALBUM};
 pub use attached::{attach, attached, attachment, detach, Attached, MOST_ATTACHED};
-pub use blank::{blanks, is_blank, MOST_BLANK};
+pub use blank::{blanks, is_blank, seen_part, MOST_BLANK};
 pub use flat::flat;
 pub use forms::{fields, fill, has_form, has_sums, totals, Field, Kind};
 pub use join::join;

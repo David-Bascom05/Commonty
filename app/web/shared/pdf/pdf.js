@@ -847,7 +847,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
   const crop = pdfCrop(root, pages, {
-    ask, sizes: () => sizes,
+    ask, sizes: () => sizes, at: () => spot().i,
     onSaved: (id, now) => { const at = spot(0); session = id; sizes = now; lay(); putBack(at); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });

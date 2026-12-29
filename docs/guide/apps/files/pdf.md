@@ -172,6 +172,8 @@ A PDF can carry other files inside it. Open it, then choose **More** and **Attac
 3. Pick **Every page** to crop them all as far from their edges, or leave it at **This page**.
 4. Choose **Save**.
 
+To have the white around the text found for you, choose **White edges** instead of drawing a frame. With **Every page**, pages of one size stay of one size, and nothing that can be seen on any of them is cut off.
+
 What lies outside is hidden, not taken out: anyone can bring it back. To take something out for good, use Redact. To see all of the pages again, choose **Crop**, **Show whole pages** and **Save**.
 
 ## Put PDFs together
