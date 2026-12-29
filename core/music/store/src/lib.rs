@@ -319,6 +319,13 @@ struct Own {
 
 /// A view of the library kept aside (`Music::before`).
 pub struct Before(Local);
+impl Before {
+    /// The song an object names, as it stood; None for any other object
+    pub fn of(&self, name: &str) -> Option<String> {
+        let (Kind::Track, id, false) = names::parse_copy(name)? else { return None };
+        serde_json::to_string(&self.0.tracks.get(id)?.entry).ok()
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Local {
@@ -1272,6 +1279,68 @@ impl Music {
         }
         self.save()?;
         Ok(these.len())
+    }
+
+    /// A change of a shared library this device kept until its space could be reached (`name` and
+    /// `text` as they were put), taken into this view: joined with what others changed meanwhile.
+    /// Where it stands already nothing changes. False: the song is freed, so there is nothing to change.
+    pub fn take_late(&mut self, name: &str, text: &str) -> Result<bool, String> {
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                let e: Entry = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                if e.track.id != id { return Err("another song's change".into()); }
+                let joined = match self.local.tracks.get(id).map(|t| &t.entry) {
+                    Some(now) if now.freed => return Ok(false),
+                    Some(now) => merge_entries(now, &e),
+                    None => e,
+                };
+                if self.local.tracks.get(id).is_some_and(|t| t.entry == joined) { return Ok(true); }
+                self.local.tracks.insert(id.into(), Taken { entry: joined, ingested: self.position });
+            }
+            Some((Kind::Gone, id, false)) => {
+                let (at, trashed, _) = mark_of(text.as_bytes()).ok_or("not a mark")?;
+                // put back by somebody since: it stays
+                if self.local.tracks.get(id).is_none_or(|t| t.entry.freed || t.entry.trashed != Some(trashed)) { return Ok(false); }
+                self.local.emptied.insert(id.into(), trashed);
+                self.local.seen_marks.entry(id.into()).or_insert(at);
+            }
+            _ => return Err("not a change that is kept".into()),
+        }
+        self.save().map(|()| true)
+    }
+
+    /// The same change written to its space now, as it stands here after `take_late`.
+    pub fn send_late(&mut self, b: &dyn Blobs, name: &str, text: &str) -> Result<(), String> {
+        Self::fresh(b)?;
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                self.may(Action::Edit)?;
+                let held = self.local.tracks.get_mut(id).ok_or("no such track")?;
+                (held.entry.writer, held.entry.position, held.ingested) = (self.me.clone(), self.position, self.position);
+                Self::put_json(b, name, &held.entry)?;
+                self.save()
+            }
+            Some((Kind::Gone, ..)) if !self.may_free() => Err("only an owner empties Trash".into()),
+            Some((Kind::Gone, ..)) => Self::put_json_text(b, name, text),
+            _ => Err("not a change that is kept".into()),
+        }
+    }
+
+    /// A change that was refused, taken out of this view: `was`, the song as it stood before
+    /// (`Before::of`), is there again, and the next refresh reads it anew.
+    pub fn undo_late(&mut self, name: &str, was: Option<&str>) -> Result<(), String> {
+        match names::parse_copy(name) {
+            Some((Kind::Track, id, false)) => {
+                match was.and_then(|w| serde_json::from_str::<Entry>(w).ok()) {
+                    Some(entry) => { self.local.tracks.insert(id.into(), Taken { entry, ingested: self.position }); }
+                    None => { self.local.tracks.remove(id); }
+                }
+            }
+            Some((Kind::Gone, id, false)) => { self.local.emptied.remove(id); self.local.seen_marks.remove(id); }
+            _ => return Err("not a change that is kept".into()),
+        }
+        self.local.stamps.remove(name);
+        self.save()
     }
 
     /// Frees what a person emptied `EMPTIED_HOLD` ago or more, by the same rules as

@@ -1391,6 +1391,14 @@ pull request), **in main**.
      - In the access record Music is the kind `kind-5` (accounts.md, Kinds of
        things). "Start the library" is offered once every app and box of
        the record's people knows it (`Device::takes_kind`), by itself.
+     - A change there (tags, Trash, putting back, emptying) is kept with core's
+       saves on this device (`Saves::keep_here`) and shown at once; no network
+       is asked. It goes out behind that, after each unlock and after each
+       sync, joined with what the others changed meanwhile. Taken off the
+       library, or allowed only to read, the person is told once which songs
+       were not changed, and sees the library as the others have it. With no room on
+       the boxes it is said once, and the change waits. Adding a song still
+       needs the boxes there (`music_family.rs`, `change` and `send`).
      - A song is in a queue or a playlist with the library it is in, so those
        of both libraries play in one queue. The playlist stays the person's.
      - Where a writer stood is folded from the access record at the position
@@ -1464,7 +1472,7 @@ pull request), **in main**.
    - How: looked through after each unlock and every few minutes; a file still
      being written waits, and what was taken is remembered, sealed on this
      device (`music_folders.rs`). A file whose very bytes are a song in the
-     library already is not added again; one deleted in Music does not come
+     library already is not added again, nor is one added by hand; one deleted in Music does not come
      back. The folders are chosen in Music's settings.
    - Stands on: the apps' shared watcher (`app/shared/take`, `watched.rs`,
      `app/web/shared/take/watched.js`), as Photos' backup.

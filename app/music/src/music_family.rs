@@ -13,12 +13,14 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::{Checker, Stored};
 use commonty_accounts_worker::wire::Record as Name;
 use commonty_app_core::apps::{declared, own_file};
+use commonty_app_device::away;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::shared::MUSIC;
 use commonty_app_device::sitting::OfSitting;
 use commonty_music_core::access::Rung;
 use commonty_music_core::rights::{Holders, Rights, Role, Standing};
 use commonty_music_store::{family_thing, Blobs, Mine, Music, KIND};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, RwLock};
@@ -43,6 +45,9 @@ struct Mem {
     // songs being read: opened once, then read from their boxes alone
     files: HashMap<(String, String), Arc<SharedFile>>,
     rights: HashMap<String, Value>,
+    // the list of what waits is changed by one at a time, and sent to a family by one at a time
+    turn: Arc<Mutex<()>>,
+    sends: HashMap<String, Arc<Mutex<()>>>,
 }
 impl OfSitting for Mem {
     const APP: &'static str = "music";
@@ -204,13 +209,18 @@ impl Blobs for Lazy<'_> {
         let f = match held {
             Some(f) => f,
             None => {
-                let f = Arc::new(self.d.with_shared(family(self.space)?, false, |c| c.range_file(name))?);
+                let f = Arc::new(self.d.with_shared(family(self.space)?, false, |c| c.range_file(name)).map_err(why)?);
                 s.memory(|m: &mut Mem| m.files.insert(k, f.clone()));
                 f
             }
         };
-        f.read_range(offset, len)
+        f.read_range(offset, len).map_err(why)
     }
+}
+/// Why something of the family's cannot be had now, for a person; the reason itself is in the log
+fn why(e: String) -> String {
+    eprintln!("music: a song of a family's library is not read: {}", away::words(&e));
+    if away::for_now(&e) { "it is not on this device, and the family's boxes do not answer".into() } else { away::words(&e).into() }
 }
 
 /// The person's own storage, where a family's library has nothing to read or write.
@@ -234,19 +244,201 @@ fn session<T>(device: &Device, space: &str, lib: &RwLock<Music>, writing: bool, 
     })
 }
 
-/// A change of the library: made here and stored, or neither.
-pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: impl FnOnce(&mut Music, &dyn Blobs) -> Result<T, String>) -> Result<T, String> {
-    session(device, space, lib, true, |b, _| {
-        let (before, out) = {
-            let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
-            (m.before(), f(&mut m, b))
-        };
-        kept(lib, before, out.and_then(|v| b.commit().map(|()| v)))
-    })
+// what waits to go to the families' libraries, and what of it was refused: with core's saves, on this device alone
+const LATE: &str = ".commonty/music/families";
+
+/// A change that waits: the object as it is to be, and the song as it stood before the first of them
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Wait { n: u64, text: String, was: Option<String> }
+/// One that will not go out, until the person has seen it
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Refused { song: String, what: String }
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Late {
+    n: u64,
+    waits: BTreeMap<String, Wait>,
+    refused: Vec<Refused>,
+    // the family's boxes have no room for them: said once, they wait on
+    #[serde(default)]
+    full: Option<bool>,
 }
-fn kept<T>(lib: &RwLock<Music>, before: commonty_music_store::Before, out: Result<T, String>) -> Result<T, String> {
-    if out.is_err() { lib.write().unwrap_or_else(|e| e.into_inner()).put_back(before)?; }
-    out
+type All = BTreeMap<String, Late>;
+const TRIES: u64 = 4;
+// a list nobody looks at does not grow for ever
+const REFUSED_MOST: usize = 100;
+
+fn late(device: &Device) -> Result<All, String> {
+    device.saves("music").read_here(LATE)?.map_or(Ok(All::new()), |b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+}
+/// The list changed, on the disk when it returns; one change of it after the other.
+fn late_changed<T>(device: &Device, space: &str, f: impl FnOnce(&mut Late) -> T) -> Result<T, String> {
+    let turn = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.turn.clone())).ok_or("Commonty is locked")?;
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = late(device)?;
+    let out = f(all.entry(space.into()).or_default());
+    all.retain(|_, l| !l.waits.is_empty() || !l.refused.is_empty());
+    device.saves("music").keep_here(LATE, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// What a change of the library writes, held for the list.
+#[derive(Default)]
+struct Written(Mutex<BTreeMap<String, String>>);
+impl Blobs for Written {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("not read here".into()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        declared("music", name)?;
+        let text = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), text);
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("not deleted from here".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("not read here".into()) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+/// A change of the library: on this device's disk when it returns, and shown. It goes to the family behind
+/// that (`send`), now or when they can be reached; no network is asked here.
+pub(crate) fn change<T>(device: &Device, space: &str, lib: &RwLock<Music>, f: impl FnOnce(&mut Music, &dyn Blobs) -> Result<T, String>) -> Result<T, String> {
+    let (record, account) = (Record::held(device, space)?, device.account_key()?);
+    let out = {
+        let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
+        m.set_standing(record.position(), record.me(&account), now() as i64);
+        let (before, new) = (m.before(), Written::default());
+        // the library's own file is written after the list: ended in between, the change is taken from there
+        m.hold_saves();
+        let made = f(&mut m, &new).and_then(|v| {
+            let new = new.0.into_inner().unwrap_or_else(|e| e.into_inner());
+            late_changed(device, space, |l| for (name, text) in new {
+                l.n += 1;
+                let was = l.waits.remove(&name).map_or_else(|| before.of(&name), |w| w.was);
+                l.waits.insert(name, Wait { n: l.n, text, was });
+            }).map(|()| v)
+        });
+        let made = match made { Ok(v) => { if let Err(e) = m.release_saves() { eprintln!("music: a change of a family's library is in the list, its own file later: {e}"); } Ok(v) } Err(e) => { m.put_back(before)?; m.release_saves()?; Err(e) } };
+        made?
+    };
+    send_soon(device, space);
+    Ok(out)
+}
+
+/// What waits is in this device's view of the library, also after a restart
+pub(crate) fn waiting_in(device: &Device, space: &str, m: &mut Music) {
+    match late(device) {
+        Ok(mut all) => for (name, w) in all.remove(space).unwrap_or_default().waits {
+            if let Err(e) = m.take_late(&name, &w.text) { eprintln!("music: a change that waits is not shown: {e}"); }
+        },
+        Err(e) => eprintln!("music: what waits to go to a family is not read: {e}"),
+    }
+}
+
+fn send_soon(device: &Device, space: &str) {
+    let space = space.to_string();
+    device.behind("music", move |s| if let Err(e) = send(s.device(), &space) { eprintln!("music: a family's change goes out later: {e}"); });
+}
+/// After an unlock and after each sync: what waits goes out.
+pub(crate) fn send_all(device: &Device) {
+    for (space, l) in late(device).unwrap_or_default() { if !l.waits.is_empty() { send_soon(device, &space); } }
+}
+
+/// What waits for this family, sent. An error: it waits on. Refused for good, it is taken back here and the
+/// person told once.
+pub(crate) fn send(device: &Device, space: &str) -> Result<(), String> {
+    // one at a time; another that comes meanwhile finds its own change still in the list
+    let one = device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.sends.entry(space.into()).or_default().clone())).ok_or("Commonty is locked")?;
+    let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+    let waits = late(device)?.remove(space).unwrap_or_default().waits;
+    if waits.is_empty() { return Ok(()); }
+    let lib = crate::music::opened_in(device, space)?.lib;
+    let run = |b: &InShared, record: &Record| {
+        // what others changed first, so that none of it is undone
+        take_in(&lib, b, record)?;
+        {
+            let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
+            for (name, w) in &waits { if m.take_late(name, &w.text)? { m.send_late(b, name, &w.text)?; } }
+        }
+        b.commit()
+    };
+    #[cfg(test)]
+    if let Some(e) = tests::FAILS.with(|f| f.borrow_mut().take()) { return answered(device, space, &lib, &waits, Err(e)); }
+    // it may have arrived with only the answer lost: made again it is the same
+    let mut done = session(device, space, &lib, true, run);
+    for tries in 1..TRIES {
+        // somebody else's turn at the library in between: read again, and once more
+        if done.as_ref().err().is_none_or(|e| away::for_now(e)) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+        done = session(device, space, &lib, true, run);
+    }
+    answered(device, space, &lib, &waits, done)
+}
+
+/// What became of `waits`
+fn answered(device: &Device, space: &str, lib: &RwLock<Music>, waits: &BTreeMap<String, Wait>, done: Result<(), String>) -> Result<(), String> {
+    let gone = |l: &mut Late| for (name, w) in waits { if l.waits.get(name).is_some_and(|now| now.n == w.n) { l.waits.remove(name); } };
+    let Err(e) = done else {
+        late_changed(device, space, |l| { gone(l); l.full = None; })?;
+        device.tell_page("music");
+        return Ok(());
+    };
+    // nobody answered, or the keys are on their way: it waits
+    if away::for_now(&e) { return Err(e); }
+    // only the record says that they may not: whatever else it is, nothing is thrown away for it
+    if may_write(device, space) == Ok(false) {
+        let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
+        // those made since too: they would be refused as these are
+        let all = late_changed(device, space, |l| {
+            let all = std::mem::take(&mut l.waits);
+            l.refused.extend(all.iter().map(|(name, w)| said(name, w)));
+            let over = l.refused.len().saturating_sub(REFUSED_MOST);
+            l.refused.drain(..over);
+            l.full = None;
+            all
+        })?;
+        for (name, w) in &all { m.undo_late(name, w.was.as_deref())?; }
+        drop(m);
+        device.tell_page("music");
+        return Ok(());
+    }
+    if ["shared manifest is full", "too many files", "no room on the boxes"].iter().any(|x| e.contains(x)) {
+        late_changed(device, space, |l| if l.full.is_none() { l.full = Some(true); })?;
+        device.tell_page("music");
+    }
+    Err(e)
+}
+
+// the song and what was to happen to it, for the person
+fn said(name: &str, w: &Wait) -> Refused {
+    let read = |t: &str| serde_json::from_str::<commonty_music_store::Entry>(t).ok();
+    let (new, was) = (read(&w.text), w.was.as_deref().and_then(read));
+    let what = match (&new, was.as_ref().is_some_and(|e| e.trashed.is_some())) {
+        _ if name.starts_with("music/gone/") => "empty",
+        (Some(e), false) if e.trashed.is_some() => "trash",
+        (Some(e), true) if e.trashed.is_none() => "restore",
+        _ => "edit",
+    };
+    Refused { song: new.and_then(|e| e.track.tags().title).unwrap_or_default(), what: what.into() }
+}
+
+/// What will not go out, or has no room there, for the page: until the person has seen it. Of every family:
+/// one they were taken off is no longer there to be looked at.
+pub(crate) fn not_sent(device: &Device) -> Value {
+    let all = late(device).unwrap_or_default();
+    json!({ "refused": all.values().flat_map(|l| &l.refused).collect::<Vec<_>>(), "full": all.values().any(|l| l.full == Some(true)) })
+}
+pub(crate) fn seen(device: &Device) -> Result<(), String> {
+    for space in late(device)?.into_keys() { late_changed(device, &space, |l| { l.refused.clear(); l.full = l.full.map(|_| false); })?; }
+    Ok(())
+}
+
+/// Whether the access record lets the person change the library, read now.
+fn may_write(device: &Device, space: &str) -> Result<bool, String> {
+    let (users, account, id) = (device.users()?, device.account_key()?, hex32(space)?);
+    let key = device.with_client(|c| Ok(c.device_key()))?;
+    let way = commonty_app_device::signin::Speak(key.as_ref());
+    // taken off it, they are not given the record any more: it is not among theirs
+    if !users.access_mine(&account, &way, now())?.iter().any(|l| l.record == id) { return Ok(false); }
+    let a = users.access_read(&id, &account, &way)?.access;
+    Ok(allows(&a, &account, &Where::Thing(MUSIC, hex32(&family_thing(&id))?), There::Write))
 }
 
 /// One file into it, none where it is a song of it already, its bytes stored with the library free for the screens.
@@ -258,15 +450,19 @@ pub(crate) fn add(device: &Device, space: &str, lib: &RwLock<Music>, song: &comm
     })
 }
 
+fn take_in(lib: &RwLock<Music>, b: &InShared, record: &Record) -> Result<(), String> {
+    let from = lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
+    let got = Music::fetch(from, b, &Mine(&Nothing))?;
+    let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
+    record.fold(&m.positions(&got));
+    m.apply(got, &|w, p| record.stood(w, p), now() as i64).map(|_| ())
+}
+
 /// What the others changed, taken in; what an owner emptied from Trash long enough ago is freed.
 pub(crate) fn refresh(device: &Device, space: &str, lib: &RwLock<Music>) -> Result<(), String> {
     let at = now() as i64;
     session(device, space, lib, false, |b, record| {
-        let from = lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
-        let got = Music::fetch(from, b, &Mine(&Nothing))?;
-        let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
-        record.fold(&m.positions(&got));
-        m.apply(got, &|w, p| record.stood(w, p), at).map(|_| ())
+        take_in(lib, b, record)
     })?;
     if !lib.read().unwrap_or_else(|e| e.into_inner()).emptied_due(at) { return Ok(()); }
     session(device, space, lib, true, |b, record| {
@@ -274,7 +470,9 @@ pub(crate) fn refresh(device: &Device, space: &str, lib: &RwLock<Music>) -> Resu
             let mut m = lib.write().unwrap_or_else(|e| e.into_inner());
             (m.before(), m.finish_emptied(b, &Mine(&Nothing), at, &|w, p| record.stood(w, p)))
         };
-        kept(lib, before, out.and_then(|_| b.commit()))
+        let out = out.and_then(|_| b.commit());
+        if out.is_err() { lib.write().unwrap_or_else(|e| e.into_inner()).put_back(before)?; }
+        out
     })
 }
 
@@ -297,7 +495,12 @@ pub(crate) fn rights(device: &Device, space: &str) -> Result<Value, String> {
 pub(crate) fn rights_held(device: &Device, space: &str) -> Value {
     if space == ME { return json!({ "shared": false, "ready": true, "read": true, "write": true, "empties": true }); }
     device.this_sitting().and_then(|s| s.memory(|m: &mut Mem| m.rights.get(space).cloned())).flatten()
-        .unwrap_or_else(|| json!({ "shared": true, "ready": true, "read": true, "write": false, "empties": false }))
+        .unwrap_or_else(|| {
+            // not asked since the unlock, as with no network: as the record said when it was last read
+            let me = device.account_key().and_then(|k| Ok(Record::held(device, space)?.me(&k)));
+            let rung = me.ok().filter(|s| s.role.is_some_and(|r| r != Role::Guest)).and_then(|s| s.rung);
+            json!({ "shared": true, "ready": true, "read": true, "write": rung >= Some(Rung::Write), "empties": rung == Some(Rung::Owner) })
+        })
 }
 
 /// The library started: its keys made, by someone who may add to it.
@@ -305,4 +508,10 @@ pub(crate) fn start(device: &Device, space: &str) -> Result<(), String> {
     use commonty_app_org::prelude::*;
     if rights(device, space)?["canSetUp"] != true { return Err("this library cannot be started yet".into()); }
     device.org(&commonty_app_core::org::Org::Open { id: space.into(), service: KIND.into() }).map(|_| ())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    // what the next sending on this thread ends with, instead of being tried
+    thread_local! { pub(crate) static FAILS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
 }

@@ -912,7 +912,9 @@ pub(crate) fn opened_in(device: &Device, space: &str) -> Result<Opened, String> 
         let fp = blake3::derive_key("commonty music family fingerprint v1", space.as_bytes());
         let of = |k: &[u8; 32]| *blake3::keyed_hash(k, space.as_bytes()).as_bytes();
         let me = hex::encode(device.account_key()?);
-        Music::open(&dir.join("s").join(space), of(&index_key), of(&key), fp, space, Whose::Shared(space.into()), &me)?
+        let mut m = Music::open(&dir.join("s").join(space), of(&index_key), of(&key), fp, space, Whose::Shared(space.into()), &me)?;
+        crate::music_family::waiting_in(device, space, &mut m);
+        m
     };
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
@@ -1199,6 +1201,7 @@ impl MusicExt for Device {
                 shown_json(&m, &m, &other, &o.token)
             } else { shown_json(&l.lib.read().unwrap_or_else(|e| e.into_inner()), &o.lib.read().unwrap_or_else(|e| e.into_inner()), &other, &l.token) };
             v["space"] = rights;
+            v["notSent"] = crate::music_family::not_sent(self);
             v["import"] = self.music_import_state();
             v
         };
@@ -1241,6 +1244,8 @@ impl MusicExt for Device {
                 if rights["ready"] == true && rights["read"] == true { crate::music_family::refresh(self, &space, &l.lib)?; }
                 Ok(json!({ "ok": true }))
             }
+            // what did not go to the family, seen
+            Some("notSentSeen") => crate::music_family::seen(self).map(|()| json!({ "ok": true })),
             // a family's library made ready, by someone who may add to it
             Some("setUp") => {
                 crate::music_family::start(self, &space)?;

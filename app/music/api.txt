@@ -124,6 +124,7 @@ crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
 crate::music_family: impl Blobs for InShared<'_, '_>
 crate::music_family: impl Blobs for Lazy<'_>
 crate::music_family: impl Blobs for Nothing
+crate::music_family: impl Blobs for Written
 crate::music_family: impl OfSitting for Mem
 crate::music_family: impl Record
 crate::music_family: impl<'a> InShared<'_, 'a>
